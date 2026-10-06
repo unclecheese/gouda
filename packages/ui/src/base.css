@@ -29,6 +29,8 @@ body {
 input, textarea, button, select { font: inherit; color: inherit; }
 button { background: none; border: 0; padding: 0; cursor: pointer; }
 a { color: var(--accent); text-decoration: none; }
+:focus { outline: none; }
+button:focus-visible, a:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
 ::selection { background: var(--accent-soft); }
 
 ::-webkit-scrollbar { width: 8px; height: 8px; }

@@ -1,0 +1,128 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, expect, test } from 'vitest'
+import type { Worktree } from '@gouda/protocol/domain.ts'
+import { addProject, createWorktree } from './helpers.ts'
+import { git, initRepo } from './repos.ts'
+import { bootService, type TestService } from './testkit.ts'
+
+let svc: TestService
+afterEach(async () => svc?.close())
+
+test('creating a worktree derives a branch and checks it out beside the repo', async () => {
+  svc = await bootService()
+  const repo = await initRepo({ name: 'widgets' })
+  const project = await addProject(svc, repo)
+  const created = await svc.post(`/v1/projects/${project.id}/worktrees`, { name: 'Fix the Thing!' })
+  expect(created.status).toBe(201)
+  expect(created.body).toMatchObject({ name: 'Fix the Thing!', branch: 'fix-the-thing', provisioning: { status: 'running' } })
+
+  const worktree = await createWorktree(svc, project, { name: 'Another one', base: 'main' })
+  expect(worktree.provisioning).toBeNull()
+  expect(worktree.path).toBe(join(repo, '..', 'widgets.worktrees', 'another-one'))
+  expect(git(worktree.path, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('another-one')
+})
+
+test('an explicit branch name is used as given', async () => {
+  svc = await bootService()
+  const project = await addProject(svc, await initRepo())
+  const worktree = await createWorktree(svc, project, { name: 'Thing', branch: 'feat/thing' })
+  expect(worktree.branch).toBe('feat/thing')
+  expect(worktree.path.endsWith('feat-thing')).toBe(true)
+})
+
+test('an existing branch is attached rather than recreated', async () => {
+  svc = await bootService()
+  const repo = await initRepo()
+  git(repo, 'branch', 'existing')
+  const project = await addProject(svc, repo)
+  const worktree = await createWorktree(svc, project, { name: 'existing' })
+  expect(worktree.provisioning).toBeNull()
+  expect(git(worktree.path, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('existing')
+})
+
+test('the post-create command runs in the new worktree', async () => {
+  svc = await bootService()
+  const project = await addProject(svc, await initRepo())
+  await svc.patch(`/v1/projects/${project.id}`, { postCreateCommand: 'echo ready > setup.txt' })
+  const worktree = await createWorktree(svc, project, { name: 'with-setup' })
+  expect(readFileSync(join(worktree.path, 'setup.txt'), 'utf8').trim()).toBe('ready')
+})
+
+test('a custom create command template is honoured', async () => {
+  svc = await bootService()
+  const project = await addProject(svc, await initRepo())
+  await svc.patch('/v1/settings', { createWorktreeCommand: 'git worktree add {path} -b {branch} {base} && touch {path}/custom' })
+  const worktree = await createWorktree(svc, project, { name: 'custom' })
+  expect(existsSync(join(worktree.path, 'custom'))).toBe(true)
+})
+
+test('a failing create leaves the row with the error and log', async () => {
+  svc = await bootService()
+  const project = await addProject(svc, await initRepo())
+  const worktree = await createWorktree(svc, project, { name: 'bad', base: 'no-such-base' })
+  expect(worktree.provisioning).toMatchObject({ status: 'failed' })
+  expect(worktree.provisioning!.error).toBeTruthy()
+  expect(worktree.provisioning!.log).toContain('no-such-base')
+})
+
+test('a failed worktree can be dismissed', async () => {
+  svc = await bootService()
+  const project = await addProject(svc, await initRepo())
+  const worktree = await createWorktree(svc, project, { name: 'bad', base: 'no-such-base' })
+  expect((await svc.del(`/v1/worktrees/${worktree.id}`)).status).toBe(204)
+  const list = (await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[]
+  expect(list.map((w) => w.id)).not.toContain(worktree.id)
+})
+
+test('a failing post-create command fails provisioning', async () => {
+  svc = await bootService()
+  const project = await addProject(svc, await initRepo())
+  await svc.patch(`/v1/projects/${project.id}`, { postCreateCommand: 'echo boom && exit 3' })
+  const worktree = await createWorktree(svc, project, { name: 'boom' })
+  expect(worktree.provisioning).toMatchObject({ status: 'failed' })
+  expect(worktree.provisioning!.log).toContain('boom')
+})
+
+test('names that produce no usable branch are rejected', async () => {
+  svc = await bootService()
+  const project = await addProject(svc, await initRepo())
+  const res = await svc.post(`/v1/projects/${project.id}/worktrees`, { name: '!!!' })
+  expect(res.status).toBe(400)
+})
+
+test('unsafe branch names are rejected', async () => {
+  svc = await bootService()
+  const project = await addProject(svc, await initRepo())
+  const res = await svc.post(`/v1/projects/${project.id}/worktrees`, { name: 'x', branch: 'a;rm -rf ~' })
+  expect(res.status).toBe(400)
+  expect(res.body.error).toBe('unsafe_branch')
+})
+
+test('a branch already used by a live worktree is refused', async () => {
+  svc = await bootService()
+  const project = await addProject(svc, await initRepo())
+  await createWorktree(svc, project, { name: 'dupe' })
+  const res = await svc.post(`/v1/projects/${project.id}/worktrees`, { name: 'dupe' })
+  expect(res.status).toBe(409)
+})
+
+test('base branch choices put the default first', async () => {
+  svc = await bootService()
+  const repo = await initRepo()
+  git(repo, 'branch', 'develop')
+  git(repo, 'branch', 'alpha')
+  const project = await addProject(svc, repo)
+  const res = await svc.get(`/v1/projects/${project.id}/branches`)
+  expect(res.body).toEqual({ defaultBranch: 'main', branches: ['main', 'alpha', 'develop'] })
+})
+
+test('worktree changes are announced', async () => {
+  svc = await bootService()
+  const project = await addProject(svc, await initRepo())
+  const events = await svc.events()
+  const worktree: Worktree = (await svc.post(`/v1/projects/${project.id}/worktrees`, { name: 'evented' })).body
+  await events.next((m) => m.channel === 'worktrees:changed')
+  expect(worktree.projectId).toBe(project.id)
+  events.close()
+})

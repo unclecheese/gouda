@@ -15,6 +15,7 @@ import { Git } from './git.ts'
 import { ProjectStore } from './projects.ts'
 import { WorktreeStore } from './worktrees.ts'
 import { GitStatusObserver } from './git-status.ts'
+import { WorktreeOps } from './worktree-ops.ts'
 
 export type ServiceContext = {
   app: Hono
@@ -24,6 +25,7 @@ export type ServiceContext = {
   projects: ProjectStore
   worktrees: WorktreeStore
   gitStatus: GitStatusObserver
+  worktreeOps: WorktreeOps
   events: EventBus
   dataDir: string
   dataKey: string
@@ -97,6 +99,14 @@ export function createService(options: ServiceOptions) {
   closers.push(() => gitStatus.close())
   app.get('/v1/worktrees/:id/status', async (c) => c.json(await gitStatus.status(c.req.param('id'))))
   app.get('/v1/git/status', async (c) => c.json(await gitStatus.all()))
+  const worktreeOps = new WorktreeOps({ git, projects, worktrees, settings, env: options.env })
+  closers.push(() => worktreeOps.drain())
+  app.get('/v1/projects/:id/branches', async (c) => c.json(await worktreeOps.branches(c.req.param('id'))))
+  app.post('/v1/projects/:id/worktrees', async (c) => c.json(worktreeOps.create(c.req.param('id'), await c.req.json()), 201))
+  app.delete('/v1/worktrees/:id', async (c) => {
+    await worktreeOps.delete(c.req.param('id'))
+    return c.body(null, 204)
+  })
 
   app.get('/v1/health', (c) => c.json({ ok: true, version: VERSION, dataDir: options.dataDir } satisfies Health))
 
@@ -108,6 +118,7 @@ export function createService(options: ServiceOptions) {
     projects,
     worktrees,
     gitStatus,
+    worktreeOps,
     events,
     dataDir: options.dataDir,
     dataKey: options.dataKey,

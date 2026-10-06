@@ -47,6 +47,14 @@ export function ServiceProvider(props: ParentProps) {
     client()?.close()
   })
   onMount(async () => {
+    // Outside Tauri (a plain browser during development), the endpoint comes from the URL.
+    if (!('__TAURI_INTERNALS__' in window)) {
+      const params = new URLSearchParams(location.search)
+      const port = Number(params.get('port'))
+      const token = params.get('token')
+      if (port && token) adopt({ port, token })
+      return
+    }
     unlisteners.push(await listen<Endpoint>('service-ready', (event) => adopt(event.payload)))
     unlisteners.push(await listen('service-lost', () => {
       client()?.close()

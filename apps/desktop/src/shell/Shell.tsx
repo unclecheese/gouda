@@ -3,6 +3,7 @@ import { ComingSoon, ContextMenu, EmptyState, ToastStack, type ContextMenuItem }
 import { useApp } from '../state/app.tsx'
 import { addProject as pickProject, removeProject, reorderProjects } from '../state/projects.ts'
 import { SettingsDialog } from '../views/SettingsDialog.tsx'
+import { NewWorktreeDialog } from '../views/NewWorktreeDialog.tsx'
 import { Footer } from './Footer.tsx'
 import { MainPanel } from './MainPanel.tsx'
 import { CollapsedProject, ProjectsRail } from './ProjectsRail.tsx'
@@ -16,6 +17,7 @@ import './shell.css'
 export function Shell() {
   const app = useApp()
   const [menu, setMenu] = createSignal<{ x: number; y: number; items: ContextMenuItem[] } | null>(null)
+  const [creating, setCreating] = createSignal(false)
   const addProject = () => void pickProject(app)
   return (
     <div class="app">
@@ -31,7 +33,7 @@ export function Shell() {
           />
         </Show>
         <SectionsRail top={app.ui.railCollapsed ? <CollapsedProject onAdd={addProject} /> : undefined} />
-        <Sidebar onNewWorktree={() => {}} onAddProject={addProject} onWorktreeContextMenu={() => {}} />
+        <Sidebar onNewWorktree={() => setCreating(true)} onAddProject={addProject} onWorktreeContextMenu={() => {}} />
         <MainPanel
           agent={() => <EmptyState icon="agent" title="No sessions" body="Start a Claude session in this worktree with new." />}
           changes={() => <ComingSoon icon="changes" title="Changes" />}
@@ -45,6 +47,9 @@ export function Shell() {
       <Footer />
       <Show when={menu()}>{(m) => <ContextMenu x={m().x} y={m().y} items={m().items} onClose={() => setMenu(null)} />}</Show>
       <ToastStack toasts={app.toasts()} onDismiss={app.dismiss} />
+      <Show when={creating() && app.project()}>
+        {(project) => <NewWorktreeDialog project={project()} onClose={() => setCreating(false)} />}
+      </Show>
       <Show when={app.ui.settingsOpen}>
         <SettingsDialog github={() => <span class="g-field-hint">Coming soon.</span>} />
       </Show>

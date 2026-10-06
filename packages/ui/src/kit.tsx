@@ -160,7 +160,9 @@ export function Field(props: ParentProps<{ label: string; hint?: JSX.Element; er
 }
 
 export function TextInput(props: JSX.InputHTMLAttributes<HTMLInputElement>) {
-  return <input class="g-input" spellcheck={false} autocomplete="off" {...props} />
+  // `autofocus` is ignored for elements inserted after load (dialogs, portals), so focus by hand.
+  const focus = (el: HTMLInputElement) => props.autofocus && requestAnimationFrame(() => el.focus())
+  return <input ref={focus} class="g-input" spellcheck={false} autocomplete="off" {...props} />
 }
 
 export function Spinner(props: { size?: number }) {

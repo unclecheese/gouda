@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { HANDSHAKE_PREFIX, type Handshake } from '@gouda/protocol/health.ts'
 import { createService } from '@gouda/server/service.ts'
+import { loginEnv } from '@gouda/server/login-env.ts'
 import { plugins } from './plugins.ts'
 
 const dataDir = process.env.GOUDA_DATA_DIR ?? join(homedir(), 'Library', 'Application Support', 'Gouda')
@@ -11,7 +12,7 @@ const dataKey = process.env.GOUDA_DATA_KEY ?? (() => {
   return randomBytes(32).toString('hex')
 })()
 
-const env = { ...process.env }
+const env = await loginEnv({ ...process.env })
 delete env.GOUDA_DATA_KEY
 
 const service = createService({ dataDir, dataKey, env, plugins: plugins() })

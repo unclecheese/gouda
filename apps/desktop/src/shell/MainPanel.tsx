@@ -3,6 +3,7 @@ import { openUrl } from '@tauri-apps/plugin-opener'
 import { Button, ComingSoon, EmptyState, Pill, PillAction, PillSegment } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
 import { TOOLS } from './ToolsRail.tsx'
+import { Provisioning } from '../views/Provisioning.tsx'
 
 export type MainSlots = {
   agent: () => JSX.Element
@@ -67,6 +68,7 @@ export function MainPanel(props: MainSlots) {
                 </div>
               </div>
               <Switch fallback={<ComingSoon icon={tool().icon} title={tool().label} />}>
+                <Match when={worktree().provisioning}><Provisioning worktree={worktree()} /></Match>
                 <Match when={app.ui.tool === 'agent'}>{props.agent()}</Match>
                 <Match when={app.ui.tool === 'changes'}>{props.changes()}</Match>
                 <Match when={app.ui.tool === 'terminal'}>{props.terminal()}</Match>
