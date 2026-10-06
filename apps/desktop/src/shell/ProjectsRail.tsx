@@ -2,12 +2,7 @@ import { createSignal, For, Show } from 'solid-js'
 import type { Project } from '@gouda/protocol/domain.ts'
 import { Icon, Menu, MenuItem, MenuSeparator } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
-
-export const initials = (name: string) => {
-  const words = name.trim().split(/[\s\-_.]+/).filter(Boolean)
-  const letters = words.length > 1 ? words[0]![0]! + words[1]![0]! : (words[0] ?? '?').slice(0, 2)
-  return letters.toUpperCase()
-}
+import { ProjectBadge } from './ProjectBadge.tsx'
 
 export function ProjectsRail(props: { onAdd(): void; onReorder(ids: string[]): void; onContextMenu(project: Project, event: MouseEvent): void }) {
   const app = useApp()
@@ -44,8 +39,7 @@ export function ProjectsRail(props: { onAdd(): void; onReorder(ids: string[]): v
             onDrop={(e) => { e.preventDefault(); drop(project.id) }}
             onDragEnd={() => { setDragging(null); setOver(null) }}
           >
-            <span class="bar" style={{ background: project.colour }} />
-            <span class="initials">{initials(project.name)}</span>
+            <ProjectBadge project={project} size={32} />
             <Show when={app.projectNeedsInput(project.id)}><span class="badge" title="A session needs input" /></Show>
           </button>
         )}
@@ -67,8 +61,7 @@ export function CollapsedProject(props: { onAdd(): void }) {
         <Show when={app.project()} fallback={<Icon name="plus" size={14} />}>
           {(p) => (
             <>
-              <span class="bar" style={{ background: p().colour }} />
-              <span class="initials">{initials(p().name)}</span>
+              <ProjectBadge project={p()} size={28} />
               <Icon name="chevron-down" size={9} stroke={3} style={{ color: 'var(--muted)' }} />
             </>
           )}
@@ -81,7 +74,7 @@ export function CollapsedProject(props: { onAdd(): void }) {
             <For each={app.data.projects}>
               {(p) => (
                 <MenuItem onClick={() => { app.setUi({ projectId: p.id, section: null }); setOpen(false) }}>
-                  <span class="swatch" style={{ background: p.colour }} />
+                  <ProjectBadge project={p} size={14} plain />
                   <span style={{ flex: 1 }}>{p.name}</span>
                   <Show when={app.projectNeedsInput(p.id)}><span class="warn-dot" /></Show>
                   <Show when={app.project()?.id === p.id}><span class="check">✓</span></Show>

@@ -43,6 +43,9 @@ const MIGRATIONS: string[] = [
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
   );`,
+  `ALTER TABLE projects ADD COLUMN label TEXT;
+  ALTER TABLE projects ADD COLUMN icon_path TEXT;
+  ALTER TABLE projects ADD COLUMN icon_scanned INTEGER NOT NULL DEFAULT 0;`,
 ]
 
 const plain = <T>(row: unknown): T => (row && typeof row === 'object' ? { ...row } : row) as T

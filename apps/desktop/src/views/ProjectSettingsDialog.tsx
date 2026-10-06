@@ -1,0 +1,120 @@
+import { createResource, createSignal, For, Show } from 'solid-js'
+import type { Project } from '@gouda/protocol/domain.ts'
+import { PROJECT_PALETTE } from '@gouda/core/colour.ts'
+import { Button, Dialog, Field, SegmentedControl, TextInput } from '@gouda/ui/kit.tsx'
+import { useApp } from '../state/app.tsx'
+import { initials, ProjectBadge } from '../shell/ProjectBadge.tsx'
+
+type Mode = 'icon' | 'colour'
+
+export function ProjectSettingsDialog(props: { project: Project; onClose(): void }) {
+  const app = useApp()
+  const [name, setName] = createSignal(props.project.name)
+  const [mode, setMode] = createSignal<Mode>(props.project.iconPath ? 'icon' : 'colour')
+  const [iconPath, setIconPath] = createSignal(props.project.iconPath ?? '')
+  const [colour, setColour] = createSignal(props.project.colour)
+  const [label, setLabel] = createSignal(props.project.label ?? '')
+  const [postCreate, setPostCreate] = createSignal(props.project.postCreateCommand ?? '')
+  const [error, setError] = createSignal<string | null>(null)
+  const [busy, setBusy] = createSignal(false)
+  const [suggestion] = createResource(() =>
+    app.api.get<{ path: string | null }>(`/v1/projects/${props.project.id}/icon-suggestion`).then((r) => r.path, () => null),
+  )
+
+  const preview = (): Project => ({
+    ...props.project,
+    name: name(),
+    colour: colour(),
+    label: label().trim() || null,
+    iconPath: mode() === 'icon' ? props.project.iconPath : null,
+  })
+
+  const save = async (event?: Event) => {
+    event?.preventDefault()
+    if (busy()) return
+    setBusy(true)
+    try {
+      await app.api.patch(`/v1/projects/${props.project.id}`, {
+        name: name(),
+        postCreateCommand: postCreate(),
+        colour: colour(),
+        label: label(),
+        iconPath: mode() === 'icon' ? iconPath() : null,
+      })
+      props.onClose()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Dialog
+      title="Project settings"
+      onClose={props.onClose}
+      width={500}
+      footer={
+        <>
+          <Button onClick={props.onClose}>cancel</Button>
+          <Button variant="filled" disabled={busy() || (mode() === 'icon' && !iconPath().trim())} onClick={() => void save()}>save</Button>
+        </>
+      }
+    >
+      <form onSubmit={save} style={{ display: 'contents' }}>
+        <Field label="Name">
+          <TextInput value={name()} onInput={(e) => setName(e.currentTarget.value)} />
+        </Field>
+        <div class="project-look">
+          <ProjectBadge project={preview()} size={44} />
+          <SegmentedControl
+            options={[{ value: 'icon', label: 'icon' }, { value: 'colour', label: 'colour + label' }]}
+            value={mode()}
+            onChange={(next) => { setMode(next); setError(null) }}
+          />
+        </div>
+        <Show
+          when={mode() === 'icon'}
+          fallback={
+            <>
+              <Field label="Colour">
+                <div class="swatches">
+                  <For each={PROJECT_PALETTE}>
+                    {(c) => (
+                      <button
+                        type="button"
+                        class="swatch"
+                        title={c}
+                        aria-label={`Colour ${c}`}
+                        data-active={colour().toLowerCase() === c ? '' : undefined}
+                        style={{ background: c }}
+                        onClick={() => setColour(c)}
+                      />
+                    )}
+                  </For>
+                </div>
+              </Field>
+              <Field label="Label" hint="Up to three characters. Blank uses the project's initials." error={error()}>
+                <TextInput maxLength={3} placeholder={initials(name())} value={label()} onInput={(e) => { setLabel(e.currentTarget.value); setError(null) }} />
+              </Field>
+            </>
+          }
+        >
+          <Field label="Icon path" hint="An image in the repo, relative to its root: PNG, SVG, ICO, GIF, WebP or JPEG." error={error()}>
+            <TextInput placeholder="public/apple-touch-icon.png" value={iconPath()} onInput={(e) => { setIconPath(e.currentTarget.value); setError(null) }} />
+          </Field>
+          <Show when={suggestion() && suggestion() !== iconPath()}>
+            <span class="g-field-hint">
+              Found <code>{suggestion()}</code>.{' '}
+              <button type="button" class="link-button" onClick={() => setIconPath(suggestion()!)}>use it</button>
+            </span>
+          </Show>
+        </Show>
+        <Field label="Post-create command" hint="Runs in each new worktree after it's created.">
+          <TextInput placeholder="pnpm install" value={postCreate()} onInput={(e) => setPostCreate(e.currentTarget.value)} />
+        </Field>
+        <button type="submit" hidden />
+      </form>
+    </Dialog>
+  )
+}

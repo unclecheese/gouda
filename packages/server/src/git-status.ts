@@ -17,6 +17,7 @@ export class GitStatusObserver {
   readonly #watchers = new Map<string, FSWatcher>()
   readonly #timers = new Map<string, ReturnType<typeof setTimeout>>()
   readonly #poll: ReturnType<typeof setInterval>
+  #closed = false
 
   constructor(deps: { git: Git; events: EventBus; worktrees: WorktreeStore }) {
     this.#git = deps.git
@@ -58,6 +59,7 @@ export class GitStatusObserver {
   }
 
   close(): void {
+    this.#closed = true
     clearInterval(this.#poll)
     for (const watcher of this.#watchers.values()) watcher.close()
     for (const timer of this.#timers.values()) clearTimeout(timer)
@@ -70,6 +72,7 @@ export class GitStatusObserver {
     } catch {
       return null
     }
+    if (this.#closed) return null
     const current = worktree.isPrimary ? this.#worktrees.list(worktree.projectId).find((w) => w.id === worktree.id) : undefined
     if (current && status.branch && status.branch !== current.branch) this.#worktrees.update(worktree.id, { branch: status.branch })
     const previous = this.#statuses.get(worktree.id)

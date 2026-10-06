@@ -8,6 +8,7 @@ import type { Database, Row } from './db.ts'
 import type { EventBus } from './events.ts'
 import type { Git } from './git.ts'
 import { badRequest, conflict, notFound } from './http.ts'
+import { findIcon, validIconPath } from './project-icons.ts'
 import type { WorktreeStore } from './worktrees.ts'
 
 const toProject = (row: Row): Project => ({
@@ -16,12 +17,16 @@ const toProject = (row: Row): Project => ({
   slug: row.slug as string,
   repoPath: row.repo_path as string,
   colour: row.colour as string,
+  label: (row.label as string | null) ?? null,
+  iconPath: (row.icon_path as string | null) ?? null,
   githubRepo: (row.github_repo as string | null) ?? null,
   defaultBranch: row.default_branch as string,
   postCreateCommand: (row.post_create_command as string | null) ?? null,
   order: row.sort as number,
   createdAt: row.created_at as number,
 })
+
+export type ProjectPatch = { name?: unknown; postCreateCommand?: unknown; colour?: unknown; label?: unknown; iconPath?: unknown }
 
 export class ProjectStore {
   readonly #db: Database
@@ -64,6 +69,8 @@ export class ProjectStore {
       slug: slugify(name),
       repoPath,
       colour: allocateColour(this.list().map((p) => p.colour)),
+      label: null,
+      iconPath: await findIcon(repoPath),
       githubRepo: remote ? githubRepoFromRemote(remote) : null,
       defaultBranch: await this.#git.defaultBranch(repoPath),
       postCreateCommand: null,
@@ -73,9 +80,9 @@ export class ProjectStore {
     const branch = (await this.#git.currentBranch(repoPath)) ?? project.defaultBranch
     this.#db.transaction(() => {
       this.#db.run(
-        `INSERT INTO projects (id, name, slug, repo_path, colour, github_repo, default_branch, post_create_command, sort, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        project.id, project.name, project.slug, project.repoPath, project.colour, project.githubRepo,
+        `INSERT INTO projects (id, name, slug, repo_path, colour, label, icon_path, icon_scanned, github_repo, default_branch, post_create_command, sort, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
+        project.id, project.name, project.slug, project.repoPath, project.colour, project.label, project.iconPath, project.githubRepo,
         project.defaultBranch, project.postCreateCommand, project.order, project.createdAt,
       )
       this.#worktrees.insertPrimary(project, branch)
@@ -85,15 +92,41 @@ export class ProjectStore {
     return project
   }
 
-  update(id: string, input: { name?: string; postCreateCommand?: string | null }): Project {
+  update(id: string, input: ProjectPatch): Project {
     const project = this.get(id)
     const name = typeof input.name === 'string' && input.name.trim() ? input.name.trim() : project.name
     const postCreate = 'postCreateCommand' in input
       ? (typeof input.postCreateCommand === 'string' ? input.postCreateCommand.trim() || null : null)
       : project.postCreateCommand
-    this.#db.run('UPDATE projects SET name = ?, slug = ?, post_create_command = ? WHERE id = ?', name, slugify(name), postCreate, id)
+    let colour = project.colour
+    if ('colour' in input) {
+      if (typeof input.colour !== 'string' || !/^#[0-9a-f]{6}$/i.test(input.colour)) throw badRequest('invalid_colour', 'Colours are hex, like #ff9357.')
+      colour = input.colour.toLowerCase()
+    }
+    let label = project.label
+    if ('label' in input) {
+      label = typeof input.label === 'string' && input.label.trim() ? input.label.trim() : null
+      if (label && [...label].length > 3) throw badRequest('invalid_label', 'Labels are up to three characters.')
+    }
+    let iconPath = project.iconPath
+    if ('iconPath' in input) iconPath = input.iconPath == null ? null : validIconPath(project.repoPath, String(input.iconPath))
+    this.#db.run(
+      'UPDATE projects SET name = ?, slug = ?, post_create_command = ?, colour = ?, label = ?, icon_path = ? WHERE id = ?',
+      name, slugify(name), postCreate, colour, label, iconPath, id,
+    )
     this.#events.publish('projects:changed')
     return this.get(id)
+  }
+
+  /** Looks for icons in projects added before icons existed. Each project is only ever scanned once. */
+  async scanIcons(isClosed: () => boolean): Promise<void> {
+    const rows = this.#db.all<{ id: string; repo_path: string }>('SELECT id, repo_path FROM projects WHERE icon_scanned = 0')
+    for (const row of rows) {
+      const iconPath = await findIcon(row.repo_path).catch(() => null)
+      if (isClosed()) return
+      this.#db.run('UPDATE projects SET icon_path = COALESCE(icon_path, ?), icon_scanned = 1 WHERE id = ?', iconPath, row.id)
+    }
+    if (rows.length) this.#events.publish('projects:changed')
   }
 
   remove(id: string): void {

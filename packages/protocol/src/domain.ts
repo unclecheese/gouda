@@ -4,6 +4,10 @@ export type Project = {
   slug: string
   repoPath: string
   colour: string
+  /** Up to three characters shown on a colour tile. Null means initials from the name. */
+  label: string | null
+  /** Repo-relative path of the tile's icon. Null means a colour tile. */
+  iconPath: string | null
   githubRepo: string | null
   defaultBranch: string
   postCreateCommand: string | null

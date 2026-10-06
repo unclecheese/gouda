@@ -9,9 +9,10 @@ import { WebSocketServer, type WebSocket } from 'ws'
 import type { Health } from '@gouda/protocol/health.ts'
 import { EventBus } from './events.ts'
 import { openDatabase, type Database } from './db.ts'
-import { HttpError } from './http.ts'
+import { HttpError, notFound } from './http.ts'
 import { SettingsStore } from './settings.ts'
 import { Git } from './git.ts'
+import { findIcon, iconDataUrl } from './project-icons.ts'
 import { ProjectStore } from './projects.ts'
 import { WorktreeStore } from './worktrees.ts'
 import { GitStatusObserver } from './git-status.ts'
@@ -97,6 +98,19 @@ export function createService(options: ServiceOptions) {
     return c.body(null, 204)
   })
   app.patch('/v1/projects/:id', async (c) => c.json(projects.update(c.req.param('id'), await c.req.json())))
+  app.get('/v1/projects/:id/icon', async (c) => {
+    const project = projects.get(c.req.param('id'))
+    const dataUrl = project.iconPath ? await iconDataUrl(project.repoPath, project.iconPath) : null
+    if (!dataUrl) throw notFound('Icon')
+    return c.json({ dataUrl })
+  })
+  app.get('/v1/projects/:id/icon-suggestion', async (c) => c.json({ path: await findIcon(projects.get(c.req.param('id')).repoPath) }))
+  let stopping = false
+  const iconScan = projects.scanIcons(() => stopping)
+  closers.push(async () => {
+    stopping = true
+    await iconScan
+  })
   app.delete('/v1/projects/:id', async (c) => {
     await worktreeOps.removeProject(c.req.param('id'))
     return c.body(null, 204)

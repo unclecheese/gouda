@@ -1,5 +1,5 @@
 import { createMemo, For, Show } from 'solid-js'
-import type { SidebarGroup, Worktree } from '@gouda/protocol/domain.ts'
+import type { Project, SidebarGroup, Worktree } from '@gouda/protocol/domain.ts'
 import { GROUP_ORDER, GROUP_TITLE, groupOf } from '@gouda/core/grouping.ts'
 import { ComingSoon, EmptyState, IconButton, Button, SegmentedControl, StateDot, StateTag, Icon } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
@@ -7,6 +7,7 @@ import { relativeTime } from '../views/time.ts'
 
 export function Sidebar(props: {
   onNewWorktree(): void
+  onProjectSettings(project: Project): void
   onAddProject(): void
   onWorktreeContextMenu(worktree: Worktree, event: MouseEvent): void
 }) {
@@ -38,7 +39,7 @@ export function Sidebar(props: {
                 <span class="name">{project().name}</span>
                 <span class="path" title={project().repoPath}>{tildify(project().repoPath)}</span>
               </div>
-              <IconButton icon="settings" title="Settings" onClick={() => app.setUi('settingsOpen', true)} />
+              <IconButton icon="settings" title="Project settings" onClick={() => props.onProjectSettings(project())} />
               <IconButton icon="square-pen" title="New worktree" accent onClick={() => props.onNewWorktree()} />
             </div>
             <div class="sidebar-segments">
