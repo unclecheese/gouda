@@ -1,0 +1,49 @@
+import { createResource, createSignal, Show, type JSX } from 'solid-js'
+import type { Settings } from '@gouda/protocol/domain.ts'
+import { Button, Dialog, Field, Label, TextInput } from '@gouda/ui/kit.tsx'
+import { useApp } from '../state/app.tsx'
+
+export function SettingsDialog(props: { github: () => JSX.Element }) {
+  const app = useApp()
+  const [settings, { mutate }] = createResource(() => app.api.get<Settings>('/v1/settings'))
+  const [error, setError] = createSignal<string | null>(null)
+  const close = () => app.setUi('settingsOpen', false)
+
+  const save = async (key: keyof Settings, value: string) => {
+    if ((settings()?.[key] ?? '') === value.trim()) return
+    try {
+      mutate(await app.api.patch<Settings>('/v1/settings', { [key]: value }))
+      setError(null)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  return (
+    <Dialog title="Settings" onClose={close} width={540} footer={<Button variant="filled" onClick={close}>done</Button>}>
+      <Show when={error()}><span class="g-field-error">{error()}</span></Show>
+      <section style={{ display: 'flex', 'flex-direction': 'column', gap: '10px' }}>
+        <Label>GitHub</Label>
+        {props.github()}
+      </section>
+      <Show when={settings()}>
+        {(s) => (
+          <>
+            <Field label="Claude CLI" hint="Leave blank to find `claude` on your login shell's PATH.">
+              <TextInput placeholder="claude" value={s().claudePath ?? ''} onChange={(e) => save('claudePath', e.currentTarget.value)} />
+            </Field>
+            <Field
+              label="Create worktree command"
+              hint={<>Blank uses <code>git worktree add {'{path}'} -b {'{branch}'} {'{base}'}</code>. Placeholders: {'{branch} {path} {repo_path} {base}'}.</>}
+            >
+              <TextInput placeholder="git worktree add {path} -b {branch} {base}" value={s().createWorktreeCommand ?? ''} onChange={(e) => save('createWorktreeCommand', e.currentTarget.value)} />
+            </Field>
+            <Field label="Remove worktree command" hint={<>Blank uses <code>git worktree remove {'{path}'}</code>.</>}>
+              <TextInput placeholder="git worktree remove {path}" value={s().removeWorktreeCommand ?? ''} onChange={(e) => save('removeWorktreeCommand', e.currentTarget.value)} />
+            </Field>
+          </>
+        )}
+      </Show>
+    </Dialog>
+  )
+}

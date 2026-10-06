@@ -1,0 +1,36 @@
+import { afterEach, expect, test } from 'vitest'
+import { bootService, type TestService } from './testkit.ts'
+
+let svc: TestService
+afterEach(async () => svc?.close())
+
+test('settings start empty and can be patched', async () => {
+  svc = await bootService()
+  expect((await svc.get('/v1/settings')).body).toEqual({ claudePath: null, createWorktreeCommand: null, removeWorktreeCommand: null })
+  const res = await svc.patch('/v1/settings', { claudePath: '/opt/claude', createWorktreeCommand: '  wt add {branch} ' })
+  expect(res.body).toEqual({ claudePath: '/opt/claude', createWorktreeCommand: 'wt add {branch}', removeWorktreeCommand: null })
+})
+
+test('blank values clear a setting', async () => {
+  svc = await bootService()
+  await svc.patch('/v1/settings', { claudePath: '/opt/claude' })
+  expect((await svc.patch('/v1/settings', { claudePath: '  ' })).body.claudePath).toBeNull()
+})
+
+test('settings survive a restart', async () => {
+  svc = await bootService()
+  const dataDir = svc.dataDir
+  await svc.patch('/v1/settings', { removeWorktreeCommand: 'wt rm {branch}' })
+  await svc.service.close()
+  const again = await bootService({ dataDir })
+  try {
+    expect((await again.get('/v1/settings')).body.removeWorktreeCommand).toBe('wt rm {branch}')
+  } finally {
+    await again.close()
+  }
+})
+
+test('unknown keys are rejected', async () => {
+  svc = await bootService()
+  expect((await svc.patch('/v1/settings', { nope: 1 })).status).toBe(400)
+})

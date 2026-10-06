@@ -1,0 +1,42 @@
+import { Show } from 'solid-js'
+import { Icon } from '@gouda/ui/kit.tsx'
+import { useService } from '../api/service.tsx'
+import { useApp } from '../state/app.tsx'
+
+export function Footer() {
+  const app = useApp()
+  const { status } = useService()
+  const git = () => {
+    const w = app.worktree()
+    return w ? app.data.git[w.id] : undefined
+  }
+  const statusText = () => {
+    const g = git()
+    if (!g) return null
+    const changes = g.modified + g.untracked
+    return changes ? `${changes} uncommitted` : 'clean'
+  }
+  return (
+    <footer class="footer">
+      <Show when={app.worktree()}>
+        {(w) => (
+          <>
+            <span class="branch"><Icon name="git-branch" size={12} stroke={2.2} />{git()?.branch ?? w().branch}</span>
+            <Show when={statusText()}>
+              <span class="status">
+                <span class="status-dot" style={{ background: git()?.dirty ? 'var(--warn)' : 'var(--good)' }} />
+                {statusText()}
+              </span>
+            </Show>
+            <Show when={git()}>
+              {(g) => <span title={g().upstream ?? 'No upstream'}>↑{g().ahead} ↓{g().behind}</span>}
+            </Show>
+          </>
+        )}
+      </Show>
+      <Show when={status() !== 'ready'}>
+        <span class="lost">service {status() === 'lost' ? 'restarting…' : 'connecting…'}</span>
+      </Show>
+    </footer>
+  )
+}

@@ -1,0 +1,80 @@
+import { Match, Show, Switch, type JSX } from 'solid-js'
+import { openUrl } from '@tauri-apps/plugin-opener'
+import { Button, ComingSoon, EmptyState, Pill, PillAction, PillSegment } from '@gouda/ui/kit.tsx'
+import { useApp } from '../state/app.tsx'
+import { TOOLS } from './ToolsRail.tsx'
+
+export type MainSlots = {
+  agent: () => JSX.Element
+  changes: () => JSX.Element
+  terminal: () => JSX.Element
+  archive: () => JSX.Element
+  usage: () => JSX.Element
+  onNewSession(): void
+}
+
+const SECTION_TITLES = { github: 'GitHub', docker: 'Docker', workflows: 'Workflows' } as const
+
+export function MainPanel(props: MainSlots) {
+  const app = useApp()
+  const pr = () => {
+    const w = app.worktree()
+    return w ? app.data.prs[w.id] : undefined
+  }
+  const tool = () => TOOLS.find((t) => t.id === app.ui.tool)!
+
+  return (
+    <main class="main">
+      <Switch>
+        <Match when={app.ui.section === 'archive'}>{props.archive()}</Match>
+        <Match when={app.ui.section}>
+          {(section) => (
+            <ComingSoon
+              icon={section() as 'github' | 'docker' | 'workflows'}
+              title={SECTION_TITLES[section() as keyof typeof SECTION_TITLES]}
+            />
+          )}
+        </Match>
+        <Match when={!app.worktree()}>
+          <EmptyState icon="git-branch" title="No worktree selected" body="Pick a worktree from the sidebar, or add a project to get started." />
+        </Match>
+        <Match when={app.worktree()}>
+          {(worktree) => (
+            <>
+              <div class="main-header">
+                <span class="main-title">{worktree().name}</span>
+                <span class="branch-pill" title={worktree().branch}>{worktree().branch}</span>
+                <Show when={pr()}>
+                  {(p) => (
+                    <a class="pr-link" href={p().url} title={p().title} onClick={(e) => { e.preventDefault(); void openUrl(p().url) }}>
+                      #{p().number} ↗
+                    </a>
+                  )}
+                </Show>
+                <div class="main-header-right">
+                  <Pill title="Dev server (coming soon)">
+                    <PillSegment>
+                      <span class="dev-dot" />
+                      <span class="muted">dev</span>
+                      <span class="strong">stopped</span>
+                    </PillSegment>
+                    <PillAction icon="refresh" title="Restart (coming soon)" disabled />
+                  </Pill>
+                  {props.usage()}
+                  <Button variant="filled" icon="plus" title="New session (⌘T)" disabled={worktree().provisioning != null} onClick={() => props.onNewSession()}>
+                    new
+                  </Button>
+                </div>
+              </div>
+              <Switch fallback={<ComingSoon icon={tool().icon} title={tool().label} />}>
+                <Match when={app.ui.tool === 'agent'}>{props.agent()}</Match>
+                <Match when={app.ui.tool === 'changes'}>{props.changes()}</Match>
+                <Match when={app.ui.tool === 'terminal'}>{props.terminal()}</Match>
+              </Switch>
+            </>
+          )}
+        </Match>
+      </Switch>
+    </main>
+  )
+}

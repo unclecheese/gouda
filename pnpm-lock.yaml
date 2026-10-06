@@ -35,6 +35,9 @@ importers:
 
   apps/desktop:
     dependencies:
+      '@gouda/core':
+        specifier: workspace:*
+        version: link:../../packages/core
       '@gouda/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol

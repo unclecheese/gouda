@@ -10,10 +10,12 @@ import type { Health } from '@gouda/protocol/health.ts'
 import { EventBus } from './events.ts'
 import { openDatabase, type Database } from './db.ts'
 import { HttpError } from './http.ts'
+import { SettingsStore } from './settings.ts'
 
 export type ServiceContext = {
   app: Hono
   db: Database
+  settings: SettingsStore
   events: EventBus
   dataDir: string
   dataKey: string
@@ -64,11 +66,16 @@ export function createService(options: ServiceOptions) {
     return c.json({ error: 'internal', message: error instanceof Error ? error.message : String(error) }, 500)
   })
 
+  const settings = new SettingsStore(db, events)
+  app.get('/v1/settings', (c) => c.json(settings.get()))
+  app.patch('/v1/settings', async (c) => c.json(settings.patch(await c.req.json())))
+
   app.get('/v1/health', (c) => c.json({ ok: true, version: VERSION, dataDir: options.dataDir } satisfies Health))
 
   const ctx: ServiceContext = {
     app,
     db,
+    settings,
     events,
     dataDir: options.dataDir,
     dataKey: options.dataKey,
@@ -80,6 +87,7 @@ export function createService(options: ServiceOptions) {
   })()
 
   let server: Server | null = null
+  let closed = false
   let wss: WebSocketServer | null = null
 
   return {
@@ -110,6 +118,8 @@ export function createService(options: ServiceOptions) {
       return { port: (server.address() as AddressInfo).port, token }
     },
     async close(): Promise<void> {
+      if (closed) return
+      closed = true
       for (const fn of closers.reverse()) await fn()
       for (const client of wss?.clients ?? []) client.terminate()
       wss?.close()

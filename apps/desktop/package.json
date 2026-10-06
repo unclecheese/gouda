@@ -12,6 +12,7 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@gouda/core": "workspace:*",
     "@gouda/protocol": "workspace:*",
     "@gouda/ui": "workspace:*",
     "@tauri-apps/api": "^2.9.0",

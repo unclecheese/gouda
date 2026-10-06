@@ -1,0 +1,56 @@
+import { createStore } from 'solid-js/store'
+
+export type ToolId = 'agent' | 'pr' | 'changes' | 'notes' | 'context' | 'editor' | 'database' | 'api' | 'terminal'
+export type SectionId = 'github' | 'docker' | 'workflows' | 'archive'
+export type SidebarMode = 'mine' | 'reviews'
+
+export type UiState = {
+  projectId: string | null
+  /** Last selected worktree per project, so switching projects returns to where you were. */
+  worktreeByProject: Record<string, string>
+  /** Last selected session per worktree. */
+  sessionByWorktree: Record<string, string>
+  tool: ToolId
+  section: SectionId | null
+  railCollapsed: boolean
+  mode: SidebarMode
+  settingsOpen: boolean
+}
+
+const KEY = 'gouda.ui'
+
+const DEFAULTS: UiState = {
+  projectId: null,
+  worktreeByProject: {},
+  sessionByWorktree: {},
+  tool: 'agent',
+  section: null,
+  railCollapsed: false,
+  mode: 'mine',
+  settingsOpen: false,
+}
+
+function load(): UiState {
+  try {
+    const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<UiState>
+    return { ...DEFAULTS, ...saved, settingsOpen: false }
+  } catch {
+    return DEFAULTS
+  }
+}
+
+export function createUiStore() {
+  const [ui, setUi] = createStore<UiState>(load())
+  const persist = () => {
+    try {
+      localStorage.setItem(KEY, JSON.stringify(ui))
+    } catch {
+      // Storage can be unavailable; selection just won't survive a reload.
+    }
+  }
+  const update: typeof setUi = ((...args: unknown[]) => {
+    ;(setUi as (...a: unknown[]) => void)(...args)
+    persist()
+  }) as typeof setUi
+  return [ui, update] as const
+}
