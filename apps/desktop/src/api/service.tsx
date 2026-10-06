@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { createContext, createSignal, onCleanup, onMount, useContext, type Accessor, type ParentProps } from 'solid-js'
 import { createApiClient, type ApiClient, type Endpoint } from './client.ts'
+import { confirmAction } from '../state/dialogs.ts'
 
 export type ServiceStatus = 'connecting' | 'ready' | 'lost'
 
@@ -56,6 +57,17 @@ export function ServiceProvider(props: ParentProps) {
       return
     }
     unlisteners.push(await listen<Endpoint>('service-ready', (event) => adopt(event.payload)))
+    unlisteners.push(await listen('quit-requested', async () => {
+      const running = await client()?.get<{ count: number }>('/v1/sessions/running').catch(() => null)
+      if (running?.count) {
+        const ok = await confirmAction(
+          `${running.count === 1 ? 'A session is' : `${running.count} sessions are`} still working. Quitting stops ${running.count === 1 ? 'it' : 'them'} mid-turn.`,
+          { title: 'Quit Gouda?', okLabel: 'Quit', danger: true },
+        )
+        if (!ok) return
+      }
+      await invoke('confirm_quit')
+    }))
     unlisteners.push(await listen('service-lost', () => {
       client()?.close()
       setClient(null)

@@ -1,0 +1,73 @@
+import { mkdtemp } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, expect, test } from 'vitest'
+import type { Session } from '@gouda/protocol/domain.ts'
+import type { TestService } from '@gouda/server/testkit'
+import { bootWithAgents, newSession, primaryWorktree, prompt, transcript, turn, waitForState } from './support.ts'
+
+const running: TestService[] = []
+afterEach(async () => {
+  for (const svc of running.splice(0)) await svc.close()
+})
+
+async function boot(dataDir: string, agentState: string) {
+  const { svc } = await bootWithAgents({ dataDir, agentState })
+  running.push(svc)
+  return svc
+}
+
+test('transcripts survive a restart and the session resumes its agent conversation', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'gouda-resume-'))
+  const agentState = await mkdtemp(join(tmpdir(), 'gouda-agent-'))
+  const first = await boot(dataDir, agentState)
+  const session = await newSession(first, await primaryWorktree(first))
+  await turn(first, session.id, 'echo before restart')
+  await first.service.close()
+
+  const second = await boot(dataDir, agentState)
+  const restored = ((await second.get('/v1/sessions')).body as Session[])[0]!
+  expect(restored).toMatchObject({ id: session.id, state: 'idle', acpSessionId: expect.stringMatching(/^fake-/) })
+  expect(await transcript(second, session.id)).toContainEqual(expect.objectContaining({ type: 'assistant_message', text: 'before restart' }))
+
+  const events = await turn(second, session.id, 'history')
+  expect(events).toContainEqual(expect.objectContaining({ type: 'assistant_message', text: 'seen 2' }))
+  expect(events.some((e) => e.type === 'diagnostic')).toBe(false)
+})
+
+test('a session the agent no longer has starts fresh and says so', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'gouda-resume-'))
+  const first = await boot(dataDir, await mkdtemp(join(tmpdir(), 'gouda-agent-')))
+  const session = await newSession(first, await primaryWorktree(first))
+  await turn(first, session.id, 'echo hi')
+  await first.service.close()
+
+  const second = await boot(dataDir, await mkdtemp(join(tmpdir(), 'gouda-agent-')))
+  const events = await turn(second, session.id, 'history')
+  expect(events).toContainEqual(expect.objectContaining({ type: 'diagnostic', level: 'warning' }))
+  expect(events).toContainEqual(expect.objectContaining({ type: 'assistant_message', text: 'seen 1' }))
+})
+
+test('a session that was mid-turn at shutdown comes back idle', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'gouda-resume-'))
+  const agentState = await mkdtemp(join(tmpdir(), 'gouda-agent-'))
+  const first = await boot(dataDir, agentState)
+  const session = await newSession(first, await primaryWorktree(first))
+  await prompt(first, session.id, 'wait')
+  await waitForState(first, session.id, 'running')
+  await first.service.close()
+
+  const second = await boot(dataDir, agentState)
+  expect(((await second.get('/v1/sessions')).body as Session[])[0]!.state).toBe('idle')
+})
+
+test('the running count is exposed for the quit warning', async () => {
+  const { svc } = await bootWithAgents()
+  running.push(svc)
+  const session = await newSession(svc, await primaryWorktree(svc))
+  expect((await svc.get('/v1/sessions/running')).body).toEqual({ count: 0 })
+  await prompt(svc, session.id, 'wait')
+  await waitForState(svc, session.id, 'running')
+  expect((await svc.get('/v1/sessions/running')).body).toEqual({ count: 1 })
+  await svc.post(`/v1/sessions/${session.id}/cancel`)
+})

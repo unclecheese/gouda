@@ -2,9 +2,41 @@ mod keychain;
 mod service;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use service::{Endpoint, ServiceConfig, Supervisor};
-use tauri::{Manager, RunEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
+
+// Quitting is deferred to the renderer, which warns when sessions are mid-turn. A second quit within
+// a few seconds goes through regardless, so a wedged renderer can't hold the app open.
+static QUIT_CONFIRMED: AtomicBool = AtomicBool::new(false);
+static LAST_QUIT_REQUEST: AtomicU64 = AtomicU64::new(0);
+const QUIT_AGAIN_MS: u64 = 3000;
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// True when the quit should go ahead now; otherwise asks the renderer.
+fn request_quit(app: &AppHandle) -> bool {
+    if QUIT_CONFIRMED.load(Ordering::SeqCst) {
+        return true;
+    }
+    let now = now_ms();
+    let last = LAST_QUIT_REQUEST.swap(now, Ordering::SeqCst);
+    if now.saturating_sub(last) < QUIT_AGAIN_MS {
+        return true;
+    }
+    let _ = app.emit("quit-requested", ());
+    false
+}
+
+#[tauri::command]
+fn confirm_quit(app: AppHandle) {
+    QUIT_CONFIRMED.store(true, Ordering::SeqCst);
+    app.exit(0);
+}
 
 #[tauri::command]
 fn service_endpoint(supervisor: tauri::State<'_, Supervisor>) -> Option<Endpoint> {
@@ -44,7 +76,7 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![service_endpoint])
+        .invoke_handler(tauri::generate_handler![service_endpoint, confirm_quit])
         .setup(|app| {
             let dir = data_dir();
             std::fs::create_dir_all(&dir)?;
@@ -53,12 +85,23 @@ pub fn run() {
             app.manage(supervisor);
             Ok(())
         })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if !request_quit(window.app_handle()) {
+                    api.prevent_close();
+                }
+            }
+        })
         .build(tauri::generate_context!())
         .expect("error while building Gouda");
 
-    app.run(|handle, event| {
-        if let RunEvent::Exit = event {
-            handle.state::<Supervisor>().stop();
+    app.run(|handle, event| match event {
+        RunEvent::ExitRequested { api, code, .. } => {
+            if code.is_none() && !request_quit(handle) {
+                api.prevent_exit();
+            }
         }
+        RunEvent::Exit => handle.state::<Supervisor>().stop(),
+        _ => {}
     });
 }
