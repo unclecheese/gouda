@@ -48,7 +48,7 @@ export function MainPanel(props: MainSlots) {
                 <span class="branch-pill" title={worktree().branch}>{worktree().branch}</span>
                 <Show when={pr()}>
                   {(p) => (
-                    <a class="pr-link" href={p().url} title={p().title} onClick={(e) => { e.preventDefault(); void openExternal(p().url) }}>
+                    <a class="pr-link" href={p().url} title={p().title} onClick={(e) => { e.preventDefault(); void openExternal(p().url).catch(app.fail) }}>
                       #{p().number} ↗
                     </a>
                   )}

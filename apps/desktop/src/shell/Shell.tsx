@@ -60,7 +60,7 @@ export function Shell() {
         {(project) => <NewWorktreeDialog project={project()} onClose={() => setCreating(false)} />}
       </Show>
       <Show when={app.ui.settingsOpen}>
-        <SettingsDialog github={() => <GitHubSettings api={app.api} onOpen={(url) => void openExternal(url)} onError={app.fail} />} />
+        <SettingsDialog github={() => <GitHubSettings api={app.api} onOpen={(url) => void openExternal(url).catch(app.fail)} onError={app.fail} />} />
       </Show>
     </div>
   )

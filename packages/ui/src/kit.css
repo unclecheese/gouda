@@ -28,7 +28,8 @@
 .g-button[data-variant='filled']:hover { background: var(--accent-hover); }
 .g-button[data-variant='outline'] { border: 1px solid var(--stroke); color: var(--muted); font-weight: 500; }
 .g-button[data-variant='outline']:hover { color: var(--ink); border-color: var(--faint); }
-.g-button[data-variant='quiet'] { background: var(--surface-high); color: var(--faint); }
+.g-button[data-variant='quiet'] { background: var(--surface-high); color: var(--muted); }
+.g-button[data-variant='quiet']:hover { color: var(--ink); }
 .g-button[data-variant='danger'] { background: var(--bad); color: var(--ink-strong); }
 .g-button:disabled { opacity: 0.5; pointer-events: none; }
 

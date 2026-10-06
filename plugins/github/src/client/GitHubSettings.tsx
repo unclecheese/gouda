@@ -87,7 +87,7 @@ export function GitHubSettings(props: { api: GitHubApi; onOpen(url: string): voi
                     <span class="gh-text">Enter this code on GitHub. It's on your clipboard.</span>
                     <div class="gh-row">
                       <span class="gh-code" aria-label="Device code">{f().start.userCode}</span>
-                      <Button variant="quiet" icon="external-link" onClick={() => props.onOpen(f().start.verificationUri)}>open github</Button>
+                      <Button variant="outline" icon="external-link" onClick={() => props.onOpen(f().start.verificationUri)}>open github</Button>
                       <span class="gh-waiting"><Spinner /> waiting</span>
                       <Button variant="quiet" onClick={() => finish(null)}>cancel</Button>
                     </div>
