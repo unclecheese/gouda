@@ -1,0 +1,227 @@
+.changes {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.changes-loading {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  color: var(--faint);
+}
+.changes-list {
+  width: 320px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--stroke-soft);
+  min-height: 0;
+}
+.changes-files {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 0;
+}
+.changes-section + .changes-section {
+  margin-top: 10px;
+}
+.changes-section-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 10px 4px 14px;
+}
+.changes-section-head .g-icon-button {
+  margin-left: auto;
+}
+.changes-count {
+  font-size: 10.5px;
+  color: var(--faint);
+}
+.changes-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 10px 0 14px;
+  cursor: pointer;
+  font-size: 12px;
+  transition: background var(--ease);
+}
+.changes-row:hover {
+  background: var(--surface-low);
+}
+.changes-row.selected {
+  background: var(--surface-high);
+  box-shadow: inset 0 0 0 1px var(--stroke);
+}
+.changes-row .g-icon-button {
+  width: 22px;
+  height: 22px;
+  opacity: 0;
+}
+.changes-row:hover .g-icon-button,
+.changes-row.selected .g-icon-button {
+  opacity: 1;
+}
+.changes-status {
+  width: 12px;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-align: center;
+  color: var(--warn-ink);
+}
+.changes-status[data-status='added'],
+.changes-status[data-status='untracked'] {
+  color: var(--good);
+}
+.changes-status[data-status='deleted'],
+.changes-status[data-status='conflicted'] {
+  color: var(--bad);
+}
+.changes-status[data-status='renamed'] {
+  color: var(--accent);
+}
+.changes-path {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.changes-name {
+  color: var(--ink-2);
+}
+.changes-dir {
+  color: var(--faint);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  direction: rtl;
+  text-align: left;
+}
+.changes-stat {
+  display: flex;
+  gap: 5px;
+  font-size: 10.5px;
+}
+.changes-stat .add {
+  color: var(--good);
+}
+.changes-stat .del {
+  color: var(--bad);
+}
+.changes-commit {
+  border-top: 1px solid var(--stroke-soft);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.changes-message {
+  resize: none;
+  background: var(--surface-low);
+  border: 1px solid var(--stroke);
+  border-radius: 8px;
+  padding: 8px 10px;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  outline: none;
+  transition: border-color var(--ease);
+}
+.changes-message:focus {
+  border-color: var(--accent);
+}
+.changes-message::placeholder {
+  color: var(--faint);
+}
+.changes-commit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.changes-hint {
+  font-size: 10.5px;
+  color: var(--faint);
+}
+.changes-diff {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.diff {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.diff-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--stroke-soft);
+  font-size: 12px;
+}
+.diff-path {
+  color: var(--ink);
+  font-weight: 600;
+}
+.diff-side {
+  color: var(--faint);
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+.diff-empty {
+  padding: 16px;
+  color: var(--faint);
+  font-size: 12px;
+}
+.diff-body {
+  flex: 1;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.6;
+  padding: 6px 0 24px;
+}
+.diff-line {
+  display: flex;
+  min-width: max-content;
+  white-space: pre;
+}
+.diff-no {
+  width: 44px;
+  flex-shrink: 0;
+  padding-right: 8px;
+  text-align: right;
+  color: var(--faint);
+  user-select: none;
+}
+.diff-text {
+  padding: 0 16px 0 8px;
+  color: var(--ink-2);
+}
+.diff-line[data-kind='add'] {
+  background: rgba(46, 160, 67, 0.12);
+}
+.diff-line[data-kind='add'] .diff-text {
+  color: var(--ink);
+}
+.diff-line[data-kind='del'] {
+  background: rgba(229, 83, 75, 0.12);
+}
+.diff-line[data-kind='hunk'] {
+  color: var(--muted);
+  background: var(--surface-low);
+  margin: 6px 0;
+}
+.diff-line[data-kind='hunk'] .diff-text,
+.diff-line[data-kind='note'] .diff-text {
+  color: var(--muted);
+}

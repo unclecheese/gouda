@@ -1,0 +1,19 @@
+{
+  "name": "@gouda/plugin-changes",
+  "private": true,
+  "type": "module",
+  "description": "The Changes tool: a worktree's changed files, their diffs, staging and commits.",
+  "exports": {
+    "./*": "./src/*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@gouda/protocol": "workspace:*",
+    "@gouda/server": "workspace:*",
+    "@gouda/ui": "workspace:*",
+    "solid-js": "catalog:"
+  }
+}

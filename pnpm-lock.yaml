@@ -41,6 +41,9 @@ importers:
       '@gouda/plugin-agents':
         specifier: workspace:*
         version: link:../../plugins/agents
+      '@gouda/plugin-changes':
+        specifier: workspace:*
+        version: link:../../plugins/changes
       '@gouda/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
@@ -90,6 +93,9 @@ importers:
       '@gouda/plugin-agents':
         specifier: workspace:*
         version: link:../../plugins/agents
+      '@gouda/plugin-changes':
+        specifier: workspace:*
+        version: link:../../plugins/changes
       '@gouda/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
@@ -175,6 +181,21 @@ importers:
       '@types/diff':
         specifier: ^8.0.0
         version: 8.0.0
+
+  plugins/changes:
+    dependencies:
+      '@gouda/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+      '@gouda/server':
+        specifier: workspace:*
+        version: link:../../packages/server
+      '@gouda/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      solid-js:
+        specifier: 'catalog:'
+        version: 1.9.15
 
 packages:
 

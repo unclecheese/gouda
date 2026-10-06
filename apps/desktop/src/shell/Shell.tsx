@@ -8,6 +8,7 @@ import { ArchiveView } from '../views/ArchiveView.tsx'
 import { worktreeMenu } from '../state/worktrees.ts'
 import { newSession } from '../state/sessions.ts'
 import { Agent, createAgentTranscripts } from './Agent.tsx'
+import { Changes } from './Changes.tsx'
 import { Footer } from './Footer.tsx'
 import { MainPanel } from './MainPanel.tsx'
 import { CollapsedProject, ProjectsRail } from './ProjectsRail.tsx'
@@ -41,7 +42,7 @@ export function Shell() {
         <Sidebar onNewWorktree={() => setCreating(true)} onAddProject={addProject} onWorktreeContextMenu={(worktree, e) => setMenu({ x: e.clientX, y: e.clientY, items: worktreeMenu(app, worktree) })} />
         <MainPanel
           agent={() => <Agent transcripts={transcripts} />}
-          changes={() => <ComingSoon icon="changes" title="Changes" />}
+          changes={() => <Changes />}
           terminal={() => <ComingSoon icon="terminal" title="Terminal" />}
           archive={() => <ArchiveView />}
           usage={() => <UsageMeter percent={null} title="Usage (coming soon)" />}
