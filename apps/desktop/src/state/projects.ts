@@ -1,4 +1,5 @@
-import { open as openDialog, confirm } from '@tauri-apps/plugin-dialog'
+import { open as openDialog } from '@tauri-apps/plugin-dialog'
+import { confirmAction } from './dialogs.ts'
 import type { Project } from '@gouda/protocol/domain.ts'
 import type { App } from './app.tsx'
 
@@ -14,7 +15,7 @@ export async function addProject(app: App): Promise<void> {
 }
 
 export async function removeProject(app: App, project: Project): Promise<void> {
-  const ok = await confirm(`Remove ${project.name} from Gouda? Nothing on disk is deleted.`, { title: 'Remove project', kind: 'warning', okLabel: 'Remove' })
+  const ok = await confirmAction(`Remove ${project.name} from Gouda? Nothing on disk is deleted.`, { title: 'Remove project', okLabel: 'Remove', danger: true })
   if (!ok) return
   try {
     await app.api.del(`/v1/projects/${project.id}`)

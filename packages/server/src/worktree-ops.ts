@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { Project, Worktree } from '@gouda/protocol/domain.ts'
 import { baseBranchChoices } from '@gouda/core/command/base-choices.ts'
@@ -17,7 +17,11 @@ import type { WorktreeStore } from './worktrees.ts'
 const MAX_LOG = 64 * 1024
 const LOG_FLUSH_MS = 300
 
+export type WorktreeHook = (worktree: Worktree) => void | Promise<void>
+
 export class WorktreeOps {
+  readonly #archiveHooks: WorktreeHook[] = []
+  readonly #deleteHooks: WorktreeHook[] = []
   readonly #git: Git
   readonly #projects: ProjectStore
   readonly #worktrees: WorktreeStore
@@ -65,14 +69,89 @@ export class WorktreeOps {
     return worktree
   }
 
-  /** Forgets a worktree whose creation failed. Live worktrees are archived instead. */
+  /** Runs before a worktree is archived, while its folder still exists: stop anything running in it. */
+  onArchive(hook: WorktreeHook): void {
+    this.#archiveHooks.push(hook)
+  }
+
+  /** Runs when a worktree record is deleted: drop anything stored against it. */
+  onDelete(hook: WorktreeHook): void {
+    this.#deleteHooks.push(hook)
+  }
+
+  async archive(id: string, options: { force?: boolean } = {}): Promise<Worktree> {
+    const worktree = this.#worktrees.get(id)
+    if (worktree.isPrimary) throw badRequest('primary_worktree', "The project's main checkout can't be archived.")
+    if (worktree.archivedAt != null) return worktree
+    if (worktree.provisioning) throw conflict('worktree_provisioning', 'Wait for the worktree to finish creating.')
+    const project = this.#projects.get(worktree.projectId)
+
+    const present = existsSync(worktree.path)
+    if (present && !options.force) {
+      const status = await this.#git.status(worktree.path).catch(() => null)
+      if (status?.dirty) {
+        throw conflict('worktree_dirty', `${worktree.name} has ${status.modified + status.untracked} uncommitted changes.`)
+      }
+    }
+
+    for (const hook of this.#archiveHooks) await hook(worktree)
+
+    if (present) {
+      const custom = this.#settings.get().removeWorktreeCommand
+      let removed = false
+      if (custom) {
+        const ctx = this.#context(project, worktree, '')
+        const result = await runShell(substituteCommand(custom, ctx), { cwd: project.repoPath, env: { ...this.#env, ...commandEnv(ctx) } })
+        removed = result.code === 0
+      } else {
+        removed = (await this.#git.tryRun(project.repoPath, ['worktree', 'remove', ...(options.force ? ['--force'] : []), worktree.path])) != null
+      }
+      if (!removed && existsSync(worktree.path)) {
+        await this.#git.run(project.repoPath, ['worktree', 'remove', '--force', worktree.path])
+      }
+    }
+    await this.#git.tryRun(project.repoPath, ['worktree', 'prune'])
+    return this.#worktrees.update(id, { archivedAt: Date.now() })
+  }
+
+  async restore(id: string): Promise<Worktree> {
+    const worktree = this.#worktrees.get(id)
+    if (worktree.archivedAt == null) return worktree
+    const project = this.#projects.get(worktree.projectId)
+    if (!(await this.#git.branchExists(project.repoPath, worktree.branch))) {
+      throw conflict('branch_missing', `The ${worktree.branch} branch no longer exists.`)
+    }
+    if (this.#worktrees.list(project.id).some((w) => w.id !== id && w.branch === worktree.branch && w.archivedAt == null)) {
+      throw conflict('duplicate_branch', `Another worktree already has ${worktree.branch} checked out.`)
+    }
+    await this.#git.tryRun(project.repoPath, ['worktree', 'prune'])
+    mkdirSync(dirname(worktree.path), { recursive: true })
+    await this.#git.run(project.repoPath, ['worktree', 'add', worktree.path, worktree.branch])
+    return this.#worktrees.update(id, { archivedAt: null })
+  }
+
+  /** Forgets an archived worktree, or one whose creation failed. */
   async delete(id: string): Promise<void> {
     const worktree = this.#worktrees.get(id)
     if (worktree.isPrimary) throw badRequest('primary_worktree', "The project's main checkout can't be removed.")
     if (worktree.provisioning?.status !== 'failed' && worktree.archivedAt == null) {
       throw conflict('worktree_live', 'Archive the worktree before deleting it.')
     }
+    for (const hook of this.#deleteHooks) await hook(worktree)
     this.#worktrees.delete(id)
+  }
+
+  #context(project: Project, worktree: Worktree, base: string): CommandContext {
+    return {
+      branch: worktree.branch,
+      path: worktree.path,
+      repo_path: project.repoPath,
+      color: project.colour,
+      pr_number: worktree.prNumber ? String(worktree.prNumber) : '',
+      pr_url: '',
+      repo: project.githubRepo ?? '',
+      base,
+    }
   }
 
   /** Waits for in-flight provisioning, so shutdown doesn't cut a git command short. */
@@ -101,16 +180,7 @@ export class WorktreeOps {
       this.#worktrees.update(worktree.id, { provisioning: { status: 'failed', log, error } })
     }
 
-    const ctx: CommandContext = {
-      branch: worktree.branch,
-      path: worktree.path,
-      repo_path: project.repoPath,
-      color: project.colour,
-      pr_number: '',
-      pr_url: '',
-      repo: project.githubRepo ?? '',
-      base,
-    }
+    const ctx = this.#context(project, worktree, base)
     const env = { ...this.#env, ...commandEnv(ctx) }
 
     try {

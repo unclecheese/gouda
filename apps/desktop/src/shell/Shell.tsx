@@ -4,6 +4,8 @@ import { useApp } from '../state/app.tsx'
 import { addProject as pickProject, removeProject, reorderProjects } from '../state/projects.ts'
 import { SettingsDialog } from '../views/SettingsDialog.tsx'
 import { NewWorktreeDialog } from '../views/NewWorktreeDialog.tsx'
+import { ArchiveView } from '../views/ArchiveView.tsx'
+import { worktreeMenu } from '../state/worktrees.ts'
 import { Footer } from './Footer.tsx'
 import { MainPanel } from './MainPanel.tsx'
 import { CollapsedProject, ProjectsRail } from './ProjectsRail.tsx'
@@ -33,12 +35,12 @@ export function Shell() {
           />
         </Show>
         <SectionsRail top={app.ui.railCollapsed ? <CollapsedProject onAdd={addProject} /> : undefined} />
-        <Sidebar onNewWorktree={() => setCreating(true)} onAddProject={addProject} onWorktreeContextMenu={() => {}} />
+        <Sidebar onNewWorktree={() => setCreating(true)} onAddProject={addProject} onWorktreeContextMenu={(worktree, e) => setMenu({ x: e.clientX, y: e.clientY, items: worktreeMenu(app, worktree) })} />
         <MainPanel
           agent={() => <EmptyState icon="agent" title="No sessions" body="Start a Claude session in this worktree with new." />}
           changes={() => <ComingSoon icon="changes" title="Changes" />}
           terminal={() => <ComingSoon icon="terminal" title="Terminal" />}
-          archive={() => <ComingSoon icon="archive" title="Archive" />}
+          archive={() => <ArchiveView />}
           usage={() => <UsageMeter percent={null} title="Usage (coming soon)" />}
           onNewSession={() => {}}
         />

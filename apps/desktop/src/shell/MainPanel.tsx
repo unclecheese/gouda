@@ -4,6 +4,7 @@ import { Button, ComingSoon, EmptyState, Pill, PillAction, PillSegment } from '@
 import { useApp } from '../state/app.tsx'
 import { TOOLS } from './ToolsRail.tsx'
 import { Provisioning } from '../views/Provisioning.tsx'
+import { restoreWorktree } from '../state/worktrees.ts'
 
 export type MainSlots = {
   agent: () => JSX.Element
@@ -62,13 +63,21 @@ export function MainPanel(props: MainSlots) {
                     <PillAction icon="refresh" title="Restart (coming soon)" disabled />
                   </Pill>
                   {props.usage()}
-                  <Button variant="filled" icon="plus" title="New session (⌘T)" disabled={worktree().provisioning != null} onClick={() => props.onNewSession()}>
+                  <Button variant="filled" icon="plus" title="New session (⌘T)" disabled={worktree().provisioning != null || worktree().archivedAt != null} onClick={() => props.onNewSession()}>
                     new
                   </Button>
                 </div>
               </div>
               <Switch fallback={<ComingSoon icon={tool().icon} title={tool().label} />}>
                 <Match when={worktree().provisioning}><Provisioning worktree={worktree()} /></Match>
+                <Match when={worktree().archivedAt != null}>
+                  <EmptyState
+                    icon="archive"
+                    title="Archived"
+                    body="This worktree's folder was removed. Restore it to pick the work back up."
+                    action={<Button icon="undo" onClick={() => void restoreWorktree(app, worktree())}>restore</Button>}
+                  />
+                </Match>
                 <Match when={app.ui.tool === 'agent'}>{props.agent()}</Match>
                 <Match when={app.ui.tool === 'changes'}>{props.changes()}</Match>
                 <Match when={app.ui.tool === 'terminal'}>{props.terminal()}</Match>

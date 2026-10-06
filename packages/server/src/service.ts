@@ -15,7 +15,7 @@ import { Git } from './git.ts'
 import { ProjectStore } from './projects.ts'
 import { WorktreeStore } from './worktrees.ts'
 import { GitStatusObserver } from './git-status.ts'
-import { WorktreeOps } from './worktree-ops.ts'
+import { WorktreeOps, type WorktreeHook } from './worktree-ops.ts'
 
 export type ServiceContext = {
   app: Hono
@@ -31,6 +31,8 @@ export type ServiceContext = {
   dataKey: string
   env: NodeJS.ProcessEnv
   onClose(fn: () => void | Promise<void>): void
+  onArchive(hook: WorktreeHook): void
+  onDelete(hook: WorktreeHook): void
 }
 
 export type ServerPlugin = {
@@ -103,6 +105,11 @@ export function createService(options: ServiceOptions) {
   closers.push(() => worktreeOps.drain())
   app.get('/v1/projects/:id/branches', async (c) => c.json(await worktreeOps.branches(c.req.param('id'))))
   app.post('/v1/projects/:id/worktrees', async (c) => c.json(worktreeOps.create(c.req.param('id'), await c.req.json()), 201))
+  app.post('/v1/worktrees/:id/archive', async (c) => {
+    const body = await c.req.json().catch(() => ({}))
+    return c.json(await worktreeOps.archive(c.req.param('id'), { force: body?.force === true }))
+  })
+  app.post('/v1/worktrees/:id/restore', async (c) => c.json(await worktreeOps.restore(c.req.param('id'))))
   app.delete('/v1/worktrees/:id', async (c) => {
     await worktreeOps.delete(c.req.param('id'))
     return c.body(null, 204)
@@ -123,7 +130,9 @@ export function createService(options: ServiceOptions) {
     dataDir: options.dataDir,
     dataKey: options.dataKey,
     env: options.env,
-    onClose: (fn) => closers.push(fn),
+    onClose: (fn) => void closers.push(fn),
+    onArchive: (hook) => worktreeOps.onArchive(hook),
+    onDelete: (hook) => worktreeOps.onDelete(hook),
   }
   const ready = (async () => {
     for (const plugin of options.plugins ?? []) await plugin.init(ctx)

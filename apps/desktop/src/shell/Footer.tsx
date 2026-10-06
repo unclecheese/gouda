@@ -8,7 +8,7 @@ export function Footer() {
   const { status } = useService()
   const git = () => {
     const w = app.worktree()
-    return w ? app.data.git[w.id] : undefined
+    return w && w.archivedAt == null && !w.provisioning ? app.data.git[w.id] : undefined
   }
   const statusText = () => {
     const g = git()
