@@ -25,6 +25,8 @@ pub struct Endpoint {
 
 pub struct ServiceConfig {
     pub preferred_node: Option<PathBuf>,
+    /// Runs the service under `node --watch`, so editing its source restarts it with a fresh handshake.
+    pub watch: bool,
     pub entry: PathBuf,
     pub data_dir: PathBuf,
     pub data_key: String,
@@ -173,6 +175,7 @@ impl Supervisor {
 
     fn spawn(&self, node: &Path, config: &ServiceConfig) -> std::io::Result<std::process::ChildStdout> {
         let mut child = Command::new(node)
+            .args(config.watch.then_some("--watch"))
             .arg(&config.entry)
             .env("GOUDA_DATA_DIR", &config.data_dir)
             .env("GOUDA_DATA_KEY", &config.data_key)

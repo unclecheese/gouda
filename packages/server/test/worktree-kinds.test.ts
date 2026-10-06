@@ -114,3 +114,17 @@ test('new is the default kind, and choices list base branches', async () => {
   const created = await createWorktree(svc, project, { name: 'plain' })
   expect(created).toMatchObject({ isPrimary: false, branch: 'plain' })
 })
+
+test('adopting a worktree or using the project folder is announced', async () => {
+  const { project, folder } = await setup()
+  const outside = join(project.repoPath, '..', 'outside')
+  git(project.repoPath, 'worktree', 'add', '-q', '-b', 'outside-branch', outside)
+  const events = await svc.events()
+  await svc.post(`/v1/projects/${project.id}/worktrees`, { kind: 'existing', path: outside })
+  await events.next((m) => m.channel === 'worktrees:changed')
+  await svc.post(`/v1/worktrees/${folder.id}/archive`)
+  await events.next((m) => m.channel === 'worktrees:changed')
+  await svc.post(`/v1/projects/${project.id}/worktrees`, { kind: 'folder', name: 'again' })
+  await events.next((m) => m.channel === 'worktrees:changed')
+  events.close()
+})

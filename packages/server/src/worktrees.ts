@@ -53,6 +53,7 @@ export class WorktreeStore {
       id, input.projectId, input.name, input.branch, input.path, input.isPrimary ? 1 : 0,
       input.provisioning ? JSON.stringify(input.provisioning) : null, order, Date.now(),
     )
+    this.changed(input.projectId)
     return this.get(id)
   }
 

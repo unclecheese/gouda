@@ -64,7 +64,8 @@ fn service_config(data_dir: PathBuf, data_key: String) -> ServiceConfig {
     let entry = std::env::var("GOUDA_SERVICE_ENTRY").map(PathBuf::from).unwrap_or_else(|_| {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../service/src/main.ts")
     });
-    ServiceConfig { preferred_node, entry, data_dir, data_key }
+    let watch = cfg!(debug_assertions) && std::env::var("GOUDA_SERVICE_WATCH").map_or(true, |v| v != "0");
+    ServiceConfig { preferred_node, watch, entry, data_dir, data_key }
 }
 
 pub fn run() {
