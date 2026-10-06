@@ -55,11 +55,13 @@ function createApp(api: ApiClient) {
 
   const loadProjects = async () => replace('projects', await api.get<Project[]>('/v1/projects'))
   const loadWorktrees = async () => replace('worktrees', await api.get<Worktree[]>('/v1/worktrees'))
-  const refresh = () => Promise.all([loadProjects(), loadWorktrees()]).catch(fail)
+  const loadGit = async () => setData('git', reconcile(await api.get<Record<string, GitStatus>>('/v1/git/status')))
+  const refresh = () => Promise.all([loadProjects(), loadWorktrees(), loadGit()]).catch(fail)
   void refresh()
   const unsubscribers = [
     api.on('projects:changed', () => void loadProjects().catch(fail)),
     api.on('worktrees:changed', () => void loadWorktrees().catch(fail)),
+    api.on('git:status', (payload: { worktreeId: string; status: GitStatus }) => setData('git', payload.worktreeId, payload.status)),
   ]
   onCleanup(() => unsubscribers.forEach((off) => off()))
 

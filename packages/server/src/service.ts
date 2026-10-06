@@ -14,6 +14,7 @@ import { SettingsStore } from './settings.ts'
 import { Git } from './git.ts'
 import { ProjectStore } from './projects.ts'
 import { WorktreeStore } from './worktrees.ts'
+import { GitStatusObserver } from './git-status.ts'
 
 export type ServiceContext = {
   app: Hono
@@ -22,6 +23,7 @@ export type ServiceContext = {
   git: Git
   projects: ProjectStore
   worktrees: WorktreeStore
+  gitStatus: GitStatusObserver
   events: EventBus
   dataDir: string
   dataKey: string
@@ -91,6 +93,10 @@ export function createService(options: ServiceOptions) {
     return c.body(null, 204)
   })
   app.get('/v1/worktrees', (c) => c.json(worktrees.list(c.req.query('projectId'))))
+  const gitStatus = new GitStatusObserver({ git, events, worktrees })
+  closers.push(() => gitStatus.close())
+  app.get('/v1/worktrees/:id/status', async (c) => c.json(await gitStatus.status(c.req.param('id'))))
+  app.get('/v1/git/status', async (c) => c.json(await gitStatus.all()))
 
   app.get('/v1/health', (c) => c.json({ ok: true, version: VERSION, dataDir: options.dataDir } satisfies Health))
 
@@ -101,6 +107,7 @@ export function createService(options: ServiceOptions) {
     git,
     projects,
     worktrees,
+    gitStatus,
     events,
     dataDir: options.dataDir,
     dataKey: options.dataKey,
