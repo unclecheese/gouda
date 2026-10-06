@@ -41,13 +41,6 @@ test('a dirty worktree is not archived without confirmation', async () => {
   expect(existsSync(worktree.path)).toBe(false)
 })
 
-test('the primary worktree cannot be archived', async () => {
-  svc = await bootService()
-  const project = await addProject(svc, await initRepo())
-  const primary = ((await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[])[0]!
-  expect((await svc.post(`/v1/worktrees/${primary.id}/archive`)).status).toBe(400)
-})
-
 test('a worktree whose folder is already gone still archives', async () => {
   const { project, worktree } = await setup()
   git(project.repoPath, 'worktree', 'remove', '--force', worktree.path)

@@ -1,3 +1,4 @@
+import { parseWorktreeList, type DiscoveredWorktree } from '@gouda/core/worktrees/list.ts'
 import type { GitStatus } from '@gouda/protocol/domain.ts'
 import { exec } from './exec.ts'
 
@@ -63,6 +64,10 @@ export class Git {
     return (out ? out.split('\n') : [])
       .filter((ref) => ref && !ref.endsWith('/HEAD') && ref.includes('/'))
       .map((display) => ({ display, bare: display.slice(display.indexOf('/') + 1) }))
+  }
+
+  async worktrees(cwd: string): Promise<DiscoveredWorktree[]> {
+    return parseWorktreeList((await this.tryRun(cwd, ['worktree', 'list', '--porcelain'])) ?? '')
   }
 
   async status(cwd: string): Promise<GitStatus> {

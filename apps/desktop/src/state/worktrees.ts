@@ -25,12 +25,12 @@ export async function restoreWorktree(app: App, worktree: Worktree): Promise<voi
 }
 
 export async function deleteWorktree(app: App, worktree: Worktree): Promise<void> {
-  const ok = await confirmAction(`Forget ${worktree.name} and its session history? The ${worktree.branch} branch is kept.`, { title: 'Delete worktree', okLabel: 'Delete', danger: true })
+  const kept = worktree.isPrimary ? 'The project folder is left as it is.' : `The ${worktree.branch} branch is kept.`
+  const ok = await confirmAction(`Forget ${worktree.name} and its session history? ${kept}`, { title: 'Delete worktree', okLabel: 'Delete', danger: true })
   if (ok) await app.api.del(`/v1/worktrees/${worktree.id}`).catch(app.fail)
 }
 
 export function worktreeMenu(app: App, worktree: Worktree): ContextMenuItem[] {
-  if (worktree.isPrimary) return [{ label: "The main checkout can't be archived", disabled: true, onSelect: () => {} }]
   if (worktree.provisioning?.status === 'failed') return [{ label: 'Dismiss', icon: 'trash', danger: true, onSelect: () => void app.api.del(`/v1/worktrees/${worktree.id}`).catch(app.fail) }]
   if (worktree.provisioning) return [{ label: 'Creating…', disabled: true, onSelect: () => {} }]
   if (worktree.archivedAt != null) {

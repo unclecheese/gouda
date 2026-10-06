@@ -1,30 +1,57 @@
-import { createResource, createSignal, For, Show } from 'solid-js'
+import { createResource, createSignal, For, Match, Show, Switch } from 'solid-js'
 import type { Project, Worktree } from '@gouda/protocol/domain.ts'
 import { branchFromName } from '@gouda/core/command/branch-name.ts'
-import { Button, Dialog, Field, TextInput } from '@gouda/ui/kit.tsx'
+import { Button, Dialog, Field, SegmentedControl, TextInput } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
+
+type Kind = 'new' | 'existing' | 'folder'
+
+type Choices = {
+  defaultBranch: string
+  branches: string[]
+  freeWorktrees: Array<{ path: string; branch: string }>
+  projectFolder: { available: boolean; branch: string | null }
+}
+
+const KINDS: Array<{ value: Kind; label: string }> = [
+  { value: 'new', label: 'new' },
+  { value: 'existing', label: 'existing' },
+  { value: 'folder', label: 'project folder' },
+]
 
 export function NewWorktreeDialog(props: { project: Project; onClose(): void }) {
   const app = useApp()
+  const [kind, setKind] = createSignal<Kind>('new')
   const [name, setName] = createSignal('')
   const [branch, setBranch] = createSignal<string | null>(null)
   const [base, setBase] = createSignal<string | null>(null)
+  const [path, setPath] = createSignal<string | null>(null)
   const [error, setError] = createSignal<string | null>(null)
   const [busy, setBusy] = createSignal(false)
-  const [choices] = createResource(() => app.api.get<{ defaultBranch: string; branches: string[] }>(`/v1/projects/${props.project.id}/branches`))
+  const [choices] = createResource(() => app.api.get<Choices>(`/v1/projects/${props.project.id}/worktree-choices`))
 
   const derived = () => branch() ?? branchFromName(name())
+  const adopted = () => path() ?? choices()?.freeWorktrees[0]?.path ?? null
+  const folderUser = () => app.projectWorktrees().find((w) => w.isPrimary && w.archivedAt == null)
+  const canSubmit = () => {
+    if (busy() || !choices()) return false
+    if (kind() === 'new') return !!name().trim() && !!derived()
+    if (kind() === 'existing') return adopted() != null
+    return choices()!.projectFolder.available
+  }
+
+  const body = () => {
+    if (kind() === 'existing') return { kind: 'existing', path: adopted(), name: name() }
+    if (kind() === 'folder') return { kind: 'folder', name: name() }
+    return { kind: 'new', name: name(), branch: derived(), base: base() ?? choices()?.defaultBranch }
+  }
 
   const submit = async (event?: Event) => {
     event?.preventDefault()
-    if (!name().trim() || busy()) return
+    if (!canSubmit()) return
     setBusy(true)
     try {
-      const worktree = await app.api.post<Worktree>(`/v1/projects/${props.project.id}/worktrees`, {
-        name: name(),
-        branch: derived(),
-        base: base() ?? choices()?.defaultBranch,
-      })
+      const worktree = await app.api.post<Worktree>(`/v1/projects/${props.project.id}/worktrees`, body())
       app.setUi('worktreeByProject', props.project.id, worktree.id)
       app.setUi('section', null)
       props.onClose()
@@ -35,6 +62,12 @@ export function NewWorktreeDialog(props: { project: Project; onClose(): void }) 
     }
   }
 
+  const nameField = (placeholder: string | undefined, hint?: string) => (
+    <Field label="Name" error={error()} hint={hint}>
+      <TextInput autofocus placeholder={placeholder} value={name()} onInput={(e) => { setName(e.currentTarget.value); setError(null) }} />
+    </Field>
+  )
+
   return (
     <Dialog
       title="New worktree"
@@ -42,25 +75,50 @@ export function NewWorktreeDialog(props: { project: Project; onClose(): void }) 
       footer={
         <>
           <Button onClick={props.onClose}>cancel</Button>
-          <Button variant="filled" disabled={!derived() || busy()} onClick={() => void submit()}>create</Button>
+          <Button variant="filled" disabled={!canSubmit()} onClick={() => void submit()}>create</Button>
         </>
       }
     >
       <form onSubmit={submit} style={{ display: 'contents' }}>
-        <Field label="Name" error={error()}>
-          <TextInput autofocus placeholder="checkout-redesign" value={name()} onInput={(e) => { setName(e.currentTarget.value); setError(null) }} />
-        </Field>
-        <Field label="Branch" hint={branch() == null ? 'Derived from the name. Edit to choose your own.' : undefined}>
-          <TextInput value={derived()} placeholder="feat/thing" onInput={(e) => setBranch(e.currentTarget.value || null)} />
-        </Field>
-        <Field label="Base">
-          <select class="g-input" value={base() ?? choices()?.defaultBranch ?? ''} onChange={(e) => setBase(e.currentTarget.value)}>
-            <For each={choices()?.branches ?? []}>{(b) => <option value={b}>{b}</option>}</For>
-          </select>
-        </Field>
-        <Show when={props.project.postCreateCommand}>
-          {(cmd) => <span class="g-field-hint">Runs <code>{cmd()}</code> after creating.</span>}
-        </Show>
+        <SegmentedControl options={KINDS} value={kind()} onChange={(next) => { setKind(next); setError(null) }} />
+        <Switch>
+          <Match when={kind() === 'new'}>
+            {nameField('checkout-redesign')}
+            <Field label="Branch" hint={branch() == null ? 'Derived from the name. Edit to choose your own.' : undefined}>
+              <TextInput value={derived()} placeholder="feat/thing" onInput={(e) => setBranch(e.currentTarget.value || null)} />
+            </Field>
+            <Field label="Base">
+              <select class="g-input" value={base() ?? choices()?.defaultBranch ?? ''} onChange={(e) => setBase(e.currentTarget.value)}>
+                <For each={choices()?.branches ?? []}>{(b) => <option value={b}>{b}</option>}</For>
+              </select>
+            </Field>
+            <Show when={props.project.postCreateCommand}>
+              {(cmd) => <span class="g-field-hint">Runs <code>{cmd()}</code> after creating.</span>}
+            </Show>
+          </Match>
+          <Match when={kind() === 'existing'}>
+            <Show
+              when={choices()?.freeWorktrees.length}
+              fallback={<span class="g-field-hint">No free worktrees. Ones made with <code>git worktree add</code> for this repo show up here.</span>}
+            >
+              <Field label="Worktree">
+                <select class="g-input" value={adopted() ?? ''} onChange={(e) => setPath(e.currentTarget.value)}>
+                  <For each={choices()?.freeWorktrees}>{(w) => <option value={w.path}>{w.branch} — {w.path}</option>}</For>
+                </select>
+              </Field>
+              {nameField(choices()?.freeWorktrees.find((w) => w.path === adopted())?.branch, 'Defaults to the branch name.')}
+            </Show>
+          </Match>
+          <Match when={kind() === 'folder'}>
+            <Show
+              when={choices()?.projectFolder.available}
+              fallback={<span class="g-field-hint">{folderUser()?.name ?? 'Another worktree'} is using the project folder. Archive it to use the folder for something else.</span>}
+            >
+              {nameField(choices()?.projectFolder.branch ?? undefined, 'Defaults to the branch name.')}
+              <span class="g-field-hint">Works in <code>{props.project.repoPath}</code> on whatever is checked out there{choices()?.projectFolder.branch ? ` (${choices()!.projectFolder.branch})` : ''}. No new branch or folder.</span>
+            </Show>
+          </Match>
+        </Switch>
         <button type="submit" hidden />
       </form>
     </Dialog>

@@ -113,8 +113,8 @@ test('base branch choices put the default first', async () => {
   git(repo, 'branch', 'develop')
   git(repo, 'branch', 'alpha')
   const project = await addProject(svc, repo)
-  const res = await svc.get(`/v1/projects/${project.id}/branches`)
-  expect(res.body).toEqual({ defaultBranch: 'main', branches: ['main', 'alpha', 'develop'] })
+  const res = await svc.get(`/v1/projects/${project.id}/worktree-choices`)
+  expect(res.body).toMatchObject({ defaultBranch: 'main', branches: ['main', 'alpha', 'develop'] })
 })
 
 test('worktree changes are announced', async () => {

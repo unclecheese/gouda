@@ -70,6 +70,8 @@ export class GitStatusObserver {
     } catch {
       return null
     }
+    const current = worktree.isPrimary ? this.#worktrees.list(worktree.projectId).find((w) => w.id === worktree.id) : undefined
+    if (current && status.branch && status.branch !== current.branch) this.#worktrees.update(worktree.id, { branch: status.branch })
     const previous = this.#statuses.get(worktree.id)
     this.#statuses.set(worktree.id, status)
     if (JSON.stringify(previous) !== JSON.stringify(status)) {

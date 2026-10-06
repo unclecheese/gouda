@@ -108,8 +108,8 @@ export function createService(options: ServiceOptions) {
   app.get('/v1/git/status', async (c) => c.json(await gitStatus.all()))
   const worktreeOps = new WorktreeOps({ git, projects, worktrees, settings, env: options.env })
   closers.push(() => worktreeOps.drain())
-  app.get('/v1/projects/:id/branches', async (c) => c.json(await worktreeOps.branches(c.req.param('id'))))
-  app.post('/v1/projects/:id/worktrees', async (c) => c.json(worktreeOps.create(c.req.param('id'), await c.req.json()), 201))
+  app.get('/v1/projects/:id/worktree-choices', async (c) => c.json(await worktreeOps.choices(c.req.param('id'))))
+  app.post('/v1/projects/:id/worktrees', async (c) => c.json(await worktreeOps.create(c.req.param('id'), await c.req.json()), 201))
   app.post('/v1/worktrees/:id/archive', async (c) => {
     const body = await c.req.json().catch(() => ({}))
     return c.json(await worktreeOps.archive(c.req.param('id'), { force: body?.force === true }))

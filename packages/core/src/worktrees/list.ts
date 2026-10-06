@@ -1,5 +1,5 @@
 // Ported from agent-thing's worktree-service: `git worktree list --porcelain` parsing and path convention.
-export type DiscoveredWorktree = { path: string; branch: string | null; bare: boolean }
+export type DiscoveredWorktree = { path: string; branch: string | null; bare: boolean; prunable: boolean }
 
 export function parseWorktreeList(stdout: string): DiscoveredWorktree[] {
   const out: DiscoveredWorktree[] = []
@@ -9,12 +9,14 @@ export function parseWorktreeList(stdout: string): DiscoveredWorktree[] {
     let path = ''
     let branch: string | null = null
     let bare = false
+    let prunable = false
     for (const line of trimmed.split('\n')) {
       if (line.startsWith('worktree ')) path = line.slice('worktree '.length).trim()
       else if (line.startsWith('branch ')) branch = line.slice('branch '.length).trim().replace(/^refs\/heads\//, '')
       else if (line.trim() === 'bare') bare = true
+      else if (line.startsWith('prunable')) prunable = true
     }
-    if (path) out.push({ path, branch, bare })
+    if (path) out.push({ path, branch, bare, prunable })
   }
   return out
 }

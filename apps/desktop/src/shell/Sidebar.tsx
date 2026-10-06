@@ -93,7 +93,7 @@ function WorktreeRow(props: { worktree: Worktree; group: SidebarGroup; onContext
     const p = provisioning()
     if (p?.status === 'running') return 'creating…'
     if (p?.status === 'failed') return p.error ?? 'creation failed'
-    const prText = pr() ? `#${pr()!.number}` : props.worktree.isPrimary ? 'checkout' : 'no PR'
+    const prText = pr() ? `#${pr()!.number}` : props.worktree.isPrimary ? 'project folder' : 'no PR'
     const lastSession = app.sessionsFor(props.worktree.id).map((s) => s.createdAt).sort().at(-1)
     const activity = pr()?.updatedAt ?? lastSession ?? props.worktree.createdAt
     return `${prText} · ${relativeTime(activity)}`

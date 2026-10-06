@@ -7,12 +7,14 @@ test('parses porcelain output, including detached and bare entries', () => {
     'worktree /repo.worktrees/feat-x', 'HEAD def', 'branch refs/heads/feat/x', '',
     'worktree /repo.worktrees/detached', 'HEAD 123', 'detached', '',
     'worktree /bare', 'bare', '',
+    'worktree /gone', 'HEAD abc', 'branch refs/heads/gone', 'prunable gitdir file points to non-existent location', '',
   ].join('\n')
   expect(parseWorktreeList(out)).toEqual([
-    { path: '/repo', branch: 'main', bare: false },
-    { path: '/repo.worktrees/feat-x', branch: 'feat/x', bare: false },
-    { path: '/repo.worktrees/detached', branch: null, bare: false },
-    { path: '/bare', branch: null, bare: true },
+    { path: '/repo', branch: 'main', bare: false, prunable: false },
+    { path: '/repo.worktrees/feat-x', branch: 'feat/x', bare: false, prunable: false },
+    { path: '/repo.worktrees/detached', branch: null, bare: false, prunable: false },
+    { path: '/bare', branch: null, bare: true, prunable: false },
+    { path: '/gone', branch: 'gone', bare: false, prunable: true },
   ])
 })
 
