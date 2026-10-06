@@ -1,0 +1,149 @@
+// A scriptable ACP agent for tests. Each prompt's text picks a behaviour, so tests drive the real
+// client, driver and runtime end to end without the Claude CLI.
+//
+//   echo <text>      streams <text> back in two chunks
+//   tool             a read call that completes, then an edit with a diff
+//   plan             a three-step plan
+//   permission       asks for permission, then says what was chosen
+//   question         asks a form question, then says the answer
+//   wait             runs until cancelled
+//   fail             the turn fails with an error
+//   title <text>     sets the session title
+//   crash            the process exits mid-turn
+//   history          says how many prompts this session has seen (survives a restart via FAKE_AGENT_STATE)
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { Readable, Writable } from 'node:stream'
+import * as acp from '@agentclientprotocol/sdk'
+
+const stateDir = process.env.FAKE_AGENT_STATE
+const statePath = stateDir ? join(stateDir, 'fake-agent.json') : null
+const load = (): Record<string, number> => (statePath && existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) : {})
+const save = (sessions: Record<string, number>) => statePath && writeFileSync(statePath, JSON.stringify(sessions))
+
+class FakeAgent implements acp.Agent {
+  readonly #conn: acp.AgentSideConnection
+  readonly #sessions = load()
+  readonly #turns = new Map<string, AbortController>()
+
+  constructor(conn: acp.AgentSideConnection) {
+    this.#conn = conn
+  }
+
+  async initialize(): Promise<acp.InitializeResponse> {
+    return { protocolVersion: acp.PROTOCOL_VERSION, agentCapabilities: { loadSession: true } }
+  }
+
+  async authenticate(): Promise<acp.AuthenticateResponse> {
+    return {}
+  }
+
+  async newSession(params: acp.NewSessionRequest): Promise<acp.NewSessionResponse> {
+    const sessionId = `fake-${Math.random().toString(16).slice(2)}`
+    this.#sessions[sessionId] = 0
+    save(this.#sessions)
+    await this.#say(sessionId, `cwd=${params.cwd}`, 'boot')
+    return { sessionId }
+  }
+
+  async loadSession(params: acp.LoadSessionRequest): Promise<acp.LoadSessionResponse> {
+    if (!(params.sessionId in this.#sessions)) throw acp.RequestError.resourceNotFound(params.sessionId)
+    return {}
+  }
+
+  async cancel(params: acp.CancelNotification): Promise<void> {
+    this.#turns.get(params.sessionId)?.abort()
+  }
+
+  async prompt(params: acp.PromptRequest): Promise<acp.PromptResponse> {
+    const { sessionId } = params
+    const text = params.prompt.map((b) => (b.type === 'text' ? b.text : '')).join('').trim()
+    this.#sessions[sessionId] = (this.#sessions[sessionId] ?? 0) + 1
+    save(this.#sessions)
+    const turn = new AbortController()
+    this.#turns.set(sessionId, turn)
+    try {
+      const [command, ...rest] = text.split(' ')
+      const arg = rest.join(' ')
+      switch (command) {
+        case 'echo': {
+          const mid = Math.ceil(arg.length / 2)
+          await this.#say(sessionId, arg.slice(0, mid), 'm1')
+          await this.#say(sessionId, arg.slice(mid), 'm1')
+          break
+        }
+        case 'tool':
+          await this.#update(sessionId, { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Read README.md', kind: 'read', status: 'pending', rawInput: { path: 'README.md' } })
+          await this.#update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: '# hello' } }] })
+          await this.#update(sessionId, {
+            sessionUpdate: 'tool_call', toolCallId: 't2', title: 'Edit src/a.ts', kind: 'edit', status: 'completed',
+            content: [{ type: 'diff', path: 'src/a.ts', oldText: 'one\ntwo\n', newText: 'one\n2\nthree\n' }],
+          })
+          break
+        case 'plan':
+          await this.#update(sessionId, {
+            sessionUpdate: 'plan',
+            entries: [
+              { content: 'Read', status: 'completed', priority: 'medium' },
+              { content: 'Write', status: 'in_progress', priority: 'medium' },
+              { content: 'Test', status: 'pending', priority: 'medium' },
+            ],
+          })
+          break
+        case 'permission': {
+          await this.#update(sessionId, { sessionUpdate: 'tool_call', toolCallId: 'p1', title: 'Run rm -rf build', kind: 'execute', status: 'pending' })
+          const res = await this.#conn.requestPermission({
+            sessionId,
+            toolCall: { toolCallId: 'p1', title: 'Run rm -rf build', kind: 'execute' },
+            options: [
+              { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+              { optionId: 'reject', name: 'Reject', kind: 'reject_once' },
+            ],
+          })
+          await this.#say(sessionId, res.outcome.outcome === 'selected' ? `chose ${res.outcome.optionId}` : 'cancelled', 'm2')
+          break
+        }
+        case 'question': {
+          const res = await this.#conn.createElicitation({
+            sessionId,
+            mode: 'form',
+            message: 'Validate when?',
+            requestedSchema: { type: 'object', properties: { when: { type: 'string', title: 'When', enum: ['blur', 'submit'] } } },
+          } as acp.CreateElicitationRequest)
+          await this.#say(sessionId, res.action === 'accept' ? `answer ${JSON.stringify(res.content)}` : res.action, 'm3')
+          break
+        }
+        case 'wait':
+          await new Promise<void>((resolve) => turn.signal.addEventListener('abort', () => resolve()))
+          return { stopReason: 'cancelled' }
+        case 'fail':
+          throw new Error('fake failure')
+        case 'title':
+          await this.#update(sessionId, { sessionUpdate: 'session_info_update', title: arg })
+          break
+        case 'crash':
+          process.exit(3)
+          break
+        case 'history':
+          await this.#say(sessionId, `seen ${this.#sessions[sessionId]}`, 'm4')
+          break
+        default:
+          await this.#say(sessionId, `unknown: ${text}`, 'm0')
+      }
+      return { stopReason: 'end_turn' }
+    } finally {
+      this.#turns.delete(sessionId)
+    }
+  }
+
+  #update(sessionId: string, update: acp.SessionNotification['update']): Promise<void> {
+    return this.#conn.sessionUpdate({ sessionId, update })
+  }
+
+  #say(sessionId: string, text: string, messageId: string): Promise<void> {
+    return this.#update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text }, messageId } as acp.SessionNotification['update'])
+  }
+}
+
+const stream = acp.ndJsonStream(Writable.toWeb(process.stdout) as WritableStream<Uint8Array>, Readable.toWeb(process.stdin) as unknown as ReadableStream<Uint8Array>)
+new acp.AgentSideConnection((conn) => new FakeAgent(conn), stream)

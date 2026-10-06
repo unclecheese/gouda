@@ -4,7 +4,8 @@
   "type": "module",
   "exports": {
     "./*": "./src/*",
-    "./testkit": "./test/testkit.ts"
+    "./testkit": "./test/testkit.ts",
+    "./test/*": "./test/*"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

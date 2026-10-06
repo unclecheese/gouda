@@ -1,0 +1,314 @@
+import type { Session, SessionState } from '@gouda/protocol/domain.ts'
+import type { EventBus } from '@gouda/server/events.ts'
+import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
+import type { AgentEvent, AgentEventRecord, AgentToolCall } from '../contract/events.ts'
+import { startAcpSession, type DriverSession } from './acp-session.ts'
+import type { AcpLaunch } from './harness.ts'
+import { HarnessUnavailable } from './harness.ts'
+import type { SessionStore } from './store.ts'
+
+type Live = {
+  driver: DriverSession | null
+  starting: Promise<DriverSession> | null
+  turn: boolean
+  /** Set when an interrupt arrives before the turn reached the agent. */
+  cancelled: boolean
+  pending: Map<string, number>
+  error: boolean
+  message: { type: string; messageId: string; seq: number } | null
+  tools: Map<string, number>
+  changes: Map<string, number>
+  planSeq: number | null
+}
+
+export type RuntimeDeps = {
+  store: SessionStore
+  events: EventBus
+  /** The working directory for a worktree's sessions. */
+  cwdFor(worktreeId: string): string
+  launch(): AcpLaunch
+  env: NodeJS.ProcessEnv
+}
+
+const defined = <T extends object>(value: T): Partial<T> =>
+  Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined && v !== '')) as Partial<T>
+
+export class AgentRuntime {
+  readonly #deps: RuntimeDeps
+  readonly #live = new Map<string, Live>()
+
+  constructor(deps: RuntimeDeps) {
+    this.#deps = deps
+    deps.store.resetStates()
+  }
+
+  list(worktreeId?: string): Session[] {
+    return this.#deps.store.list(worktreeId)
+  }
+
+  transcript(sessionId: string): AgentEventRecord[] {
+    this.#session(sessionId)
+    return this.#deps.store.events(sessionId)
+  }
+
+  create(worktreeId: string): Session {
+    const session = this.#deps.store.insert(worktreeId)
+    this.#publishSession(session)
+    void this.#ensureDriver(session.id).catch(() => undefined)
+    return session
+  }
+
+  rename(sessionId: string, title: string): Session {
+    if (!title.trim()) throw badRequest('invalid_title', 'Give the session a title.')
+    this.#session(sessionId)
+    const session = this.#deps.store.update(sessionId, { title: title.trim() })
+    this.#publishSession(session)
+    return session
+  }
+
+  /** Starts a turn and returns once it's under way; the reply streams over events. */
+  prompt(sessionId: string, text: string): void {
+    const session = this.#session(sessionId)
+    if (session.closedAt != null) throw conflict('session_closed', 'That session is closed.')
+    if (!text.trim()) throw badRequest('empty_prompt', 'Say something first.')
+    const live = this.#liveFor(sessionId)
+    if (live.turn) throw conflict('turn_active', 'Claude is still working. Wait, or interrupt it first.')
+    live.turn = true
+    live.cancelled = false
+    live.error = false
+    live.planSeq = null
+    live.message = null
+    this.#write(sessionId, { type: 'user_message', text })
+    this.#recompute(sessionId)
+    void this.#runTurn(sessionId, text)
+  }
+
+  async cancel(sessionId: string): Promise<void> {
+    this.#session(sessionId)
+    const live = this.#live.get(sessionId)
+    if (!live?.turn) return
+    live.cancelled = true
+    const driver = live.driver ?? (await live.starting?.catch(() => null))
+    await driver?.cancel()
+  }
+
+  resolve(sessionId: string, requestId: string, resolution: unknown): void {
+    this.#session(sessionId)
+    const live = this.#live.get(sessionId)
+    if (!live?.driver || !live.pending.has(requestId)) throw conflict('request_gone', 'That request is no longer pending.')
+    live.driver.resolveRequest(requestId, resolution)
+    this.#onEvent(sessionId, { type: 'request_resolved', requestId, resolution })
+  }
+
+  async close(sessionId: string): Promise<Session> {
+    this.#session(sessionId)
+    await this.#stop(sessionId)
+    const session = this.#deps.store.update(sessionId, { closedAt: Date.now(), state: 'idle' })
+    this.#publishSession(session)
+    return session
+  }
+
+  /** Archive hook: stop every live session in the worktree. Their rows and transcripts stay. */
+  async stopWorktree(worktreeId: string): Promise<void> {
+    await Promise.all(this.#deps.store.list(worktreeId).map((s) => this.#stop(s.id)))
+    for (const session of this.#deps.store.list(worktreeId)) this.#recompute(session.id)
+  }
+
+  async deleteWorktree(worktreeId: string): Promise<void> {
+    await this.stopWorktree(worktreeId)
+    this.#deps.store.deleteForWorktree(worktreeId)
+    this.#deps.events.publish('agents:sessions-changed', { worktreeId })
+  }
+
+  async shutdown(): Promise<void> {
+    await Promise.all([...this.#live.keys()].map((id) => this.#stop(id)))
+  }
+
+  #session(id: string): Session {
+    const session = this.#deps.store.get(id)
+    if (!session) throw notFound('Session')
+    return session
+  }
+
+  #liveFor(sessionId: string): Live {
+    let live = this.#live.get(sessionId)
+    if (!live) {
+      live = { driver: null, starting: null, turn: false, cancelled: false, pending: new Map(), error: false, message: null, tools: new Map(), changes: new Map(), planSeq: null }
+      this.#live.set(sessionId, live)
+    }
+    return live
+  }
+
+  async #runTurn(sessionId: string, text: string): Promise<void> {
+    const live = this.#liveFor(sessionId)
+    try {
+      const driver = await this.#ensureDriver(sessionId)
+      if (live.cancelled) {
+        this.#write(sessionId, { type: 'turn_completed', stopReason: 'cancelled' })
+        return
+      }
+      const { stopReason } = await driver.sendTurn(text)
+      this.#write(sessionId, { type: 'turn_completed', stopReason })
+    } catch (error) {
+      if (!live.error) this.#fail(sessionId, error)
+    } finally {
+      live.turn = false
+      this.#recompute(sessionId)
+    }
+  }
+
+  #ensureDriver(sessionId: string): Promise<DriverSession> {
+    const live = this.#liveFor(sessionId)
+    if (live.driver) return Promise.resolve(live.driver)
+    if (live.starting) return live.starting
+    const session = this.#session(sessionId)
+    live.starting = (async () => {
+      const launch = this.#deps.launch()
+      const driver = await startAcpSession(launch, {
+        cwd: this.#deps.cwdFor(session.worktreeId),
+        env: this.#deps.env,
+        acpSessionId: session.acpSessionId,
+        onEvent: (event) => this.#onEvent(sessionId, event),
+        onClosed: (error) => {
+          live.driver = null
+          live.pending.clear()
+          if (error) this.#fail(sessionId, error)
+          this.#recompute(sessionId)
+        },
+      })
+      live.driver = driver
+      if (driver.acpSessionId !== session.acpSessionId) {
+        this.#publishSession(this.#deps.store.update(sessionId, { acpSessionId: driver.acpSessionId }))
+      }
+      return driver
+    })()
+    live.starting
+      .catch((error) => {
+        if (!live.turn) this.#fail(sessionId, error)
+      })
+      .finally(() => {
+        live.starting = null
+      })
+    return live.starting
+  }
+
+  async #stop(sessionId: string): Promise<void> {
+    const live = this.#live.get(sessionId)
+    if (!live) return
+    const driver = live.driver ?? (await live.starting?.catch(() => null))
+    live.driver = null
+    live.pending.clear()
+    live.turn = false
+    await driver?.stop()
+    this.#live.delete(sessionId)
+  }
+
+  #fail(sessionId: string, error: unknown): void {
+    const live = this.#liveFor(sessionId)
+    live.error = true
+    const message = error instanceof Error ? error.message : String(error)
+    this.#write(sessionId, { type: 'error', code: error instanceof HarnessUnavailable ? 'harness_unavailable' : 'agent_failed', message })
+    this.#recompute(sessionId)
+  }
+
+  #onEvent(sessionId: string, event: AgentEvent): void {
+    const live = this.#liveFor(sessionId)
+    switch (event.type) {
+      case 'session_title': {
+        this.#publishSession(this.#deps.store.update(sessionId, { title: event.title }))
+        return
+      }
+      case 'usage':
+        this.#deps.events.publish('agents:usage', { sessionId, usage: event.usage })
+        return
+      case 'turn_completed':
+        return
+      case 'assistant_message':
+      case 'reasoning': {
+        const key = event.messageId ?? ''
+        if (event.append && live.message && live.message.type === event.type && live.message.messageId === key) {
+          const record = this.#deps.store.event(sessionId, live.message.seq)!
+          const previous = record.event as typeof event
+          this.#rewrite({ ...record, event: { ...previous, text: previous.text + event.text } })
+        } else {
+          const record = this.#write(sessionId, event)
+          live.message = { type: event.type, messageId: key, seq: record.seq }
+        }
+        return
+      }
+      case 'tool': {
+        live.message = null
+        const seq = live.tools.get(event.tool.id)
+        if (seq != null) {
+          const record = this.#deps.store.event(sessionId, seq)!
+          const previous = (record.event as { tool: AgentToolCall }).tool
+          this.#rewrite({ ...record, event: { type: 'tool', tool: { ...previous, ...defined(event.tool) } } })
+        } else {
+          live.tools.set(event.tool.id, this.#write(sessionId, event).seq)
+        }
+        return
+      }
+      case 'file_change': {
+        const key = `${event.changeId}:${event.path}`
+        const seq = live.changes.get(key)
+        if (seq != null) this.#rewrite({ ...this.#deps.store.event(sessionId, seq)!, event })
+        else live.changes.set(key, this.#write(sessionId, event).seq)
+        return
+      }
+      case 'plan': {
+        if (live.planSeq != null) this.#rewrite({ ...this.#deps.store.event(sessionId, live.planSeq)!, event })
+        else live.planSeq = this.#write(sessionId, event).seq
+        return
+      }
+      case 'request': {
+        live.message = null
+        live.pending.set(event.requestId, this.#write(sessionId, event).seq)
+        this.#recompute(sessionId)
+        return
+      }
+      case 'request_resolved': {
+        const seq = live.pending.get(event.requestId)
+        live.pending.delete(event.requestId)
+        if (seq != null) {
+          const record = this.#deps.store.event(sessionId, seq)!
+          this.#rewrite({ ...record, event: { ...(record.event as AgentEvent & { type: 'request' }), resolution: event.resolution } })
+        }
+        this.#recompute(sessionId)
+        return
+      }
+      default:
+        live.message = null
+        this.#write(sessionId, event)
+    }
+  }
+
+  #write(sessionId: string, event: AgentEvent): AgentEventRecord {
+    const record = this.#deps.store.append(sessionId, event)
+    this.#deps.events.publish('agents:event', record)
+    return record
+  }
+
+  #rewrite(record: AgentEventRecord): void {
+    this.#deps.store.rewrite(record)
+    this.#deps.events.publish('agents:event', record)
+  }
+
+  #recompute(sessionId: string): void {
+    const live = this.#live.get(sessionId)
+    const state: SessionState = !live
+      ? 'idle'
+      : live.pending.size
+        ? 'needs_input'
+        : live.turn
+          ? 'running'
+          : live.error
+            ? 'error'
+            : 'idle'
+    const session = this.#deps.store.get(sessionId)
+    if (session && session.state !== state) this.#publishSession(this.#deps.store.update(sessionId, { state }))
+  }
+
+  #publishSession(session: Session): void {
+    this.#deps.events.publish('agents:session', session)
+  }
+}

@@ -1,0 +1,204 @@
+// Adapted from acorn's startAcpSession (plugins/agents/src/server/drivers/acpSession.ts @ 4311a678e):
+// one ACP child per Gouda session, with parked permission and form requests answered from the UI.
+import type { Agent, Client, CreateElicitationRequest, CreateElicitationResponse, RequestPermissionResponse } from '@agentclientprotocol/sdk'
+import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { Readable, Writable } from 'node:stream'
+import type { AgentEvent } from '../contract/events.ts'
+import type { AcpLaunch } from './harness.ts'
+import { acpElicitationResponse, normalizeAcpElicitation, normalizeAcpPermission, normalizeAcpUpdate } from './normalizer.ts'
+
+// "The session this row points at is gone": resource-not-found from session/load, or invalid params
+// from an agent that never stored it. Either one falls back to a fresh session.
+const ACP_RESOURCE_NOT_FOUND = -32002
+const ACP_INVALID_PARAMS = -32602
+
+type PendingRequest = { resolve(resolution: unknown): void; drain(): void }
+
+export type DriverOptions = {
+  cwd: string
+  env: NodeJS.ProcessEnv
+  /** The agent's own session id from a previous run, to reload instead of starting fresh. */
+  acpSessionId: string | null
+  onEvent(event: AgentEvent): void | Promise<void>
+  /** The child went away without being asked to. */
+  onClosed(error?: Error): void
+}
+
+export type DriverSession = {
+  readonly acpSessionId: string
+  readonly busy: boolean
+  sendTurn(text: string): Promise<{ stopReason?: string }>
+  cancel(): Promise<void>
+  resolveRequest(requestId: string, resolution: unknown): void
+  stop(): Promise<void>
+}
+
+// Variables that must never reach an agent process.
+const SECRET_ENV = /^(GOUDA_DATA_KEY|GITHUB_TOKEN|GH_TOKEN)$/
+
+export async function startAcpSession(launch: AcpLaunch, options: DriverOptions): Promise<DriverSession> {
+  const { ClientSideConnection, ndJsonStream, RequestError } = await import('@agentclientprotocol/sdk')
+  const env = Object.fromEntries(Object.entries({ ...options.env, ...launch.env }).filter(([key]) => !SECRET_ENV.test(key)))
+  const child = spawn(launch.file, launch.args, { cwd: options.cwd, env, stdio: ['pipe', 'pipe', 'pipe'] })
+  let stderr = ''
+  child.stderr.on('data', (chunk: Buffer) => {
+    stderr = (stderr + chunk.toString()).slice(-4000)
+  })
+
+  const pending = new Map<string, PendingRequest>()
+  const drain = () => {
+    for (const request of pending.values()) request.drain()
+    pending.clear()
+  }
+  let replaying = options.acpSessionId != null
+  let stopped = false
+  let notified = false
+  let active = false
+  let acpSessionId = options.acpSessionId
+  let agent!: Agent
+
+  const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
+  const stop = async (): Promise<void> => {
+    if (stopped) return
+    stopped = true
+    drain()
+    child.stdin.end()
+    const killed = setTimeout(() => child.kill('SIGTERM'), 2000)
+    const forced = setTimeout(() => child.kill('SIGKILL'), 5000)
+    await exited
+    clearTimeout(killed)
+    clearTimeout(forced)
+  }
+
+  // Parked before announcing, so an answer that arrives during the announcement finds its entry.
+  const park = async <T>(event: AgentEvent & { type: 'request' }, entry: (resolve: (value: T) => void) => PendingRequest): Promise<T> => {
+    const response = new Promise<T>((resolve) => pending.set(event.requestId, entry(resolve)))
+    try {
+      await options.onEvent(event)
+    } catch (error) {
+      pending.get(event.requestId)?.drain()
+      pending.delete(event.requestId)
+      throw error
+    }
+    return response
+  }
+
+  const client: Client & Record<string, unknown> = {
+    async requestPermission(params) {
+      const event = normalizeAcpPermission(randomUUID(), params) as AgentEvent & { type: 'request' }
+      return park<RequestPermissionResponse>(event, (resolve) => ({
+        resolve: (resolution) => {
+          const optionId = typeof (resolution as { optionId?: unknown })?.optionId === 'string' ? (resolution as { optionId: string }).optionId : null
+          resolve(optionId ? { outcome: { outcome: 'selected', optionId } } : { outcome: { outcome: 'cancelled' } })
+        },
+        drain: () => resolve({ outcome: { outcome: 'cancelled' } }),
+      }))
+    },
+    async sessionUpdate(params) {
+      if (replaying) return
+      for (const event of normalizeAcpUpdate(params.update)) await options.onEvent(event)
+    },
+  }
+  // Claude Code's AskUserQuestion arrives as a form elicitation. Older SDKs name the hook unstable_.
+  const createElicitation = async (params: CreateElicitationRequest): Promise<CreateElicitationResponse> => {
+    if (params.mode !== 'form') return { action: 'decline' } as CreateElicitationResponse
+    const event = normalizeAcpElicitation(randomUUID(), params)
+    if (event.type !== 'request' || !event.questions?.length) return { action: 'decline' } as CreateElicitationResponse
+    return park<CreateElicitationResponse>(event, (resolve) => ({
+      resolve: (resolution) => resolve(acpElicitationResponse(params, resolution)),
+      drain: () => resolve({ action: 'cancel' } as CreateElicitationResponse),
+    }))
+  }
+  client.createElicitation = createElicitation
+  client.unstable_createElicitation = createElicitation
+
+  const stream = ndJsonStream(Writable.toWeb(child.stdin) as WritableStream<Uint8Array>, Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>)
+  const connection = new ClientSideConnection((remote) => {
+    agent = remote
+    return client
+  }, stream)
+
+  const closed = (error?: Error) => {
+    drain()
+    if (stopped || notified) return
+    notified = true
+    stopped = true
+    options.onClosed(error)
+  }
+  child.on('error', (error) => closed(error))
+  child.on('exit', (code) => closed(code === 0 ? undefined : new Error(`Claude exited with code ${code ?? 'unknown'}.${stderr.trim() ? ` ${stderr.trim().split('\n').at(-1)}` : ''}`)))
+
+  try {
+    const initialized = await Promise.race([
+      agent.initialize({
+        protocolVersion: 1,
+        clientInfo: { name: 'gouda', version: '0.1.0' },
+        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {} } },
+      } as Parameters<Agent['initialize']>[0]),
+      exited.then(() => {
+        throw new Error(`Claude exited before it started.${stderr.trim() ? ` ${stderr.trim().split('\n').at(-1)}` : ''}`)
+      }),
+    ])
+    const supportsLoad = initialized.agentCapabilities?.loadSession === true
+
+    const createSession = async () => {
+      const created = await agent.newSession({ cwd: options.cwd, mcpServers: [] })
+      acpSessionId = created.sessionId
+    }
+    if (acpSessionId && supportsLoad) {
+      try {
+        await agent.loadSession!({ sessionId: acpSessionId, cwd: options.cwd, mcpServers: [] })
+      } catch (error) {
+        const code = error instanceof RequestError ? error.code : null
+        if (code !== ACP_RESOURCE_NOT_FOUND && code !== ACP_INVALID_PARAMS) throw error
+        await createSession()
+        await options.onEvent({ type: 'diagnostic', level: 'warning', message: "Claude no longer has the earlier session, so it starts fresh and can't see the conversation above." })
+      }
+    } else {
+      await createSession()
+    }
+    replaying = false
+  } catch (error) {
+    await stop()
+    throw error
+  }
+  void connection
+
+  return {
+    get acpSessionId() {
+      return acpSessionId!
+    },
+    get busy() {
+      return active
+    },
+    async sendTurn(text) {
+      if (active) throw new Error('Claude is already working on a turn.')
+      active = true
+      try {
+        const response = await agent.prompt({ sessionId: acpSessionId!, prompt: [{ type: 'text', text }] })
+        return { stopReason: response.stopReason }
+      } finally {
+        active = false
+        // A question the agent gave up on never hears a cancellation otherwise.
+        for (const [requestId, request] of [...pending]) {
+          request.drain()
+          pending.delete(requestId)
+          await options.onEvent({ type: 'request_resolved', requestId, resolution: { cancelled: true } })
+        }
+      }
+    },
+    async cancel() {
+      if (!active) return
+      await agent.cancel({ sessionId: acpSessionId! })
+      drain()
+    },
+    resolveRequest(requestId, resolution) {
+      const request = pending.get(requestId)
+      if (!request) throw new Error('That request is no longer pending.')
+      pending.delete(requestId)
+      request.resolve(resolution)
+    },
+    stop,
+  }
+}

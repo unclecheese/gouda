@@ -6,6 +6,8 @@ import { SettingsDialog } from '../views/SettingsDialog.tsx'
 import { NewWorktreeDialog } from '../views/NewWorktreeDialog.tsx'
 import { ArchiveView } from '../views/ArchiveView.tsx'
 import { worktreeMenu } from '../state/worktrees.ts'
+import { newSession } from '../state/sessions.ts'
+import { Agent, createAgentTranscripts } from './Agent.tsx'
 import { Footer } from './Footer.tsx'
 import { MainPanel } from './MainPanel.tsx'
 import { CollapsedProject, ProjectsRail } from './ProjectsRail.tsx'
@@ -20,6 +22,7 @@ export function Shell() {
   const app = useApp()
   const [menu, setMenu] = createSignal<{ x: number; y: number; items: ContextMenuItem[] } | null>(null)
   const [creating, setCreating] = createSignal(false)
+  const transcripts = createAgentTranscripts()
   const addProject = () => void pickProject(app)
   return (
     <div class="app">
@@ -37,12 +40,12 @@ export function Shell() {
         <SectionsRail top={app.ui.railCollapsed ? <CollapsedProject onAdd={addProject} /> : undefined} />
         <Sidebar onNewWorktree={() => setCreating(true)} onAddProject={addProject} onWorktreeContextMenu={(worktree, e) => setMenu({ x: e.clientX, y: e.clientY, items: worktreeMenu(app, worktree) })} />
         <MainPanel
-          agent={() => <EmptyState icon="agent" title="No sessions" body="Start a Claude session in this worktree with new." />}
+          agent={() => <Agent transcripts={transcripts} />}
           changes={() => <ComingSoon icon="changes" title="Changes" />}
           terminal={() => <ComingSoon icon="terminal" title="Terminal" />}
           archive={() => <ArchiveView />}
           usage={() => <UsageMeter percent={null} title="Usage (coming soon)" />}
-          onNewSession={() => {}}
+          onNewSession={() => void newSession(app)}
         />
         <ToolsRail />
       </div>

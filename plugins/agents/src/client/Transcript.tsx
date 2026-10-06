@@ -1,0 +1,196 @@
+import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch } from 'solid-js'
+import type { Session } from '@gouda/protocol/domain.ts'
+import { Icon } from '@gouda/ui/kit.tsx'
+import type { AgentEventRecord, AgentToolCall, RequestResolution } from '../contract/events.ts'
+import { Markdown } from './markdown.tsx'
+import { currentActivity, formatDuration, lastPromptAt, pendingRequest, toBlocks, toolSubject, toolVerb, type AgentItem } from './model.ts'
+import { RequestCard, resolutionLabel } from './RequestCard.tsx'
+
+const clock = (at: number) => {
+  const d = new Date(at)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
+export function Transcript(props: {
+  session: Session
+  root: string
+  records: AgentEventRecord[]
+  onAnswer(requestId: string, resolution: RequestResolution): void
+  onTypeInstead(): void
+}) {
+  let scroller: HTMLDivElement | undefined
+  let pinned = true
+  const blocks = createMemo(() => toBlocks(props.records))
+  const live = createMemo(() => pendingRequest(props.records))
+  const [now, setNow] = createSignal(Date.now())
+  const tick = setInterval(() => setNow(Date.now()), 1000)
+  onCleanup(() => clearInterval(tick))
+
+  const onScroll = () => {
+    if (scroller) pinned = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80
+  }
+  createEffect(on(() => [props.records.length, props.records.at(-1), props.session.state], () => {
+    if (pinned && scroller) queueMicrotask(() => scroller && (scroller.scrollTop = scroller.scrollHeight))
+  }))
+  createEffect(on(() => props.session.id, () => {
+    pinned = true
+  }))
+
+  const lastAgentEnd = () => {
+    const last = blocks().at(-1)
+    return last?.kind === 'agent' && last.endedAt ? last : null
+  }
+
+  return (
+    <div class="transcript" ref={scroller} onScroll={onScroll}>
+      <div class="transcript-inner">
+        <div class="session-line">session · {props.session.title} · started {clock(props.session.createdAt)}</div>
+        <For each={blocks()}>
+          {(block) => (
+            <div class="turn">
+              <span class="turn-time">{clock(block.at)}</span>
+              <div class="turn-body" style={block.kind === 'user' ? { gap: '6px' } : undefined}>
+                <Show
+                  when={block.kind === 'agent' && block}
+                  fallback={
+                    <>
+                      <span class="speaker">you</span>
+                      <div class="prompt-card"><span class="glyph">›</span><span class="text">{(block as { text: string }).text}</span></div>
+                    </>
+                  }
+                >
+                  {(agent) => (
+                    <>
+                      <span class="speaker" data-agent>claude</span>
+                      <For each={agent().items}>
+                        {(item) => <Item item={item} root={props.root} live={live()?.requestId} onAnswer={props.onAnswer} onTypeInstead={props.onTypeInstead} />}
+                      </For>
+                    </>
+                  )}
+                </Show>
+              </div>
+            </div>
+          )}
+        </For>
+        <Switch>
+          <Match when={props.session.state === 'running'}>
+            <div class="status-line">
+              <span class="working-dot" />
+              <span class="working">working</span>
+              <span>{[currentActivity(props.records), lastPromptAt(props.records) ? formatDuration(now() - lastPromptAt(props.records)!) : null].filter(Boolean).join(' · ')}</span>
+              <span class="g-kbd" style={{ 'margin-left': '6px' }}>esc</span>
+              <span class="hint">interrupt</span>
+            </div>
+          </Match>
+          <Match when={props.session.state === 'idle' && lastAgentEnd()}>
+            {(block) => {
+              const started = lastPromptAt(props.records)
+              return (
+                <div class="status-line">
+                  <span class="idle-dot" />
+                  idle{started ? ` · finished in ${formatDuration(block().endedAt! - started)}` : ''}
+                </div>
+              )
+            }}
+          </Match>
+        </Switch>
+      </div>
+    </div>
+  )
+}
+
+function Item(props: { item: AgentItem; root: string; live: string | undefined; onAnswer(requestId: string, resolution: RequestResolution): void; onTypeInstead(): void }) {
+  return (
+    <Switch>
+      <Match when={props.item.kind === 'text' && props.item}>{(item) => <Markdown class="agent-text" text={item().text} />}</Match>
+      <Match when={props.item.kind === 'reasoning' && props.item}>
+        {(item) => (
+          <details class="reasoning">
+            <summary>thinking</summary>
+            <Markdown text={item().text} />
+          </details>
+        )}
+      </Match>
+      <Match when={props.item.kind === 'tools' && props.item}>
+        {(item) => (
+          <div class="tool-list">
+            <For each={item().tools}>{(tool) => <ToolRow tool={tool} root={props.root} />}</For>
+          </div>
+        )}
+      </Match>
+      <Match when={props.item.kind === 'plan' && props.item}>
+        {(item) => {
+          const done = () => item().entries.filter((e) => e.status === 'completed').length
+          return (
+            <div class="plan-card">
+              <span class="g-label">todo · {done()}/{item().entries.length}</span>
+              <For each={item().entries}>
+                {(entry) => (
+                  <div class="plan-entry" data-status={entry.status}>
+                    <span class="box">{entry.status === 'completed' ? '[x]' : entry.status === 'in_progress' ? '[~]' : '[ ]'}</span>
+                    <span class="text">{entry.text}</span>
+                  </div>
+                )}
+              </For>
+            </div>
+          )
+        }}
+      </Match>
+      <Match when={props.item.kind === 'request' && props.item}>
+        {(item) => (
+          <Show
+            when={item().request.resolution === undefined}
+            fallback={
+              <div class="resolved-request">
+                <Icon name="check" size={12} style={{ color: 'var(--good)' }} />
+                <span class="what">{item().request.title}</span>
+                <span>→ {resolutionLabel(item().request)}</span>
+              </div>
+            }
+          >
+            <div style={{ 'margin-left': '-70px' }}>
+              <RequestCard
+                request={item().request}
+                live={props.live === item().request.requestId}
+                onAnswer={(resolution) => props.onAnswer(item().request.requestId, resolution)}
+                onTypeInstead={props.onTypeInstead}
+              />
+            </div>
+          </Show>
+        )}
+      </Match>
+      <Match when={props.item.kind === 'error' && props.item}>
+        {(item) => <div class="error-card"><Icon name="alert" size={14} />{item().message}</div>}
+      </Match>
+      <Match when={props.item.kind === 'notice' && props.item}>{(item) => <div class="notice">{item().message}</div>}</Match>
+    </Switch>
+  )
+}
+
+function ToolRow(props: { tool: AgentToolCall; root: string }) {
+  const [open, setOpen] = createSignal(false)
+  const detail = () => props.tool.output ?? props.tool.input
+  return (
+    <>
+      <div
+        class="tool-row"
+        data-status={props.tool.status ?? 'completed'}
+        data-expandable={detail() ? '' : undefined}
+        title={props.tool.title}
+        onClick={() => detail() && setOpen(!open())}
+      >
+        <span class="dot">●</span>
+        <span class="verb">{toolVerb(props.tool)}</span>
+        <span class="subject">{toolSubject(props.tool, props.root)}</span>
+        <span class="meta">
+          <Show when={props.tool.additions != null}>
+            <span class="add">+{props.tool.additions}</span>
+            <Show when={props.tool.deletions}><span class="del">−{props.tool.deletions}</span></Show>
+          </Show>
+          <Show when={props.tool.status === 'failed'}><span class="del">failed</span></Show>
+        </span>
+      </div>
+      <Show when={open() && detail()}>{(text) => <pre class="tool-detail">{text()}</pre>}</Show>
+    </>
+  )
+}

@@ -11,10 +11,10 @@ export type TestService = Awaited<ReturnType<typeof bootService>>
 export async function bootService(options: Partial<ServiceOptions> = {}) {
   const dataDir = options.dataDir ?? await mkdtemp(join(tmpdir(), 'gouda-test-'))
   const service = createService({
-    dataDir,
     dataKey: '0'.repeat(64),
     env: process.env,
     ...options,
+    dataDir,
   })
   const { port, token } = await service.listen(0)
   const url = `http://127.0.0.1:${port}`

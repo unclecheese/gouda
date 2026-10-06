@@ -1,0 +1,56 @@
+// Normalized transcript events, a trimmed copy of acorn's AgentNormalizedEvent
+// (plugins/agents/src/contract/wire.ts @ 4311a678e).
+
+export type AgentPermissionOption = {
+  id: string
+  label: string
+  kind: 'allow_once' | 'allow_always' | 'reject_once' | 'reject_always' | 'other'
+}
+
+export type AgentQuestion = {
+  id: string
+  header?: string
+  prompt: string
+  options?: Array<{ id: string; label: string; description?: string }>
+  multiple?: boolean
+}
+
+export type AgentToolCall = {
+  id: string
+  title: string
+  kind?: string
+  /** Absent means unchanged: an update that only carries output must not reset a finished call. */
+  status?: 'pending' | 'running' | 'completed' | 'failed'
+  input?: string
+  output?: string
+  /** Lines added and removed, summed across the call's file changes. */
+  additions?: number
+  deletions?: number
+  path?: string
+}
+
+export type AgentPlanEntry = { id: string; text: string; status: 'pending' | 'in_progress' | 'completed' }
+
+export type AgentUsage = { contextUsed?: number; contextSize?: number; cost?: { amount: number; currency: string } }
+
+export type AgentRequestKind = 'permission' | 'question' | 'elicitation'
+
+export type AgentEvent =
+  | { type: 'user_message'; text: string }
+  | { type: 'assistant_message'; text: string; messageId?: string; append?: boolean }
+  | { type: 'reasoning'; text: string; messageId?: string; append?: boolean }
+  | { type: 'tool'; tool: AgentToolCall }
+  | { type: 'plan'; entries: AgentPlanEntry[] }
+  | { type: 'usage'; usage: AgentUsage }
+  | { type: 'request'; requestId: string; kind: AgentRequestKind; title: string; detail?: string; options?: AgentPermissionOption[]; questions?: AgentQuestion[]; resolution?: unknown }
+  | { type: 'request_resolved'; requestId: string; resolution: unknown }
+  | { type: 'file_change'; path: string; patch: string; changeId: string; snippet?: boolean }
+  | { type: 'session_title'; title: string }
+  | { type: 'turn_completed'; stopReason?: string }
+  | { type: 'error'; code: string; message: string }
+  | { type: 'diagnostic'; level: 'info' | 'warning'; message: string }
+
+/** A stored transcript row. Streaming updates to the same message or tool call rewrite one row. */
+export type AgentEventRecord = { sessionId: string; seq: number; event: AgentEvent; at: number }
+
+export type RequestResolution = { optionId: string } | { answers: Record<string, string | string[]> } | { cancelled: true }

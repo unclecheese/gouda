@@ -13,11 +13,14 @@
   },
   "dependencies": {
     "@gouda/core": "workspace:*",
+    "@gouda/plugin-agents": "workspace:*",
     "@gouda/protocol": "workspace:*",
     "@gouda/ui": "workspace:*",
     "@tauri-apps/api": "^2.9.0",
     "@tauri-apps/plugin-dialog": "^2.4.0",
     "@tauri-apps/plugin-opener": "^2.5.0",
+    "dompurify": "^3.4.12",
+    "marked": "^16.0.0",
     "solid-js": "catalog:"
   },
   "devDependencies": {

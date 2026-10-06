@@ -34,6 +34,12 @@ function createApp(api: ApiClient) {
   const sessionsFor = (worktreeId: string) =>
     data.sessions.filter((s) => s.worktreeId === worktreeId && s.closedAt == null).sort((a, b) => a.order - b.order)
   const stateOf = (worktreeId: string): SessionState => mergeStates(sessionsFor(worktreeId).map((s) => s.state))
+  const session = createMemo(() => {
+    const w = worktree()
+    if (!w) return null
+    const list = sessionsFor(w.id)
+    return list.find((s) => s.id === ui.sessionByWorktree[w.id]) ?? list.at(-1) ?? null
+  })
   const projectNeedsInput = (projectId: string) =>
     data.worktrees.some((w) => w.projectId === projectId && w.archivedAt == null && stateOf(w.id) === 'needs_input')
   const attentionCount = createMemo(() =>
@@ -55,12 +61,19 @@ function createApp(api: ApiClient) {
 
   const loadProjects = async () => replace('projects', await api.get<Project[]>('/v1/projects'))
   const loadWorktrees = async () => replace('worktrees', await api.get<Worktree[]>('/v1/worktrees'))
+  const loadSessions = async () => replace('sessions', await api.get<Session[]>('/v1/sessions'))
   const loadGit = async () => setData('git', reconcile(await api.get<Record<string, GitStatus>>('/v1/git/status')))
-  const refresh = () => Promise.all([loadProjects(), loadWorktrees(), loadGit()]).catch(fail)
+  const refresh = () => Promise.all([loadProjects(), loadWorktrees(), loadGit(), loadSessions()]).catch(fail)
   void refresh()
   const unsubscribers = [
     api.on('projects:changed', () => void loadProjects().catch(fail)),
     api.on('worktrees:changed', () => void loadWorktrees().catch(fail)),
+    api.on('agents:session', (session: Session) => {
+      const at = data.sessions.findIndex((s) => s.id === session.id)
+      if (at >= 0) setData('sessions', at, reconcile(session))
+      else setData('sessions', data.sessions.length, session)
+    }),
+    api.on('agents:sessions-changed', () => void loadSessions().catch(fail)),
     api.on('git:status', (payload: { worktreeId: string; status: GitStatus }) => setData('git', payload.worktreeId, payload.status)),
   ]
   onCleanup(() => unsubscribers.forEach((off) => off()))
@@ -73,6 +86,7 @@ function createApp(api: ApiClient) {
     fail,
     refresh,
     sessionsFor,
+    session,
     stateOf,
     projectNeedsInput,
     attentionCount,

@@ -1,0 +1,86 @@
+import { createMemo, onCleanup, onMount, Show } from 'solid-js'
+import type { Session } from '@gouda/protocol/domain.ts'
+import { Button, EmptyState } from '@gouda/ui/kit.tsx'
+import type { RequestResolution } from '../contract/events.ts'
+import type { AgentsApi } from './api.ts'
+import { Composer, type ComposerHandle } from './Composer.tsx'
+import { SessionTabs } from './SessionTabs.tsx'
+import { Transcript } from './Transcript.tsx'
+import type { Transcripts } from './transcripts.ts'
+import './agent.css'
+
+export function AgentView(props: {
+  api: AgentsApi
+  transcripts: Transcripts
+  worktreeName: string
+  worktreePath: string
+  sessions: Session[]
+  activeId: string | null
+  onSelect(id: string): void
+  onNew(): void
+  onClose(id: string): void
+  onError(error: unknown): void
+}) {
+  let composer: ComposerHandle | undefined
+  const active = createMemo(() => props.sessions.find((s) => s.id === props.activeId) ?? props.sessions[0] ?? null)
+
+  const send = async (text: string) => {
+    const session = active()
+    if (!session) return false
+    try {
+      await props.api.post(`/v1/sessions/${session.id}/prompt`, { text })
+      return true
+    } catch (error) {
+      props.onError(error)
+      return false
+    }
+  }
+  const interrupt = () => {
+    const session = active()
+    if (session) props.api.post(`/v1/sessions/${session.id}/cancel`).catch(props.onError)
+  }
+  const answer = (requestId: string, resolution: RequestResolution) => {
+    const session = active()
+    if (session) props.api.post(`/v1/sessions/${session.id}/requests/${requestId}`, resolution).catch(props.onError)
+  }
+
+  const onKey = (event: KeyboardEvent) => {
+    if (event.key !== 'Escape' || active()?.state !== 'running') return
+    if (document.querySelector('.g-overlay')) return
+    event.preventDefault()
+    interrupt()
+  }
+  onMount(() => window.addEventListener('keydown', onKey))
+  onCleanup(() => window.removeEventListener('keydown', onKey))
+
+  return (
+    <div class="agent">
+      <SessionTabs sessions={props.sessions} activeId={active()?.id ?? null} onSelect={props.onSelect} onNew={props.onNew} onClose={props.onClose} />
+      <Show
+        when={active()}
+        keyed
+        fallback={<EmptyState icon="agent" title="No sessions" body={`Start a Claude session in ${props.worktreeName}.`} action={<Button variant="filled" icon="plus" onClick={() => props.onNew()}>new</Button>} />}
+      >
+        {(session) => (
+          <>
+            <Transcript
+              session={session}
+              root={props.worktreePath}
+              records={props.transcripts.records(session.id)}
+              onAnswer={answer}
+              onTypeInstead={() => composer?.focus()}
+            />
+            <Composer
+              placeholder={`Tell Claude what to do in ${props.worktreeName}`}
+              running={session.state === 'running'}
+              disabled={session.closedAt != null}
+              onSend={send}
+              onInterrupt={interrupt}
+              ref={(handle) => (composer = handle)}
+            />
+          </>
+        )}
+      </Show>
+    </div>
+  )
+}

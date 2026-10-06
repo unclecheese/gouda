@@ -1,0 +1,157 @@
+// Ported from acorn's acpNormalizer (plugins/agents/src/server/drivers/acpNormalizer.ts @ 4311a678e),
+// trimmed to what Gouda's transcript renders: no subagent roster, web activity or config options.
+import type { CreateElicitationRequest, CreateElicitationResponse, RequestPermissionRequest, SessionUpdate, ToolCallContent, ToolCallLocation } from '@agentclientprotocol/sdk'
+import type { AgentEvent, AgentPermissionOption, AgentToolCall } from '../contract/events.ts'
+import { formElicitationResponse, normalizeFormElicitation } from './formElicitation.ts'
+import { diffHunks, hunksText } from './patchText.ts'
+
+const permissionKind = (kind: string): AgentPermissionOption['kind'] =>
+  kind === 'allow_once' || kind === 'allow_always' || kind === 'reject_once' || kind === 'reject_always' ? kind : 'other'
+
+export function normalizeAcpPermission(requestId: string, request: RequestPermissionRequest): AgentEvent {
+  return {
+    type: 'request',
+    requestId,
+    kind: 'permission',
+    title: request.toolCall.title ?? 'Allow tool?',
+    detail: request.toolCall.kind ?? undefined,
+    options: request.options.map((option) => ({ id: option.optionId, label: option.name, kind: permissionKind(option.kind) })),
+  }
+}
+
+export function normalizeAcpElicitation(requestId: string, request: CreateElicitationRequest): AgentEvent {
+  return normalizeFormElicitation(requestId, {
+    message: request.message,
+    requestedSchema: 'requestedSchema' in request ? request.requestedSchema : undefined,
+  })
+}
+
+export function acpElicitationResponse(request: CreateElicitationRequest, resolution: unknown): CreateElicitationResponse {
+  return formElicitationResponse({
+    message: request.message,
+    requestedSchema: 'requestedSchema' in request ? request.requestedSchema : undefined,
+  }, resolution) as CreateElicitationResponse
+}
+
+// Command output arrives fenced as markdown (```console …```); the transcript shows it as plain text.
+function unfenced(text: string): string {
+  const trimmed = text.trim()
+  if (!trimmed.startsWith('```') || !trimmed.endsWith('```')) return text
+  const firstBreak = trimmed.indexOf('\n')
+  return firstBreak < 0 ? text : trimmed.slice(firstBreak + 1, -3).trimEnd()
+}
+
+const asRecord = (value: unknown): Record<string, unknown> | null =>
+  typeof value === 'object' && value != null && !Array.isArray(value) ? (value as Record<string, unknown>) : null
+
+const toolInput = (rawInput: unknown): string | undefined => {
+  const record = asRecord(rawInput)
+  if (!record || !Object.keys(record).length) return undefined
+  try {
+    return JSON.stringify(record, null, 2)
+  } catch {
+    return undefined
+  }
+}
+
+/** The path a call is about, for the `verb  path` row: the first location, or a path-ish parameter. */
+const toolPath = (update: { locations?: readonly ToolCallLocation[] | null; rawInput?: unknown }): string | undefined => {
+  const location = update.locations?.[0]?.path
+  if (location) return location
+  const input = asRecord(update.rawInput)
+  for (const key of ['file_path', 'path', 'notebook_path', 'pattern', 'command', 'url']) {
+    const value = input?.[key]
+    if (typeof value === 'string' && value) return value
+  }
+  return undefined
+}
+
+function toolStatus(status: string | null | undefined): AgentToolCall['status'] {
+  if (status === 'completed') return 'completed'
+  if (status === 'failed') return 'failed'
+  if (status === 'pending') return 'pending'
+  if (status === 'in_progress') return 'running'
+  return undefined
+}
+
+// A call's diff blocks as one file change per file. See acorn's acpFileChanges for why a block
+// without a matching location is treated as an excerpt.
+function acpFileChanges(blocks: readonly ToolCallContent[], locations: readonly ToolCallLocation[], toolCallId: string) {
+  const files = new Map<string, { hunks: ReturnType<typeof diffHunks>; added: number; snippet: boolean }>()
+  blocks.forEach((block, at) => {
+    if (block.type !== 'diff') return
+    const file = files.get(block.path) ?? { hunks: [], added: 0, snippet: false }
+    files.set(block.path, file)
+    const location = locations[at]
+    const line = locations.length === blocks.length && location?.path === block.path ? location.line : null
+    const hunks = line == null
+      ? diffHunks(block.oldText ?? '', block.newText)
+      : diffHunks(block.oldText ?? '', block.newText, { old: line - 1 - file.added, new: line - 1 })
+    file.hunks.push(...hunks)
+    file.added += hunks.reduce((sum, hunk) => sum + hunk.newLines - hunk.oldLines, 0)
+    if (line == null && block.oldText != null) file.snippet = true
+  })
+  return [...files].map(([path, file]) => {
+    let additions = 0
+    let deletions = 0
+    for (const hunk of file.hunks) {
+      for (const line of hunk.lines) {
+        if (line.startsWith('+')) additions++
+        else if (line.startsWith('-')) deletions++
+      }
+    }
+    return { path, patch: hunksText(file.hunks), changeId: toolCallId, snippet: file.snippet, additions, deletions }
+  })
+}
+
+export function normalizeAcpUpdate(update: SessionUpdate): AgentEvent[] {
+  switch (update.sessionUpdate) {
+    case 'agent_message_chunk':
+      return update.content.type === 'text'
+        ? [{ type: 'assistant_message', text: update.content.text, messageId: update.messageId ?? undefined, append: true }]
+        : []
+    case 'agent_thought_chunk':
+      return update.content.type === 'text'
+        ? [{ type: 'reasoning', text: update.content.text, messageId: update.messageId ?? undefined, append: true }]
+        : []
+    case 'tool_call':
+    case 'tool_call_update': {
+      const blocks = update.content ?? []
+      const text = blocks
+        .flatMap((content) => (content.type === 'content' && content.content.type === 'text' ? [unfenced(content.content.text)] : []))
+        .join('\n')
+      const status = toolStatus(update.status) ?? (update.sessionUpdate === 'tool_call' ? 'pending' : undefined)
+      const changes = acpFileChanges(blocks, update.locations ?? [], update.toolCallId)
+      const additions = changes.reduce((n, c) => n + c.additions, 0)
+      const deletions = changes.reduce((n, c) => n + c.deletions, 0)
+      const path = toolPath(update) ?? changes[0]?.path
+      return [
+        {
+          type: 'tool',
+          tool: {
+            id: update.toolCallId,
+            title: update.title ?? '',
+            kind: update.kind ?? undefined,
+            status,
+            input: toolInput(update.rawInput),
+            output: text || undefined,
+            ...(path ? { path } : {}),
+            ...(changes.length ? { additions, deletions } : {}),
+          },
+        },
+        ...changes.map((c): AgentEvent => ({ type: 'file_change', path: c.path, patch: c.patch, changeId: c.changeId, ...(c.snippet ? { snippet: true } : {}) })),
+      ]
+    }
+    case 'plan':
+      return [{ type: 'plan', entries: update.entries.map((entry, index) => ({ id: `plan-${index}`, text: entry.content, status: entry.status })) }]
+    case 'usage_update':
+      return [{
+        type: 'usage',
+        usage: { contextUsed: update.used, contextSize: update.size, cost: update.cost ? { amount: update.cost.amount, currency: update.cost.currency } : undefined },
+      }]
+    case 'session_info_update':
+      return update.title ? [{ type: 'session_title', title: update.title }] : []
+    default:
+      return []
+  }
+}

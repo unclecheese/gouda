@@ -1,0 +1,113 @@
+import { randomUUID } from 'node:crypto'
+import type { Session, SessionState } from '@gouda/protocol/domain.ts'
+import { openDatabase, type Database, type Row } from '@gouda/server/db.ts'
+import type { AgentEvent, AgentEventRecord } from '../contract/events.ts'
+
+const MIGRATIONS = [
+  `CREATE TABLE sessions (
+    id TEXT PRIMARY KEY,
+    worktree_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    harness TEXT NOT NULL,
+    acp_session_id TEXT,
+    state TEXT NOT NULL,
+    sort INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    closed_at INTEGER
+  );
+  CREATE INDEX sessions_worktree ON sessions(worktree_id);
+  CREATE TABLE events (
+    session_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    payload TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (session_id, seq)
+  );`,
+]
+
+const toSession = (row: Row): Session => ({
+  id: row.id as string,
+  worktreeId: row.worktree_id as string,
+  title: row.title as string,
+  harness: 'claude',
+  acpSessionId: (row.acp_session_id as string | null) ?? null,
+  state: row.state as SessionState,
+  order: row.sort as number,
+  createdAt: row.created_at as number,
+  closedAt: (row.closed_at as number | null) ?? null,
+})
+
+export class SessionStore {
+  readonly db: Database
+
+  constructor(dataDir: string) {
+    this.db = openDatabase(dataDir, 'agents.sqlite', MIGRATIONS)
+  }
+
+  list(worktreeId?: string): Session[] {
+    const rows = worktreeId
+      ? this.db.all('SELECT * FROM sessions WHERE worktree_id = ? ORDER BY sort, created_at', worktreeId)
+      : this.db.all('SELECT * FROM sessions ORDER BY sort, created_at')
+    return rows.map(toSession)
+  }
+
+  get(id: string): Session | undefined {
+    const row = this.db.get('SELECT * FROM sessions WHERE id = ?', id)
+    return row ? toSession(row) : undefined
+  }
+
+  insert(worktreeId: string): Session {
+    const id = randomUUID()
+    const count = this.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sessions WHERE worktree_id = ?', worktreeId)?.n ?? 0
+    const order = this.db.get<{ n: number }>('SELECT COALESCE(MAX(sort), -1) + 1 AS n FROM sessions WHERE worktree_id = ?', worktreeId)?.n ?? 0
+    this.db.run(
+      'INSERT INTO sessions (id, worktree_id, title, harness, acp_session_id, state, sort, created_at, closed_at) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, NULL)',
+      id, worktreeId, `session ${count + 1}`, 'claude', 'idle', order, Date.now(),
+    )
+    return this.get(id)!
+  }
+
+  update(id: string, patch: Partial<Pick<Session, 'title' | 'acpSessionId' | 'state' | 'closedAt'>>): Session {
+    const next = { ...this.get(id)!, ...patch }
+    this.db.run('UPDATE sessions SET title = ?, acp_session_id = ?, state = ?, closed_at = ? WHERE id = ?', next.title, next.acpSessionId, next.state, next.closedAt, id)
+    return next
+  }
+
+  /** Nothing is live after a restart, so whatever a session was doing, it's idle now. */
+  resetStates(): void {
+    this.db.run("UPDATE sessions SET state = 'idle' WHERE state != 'idle'")
+  }
+
+  deleteForWorktree(worktreeId: string): void {
+    this.db.transaction(() => {
+      this.db.run('DELETE FROM events WHERE session_id IN (SELECT id FROM sessions WHERE worktree_id = ?)', worktreeId)
+      this.db.run('DELETE FROM sessions WHERE worktree_id = ?', worktreeId)
+    })
+  }
+
+  events(sessionId: string): AgentEventRecord[] {
+    return this.db
+      .all<{ seq: number; payload: string; at: number }>('SELECT seq, payload, at FROM events WHERE session_id = ? ORDER BY seq', sessionId)
+      .map((row) => ({ sessionId, seq: row.seq, event: JSON.parse(row.payload) as AgentEvent, at: row.at }))
+  }
+
+  event(sessionId: string, seq: number): AgentEventRecord | undefined {
+    const row = this.db.get<{ payload: string; at: number }>('SELECT payload, at FROM events WHERE session_id = ? AND seq = ?', sessionId, seq)
+    return row ? { sessionId, seq, event: JSON.parse(row.payload) as AgentEvent, at: row.at } : undefined
+  }
+
+  append(sessionId: string, event: AgentEvent): AgentEventRecord {
+    const seq = (this.db.get<{ n: number }>('SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM events WHERE session_id = ?', sessionId)?.n) ?? 1
+    const at = Date.now()
+    this.db.run('INSERT INTO events (session_id, seq, payload, at) VALUES (?, ?, ?, ?)', sessionId, seq, JSON.stringify(event), at)
+    return { sessionId, seq, event, at }
+  }
+
+  rewrite(record: AgentEventRecord): void {
+    this.db.run('UPDATE events SET payload = ? WHERE session_id = ? AND seq = ?', JSON.stringify(record.event), record.sessionId, record.seq)
+  }
+
+  close(): void {
+    this.db.close()
+  }
+}
