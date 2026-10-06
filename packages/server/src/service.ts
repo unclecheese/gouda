@@ -1,0 +1,123 @@
+import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { mkdirSync } from 'node:fs'
+import type { Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { serve } from '@hono/node-server'
+import { Hono } from 'hono'
+import { cors } from 'hono/cors'
+import { WebSocketServer } from 'ws'
+import type { Health } from '@gouda/protocol/health.ts'
+import { EventBus } from './events.ts'
+import { openDatabase, type Database } from './db.ts'
+import { HttpError } from './http.ts'
+
+export type ServiceContext = {
+  app: Hono
+  db: Database
+  events: EventBus
+  dataDir: string
+  dataKey: string
+  env: NodeJS.ProcessEnv
+  onClose(fn: () => void | Promise<void>): void
+}
+
+export type ServerPlugin = {
+  id: string
+  init(ctx: ServiceContext): void | Promise<void>
+}
+
+export type ServiceOptions = {
+  dataDir: string
+  dataKey: string
+  env: NodeJS.ProcessEnv
+  plugins?: ServerPlugin[]
+  token?: string
+}
+
+export const VERSION = '0.1.0'
+
+const tokensMatch = (a: string, b: string): boolean => {
+  const left = Buffer.from(a)
+  const right = Buffer.from(b)
+  return left.length === right.length && timingSafeEqual(left, right)
+}
+
+export function createService(options: ServiceOptions) {
+  mkdirSync(options.dataDir, { recursive: true })
+  const token = options.token ?? randomBytes(32).toString('hex')
+  const events = new EventBus()
+  const db = openDatabase(options.dataDir)
+  const closers: Array<() => void | Promise<void>> = []
+  const app = new Hono()
+
+  app.use('/v1/*', cors({ origin: (origin) => origin, allowHeaders: ['authorization', 'content-type'], allowMethods: ['GET', 'POST', 'PATCH', 'DELETE'] }))
+  app.use('/v1/*', async (c, next) => {
+    if (c.req.method === 'OPTIONS') return next()
+    const header = c.req.header('authorization') ?? ''
+    const presented = header.startsWith('Bearer ') ? header.slice(7) : ''
+    if (!tokensMatch(presented, token)) return c.json({ error: 'unauthorized' }, 401)
+    return next()
+  })
+  app.onError((error, c) => {
+    if (error instanceof HttpError) return c.json({ error: error.code, message: error.message }, error.status)
+    console.error(error)
+    return c.json({ error: 'internal', message: error instanceof Error ? error.message : String(error) }, 500)
+  })
+
+  app.get('/v1/health', (c) => c.json({ ok: true, version: VERSION, dataDir: options.dataDir } satisfies Health))
+
+  const ctx: ServiceContext = {
+    app,
+    db,
+    events,
+    dataDir: options.dataDir,
+    dataKey: options.dataKey,
+    env: options.env,
+    onClose: (fn) => closers.push(fn),
+  }
+  const ready = (async () => {
+    for (const plugin of options.plugins ?? []) await plugin.init(ctx)
+  })()
+
+  let server: Server | null = null
+  let wss: WebSocketServer | null = null
+
+  return {
+    app,
+    ctx,
+    events,
+    db,
+    async listen(port: number): Promise<{ port: number; token: string }> {
+      await ready
+      server = await new Promise<Server>((resolve) => {
+        const s = serve({ fetch: app.fetch, port, hostname: '127.0.0.1' }, () => resolve(s as Server)) as Server
+      })
+      wss = new WebSocketServer({ noServer: true })
+      server.on('upgrade', (req, socket, head) => {
+        const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+        if (url.pathname !== '/v1/events' || !tokensMatch(url.searchParams.get('token') ?? '', token)) {
+          socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n')
+          socket.destroy()
+          return
+        }
+        wss!.handleUpgrade(req, socket, head, (ws) => {
+          const unsubscribe = events.subscribe((channel, payload) => {
+            if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ channel, payload }))
+          })
+          ws.on('close', unsubscribe)
+        })
+      })
+      return { port: (server.address() as AddressInfo).port, token }
+    },
+    async close(): Promise<void> {
+      for (const fn of closers.reverse()) await fn()
+      for (const client of wss?.clients ?? []) client.terminate()
+      wss?.close()
+      await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()))
+      server?.closeAllConnections?.()
+      db.close()
+    },
+  }
+}
+
+export type Service = ReturnType<typeof createService>

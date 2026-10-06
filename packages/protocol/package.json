@@ -1,0 +1,11 @@
+{
+  "name": "@gouda/protocol",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  }
+}

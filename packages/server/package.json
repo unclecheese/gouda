@@ -1,0 +1,24 @@
+{
+  "name": "@gouda/server",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*",
+    "./testkit": "./test/testkit.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@gouda/core": "workspace:*",
+    "@gouda/protocol": "workspace:*",
+    "@hono/node-server": "^2.0.11",
+    "hono": "catalog:",
+    "jose": "^6.2.3",
+    "ws": "^8.21.0"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.5.13"
+  }
+}

@@ -1,0 +1,30 @@
+# Gouda
+
+A macOS app for managing agent sessions across projects and worktrees.
+
+Design: `Gouda.html` and `DESIGN.md`. Phase 1 spec: `docs/spec/phase-1.md` and [#1](https://github.com/unclecheese/gouda/issues/1).
+
+## Running
+
+You'll need macOS, Node 24+, pnpm, Rust, and the `claude` CLI on your `PATH`.
+
+```sh
+pnpm install
+pnpm dev          # Tauri shell + Vite renderer; the shell supervises the Node service
+pnpm test         # vitest across every package
+pnpm typecheck
+```
+
+`GOUDA_DATA_DIR` overrides the data folder (`~/Library/Application Support/Gouda`).
+
+## Layout
+
+```
+apps/desktop/      Tauri shell (src-tauri) and SolidJS renderer (src)
+apps/service/      Node service entry: boots the server with its plugins, prints the handshake
+packages/protocol/ wire and domain types
+packages/server/   Hono server, SQLite, events, core services
+packages/core/     pure domain logic
+packages/ui/       tokens and component kit
+plugins/*          feature packages with server/client/contract halves
+```

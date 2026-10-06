@@ -1,0 +1,61 @@
+import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
+import { createContext, createSignal, onCleanup, onMount, useContext, type Accessor, type ParentProps } from 'solid-js'
+import { createApiClient, type ApiClient, type Endpoint } from './client.ts'
+
+export type ServiceStatus = 'connecting' | 'ready' | 'lost'
+
+type ServiceValue = { client: Accessor<ApiClient | null>; status: Accessor<ServiceStatus> }
+
+const ServiceContext = createContext<ServiceValue>()
+
+export function useApi(): ApiClient {
+  const value = useContext(ServiceContext)
+  const client = value?.client()
+  if (!client) throw new Error('useApi() called before the service is ready')
+  return client
+}
+
+export function useService(): ServiceValue {
+  const value = useContext(ServiceContext)
+  if (!value) throw new Error('useService() called outside ServiceProvider')
+  return value
+}
+
+/** For tests and storybook-style harnesses: a provider with a client already in hand. */
+export function StaticServiceProvider(props: ParentProps<{ client: ApiClient }>) {
+  return (
+    <ServiceContext.Provider value={{ client: () => props.client, status: () => 'ready' }}>
+      {props.children}
+    </ServiceContext.Provider>
+  )
+}
+
+export function ServiceProvider(props: ParentProps) {
+  const [client, setClient] = createSignal<(ApiClient & { close(): void }) | null>(null)
+  const [status, setStatus] = createSignal<ServiceStatus>('connecting')
+
+  const adopt = (endpoint: Endpoint) => {
+    client()?.close()
+    setClient(createApiClient(endpoint))
+    setStatus('ready')
+  }
+
+  const unlisteners: Array<() => void> = []
+  onCleanup(() => {
+    for (const unlisten of unlisteners) unlisten()
+    client()?.close()
+  })
+  onMount(async () => {
+    unlisteners.push(await listen<Endpoint>('service-ready', (event) => adopt(event.payload)))
+    unlisteners.push(await listen('service-lost', () => {
+      client()?.close()
+      setClient(null)
+      setStatus('lost')
+    }))
+    const endpoint = await invoke<Endpoint | null>('service_endpoint')
+    if (endpoint && !client()) adopt(endpoint)
+  })
+
+  return <ServiceContext.Provider value={{ client, status }}>{props.children}</ServiceContext.Provider>
+}

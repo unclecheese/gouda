@@ -1,0 +1,12 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+  - "plugins/*"
+onlyBuiltDependencies:
+  - esbuild
+  - node-pty
+# Single-versioned across every workspace package. Duplicate solid-js means two reactive graphs.
+catalog:
+  hono: "^4.13.5"
+  solid-js: "^1.9.13"
+  zod: "^4.4.3"

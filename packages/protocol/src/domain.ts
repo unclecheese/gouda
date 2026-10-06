@@ -1,0 +1,71 @@
+export type Project = {
+  id: string
+  name: string
+  slug: string
+  repoPath: string
+  colour: string
+  githubRepo: string | null
+  defaultBranch: string
+  postCreateCommand: string | null
+  order: number
+  createdAt: number
+}
+
+export type ProvisioningState = { status: 'running' | 'failed'; log: string; error?: string }
+
+export type Worktree = {
+  id: string
+  projectId: string
+  name: string
+  branch: string
+  path: string
+  isPrimary: boolean
+  archivedAt: number | null
+  prNumber: number | null
+  provisioning: ProvisioningState | null
+  order: number
+  createdAt: number
+}
+
+export type SessionState = 'running' | 'needs_input' | 'idle' | 'error'
+
+export type Session = {
+  id: string
+  worktreeId: string
+  title: string
+  harness: 'claude'
+  acpSessionId: string | null
+  state: SessionState
+  order: number
+  createdAt: number
+  closedAt: number | null
+}
+
+export type GitStatus = {
+  branch: string | null
+  dirty: boolean
+  modified: number
+  untracked: number
+  ahead: number
+  behind: number
+  upstream: string | null
+}
+
+export type PullRequestState = 'open' | 'draft' | 'merged' | 'closed'
+
+export type PullRequest = {
+  number: number
+  title: string
+  url: string
+  state: PullRequestState
+  headBranch: string
+  updatedAt: number
+}
+
+export type SidebarGroup = 'in_progress' | 'awaiting_feedback' | 'merged' | 'archived'
+
+export type Settings = {
+  claudePath: string | null
+  createWorktreeCommand: string | null
+  removeWorktreeCommand: string | null
+}

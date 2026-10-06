@@ -1,0 +1,15 @@
+{
+  "name": "@gouda/ui",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "solid-js": "catalog:",
+    "@gouda/protocol": "workspace:*"
+  }
+}

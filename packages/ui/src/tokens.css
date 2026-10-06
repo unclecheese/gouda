@@ -1,0 +1,37 @@
+/* Arctic Command. Alternate themes redefine these values under a [data-theme] selector. */
+:root {
+  --surface-lowest: #0c0e13;
+  --surface: #111318;
+  --surface-low: #1a1b21;
+  --surface-container: #22252c;
+  --surface-high: #282c34;
+
+  --stroke: #363b45;
+  --stroke-soft: #2a2e36;
+
+  --ink-strong: #ffffff;
+  --ink: #e6e8ec;
+  --ink-2: #d5d9e0;
+  --muted: #9aa3b0;
+  --faint: #6b7482;
+
+  --accent: #ff9357;
+  --accent-hover: #ffa877;
+  --accent-soft: rgba(255, 147, 87, 0.1);
+  --accent-bar: rgba(255, 147, 87, 0.35);
+  --accent-glow: #ffc9a8;
+  --on-accent: #111318;
+
+  --good: #2ea043;
+  --good-bar: rgba(46, 160, 67, 0.6);
+  --bad: #e5534b;
+  --warn: #d29922;
+  --warn-ink: #e3b341;
+  --warn-soft: rgba(210, 153, 34, 0.16);
+  --warn-border: rgba(210, 153, 34, 0.55);
+  --warn-fill: rgba(210, 153, 34, 0.07);
+
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+  --ease: 150ms ease-out;
+  --menu-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+}

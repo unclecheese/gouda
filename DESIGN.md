@@ -1,0 +1,105 @@
+# Gouda — Design Spec
+
+macOS app for managing agentic coding sessions across projects and worktrees. Built on the Arctic Command system: terminal precision, one warm accent, dense but legible.
+
+## Colors
+
+### Surfaces
+| Token | Hex | Use |
+|---|---|---|
+| `surface-lowest` | `#0c0e13` | Title bar, rails, tab strip, footer |
+| `surface` | `#111318` | Main panel, active tab |
+| `surface-low` | `#1a1b21` | Right rail, composer, cards, menus |
+| `surface-container` | `#22252c` | Sidebar |
+| `surface-high` | `#282c34` | Selected / hover rows, active segments |
+
+### Strokes
+| Token | Hex | Use |
+|---|---|---|
+| `stroke` | `#363b45` | Pills, buttons, active insets |
+| `stroke-soft` | `#2a2e36` | Pane dividers, row separators |
+
+### Text
+| Token | Hex | Use |
+|---|---|---|
+| `ink-strong` | `#ffffff` | Selected / needs-input row names |
+| `ink` | `#e6e8ec` | Primary text |
+| `ink-2` | `#d5d9e0` | Unselected row names |
+| `muted` | `#9aa3b0` | Secondary text, idle icons |
+| `faint` | `#6b7482` | Labels, metadata, placeholders |
+
+### Accent
+| Token | Value | Use |
+|---|---|---|
+| `accent` | `#ff9357` | Primary actions, agent running, active tab/rail bar, links |
+| `accent-hover` | `#ffa877` | Filled button hover |
+| `accent-soft` | `rgba(255,147,87,.10)` | RUNNING tag bg |
+| `on-accent` | `#111318` | Text on accent fills |
+
+### Status
+| Token | Hex | Meaning |
+|---|---|---|
+| `good` | `#2ea043` | Dev server running, tool success, additions, clean git |
+| `bad` | `#e5534b` | Deletions, errors |
+| `warn` | `#d29922` | Agent needs input, uncommitted changes |
+| `warn-ink` | `#e3b341` | NEEDS INPUT tag text (on `rgba(210,153,34,.16)`) |
+
+### Agent states
+| State | Row bar | Right indicator | Tag |
+|---|---|---|---|
+| Running | `accent` @35% with animated highlight sweeping vertically (2.2s) | Pulsing `accent` dot (1.6s) | `RUNNING` |
+| Needs input | `warn` solid | Solid `warn` dot | `NEEDS INPUT` |
+| Idle | `stroke` | Hollow 5px ring, `faint` | — |
+| Merged (idle) | `good` @60% | Hollow ring | — |
+| Archived | `stroke-soft` | Hollow ring | — |
+
+### Alternate themes
+Same token roles, swapped values: **Fjord** (slate, accent `#4fc3f7`), **Paper** (light, accent `#d9572b`), **Brine** (warm charcoal, accent `#f2c14e`, warn moved to `#e8833a`).
+
+## Typography
+- **Family:** JetBrains Mono (400/500/600/700) → `ui-monospace, SF Mono, Menlo, monospace`
+- **Scale**
+  - Worktree title (main header): 15px / 600 / −0.01em
+  - Project title (sidebar): 14px / 600 / −0.01em
+  - Transcript body: 14px / 400 / 1.55
+  - Row names: 12.5px
+  - UI controls: 11–11.5px
+  - Labels: 10.5–11px, uppercase, 0.10–0.14em tracking, `faint`
+  - Tags: 9.5px / 700 / 0.06em, uppercase
+
+## Layout (1440 × 900 window)
+```
+┌ Title bar 40px ─────────────────────────────────────────────────────┐
+├ Projects 64 ┬ Sections 64 ┬ Sidebar 290 ┬ Main (flex) ┬ Tools 55 ┤
+├ Footer 26px ────────────────────────────────────────────────────────┤
+```
+- Window: 12px radius, 1px `stroke`, flat panes split by `stroke-soft` hairlines. No inset/rounded content panel.
+- **Title bar:** traffic lights · sidebar toggle · centered breadcrumb `gouda / project / worktree` · `⌘K jump to…` pill · notifications bell with `accent` count badge.
+- **Projects rail (outer):** 54×50 tiles, initials, 4px left color bar per project, `warn` dot when any worktree needs input. Active: `surface-low` + inset 1px `stroke`.
+- **Sections rail (inner):** GitHub, Docker, Workflows, Archive. 54px items, 18px icons, 2px stroke, optional 9px uppercase labels.
+- **Collapsed mode:** the sidebar toggle hides the projects rail; the current project tile moves to the top of the sections rail. Hovering it opens a 230px menu listing projects (✓ for current, warn dot) and "Add project".
+- **Sidebar:** header (project name + chevron, `~/code/<slug>` path, cog + pencil-square icon buttons) · My Work | Reviews segmented control · grouped worktree list (In progress, Awaiting feedback, Merged, Archived).
+- **Main:** header (worktree name + chevron, branch pill, `#PR ↗` link; right: dev server pill, usage meter, filled `new` button) · session tab strip · transcript · composer.
+- **Tools rail (right):** Agent, Pull request, Changes, Notes, Context, Editor, Database, API, Terminal. 48px cells with `stroke-soft` dividers, 16px icons; active = `surface-high` + 3px `accent` bar on the right edge.
+- **Footer:** branch (accent icon) · git status dot + text · ahead/behind.
+
+## Components
+- **Pill:** 28px tall, 1px `stroke`, 10px radius, 11px text. Segmented actions separated by inner 1px borders.
+- **Filled button:** `accent` bg, `on-accent` text, 8px radius, 700 weight, lowercase label.
+- **Icon button:** 28×28, 6px radius, `muted` → `ink` on hover with `surface-high` bg.
+- **Segmented control:** `surface-low` track, 1px `stroke-soft`; active segment `surface-high` + inset `stroke`.
+- **Worktree row:** 4px status bar · name + (tag, `#PR · activity`) · status dot. Selected: `surface-high` + inset `stroke`.
+- **Session tab:** editor-style, divided by `stroke-soft`; active tab = `surface` bg + 2px `accent` top inset; status dot before the name.
+- **Usage meter:** 10 segments 4×10px (`accent` filled / `stroke` empty), percent, `↻` reset time.
+- **Transcript:** 56px timestamp gutter. Speaker labels uppercase (`YOU` muted, `CLAUDE` accent). User prompts in `surface-low` card with `›` accent glyph. Tool calls as a list with a `stroke-soft` left rule: `● verb  path  meta`. Todos as `[x] [~] [ ]`.
+- **Needs-input card:** `warn` 55% border, 7% fill, numbered answer rows with `→`, hover border `accent`.
+- **Composer:** `surface-low`, 1px `stroke`, 10px radius; `›` prompt, `attach` pill, keyboard hint line, `send ⏎` (filled `accent` when there's text, `surface-high` when empty).
+- **Menus:** `surface-low`, 1px `stroke`, 10px radius, `0 12px 32px rgba(0,0,0,.5)`.
+
+## Motion
+- Hover: 150ms ease-out on color, background, border.
+- Running: row bar highlight sweep 2.2s; dot pulse ring 1.6s; "working" dot blink 1.2s.
+- No other animation.
+
+## Iconography
+Lucide-style line icons, 2px stroke, round caps and joins. Sizes: 16px (title bar, tools rail), 18px (sections rail), 15px (sidebar actions), 12px (inline).

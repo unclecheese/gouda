@@ -1,0 +1,23 @@
+{
+  "name": "gouda",
+  "description": "A macOS app for managing agent sessions across projects and worktrees.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.18.1"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @gouda/desktop dev",
+    "service": "pnpm --filter @gouda/service start",
+    "lint": "oxlint",
+    "typecheck": "turbo run typecheck",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^26.0.0",
+    "oxlint": "^1.0.0",
+    "turbo": "^2.5.0",
+    "typescript": "^6.0.3",
+    "vitest": "^4.1.11"
+  }
+}
