@@ -9,6 +9,7 @@ export default defineConfig({
   test: {
     name: 'desktop',
     environment: 'jsdom',
+    environmentOptions: { jsdom: { url: 'http://localhost/' } },
     server: { deps: { inline: [/solid-js/, /@solidjs/] } },
   },
   resolve: { conditions: ['development', 'browser'] },

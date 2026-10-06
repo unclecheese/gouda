@@ -1,0 +1,39 @@
+import type { ApiClient, EventHandler } from '../src/api/client.ts'
+
+/** An in-memory ApiClient: GETs read from `routes`, everything else is recorded. */
+export function fakeApi(routes: Record<string, unknown>) {
+  const handlers = new Map<string, Set<EventHandler>>()
+  const calls: Array<{ method: string; path: string; body?: unknown }> = []
+  const api: ApiClient = {
+    async get<T>(path: string) {
+      calls.push({ method: 'GET', path })
+      if (!(path in routes)) throw new Error(`no fake route for ${path}`)
+      return structuredClone(routes[path]) as T
+    },
+    async post<T>(path: string, body?: unknown) {
+      calls.push({ method: 'POST', path, body })
+      return (routes[`POST ${path}`] ?? null) as T
+    },
+    async patch<T>(path: string, body: unknown) {
+      calls.push({ method: 'PATCH', path, body })
+      return null as T
+    },
+    async del<T>(path: string) {
+      calls.push({ method: 'DELETE', path })
+      return null as T
+    },
+    on(channel, handler) {
+      const set = handlers.get(channel) ?? new Set()
+      set.add(handler)
+      handlers.set(channel, set)
+      return () => set.delete(handler)
+    },
+  }
+  return {
+    api,
+    calls,
+    emit(channel: string, payload: unknown) {
+      for (const handler of handlers.get(channel) ?? []) handler(payload, channel)
+    },
+  }
+}

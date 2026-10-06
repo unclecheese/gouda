@@ -1,0 +1,84 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { afterEach, beforeEach, expect, test } from 'vitest'
+import type { Project, Session, Worktree } from '@gouda/protocol/domain.ts'
+import { StaticServiceProvider } from '../src/api/service.tsx'
+import { AppProvider } from '../src/state/app.tsx'
+import { Shell } from '../src/shell/Shell.tsx'
+import { fakeApi } from './fake-api.ts'
+
+beforeEach(() => globalThis.localStorage?.clear?.())
+afterEach(cleanup)
+
+const project = (id: string, name: string): Project => ({
+  id, name, slug: name.toLowerCase(), repoPath: `/code/${name}`, colour: '#ff9357', githubRepo: null, defaultBranch: 'main', postCreateCommand: null, order: 0, createdAt: 0,
+})
+const worktree = (id: string, projectId: string, name: string, extra: Partial<Worktree> = {}): Worktree => ({
+  id, projectId, name, branch: name, path: `/code/${name}`, isPrimary: false, archivedAt: null, prNumber: null, provisioning: null, order: 0, createdAt: Date.now(), ...extra,
+})
+const session = (id: string, worktreeId: string, state: Session['state']): Session => ({
+  id, worktreeId, title: id, harness: 'claude', acpSessionId: null, state, order: 0, createdAt: Date.now(), closedAt: null,
+})
+
+function mount(sessions: Session[]) {
+  const fake = fakeApi({
+    '/v1/projects': [project('p1', 'Alpha'), project('p2', 'Beta')],
+    '/v1/worktrees': [
+      worktree('main', 'p1', 'main', { isPrimary: true }),
+      worktree('busy', 'p1', 'busy'),
+      worktree('blocked', 'p1', 'blocked'),
+      worktree('old', 'p1', 'old', { archivedAt: 1 }),
+      worktree('b-main', 'p2', 'main', { isPrimary: true }),
+      worktree('b-wait', 'p2', 'waiting'),
+    ],
+    '/v1/git/status': {},
+    '/v1/sessions': sessions,
+    '/v1/sessions/running': { count: 0 },
+  })
+  render(() => (
+    <StaticServiceProvider client={fake.api}>
+      <AppProvider api={fake.api}><Shell /></AppProvider>
+    </StaticServiceProvider>
+  ))
+  return fake
+}
+
+const row = (name: string) => screen.getAllByRole('button').find((b) => b.classList.contains('wt-row') && b.querySelector('.wt-name')?.textContent === name)!
+
+test('rows group by lifecycle and show their session state', async () => {
+  mount([session('s1', 'busy', 'running'), session('s2', 'blocked', 'needs_input'), session('s3', 'blocked', 'running')])
+  await waitFor(() => expect(row('busy')).toBeTruthy())
+  expect([...document.querySelectorAll('.group-title')].map((g) => g.firstChild!.textContent)).toEqual(['In progress', 'Archived'])
+  expect(row('busy').querySelector('.g-tag')!.textContent).toBe('Running')
+  expect(row('blocked').querySelector('.g-tag')!.textContent).toBe('Needs input')
+  expect(row('blocked').hasAttribute('data-attention')).toBe(true)
+  expect(row('old').querySelector('.wt-bar')!.getAttribute('data-group')).toBe('archived')
+})
+
+test('the project tile and bell flag needs-input anywhere, and update live', async () => {
+  const fake = mount([])
+  await waitFor(() => expect(screen.getByTitle('Beta')).toBeTruthy())
+  expect(screen.getByTitle('Beta').querySelector('.badge')).toBeNull()
+  fake.emit('agents:session', session('s9', 'b-wait', 'needs_input'))
+  await waitFor(() => expect(screen.getByTitle('Beta').querySelector('.badge')).not.toBeNull())
+  expect(document.querySelector('.bell-badge')!.textContent).toBe('1')
+})
+
+test('collapsing the rail moves the project into the sections rail with a hover menu', async () => {
+  mount([])
+  await waitFor(() => expect(screen.getByLabelText('Projects')).toBeTruthy())
+  fireEvent.click(screen.getByLabelText('Hide projects rail'))
+  expect(screen.queryByLabelText('Projects')).toBeNull()
+  const pinned = document.querySelector('.collapsed-project')!
+  fireEvent.mouseEnter(pinned)
+  const items = [...document.querySelectorAll('.project-menu .g-menu-item')].map((i) => i.textContent)
+  expect(items).toEqual(['Alpha✓', 'Beta', 'Add project'])
+  fireEvent.click([...document.querySelectorAll('.project-menu .g-menu-item')][1]!)
+  await waitFor(() => expect(document.querySelector('.sidebar-title .name')!.textContent).toBe('Beta'))
+})
+
+test('placeholder tools show a coming-soon state', async () => {
+  mount([])
+  await waitFor(() => expect(row('main')).toBeTruthy())
+  fireEvent.click(screen.getByTitle('Notes (coming soon)'))
+  expect(screen.getByText('Coming soon.')).toBeTruthy()
+})
