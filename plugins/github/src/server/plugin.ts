@@ -44,10 +44,13 @@ export function githubPlugin(options: GitHubPluginOptions = {}): ServerPlugin {
           const projects = ctx.projects.list().filter((p) => p.githubRepo)
           const next: Record<string, PullRequest> = {}
           for (const project of projects) {
+            const worktrees = ctx.worktrees.list(project.id)
             try {
-              Object.assign(next, linkPulls(ctx.worktrees.list(project.id), await client.pulls(token, project.githubRepo!)))
+              Object.assign(next, linkPulls(worktrees, await client.pulls(token, project.githubRepo!)))
             } catch (error) {
               if (error instanceof GitHubUnauthorized) throw error
+              const previous = links.all()
+              for (const worktree of worktrees) if (previous[worktree.id]) next[worktree.id] = previous[worktree.id]!
             }
           }
           links.replace(next)

@@ -148,3 +148,18 @@ test('a new pull request shows up on the next sync', async () => {
   await svc.post('/v1/github/sync', {})
   await waitFor(async () => (await prs())[feature.id]?.number === 11)
 })
+
+test('a repo that fails to sync keeps its last links', async () => {
+  await boot()
+  await connect()
+  const project = await projectWithRemote()
+  const feature = await createWorktree(svc, project, { name: 'feature' })
+  gh!.state.pulls.set('acme/widgets', [{ number: 7, title: 'Feature', state: 'open', head: feature.branch }])
+  await svc.post('/v1/github/sync', {})
+  expect((await prs())[feature.id]?.number).toBe(7)
+  gh!.state.failingRepos.add('acme/widgets')
+  await svc.post('/v1/github/sync', {})
+  expect((await prs())[feature.id]?.number).toBe(7)
+  const rows = (await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[]
+  expect(rows.find((w) => w.id === feature.id)!.prNumber).toBe(7)
+})

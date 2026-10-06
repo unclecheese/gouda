@@ -17,6 +17,7 @@ export async function stubGitHub() {
     tokenResponses: [] as Array<Record<string, unknown>>,
     validToken: 'gho_test',
     pulls: new Map<string, StubPull[]>(),
+    failingRepos: new Set<string>(),
     requests: [] as Array<{ method: string; path: string; auth?: string; body: string }>,
   }
   const send = (res: ServerResponse, status: number, body: unknown) => {
@@ -36,6 +37,7 @@ export async function stubGitHub() {
     if (url.pathname === '/user') return send(res, 200, { login: 'octocat', avatar_url: 'https://avatars/octocat.png' })
     const pulls = /^\/repos\/([^/]+\/[^/]+)\/pulls$/.exec(url.pathname)
     if (pulls) {
+      if (state.failingRepos.has(pulls[1]!)) return send(res, 502, { message: 'Bad gateway' })
       const list = state.pulls.get(pulls[1]!) ?? []
       return send(res, 200, list.map((p) => ({
         number: p.number,
