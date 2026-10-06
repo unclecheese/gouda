@@ -1,0 +1,130 @@
+import { randomUUID } from 'node:crypto'
+import { basename } from 'node:path'
+import type { IPty } from 'node-pty'
+import type { WebSocket } from 'ws'
+import type { EventBus } from '@gouda/server/events.ts'
+import type { Terminal, TerminalInput, TerminalNotice } from '../contract.ts'
+import { pty } from './pty.ts'
+
+const SCROLLBACK_BYTES = 512 * 1024
+const SECRET_ENV = /^(GOUDA_DATA_KEY|GOUDA_TOKEN)$/
+
+type Live = { terminal: Terminal; proc: IPty | null; scrollback: Buffer[]; size: number; clients: Set<WebSocket>; exitCode: number | null }
+
+export class Terminals {
+  readonly #live = new Map<string, Live>()
+  readonly #events: EventBus
+  readonly #env: NodeJS.ProcessEnv
+  readonly #shell: string
+
+  constructor(deps: { events: EventBus; env: NodeJS.ProcessEnv; shell?: string }) {
+    this.#events = deps.events
+    this.#env = Object.fromEntries(Object.entries(deps.env).filter(([key]) => !SECRET_ENV.test(key)))
+    this.#shell = deps.shell ?? deps.env.SHELL ?? '/bin/zsh'
+  }
+
+  list(worktreeId?: string): Terminal[] {
+    return [...this.#live.values()].map((l) => l.terminal).filter((t) => !worktreeId || t.worktreeId === worktreeId)
+  }
+
+  has(id: string): boolean {
+    return this.#live.has(id)
+  }
+
+  create(worktreeId: string, cwd: string, size: { cols?: number; rows?: number }): Terminal {
+    const terminal: Terminal = { id: randomUUID(), worktreeId, title: basename(this.#shell), exited: false, createdAt: Date.now() }
+    const proc = pty().spawn(this.#shell, ['-l'], {
+      name: 'xterm-256color',
+      cols: clamp(size.cols, 80),
+      rows: clamp(size.rows, 24),
+      cwd,
+      env: { ...this.#env, TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'Gouda' },
+    })
+    const live: Live = { terminal, proc, scrollback: [], size: 0, clients: new Set(), exitCode: null }
+    this.#live.set(terminal.id, live)
+    proc.onData((data) => {
+      const chunk = Buffer.from(data)
+      live.scrollback.push(chunk)
+      live.size += chunk.length
+      while (live.size > SCROLLBACK_BYTES && live.scrollback.length > 1) live.size -= live.scrollback.shift()!.length
+      for (const ws of live.clients) if (ws.readyState === ws.OPEN) ws.send(chunk, { binary: true })
+    })
+    proc.onExit(({ exitCode }) => {
+      live.proc = null
+      live.exitCode = exitCode
+      live.terminal = { ...live.terminal, exited: true }
+      this.#notify(live, { type: 'exit', code: exitCode })
+      this.#changed(worktreeId)
+    })
+    this.#changed(worktreeId)
+    return terminal
+  }
+
+  attach(id: string, ws: WebSocket): void {
+    const live = this.#live.get(id)
+    if (!live) return ws.close(4404, 'No such terminal.')
+    if (live.size) ws.send(Buffer.concat(live.scrollback), { binary: true })
+    if (live.exitCode != null) ws.send(JSON.stringify({ type: 'exit', code: live.exitCode } satisfies TerminalNotice))
+    live.clients.add(ws)
+    ws.on('close', () => live.clients.delete(ws))
+    ws.on('message', (data, binary) => {
+      if (binary) return
+      let message: TerminalInput
+      try {
+        message = JSON.parse(String(data))
+      } catch {
+        return
+      }
+      if (message.type === 'input' && typeof message.data === 'string') live.proc?.write(message.data)
+      else if (message.type === 'resize') this.resize(id, message.cols, message.rows)
+    })
+  }
+
+  resize(id: string, cols: number, rows: number): void {
+    this.#live.get(id)?.proc?.resize(clamp(cols, 80), clamp(rows, 24))
+  }
+
+  close(id: string): boolean {
+    const live = this.#live.get(id)
+    if (!live) return false
+    this.#live.delete(id)
+    this.#kill(live)
+    this.#changed(live.terminal.worktreeId)
+    return true
+  }
+
+  closeWorktree(worktreeId: string): void {
+    for (const terminal of this.list(worktreeId)) this.close(terminal.id)
+  }
+
+  shutdown(): void {
+    for (const live of this.#live.values()) this.#kill(live)
+    this.#live.clear()
+  }
+
+  #kill(live: Live): void {
+    const proc = live.proc
+    live.proc = null
+    if (proc) {
+      if (live.exitCode == null) this.#notify(live, { type: 'exit', code: -1 })
+      try {
+        proc.kill('SIGHUP')
+      } catch {}
+    }
+    for (const ws of live.clients) ws.close(1000)
+    live.clients.clear()
+  }
+
+  #notify(live: Live, notice: TerminalNotice): void {
+    for (const ws of live.clients) if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(notice))
+  }
+
+  #changed(worktreeId: string): void {
+    this.#events.publish('terminals:changed', { worktreeId })
+  }
+}
+
+function clamp(value: unknown, fallback: number): number {
+  const n = Math.floor(Number(value))
+  return Number.isFinite(n) && n >= 2 && n <= 1000 ? n : fallback
+}

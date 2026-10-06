@@ -22,6 +22,7 @@ export function fakeApi(routes: Record<string, unknown>) {
       calls.push({ method: 'DELETE', path })
       return null as T
     },
+    socketUrl: (path) => `ws://fake${path}`,
     on(channel, handler) {
       const set = handlers.get(channel) ?? new Set()
       set.add(handler)

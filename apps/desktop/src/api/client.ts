@@ -9,6 +9,8 @@ export type ApiClient = {
   del<T>(path: string): Promise<T>
   /** `channel` may end in `*` to match a prefix. */
   on(channel: string, handler: EventHandler): () => void
+  /** An authenticated WebSocket URL for a service path. */
+  socketUrl(path: string): string
 }
 
 export class ApiError extends Error {
@@ -64,6 +66,7 @@ export function createApiClient(endpoint: Endpoint): ApiClient & { close(): void
     post: (path, body) => request('POST', path, body ?? {}),
     patch: (path, body) => request('PATCH', path, body),
     del: (path) => request('DELETE', path),
+    socketUrl: (path) => `ws://127.0.0.1:${endpoint.port}${path}?token=${endpoint.token}`,
     on(channel, handler) {
       const set = handlers.get(channel) ?? new Set()
       set.add(handler)

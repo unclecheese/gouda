@@ -1,0 +1,32 @@
+import type { ServerPlugin } from '@gouda/server/service.ts'
+import { Terminals } from './terminals.ts'
+
+export type TerminalPluginOptions = {
+  /** Overrides the login shell, for tests. */
+  shell?: string
+}
+
+export function terminalPlugin(options: TerminalPluginOptions = {}): ServerPlugin {
+  return {
+    id: 'terminal',
+    init(ctx) {
+      const terminals = new Terminals({ events: ctx.events, env: ctx.env, shell: options.shell })
+      ctx.onArchive((worktree) => terminals.closeWorktree(worktree.id))
+      ctx.onDelete((worktree) => terminals.closeWorktree(worktree.id))
+      ctx.onClose(() => terminals.shutdown())
+      ctx.onSocket(/^\/v1\/terminals\/([^/]+)\/stream$/, (ws, match) => terminals.attach(match[1]!, ws))
+
+      const { app } = ctx
+      app.get('/v1/terminals', (c) => c.json(terminals.list(c.req.query('worktreeId'))))
+      app.post('/v1/worktrees/:id/terminals', async (c) => {
+        const worktree = ctx.worktrees.get(c.req.param('id'))
+        if (worktree.archivedAt != null || worktree.provisioning) {
+          return c.json({ error: 'worktree_unavailable', message: 'That worktree is archived or still being created.' }, 409)
+        }
+        const body = (await c.req.json().catch(() => ({}))) as { cols?: number; rows?: number }
+        return c.json(terminals.create(worktree.id, worktree.path, body), 201)
+      })
+      app.delete('/v1/terminals/:id', (c) => (terminals.close(c.req.param('id')) ? c.body(null, 204) : c.json({ error: 'not_found', message: 'Terminal not found.' }, 404)))
+    },
+  }
+}

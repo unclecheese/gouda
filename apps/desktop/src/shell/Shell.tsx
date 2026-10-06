@@ -1,5 +1,5 @@
 import { createSignal, Show } from 'solid-js'
-import { ComingSoon, ContextMenu, EmptyState, ToastStack, type ContextMenuItem } from '@gouda/ui/kit.tsx'
+import { ContextMenu, ToastStack, type ContextMenuItem } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
 import { addProject as pickProject, removeProject, reorderProjects } from '../state/projects.ts'
 import { SettingsDialog } from '../views/SettingsDialog.tsx'
@@ -9,6 +9,7 @@ import { worktreeMenu } from '../state/worktrees.ts'
 import { newSession } from '../state/sessions.ts'
 import { Agent, createAgentTranscripts } from './Agent.tsx'
 import { Changes } from './Changes.tsx'
+import { Terminal } from './Terminal.tsx'
 import { Footer } from './Footer.tsx'
 import { MainPanel } from './MainPanel.tsx'
 import { CollapsedProject, ProjectsRail } from './ProjectsRail.tsx'
@@ -43,7 +44,7 @@ export function Shell() {
         <MainPanel
           agent={() => <Agent transcripts={transcripts} />}
           changes={() => <Changes />}
-          terminal={() => <ComingSoon icon="terminal" title="Terminal" />}
+          terminal={() => <Terminal />}
           archive={() => <ArchiveView />}
           usage={() => <UsageMeter percent={null} title="Usage (coming soon)" />}
           onNewSession={() => void newSession(app)}

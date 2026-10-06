@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net'
 import { serve } from '@hono/node-server'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
-import { WebSocketServer } from 'ws'
+import { WebSocketServer, type WebSocket } from 'ws'
 import type { Health } from '@gouda/protocol/health.ts'
 import { EventBus } from './events.ts'
 import { openDatabase, type Database } from './db.ts'
@@ -33,7 +33,11 @@ export type ServiceContext = {
   onClose(fn: () => void | Promise<void>): void
   onArchive(hook: WorktreeHook): void
   onDelete(hook: WorktreeHook): void
+  /** Serves authenticated WebSocket connections whose path matches `pattern`. */
+  onSocket(pattern: RegExp, handler: SocketHandler): void
 }
+
+export type SocketHandler = (ws: WebSocket, match: RegExpExecArray, url: URL) => void
 
 export type ServerPlugin = {
   id: string
@@ -62,6 +66,7 @@ export function createService(options: ServiceOptions) {
   const events = new EventBus()
   const db = openDatabase(options.dataDir)
   const closers: Array<() => void | Promise<void>> = []
+  const sockets: Array<{ pattern: RegExp; handler: SocketHandler }> = []
   const app = new Hono()
 
   app.use('/v1/*', cors({ origin: (origin) => origin, allowHeaders: ['authorization', 'content-type'], allowMethods: ['GET', 'POST', 'PATCH', 'DELETE'] }))
@@ -133,6 +138,7 @@ export function createService(options: ServiceOptions) {
     onClose: (fn) => void closers.push(fn),
     onArchive: (hook) => worktreeOps.onArchive(hook),
     onDelete: (hook) => worktreeOps.onDelete(hook),
+    onSocket: (pattern, handler) => void sockets.push({ pattern, handler }),
   }
   const ready = (async () => {
     for (const plugin of options.plugins ?? []) await plugin.init(ctx)
@@ -155,17 +161,29 @@ export function createService(options: ServiceOptions) {
       wss = new WebSocketServer({ noServer: true })
       server.on('upgrade', (req, socket, head) => {
         const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-        if (url.pathname !== '/v1/events' || !tokensMatch(url.searchParams.get('token') ?? '', token)) {
+        if (!tokensMatch(url.searchParams.get('token') ?? '', token)) {
           socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n')
           socket.destroy()
           return
         }
-        wss!.handleUpgrade(req, socket, head, (ws) => {
-          const unsubscribe = events.subscribe((channel, payload) => {
-            if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ channel, payload }))
+        if (url.pathname === '/v1/events') {
+          wss!.handleUpgrade(req, socket, head, (ws) => {
+            const unsubscribe = events.subscribe((channel, payload) => {
+              if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ channel, payload }))
+            })
+            ws.on('close', unsubscribe)
           })
-          ws.on('close', unsubscribe)
-        })
+          return
+        }
+        for (const { pattern, handler } of sockets) {
+          const match = pattern.exec(url.pathname)
+          if (match) {
+            wss!.handleUpgrade(req, socket, head, (ws) => handler(ws, match, url))
+            return
+          }
+        }
+        socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n')
+        socket.destroy()
       })
       return { port: (server.address() as AddressInfo).port, token }
     },
