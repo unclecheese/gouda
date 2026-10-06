@@ -14,6 +14,8 @@ const MAX_BACKOFF: Duration = Duration::from_secs(30);
 // A run that lasted this long resets the backoff, so one crash a day doesn't stretch to 30s.
 const HEALTHY_RUN: Duration = Duration::from_secs(60);
 const KILL_ESCALATION: Duration = Duration::from_secs(5);
+// Quick exits in a row before the supervisor gives up and asks the user to retry.
+const MAX_QUICK_FAILURES: u32 = 5;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Endpoint {
@@ -33,23 +35,45 @@ struct State {
     endpoint: Option<Endpoint>,
     child: Option<Child>,
     stopping: bool,
+    failure: Option<String>,
 }
 
 #[derive(Clone)]
 pub struct Supervisor {
     state: Arc<Mutex<State>>,
+    app: AppHandle,
+    config: Arc<ServiceConfig>,
 }
 
 impl Supervisor {
     pub fn start(app: AppHandle, config: ServiceConfig) -> Self {
-        let supervisor = Supervisor { state: Arc::new(Mutex::new(State::default())) };
-        let handle = supervisor.clone();
-        thread::spawn(move || handle.run(app, config));
+        let supervisor = Supervisor { state: Arc::new(Mutex::new(State::default())), app, config: Arc::new(config) };
+        supervisor.spawn_loop();
         supervisor
     }
 
-    pub fn endpoint(&self) -> Option<Endpoint> {
-        self.state.lock().unwrap().endpoint.clone()
+    fn spawn_loop(&self) {
+        let handle = self.clone();
+        thread::spawn(move || handle.run());
+    }
+
+    /// The live endpoint, or why the service gave up.
+    pub fn endpoint(&self) -> Result<Option<Endpoint>, String> {
+        let state = self.state.lock().unwrap();
+        match &state.failure {
+            Some(failure) => Err(failure.clone()),
+            None => Ok(state.endpoint.clone()),
+        }
+    }
+
+    /// Starts again after the supervisor gave up.
+    pub fn retry(&self) {
+        let mut state = self.state.lock().unwrap();
+        if state.stopping || state.failure.take().is_none() {
+            return;
+        }
+        drop(state);
+        self.spawn_loop();
     }
 
     /// Kills the service's whole process group: it owns agent and PTY children that must go with it.
@@ -72,14 +96,18 @@ impl Supervisor {
         }
     }
 
-    fn run(&self, app: AppHandle, config: ServiceConfig) {
+    fn run(&self) {
+        let app = &self.app;
+        let config = &self.config;
         let mut backoff = Duration::from_secs(1);
+        let mut quick_failures = 0;
+        let mut last_error: Option<String> = None;
         loop {
             if self.state.lock().unwrap().stopping {
                 return;
             }
             let started = Instant::now();
-            match self.spawn(&config) {
+            match self.spawn(config) {
                 Ok(stdout) => {
                     for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                         if let Some(json) = line.strip_prefix(HANDSHAKE_PREFIX) {
@@ -95,7 +123,10 @@ impl Supervisor {
                         }
                     }
                 }
-                Err(error) => eprintln!("[service] failed to start: {error}"),
+                Err(error) => {
+                    eprintln!("[service] failed to start: {error}");
+                    last_error = Some(format!("{} could not start: {error}", config.node.display()));
+                }
             }
 
             let status = {
@@ -106,11 +137,26 @@ impl Supervisor {
                 }
                 state.child.take().and_then(|mut c| c.wait().ok())
             };
-            eprintln!("[service] exited ({status:?}); restarting in {backoff:?}");
-            let _ = app.emit("service-lost", ());
             if started.elapsed() > HEALTHY_RUN {
                 backoff = Duration::from_secs(1);
+                quick_failures = 0;
             }
+            quick_failures += 1;
+            if let Some(status) = status {
+                last_error = Some(format!("The service exited ({status})."));
+            }
+            if quick_failures >= MAX_QUICK_FAILURES {
+                let failure = format!(
+                    "The Gouda service failed {MAX_QUICK_FAILURES} times in a row. {}",
+                    last_error.clone().unwrap_or_default()
+                );
+                eprintln!("[service] giving up: {failure}");
+                self.state.lock().unwrap().failure = Some(failure.clone());
+                let _ = app.emit("service-failed", failure);
+                return;
+            }
+            eprintln!("[service] exited ({status:?}); restarting in {backoff:?}");
+            let _ = app.emit("service-lost", ());
             thread::sleep(backoff);
             backoff = (backoff * 2).min(MAX_BACKOFF);
         }

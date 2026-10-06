@@ -1,4 +1,5 @@
 mod keychain;
+mod menu;
 mod service;
 
 use std::path::PathBuf;
@@ -39,8 +40,13 @@ fn confirm_quit(app: AppHandle) {
 }
 
 #[tauri::command]
-fn service_endpoint(supervisor: tauri::State<'_, Supervisor>) -> Option<Endpoint> {
+fn service_endpoint(supervisor: tauri::State<'_, Supervisor>) -> Result<Option<Endpoint>, String> {
     supervisor.endpoint()
+}
+
+#[tauri::command]
+fn retry_service(supervisor: tauri::State<'_, Supervisor>) {
+    supervisor.retry();
 }
 
 fn data_dir() -> PathBuf {
@@ -76,7 +82,9 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![service_endpoint, confirm_quit])
+        .menu(|app| menu::build(app))
+        .on_menu_event(|app, event| menu::forward(app, event.id().as_ref()))
+        .invoke_handler(tauri::generate_handler![service_endpoint, retry_service, confirm_quit])
         .setup(|app| {
             let dir = data_dir();
             std::fs::create_dir_all(&dir)?;

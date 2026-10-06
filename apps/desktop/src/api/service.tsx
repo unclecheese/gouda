@@ -4,9 +4,9 @@ import { createContext, createSignal, onCleanup, onMount, useContext, type Acces
 import { createApiClient, type ApiClient, type Endpoint } from './client.ts'
 import { confirmAction } from '../state/dialogs.ts'
 
-export type ServiceStatus = 'connecting' | 'ready' | 'lost'
+export type ServiceStatus = 'connecting' | 'ready' | 'lost' | 'failed'
 
-type ServiceValue = { client: Accessor<ApiClient | null>; status: Accessor<ServiceStatus> }
+type ServiceValue = { client: Accessor<ApiClient | null>; status: Accessor<ServiceStatus>; failure?: Accessor<string | null>; retry?(): void }
 
 const ServiceContext = createContext<ServiceValue>()
 
@@ -35,6 +35,18 @@ export function StaticServiceProvider(props: ParentProps<{ client: ApiClient }>)
 export function ServiceProvider(props: ParentProps) {
   const [client, setClient] = createSignal<(ApiClient & { close(): void }) | null>(null)
   const [status, setStatus] = createSignal<ServiceStatus>('connecting')
+  const [failure, setFailure] = createSignal<string | null>(null)
+  const fail = (message: string) => {
+    client()?.close()
+    setClient(null)
+    setFailure(message)
+    setStatus('failed')
+  }
+  const retry = () => {
+    setFailure(null)
+    setStatus('connecting')
+    void invoke('retry_service')
+  }
 
   const adopt = (endpoint: Endpoint) => {
     client()?.close()
@@ -73,9 +85,14 @@ export function ServiceProvider(props: ParentProps) {
       setClient(null)
       setStatus('lost')
     }))
-    const endpoint = await invoke<Endpoint | null>('service_endpoint')
-    if (endpoint && !client()) adopt(endpoint)
+    unlisteners.push(await listen<string>('service-failed', (event) => fail(event.payload)))
+    try {
+      const endpoint = await invoke<Endpoint | null>('service_endpoint')
+      if (endpoint && !client()) adopt(endpoint)
+    } catch (error) {
+      fail(String(error))
+    }
   })
 
-  return <ServiceContext.Provider value={{ client, status }}>{props.children}</ServiceContext.Provider>
+  return <ServiceContext.Provider value={{ client, status, failure, retry }}>{props.children}</ServiceContext.Provider>
 }

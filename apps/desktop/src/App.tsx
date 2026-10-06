@@ -1,18 +1,31 @@
+import { listen } from '@tauri-apps/api/event'
 import { onCleanup, onMount, Show } from 'solid-js'
-import { EmptyState, Spinner } from '@gouda/ui/kit.tsx'
+import { Button, EmptyState, Spinner } from '@gouda/ui/kit.tsx'
 import { useService } from './api/service.tsx'
 import { AppProvider, useApp } from './state/app.tsx'
 import { Shell } from './shell/Shell.tsx'
 import { closeSession, newSession } from './state/sessions.ts'
 
 export function App() {
-  const { client, status } = useService()
-  return (
+  const service = useService()
+  const { client, status } = service
+  const waiting = () => (
+    <div style={{ height: '100vh', display: 'flex' }}>
     <Show
-      when={client()}
-      keyed
+      when={status() === 'failed'}
       fallback={<EmptyState icon="loader" title={status() === 'lost' ? 'Restarting the Gouda service…' : 'Starting Gouda…'} body={<Spinner />} />}
     >
+      <EmptyState
+        icon="alert"
+        title="Gouda's service won't start"
+        body={service.failure?.()}
+        action={<Button variant="filled" icon="refresh" onClick={() => service.retry?.()}>try again</Button>}
+      />
+    </Show>
+    </div>
+  )
+  return (
+    <Show when={client()} keyed fallback={waiting()}>
       {(api) => (
         <AppProvider api={api}>
           <Shortcuts />
@@ -23,23 +36,38 @@ export function App() {
   )
 }
 
+type Command = 'settings' | 'new-session' | 'close-session'
+
+const KEYS: Record<string, Command> = { ',': 'settings', t: 'new-session', w: 'close-session' }
+
+/** ⌘ shortcuts. In the app they arrive from the native menu; in a plain browser, from keydown. */
 function Shortcuts() {
   const app = useApp()
-  const onKey = (event: KeyboardEvent) => {
-    if (!event.metaKey || document.querySelector('.g-overlay')) return
-    if (event.key === ',') {
-      event.preventDefault()
-      app.setUi('settingsOpen', true)
-    } else if (event.key === 't') {
-      event.preventDefault()
-      void newSession(app)
-    } else if (event.key === 'w') {
-      event.preventDefault()
+  const run = (command: Command) => {
+    if (document.querySelector('.g-overlay')) return
+    if (command === 'settings') app.setUi('settingsOpen', true)
+    else if (command === 'new-session') void newSession(app)
+    else {
       const session = app.session()
       if (session && app.ui.tool === 'agent') void closeSession(app, session.id)
     }
   }
-  onMount(() => window.addEventListener('keydown', onKey))
-  onCleanup(() => window.removeEventListener('keydown', onKey))
+  const onKey = (event: KeyboardEvent) => {
+    const command = event.metaKey ? KEYS[event.key] : undefined
+    if (!command) return
+    event.preventDefault()
+    run(command)
+  }
+  let unlisten: (() => void) | undefined
+  let disposed = false
+  onMount(() => {
+    if (!('__TAURI_INTERNALS__' in window)) return window.addEventListener('keydown', onKey)
+    void listen<Command>('menu', (event) => run(event.payload)).then((off) => (disposed ? off() : (unlisten = off)))
+  })
+  onCleanup(() => {
+    disposed = true
+    unlisten?.()
+    window.removeEventListener('keydown', onKey)
+  })
   return null
 }
