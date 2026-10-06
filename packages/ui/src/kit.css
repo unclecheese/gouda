@@ -108,3 +108,13 @@ select.g-input { appearance: none; padding-right: 28px; }
 .g-kbd { font-size: 10.5px; color: var(--muted); border: 1px solid var(--stroke); padding: 1px 6px; border-radius: 4px; }
 
 .g-spinner { animation: g-spin 0.9s linear infinite; }
+
+.g-context { position: fixed; z-index: 120; min-width: 200px; }
+.g-toast-stack { position: fixed; right: 16px; bottom: 40px; display: flex; flex-direction: column; gap: 8px; z-index: 130; }
+.g-toast {
+  max-width: 380px; padding: 10px 12px; border-radius: 8px; background: var(--surface-low); border: 1px solid var(--stroke);
+  box-shadow: var(--menu-shadow); font-size: 12px; line-height: 1.5; color: var(--ink); display: flex; gap: 10px; align-items: flex-start;
+  user-select: text;
+}
+.g-toast[data-kind='error'] { border-color: rgba(229, 83, 75, 0.6); }
+.g-toast[data-kind='error'] svg { color: var(--bad); }

@@ -11,11 +11,17 @@ import { EventBus } from './events.ts'
 import { openDatabase, type Database } from './db.ts'
 import { HttpError } from './http.ts'
 import { SettingsStore } from './settings.ts'
+import { Git } from './git.ts'
+import { ProjectStore } from './projects.ts'
+import { WorktreeStore } from './worktrees.ts'
 
 export type ServiceContext = {
   app: Hono
   db: Database
   settings: SettingsStore
+  git: Git
+  projects: ProjectStore
+  worktrees: WorktreeStore
   events: EventBus
   dataDir: string
   dataKey: string
@@ -70,12 +76,31 @@ export function createService(options: ServiceOptions) {
   app.get('/v1/settings', (c) => c.json(settings.get()))
   app.patch('/v1/settings', async (c) => c.json(settings.patch(await c.req.json())))
 
+  const git = new Git(options.env)
+  const worktrees = new WorktreeStore(db, events)
+  const projects = new ProjectStore({ db, events, git, worktrees })
+  app.get('/v1/projects', (c) => c.json(projects.list()))
+  app.post('/v1/projects', async (c) => c.json(await projects.add(await c.req.json()), 201))
+  app.post('/v1/projects/order', async (c) => {
+    projects.reorder((await c.req.json()).ids)
+    return c.body(null, 204)
+  })
+  app.patch('/v1/projects/:id', async (c) => c.json(projects.update(c.req.param('id'), await c.req.json())))
+  app.delete('/v1/projects/:id', (c) => {
+    projects.remove(c.req.param('id'))
+    return c.body(null, 204)
+  })
+  app.get('/v1/worktrees', (c) => c.json(worktrees.list(c.req.query('projectId'))))
+
   app.get('/v1/health', (c) => c.json({ ok: true, version: VERSION, dataDir: options.dataDir } satisfies Health))
 
   const ctx: ServiceContext = {
     app,
     db,
     settings,
+    git,
+    projects,
+    worktrees,
     events,
     dataDir: options.dataDir,
     dataKey: options.dataKey,

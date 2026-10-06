@@ -1,6 +1,7 @@
-import { Show } from 'solid-js'
-import { ComingSoon, EmptyState } from '@gouda/ui/kit.tsx'
+import { createSignal, Show } from 'solid-js'
+import { ComingSoon, ContextMenu, EmptyState, ToastStack, type ContextMenuItem } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
+import { addProject as pickProject, removeProject, reorderProjects } from '../state/projects.ts'
 import { SettingsDialog } from '../views/SettingsDialog.tsx'
 import { Footer } from './Footer.tsx'
 import { MainPanel } from './MainPanel.tsx'
@@ -14,13 +15,20 @@ import './shell.css'
 
 export function Shell() {
   const app = useApp()
-  const addProject = () => {}
+  const [menu, setMenu] = createSignal<{ x: number; y: number; items: ContextMenuItem[] } | null>(null)
+  const addProject = () => void pickProject(app)
   return (
     <div class="app">
       <TitleBar attentionCount={app.attentionCount()} />
       <div class="app-body">
         <Show when={!app.ui.railCollapsed}>
-          <ProjectsRail onAdd={addProject} onReorder={() => {}} onContextMenu={() => {}} />
+          <ProjectsRail
+            onAdd={addProject}
+            onReorder={(ids) => void reorderProjects(app, ids)}
+            onContextMenu={(project, e) => setMenu({ x: e.clientX, y: e.clientY, items: [
+              { label: 'Remove project', icon: 'trash', danger: true, onSelect: () => void removeProject(app, project) },
+            ] })}
+          />
         </Show>
         <SectionsRail top={app.ui.railCollapsed ? <CollapsedProject onAdd={addProject} /> : undefined} />
         <Sidebar onNewWorktree={() => {}} onAddProject={addProject} onWorktreeContextMenu={() => {}} />
@@ -35,6 +43,8 @@ export function Shell() {
         <ToolsRail />
       </div>
       <Footer />
+      <Show when={menu()}>{(m) => <ContextMenu x={m().x} y={m().y} items={m().items} onClose={() => setMenu(null)} />}</Show>
+      <ToastStack toasts={app.toasts()} onDismiss={app.dismiss} />
       <Show when={app.ui.settingsOpen}>
         <SettingsDialog github={() => <span class="g-field-hint">Coming soon.</span>} />
       </Show>

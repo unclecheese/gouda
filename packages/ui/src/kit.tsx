@@ -1,4 +1,4 @@
-import { For, Show, splitProps, type JSX, type ParentProps } from 'solid-js'
+import { For, onCleanup, onMount, Show, splitProps, type JSX, type ParentProps } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import type { SessionState } from '@gouda/protocol/domain.ts'
 import { Icon, type IconName } from './icons.tsx'
@@ -165,4 +165,63 @@ export function TextInput(props: JSX.InputHTMLAttributes<HTMLInputElement>) {
 
 export function Spinner(props: { size?: number }) {
   return <Icon name="loader" size={props.size ?? 12} class="g-spinner" />
+}
+
+export type ContextMenuItem = { label: string; icon?: IconName; danger?: boolean; disabled?: boolean; onSelect(): void } | 'separator'
+
+export function ContextMenu(props: { x: number; y: number; items: ContextMenuItem[]; onClose(): void }) {
+  let ref: HTMLDivElement | undefined
+  const onDown = (event: MouseEvent) => {
+    if (ref && !ref.contains(event.target as Node)) props.onClose()
+  }
+  const onKey = (event: KeyboardEvent) => event.key === 'Escape' && props.onClose()
+  onMount(() => {
+    window.addEventListener('mousedown', onDown, true)
+    window.addEventListener('keydown', onKey)
+    if (ref) {
+      const rect = ref.getBoundingClientRect()
+      if (rect.right > window.innerWidth) ref.style.left = `${window.innerWidth - rect.width - 8}px`
+      if (rect.bottom > window.innerHeight) ref.style.top = `${window.innerHeight - rect.height - 8}px`
+    }
+  })
+  onCleanup(() => {
+    window.removeEventListener('mousedown', onDown, true)
+    window.removeEventListener('keydown', onKey)
+  })
+  return (
+    <Portal>
+      <div ref={ref} class="g-context" style={{ left: `${props.x}px`, top: `${props.y}px` }}>
+        <Menu>
+          <For each={props.items}>
+            {(item) =>
+              item === 'separator' ? <MenuSeparator /> : (
+                <MenuItem icon={item.icon} danger={item.danger} disabled={item.disabled} onClick={() => { props.onClose(); item.onSelect() }}>
+                  {item.label}
+                </MenuItem>
+              )}
+          </For>
+        </Menu>
+      </div>
+    </Portal>
+  )
+}
+
+export type Toast = { id: number; kind: 'info' | 'error'; message: string }
+
+export function ToastStack(props: { toasts: Toast[]; onDismiss(id: number): void }) {
+  return (
+    <Portal>
+      <div class="g-toast-stack">
+        <For each={props.toasts}>
+          {(toast) => (
+            <div class="g-toast" data-kind={toast.kind} role="status">
+              <Icon name={toast.kind === 'error' ? 'alert' : 'check'} size={14} />
+              <span style={{ flex: 1 }}>{toast.message}</span>
+              <IconButton icon="x" title="Dismiss" size={12} onClick={() => props.onDismiss(toast.id)} />
+            </div>
+          )}
+        </For>
+      </div>
+    </Portal>
+  )
 }

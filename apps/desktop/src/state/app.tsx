@@ -1,7 +1,8 @@
-import { createContext, createMemo, useContext, type ParentProps } from 'solid-js'
+import { createContext, createMemo, createSignal, onCleanup, useContext, type ParentProps } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
 import type { GitStatus, Project, PullRequest, Session, SessionState, Worktree } from '@gouda/protocol/domain.ts'
 import { mergeStates } from '@gouda/core/agent-state.ts'
+import type { Toast } from '@gouda/ui/kit.tsx'
 import type { ApiClient } from '../api/client.ts'
 import { createUiStore } from './ui.ts'
 
@@ -38,8 +39,37 @@ function createApp(api: ApiClient) {
   const attentionCount = createMemo(() =>
     data.worktrees.filter((w) => w.archivedAt == null && stateOf(w.id) === 'needs_input').length)
 
+  const replace = <K extends keyof AppData>(key: K, value: AppData[K]) => {
+    setData(key, reconcile(value, { key: 'id' }) as never)
+  }
+
+  const [toasts, setToasts] = createSignal<Toast[]>([])
+  let toastId = 0
+  const dismiss = (id: number) => setToasts((list) => list.filter((t) => t.id !== id))
+  const notify = (kind: Toast['kind'], message: string) => {
+    const id = ++toastId
+    setToasts((list) => [...list, { id, kind, message }])
+    setTimeout(() => dismiss(id), kind === 'error' ? 8000 : 4000)
+  }
+  const fail = (error: unknown) => notify('error', error instanceof Error ? error.message : String(error))
+
+  const loadProjects = async () => replace('projects', await api.get<Project[]>('/v1/projects'))
+  const loadWorktrees = async () => replace('worktrees', await api.get<Worktree[]>('/v1/worktrees'))
+  const refresh = () => Promise.all([loadProjects(), loadWorktrees()]).catch(fail)
+  void refresh()
+  const unsubscribers = [
+    api.on('projects:changed', () => void loadProjects().catch(fail)),
+    api.on('worktrees:changed', () => void loadWorktrees().catch(fail)),
+  ]
+  onCleanup(() => unsubscribers.forEach((off) => off()))
+
   return {
     api,
+    toasts,
+    dismiss,
+    notify,
+    fail,
+    refresh,
     sessionsFor,
     stateOf,
     projectNeedsInput,
@@ -51,9 +81,7 @@ function createApp(api: ApiClient) {
     project,
     projectWorktrees,
     worktree,
-    replace<K extends keyof AppData>(key: K, value: AppData[K]) {
-      setData(key, reconcile(value, { key: 'id' }) as never)
-    },
+    replace,
   }
 }
 
