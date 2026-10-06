@@ -112,3 +112,12 @@ test('unknown terminals refuse a stream', async () => {
   const code = await new Promise<number>((resolve) => ws.on('close', (c) => resolve(c)))
   expect(code).toBe(4404)
 })
+
+test('removing a project kills the terminals in its worktrees', async () => {
+  const { worktree } = await setup()
+  const terminal = (await svc.post(`/v1/worktrees/${worktree.id}/terminals`, {})).body as Terminal
+  const term = await open(terminal.id)
+  expect((await svc.del(`/v1/projects/${worktree.projectId}`)).status).toBe(204)
+  await waitFor(async () => term.exit() !== null)
+  expect((await svc.get('/v1/terminals')).body).toEqual([])
+})

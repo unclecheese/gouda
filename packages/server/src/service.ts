@@ -97,8 +97,8 @@ export function createService(options: ServiceOptions) {
     return c.body(null, 204)
   })
   app.patch('/v1/projects/:id', async (c) => c.json(projects.update(c.req.param('id'), await c.req.json())))
-  app.delete('/v1/projects/:id', (c) => {
-    projects.remove(c.req.param('id'))
+  app.delete('/v1/projects/:id', async (c) => {
+    await worktreeOps.removeProject(c.req.param('id'))
     return c.body(null, 204)
   })
   app.get('/v1/worktrees', (c) => c.json(worktrees.list(c.req.query('projectId'))))

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'vitest'
-import type { Session } from '@gouda/protocol/domain.ts'
+import type { Session, Worktree } from '@gouda/protocol/domain.ts'
 import { createWorktree, addProject, waitFor } from '@gouda/server/test/helpers.ts'
 import { initRepo } from '@gouda/server/test/repos.ts'
 import type { TestService } from '@gouda/server/testkit'
@@ -186,4 +186,19 @@ test('deleting an archived worktree removes its sessions', async () => {
   await svc.post(`/v1/worktrees/${worktree.id}/archive`)
   await svc.del(`/v1/worktrees/${worktree.id}`)
   await waitFor(async () => ((await svc!.get(`/v1/sessions?worktreeId=${worktree.id}`)).body as Session[]).length === 0)
+})
+
+test('removing a project stops and forgets the sessions in all its worktrees', async () => {
+  ;({ svc } = await bootWithAgents())
+  const project = await addProject(svc, await initRepo())
+  const feature = await createWorktree(svc, project, { name: 'feature' })
+  const primary = ((await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[]).find((w) => w.isPrimary)!
+  const onPrimary = await newSession(svc, primary)
+  const onFeature = await newSession(svc, feature)
+  await prompt(svc, onFeature.id, 'wait')
+  await waitForState(svc, onFeature.id, 'running')
+  expect((await svc.del(`/v1/projects/${project.id}`)).status).toBe(204)
+  expect((await svc.get('/v1/sessions')).body).toEqual([])
+  expect((await svc.get('/v1/sessions/running')).body).toEqual({ count: 0 })
+  expect((await svc.get(`/v1/sessions/${onPrimary.id}/events`)).status).toBe(404)
 })

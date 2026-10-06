@@ -141,6 +141,15 @@ export class WorktreeOps {
     this.#worktrees.delete(id)
   }
 
+  /** Forgets a project: its worktrees' delete hooks run first, so nothing keeps running in them. Files stay on disk. */
+  async removeProject(projectId: string): Promise<void> {
+    this.#projects.get(projectId)
+    for (const worktree of this.#worktrees.list(projectId)) {
+      for (const hook of this.#deleteHooks) await hook(worktree)
+    }
+    this.#projects.remove(projectId)
+  }
+
   #context(project: Project, worktree: Worktree, base: string): CommandContext {
     return {
       branch: worktree.branch,
