@@ -28,7 +28,9 @@ export function NewWorktreeDialog(props: { project: Project; onClose(): void }) 
   const [path, setPath] = createSignal<string | null>(null)
   const [error, setError] = createSignal<string | null>(null)
   const [busy, setBusy] = createSignal(false)
-  const [choices] = createResource(() => app.api.get<Choices>(`/v1/projects/${props.project.id}/worktree-choices`))
+  const [loaded] = createResource(() => app.api.get<Choices>(`/v1/projects/${props.project.id}/worktree-choices`))
+  const choices = () => (loaded.error ? undefined : loaded())
+  const loadError = () => (loaded.error ? `Couldn't load branches and worktrees: ${loaded.error instanceof Error ? loaded.error.message : loaded.error}` : null)
 
   const derived = () => branch() ?? branchFromName(name())
   const adopted = () => path() ?? choices()?.freeWorktrees[0]?.path ?? null
@@ -81,6 +83,7 @@ export function NewWorktreeDialog(props: { project: Project; onClose(): void }) 
     >
       <form onSubmit={submit} style={{ display: 'contents' }}>
         <SegmentedControl options={KINDS} value={kind()} onChange={(next) => { setKind(next); setError(null) }} />
+        <Show when={loadError()}>{(message) => <span class="g-field-error">{message()}</span>}</Show>
         <Switch>
           <Match when={kind() === 'new'}>
             {nameField('checkout-redesign')}

@@ -64,3 +64,15 @@ test('the project folder option says who is using it', async () => {
   expect(await screen.findByText(/main is using the project folder/)).toBeTruthy()
   expect(create().disabled).toBe(true)
 })
+
+test('a failed load is reported and the tabs keep working', async () => {
+  const fake = fakeApi({ '/v1/projects': [project], '/v1/worktrees': [], '/v1/git/status': {}, '/v1/github/prs': {}, '/v1/sessions': [] })
+  render(() => (
+    <StaticServiceProvider client={fake.api}>
+      <AppProvider api={fake.api}><NewWorktreeDialog project={project} onClose={() => {}} /></AppProvider>
+    </StaticServiceProvider>
+  ))
+  expect(await screen.findByText(/Couldn't load branches and worktrees/)).toBeTruthy()
+  fireEvent.click(screen.getByText('existing'))
+  expect(await screen.findByText(/No free worktrees/)).toBeTruthy()
+})
