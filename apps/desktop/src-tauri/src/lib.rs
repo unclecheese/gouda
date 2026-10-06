@@ -1,5 +1,6 @@
 mod keychain;
 mod menu;
+mod node;
 mod service;
 
 use std::path::PathBuf;
@@ -57,20 +58,13 @@ fn data_dir() -> PathBuf {
     PathBuf::from(home).join("Library/Application Support/Gouda")
 }
 
-fn find_on_path(binary: &str) -> Option<PathBuf> {
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .map(|dir| dir.join(binary))
-        .find(|candidate| candidate.is_file())
-}
-
 // Phase 1 runs the service from source with the developer's Node. Packaging bundles both later.
 fn service_config(data_dir: PathBuf, data_key: String) -> ServiceConfig {
-    let node = std::env::var("GOUDA_NODE").map(PathBuf::from).ok().or_else(|| find_on_path("node"))
-        .unwrap_or_else(|| PathBuf::from("node"));
+    let preferred_node = std::env::var("GOUDA_NODE").map(PathBuf::from).ok();
     let entry = std::env::var("GOUDA_SERVICE_ENTRY").map(PathBuf::from).unwrap_or_else(|_| {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../service/src/main.ts")
     });
-    ServiceConfig { node, entry, data_dir, data_key }
+    ServiceConfig { preferred_node, entry, data_dir, data_key }
 }
 
 pub fn run() {

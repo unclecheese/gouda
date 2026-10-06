@@ -1,6 +1,6 @@
 use std::io::{BufRead, BufReader};
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -24,7 +24,7 @@ pub struct Endpoint {
 }
 
 pub struct ServiceConfig {
-    pub node: PathBuf,
+    pub preferred_node: Option<PathBuf>,
     pub entry: PathBuf,
     pub data_dir: PathBuf,
     pub data_key: String,
@@ -106,8 +106,17 @@ impl Supervisor {
             if self.state.lock().unwrap().stopping {
                 return;
             }
+            let node = match crate::node::find(config.preferred_node.as_deref()) {
+                Ok(node) => node,
+                Err(failure) => {
+                    eprintln!("[service] {failure}");
+                    self.state.lock().unwrap().failure = Some(failure.clone());
+                    let _ = app.emit("service-failed", failure);
+                    return;
+                }
+            };
             let started = Instant::now();
-            match self.spawn(config) {
+            match self.spawn(&node, config) {
                 Ok(stdout) => {
                     for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                         if let Some(json) = line.strip_prefix(HANDSHAKE_PREFIX) {
@@ -125,7 +134,7 @@ impl Supervisor {
                 }
                 Err(error) => {
                     eprintln!("[service] failed to start: {error}");
-                    last_error = Some(format!("{} could not start: {error}", config.node.display()));
+                    last_error = Some(format!("{} could not start: {error}", node.display()));
                 }
             }
 
@@ -162,8 +171,8 @@ impl Supervisor {
         }
     }
 
-    fn spawn(&self, config: &ServiceConfig) -> std::io::Result<std::process::ChildStdout> {
-        let mut child = Command::new(&config.node)
+    fn spawn(&self, node: &Path, config: &ServiceConfig) -> std::io::Result<std::process::ChildStdout> {
+        let mut child = Command::new(node)
             .arg(&config.entry)
             .env("GOUDA_DATA_DIR", &config.data_dir)
             .env("GOUDA_DATA_KEY", &config.data_key)

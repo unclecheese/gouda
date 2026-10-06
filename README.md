@@ -6,7 +6,7 @@ Design: `Gouda.html` and `DESIGN.md`. Phase 1 spec: `docs/spec/phase-1.md` and [
 
 ## Running
 
-You'll need macOS, Node 24+, pnpm, Rust, and the `claude` CLI on your `PATH`.
+You'll need macOS, Node 22.18+ (24+ recommended), pnpm, Rust, and the `claude` CLI on your `PATH`. The shell runs the service with the first new-enough Node it finds on `PATH`, in nvm, or in Homebrew; set `GOUDA_NODE` to pick one.
 
 ```sh
 pnpm install
