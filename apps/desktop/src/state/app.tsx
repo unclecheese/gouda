@@ -63,7 +63,8 @@ function createApp(api: ApiClient) {
   const loadWorktrees = async () => replace('worktrees', await api.get<Worktree[]>('/v1/worktrees'))
   const loadSessions = async () => replace('sessions', await api.get<Session[]>('/v1/sessions'))
   const loadGit = async () => setData('git', reconcile(await api.get<Record<string, GitStatus>>('/v1/git/status')))
-  const refresh = () => Promise.all([loadProjects(), loadWorktrees(), loadGit(), loadSessions()]).catch(fail)
+  const loadPrs = async () => setData('prs', reconcile(await api.get<Record<string, PullRequest>>('/v1/github/prs')))
+  const refresh = () => Promise.all([loadProjects(), loadWorktrees(), loadGit(), loadSessions(), loadPrs()]).catch(fail)
   void refresh()
   const unsubscribers = [
     api.on('projects:changed', () => void loadProjects().catch(fail)),
@@ -75,7 +76,16 @@ function createApp(api: ApiClient) {
     }),
     api.on('agents:sessions-changed', () => void loadSessions().catch(fail)),
     api.on('git:status', (payload: { worktreeId: string; status: GitStatus }) => setData('git', payload.worktreeId, payload.status)),
+    api.on('github:prs', (prs: Record<string, PullRequest>) => setData('prs', reconcile(prs))),
   ]
+  let lastFocusSync = 0
+  const onFocus = () => {
+    if (Date.now() - lastFocusSync < 30_000) return
+    lastFocusSync = Date.now()
+    api.post('/v1/github/sync').catch(() => {})
+  }
+  window.addEventListener('focus', onFocus)
+  unsubscribers.push(() => window.removeEventListener('focus', onFocus))
   onCleanup(() => unsubscribers.forEach((off) => off()))
 
   return {

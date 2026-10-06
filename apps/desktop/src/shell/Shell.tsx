@@ -10,6 +10,8 @@ import { newSession } from '../state/sessions.ts'
 import { Agent, createAgentTranscripts } from './Agent.tsx'
 import { Changes } from './Changes.tsx'
 import { Terminal } from './Terminal.tsx'
+import { GitHubSettings } from '@gouda/plugin-github/client/GitHubSettings.tsx'
+import { openExternal } from '../state/dialogs.ts'
 import { Footer } from './Footer.tsx'
 import { MainPanel } from './MainPanel.tsx'
 import { CollapsedProject, ProjectsRail } from './ProjectsRail.tsx'
@@ -58,7 +60,7 @@ export function Shell() {
         {(project) => <NewWorktreeDialog project={project()} onClose={() => setCreating(false)} />}
       </Show>
       <Show when={app.ui.settingsOpen}>
-        <SettingsDialog github={() => <span class="g-field-hint">Coming soon.</span>} />
+        <SettingsDialog github={() => <GitHubSettings api={app.api} onOpen={(url) => void openExternal(url)} onError={app.fail} />} />
       </Show>
     </div>
   )

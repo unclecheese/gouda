@@ -1,0 +1,84 @@
+import type { PullRequest } from '@gouda/protocol/domain.ts'
+import type { DevicePoll, DeviceStart } from '../contract.ts'
+
+const SCOPES = 'repo read:org read:user'
+const TERMINAL_ERRORS = new Set(['expired_token', 'access_denied', 'unsupported_grant_type', 'incorrect_client_credentials'])
+
+export class GitHubUnauthorized extends Error {}
+
+export type GitHubEndpoints = { apiBase: string; webBase: string; clientId: string }
+
+type RawPull = { number: number; title: string; state: string; draft?: boolean; merged_at?: string | null; html_url: string; updated_at: string; head: { ref: string } }
+
+export class GitHubClient {
+  readonly #endpoints: GitHubEndpoints
+
+  constructor(endpoints: GitHubEndpoints) {
+    this.#endpoints = endpoints
+  }
+
+  async startDevice(): Promise<DeviceStart> {
+    const body = await this.#form('/login/device/code', { client_id: this.#endpoints.clientId, scope: SCOPES })
+    if (!body.device_code || !body.user_code || !body.verification_uri) throw new Error('GitHub did not issue a device code.')
+    return {
+      deviceCode: String(body.device_code),
+      userCode: String(body.user_code),
+      verificationUri: String(body.verification_uri),
+      expiresIn: Number(body.expires_in ?? 900),
+      interval: Number(body.interval ?? 5),
+    }
+  }
+
+  /** One poll. `token` is set once the user has approved the code. */
+  async pollDevice(deviceCode: string): Promise<Exclude<DevicePoll, { status: 'connected' }> | { status: 'token'; token: string }> {
+    const body = await this.#form('/login/oauth/access_token', {
+      client_id: this.#endpoints.clientId,
+      device_code: deviceCode,
+      grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+    })
+    if (typeof body.error === 'string') {
+      if (TERMINAL_ERRORS.has(body.error)) return { status: body.error === 'access_denied' ? 'denied' : 'expired' }
+      return { status: 'pending', slowDown: body.error === 'slow_down' }
+    }
+    if (typeof body.access_token !== 'string') throw new Error('GitHub returned no access token.')
+    return { status: 'token', token: body.access_token }
+  }
+
+  async user(token: string): Promise<{ login: string; avatarUrl: string | null; scopes: string[] }> {
+    const res = await this.#api(token, '/user')
+    const body = (await res.json()) as { login: string; avatar_url?: string }
+    const scopes = (res.headers.get('x-oauth-scopes') ?? '').split(',').map((s) => s.trim()).filter(Boolean)
+    return { login: body.login, avatarUrl: body.avatar_url ?? null, scopes }
+  }
+
+  async pulls(token: string, repo: string): Promise<PullRequest[]> {
+    const res = await this.#api(token, `/repos/${repo}/pulls?state=all&sort=updated&direction=desc&per_page=100`)
+    return ((await res.json()) as RawPull[]).map((p) => ({
+      number: p.number,
+      title: p.title,
+      url: p.html_url,
+      state: p.merged_at ? 'merged' : p.state === 'closed' ? 'closed' : p.draft ? 'draft' : 'open',
+      headBranch: p.head.ref,
+      updatedAt: Date.parse(p.updated_at) || 0,
+    }))
+  }
+
+  async #api(token: string, path: string): Promise<Response> {
+    const res = await fetch(this.#endpoints.apiBase + path, {
+      headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28', 'user-agent': 'Gouda' },
+    })
+    if (res.status === 401) throw new GitHubUnauthorized('GitHub rejected the stored token.')
+    if (!res.ok) throw new Error(`GitHub ${path.split('?')[0]} returned ${res.status}.`)
+    return res
+  }
+
+  async #form(path: string, body: Record<string, string>): Promise<Record<string, unknown>> {
+    const res = await fetch(this.#endpoints.webBase + path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
+      body: new URLSearchParams(body).toString(),
+    })
+    if (!res.ok) throw new Error(`GitHub ${path} returned ${res.status}.`)
+    return (await res.json().catch(() => ({}))) as Record<string, unknown>
+  }
+}

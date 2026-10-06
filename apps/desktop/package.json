@@ -15,6 +15,7 @@
     "@gouda/core": "workspace:*",
     "@gouda/plugin-agents": "workspace:*",
     "@gouda/plugin-changes": "workspace:*",
+    "@gouda/plugin-github": "workspace:*",
     "@gouda/plugin-terminal": "workspace:*",
     "@gouda/protocol": "workspace:*",
     "@gouda/ui": "workspace:*",

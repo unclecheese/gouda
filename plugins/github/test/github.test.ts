@@ -1,0 +1,150 @@
+import { readFileSync } from 'node:fs'
+import { mkdtemp } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, expect, test } from 'vitest'
+import type { Project, PullRequest, Worktree } from '@gouda/protocol/domain.ts'
+import { addProject, createWorktree, waitFor } from '@gouda/server/test/helpers.ts'
+import { git, initRepo } from '@gouda/server/test/repos.ts'
+import { bootService, type TestService } from '@gouda/server/testkit'
+import type { GitHubAccount } from '../src/contract.ts'
+import { githubPlugin } from '../src/server/plugin.ts'
+import { stubGitHub } from './stub-github.ts'
+
+let svc: TestService
+let gh: Awaited<ReturnType<typeof stubGitHub>> | undefined
+afterEach(async () => {
+  await svc?.close()
+  await gh?.close()
+  gh = undefined
+})
+
+async function boot(dataDir?: string) {
+  gh ??= await stubGitHub()
+  svc = await bootService({ dataDir, plugins: [githubPlugin({ apiBase: gh!.base, webBase: gh!.base, clientId: 'client-xyz', syncIntervalMs: 0 })] })
+  return svc
+}
+
+async function connect() {
+  const start = await svc.post('/v1/github/device/start', {})
+  gh!.state.tokenResponses.push({ access_token: 'gho_test', scope: 'repo' })
+  return svc.post('/v1/github/device/poll', { deviceCode: start.body.deviceCode })
+}
+
+test('starts disconnected', async () => {
+  await boot()
+  expect((await svc.get('/v1/github/account')).body).toEqual({ connected: false })
+})
+
+test('the device flow shows a code, keeps polling while pending, then connects', async () => {
+  await boot()
+  const start = await svc.post('/v1/github/device/start', {})
+  expect(start.body).toEqual({ deviceCode: 'dev-123', userCode: 'ABCD-1234', verificationUri: 'https://github.com/login/device', expiresIn: 900, interval: 5 })
+  expect(gh!.state.requests[0]!.body).toContain('client_id=client-xyz')
+
+  expect((await svc.post('/v1/github/device/poll', { deviceCode: 'dev-123' })).body).toEqual({ status: 'pending', slowDown: false })
+  gh!.state.tokenResponses.push({ error: 'slow_down' })
+  expect((await svc.post('/v1/github/device/poll', { deviceCode: 'dev-123' })).body).toEqual({ status: 'pending', slowDown: true })
+
+  const events = await svc.events()
+  gh!.state.tokenResponses.push({ access_token: 'gho_test', scope: 'repo' })
+  const done = await svc.post('/v1/github/device/poll', { deviceCode: 'dev-123' })
+  const account: GitHubAccount = { connected: true, login: 'octocat', avatarUrl: 'https://avatars/octocat.png', scopes: ['repo', 'read:org', 'read:user'] }
+  expect(done.body).toEqual({ status: 'connected', account })
+  expect((await svc.get('/v1/github/account')).body).toEqual(account)
+  await events.next((m) => m.channel === 'github:account')
+  events.close()
+})
+
+test('denied and expired codes end the flow', async () => {
+  await boot()
+  gh!.state.tokenResponses.push({ error: 'access_denied' }, { error: 'expired_token' })
+  expect((await svc.post('/v1/github/device/poll', { deviceCode: 'x' })).body).toEqual({ status: 'denied' })
+  expect((await svc.post('/v1/github/device/poll', { deviceCode: 'x' })).body).toEqual({ status: 'expired' })
+  expect((await svc.post('/v1/github/device/poll', {})).status).toBe(400)
+})
+
+test('the token is stored encrypted and survives a restart', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'gouda-github-'))
+  await boot(dataDir)
+  await connect()
+  const raw = readFileSync(join(dataDir, 'github.sqlite'))
+  expect(raw.includes(Buffer.from('gho_test'))).toBe(false)
+  await svc.close()
+  await boot(dataDir)
+  expect((await svc.get('/v1/github/account')).body).toMatchObject({ connected: true, login: 'octocat' })
+})
+
+test('disconnecting forgets the account', async () => {
+  await boot()
+  await connect()
+  expect((await svc.del('/v1/github/account')).status).toBe(204)
+  expect((await svc.get('/v1/github/account')).body).toEqual({ connected: false })
+})
+
+test('a revoked token reads as disconnected', async () => {
+  await boot()
+  await connect()
+  gh!.state.validToken = 'something-else'
+  await svc.post('/v1/github/sync', {})
+  expect((await svc.get('/v1/github/account')).body).toEqual({ connected: false })
+})
+
+async function projectWithRemote() {
+  const repo = await initRepo()
+  git(repo, 'remote', 'add', 'origin', 'git@github.com:acme/widgets.git')
+  const project = await addProject(svc, repo)
+  expect(project.githubRepo).toBe('acme/widgets')
+  return project
+}
+
+const prs = async () => (await svc.get('/v1/github/prs')).body as Record<string, PullRequest>
+
+test('worktrees are linked to pull requests by head branch', async () => {
+  await boot()
+  await connect()
+  const project = await projectWithRemote()
+  const feature = await createWorktree(svc, project, { name: 'feature' })
+  const shipped = await createWorktree(svc, project, { name: 'shipped' })
+  const lonely = await createWorktree(svc, project, { name: 'lonely' })
+  gh!.state.pulls.set('acme/widgets', [
+    { number: 7, title: 'Feature', state: 'open', head: feature.branch },
+    { number: 3, title: 'Old attempt', state: 'closed', head: feature.branch, updated_at: '2020-01-01T00:00:00Z' },
+    { number: 5, title: 'Shipped', state: 'closed', merged_at: '2026-10-01T00:00:00Z', head: shipped.branch },
+    { number: 9, title: 'Draft on main', state: 'open', draft: true, head: 'main' },
+  ])
+  const events = await svc.events()
+  expect((await svc.post('/v1/github/sync', {})).status).toBe(204)
+  await events.next((m) => m.channel === 'github:prs')
+  events.close()
+
+  const linked = await prs()
+  expect(linked[feature.id]).toMatchObject({ number: 7, state: 'open', title: 'Feature', url: 'https://github.com/acme/widgets/pull/7', headBranch: feature.branch })
+  expect(linked[shipped.id]).toMatchObject({ number: 5, state: 'merged' })
+  expect(linked[lonely.id]).toBeUndefined()
+  const primary = ((await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[]).find((w) => w.isPrimary)!
+  expect(linked[primary.id]).toBeUndefined()
+  const rows = (await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[]
+  expect(rows.find((w) => w.id === feature.id)!.prNumber).toBe(7)
+  expect(gh!.state.requests.find((r) => r.path.startsWith('/repos/acme/widgets/pulls'))!.auth).toBe('Bearer gho_test')
+})
+
+test('without a connection nothing is fetched', async () => {
+  await boot()
+  await projectWithRemote()
+  await svc.post('/v1/github/sync', {})
+  expect(await prs()).toEqual({})
+  expect(gh!.state.requests.filter((r) => r.path.startsWith('/repos'))).toEqual([])
+})
+
+test('a new pull request shows up on the next sync', async () => {
+  await boot()
+  await connect()
+  const project: Project = await projectWithRemote()
+  const feature = await createWorktree(svc, project, { name: 'feature' })
+  await svc.post('/v1/github/sync', {})
+  expect(await prs()).toEqual({})
+  gh!.state.pulls.set('acme/widgets', [{ number: 11, title: 'Now', state: 'open', head: feature.branch }])
+  await svc.post('/v1/github/sync', {})
+  await waitFor(async () => (await prs())[feature.id]?.number === 11)
+})

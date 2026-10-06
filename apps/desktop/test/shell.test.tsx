@@ -31,6 +31,7 @@ function mount(sessions: Session[]) {
       worktree('b-wait', 'p2', 'waiting'),
     ],
     '/v1/git/status': {},
+    '/v1/github/prs': {},
     '/v1/sessions': sessions,
     '/v1/sessions/running': { count: 0 },
   })

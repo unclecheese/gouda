@@ -1,0 +1,20 @@
+{
+  "name": "@gouda/plugin-github",
+  "private": true,
+  "type": "module",
+  "description": "GitHub connection (device flow) and pull request linking for worktrees.",
+  "exports": {
+    "./*": "./src/*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@gouda/protocol": "workspace:*",
+    "@gouda/server": "workspace:*",
+    "@gouda/ui": "workspace:*",
+    "jose": "^6.2.12",
+    "solid-js": "catalog:"
+  }
+}

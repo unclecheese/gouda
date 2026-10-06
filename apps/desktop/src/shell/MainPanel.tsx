@@ -1,5 +1,5 @@
 import { Match, Show, Switch, type JSX } from 'solid-js'
-import { openUrl } from '@tauri-apps/plugin-opener'
+import { openExternal } from '../state/dialogs.ts'
 import { Button, ComingSoon, EmptyState, Pill, PillAction, PillSegment } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
 import { TOOLS } from './ToolsRail.tsx'
@@ -48,7 +48,7 @@ export function MainPanel(props: MainSlots) {
                 <span class="branch-pill" title={worktree().branch}>{worktree().branch}</span>
                 <Show when={pr()}>
                   {(p) => (
-                    <a class="pr-link" href={p().url} title={p().title} onClick={(e) => { e.preventDefault(); void openUrl(p().url) }}>
+                    <a class="pr-link" href={p().url} title={p().title} onClick={(e) => { e.preventDefault(); void openExternal(p().url) }}>
                       #{p().number} ↗
                     </a>
                   )}
