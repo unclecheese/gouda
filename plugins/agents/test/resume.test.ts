@@ -11,8 +11,8 @@ afterEach(async () => {
   for (const svc of running.splice(0)) await svc.close()
 })
 
-async function boot(dataDir: string, agentState: string) {
-  const { svc } = await bootWithAgents({ dataDir, agentState })
+async function boot(dataDir: string, agentState: string, agentEnv?: Record<string, string>) {
+  const { svc } = await bootWithAgents({ dataDir, agentState, agentEnv })
   running.push(svc)
   return svc
 }
@@ -46,6 +46,19 @@ test('a session the agent no longer has starts fresh and says so', async () => {
   const events = await turn(second, session.id, 'history')
   expect(events).toContainEqual(expect.objectContaining({ type: 'diagnostic', level: 'warning' }))
   expect(events).toContainEqual(expect.objectContaining({ type: 'assistant_message', text: 'seen 1' }))
+})
+
+test('an agent that cannot load sessions starts fresh and says so', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'gouda-resume-'))
+  const agentState = await mkdtemp(join(tmpdir(), 'gouda-agent-'))
+  const first = await boot(dataDir, agentState)
+  const session = await newSession(first, await primaryWorktree(first))
+  await turn(first, session.id, 'echo hi')
+  await first.service.close()
+
+  const second = await boot(dataDir, agentState, { FAKE_AGENT_NO_LOAD: '1' })
+  const events = await turn(second, session.id, 'history')
+  expect(events).toContainEqual(expect.objectContaining({ type: 'diagnostic', level: 'warning' }))
 })
 
 test('a session that was mid-turn at shutdown comes back idle', async () => {

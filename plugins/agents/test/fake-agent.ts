@@ -31,7 +31,7 @@ class FakeAgent implements acp.Agent {
   }
 
   async initialize(): Promise<acp.InitializeResponse> {
-    return { protocolVersion: acp.PROTOCOL_VERSION, agentCapabilities: { loadSession: true } }
+    return { protocolVersion: acp.PROTOCOL_VERSION, agentCapabilities: { loadSession: process.env.FAKE_AGENT_NO_LOAD !== '1' } }
   }
 
   async authenticate(): Promise<acp.AuthenticateResponse> {

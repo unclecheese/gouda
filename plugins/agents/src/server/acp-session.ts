@@ -146,14 +146,19 @@ export async function startAcpSession(launch: AcpLaunch, options: DriverOptions)
       const created = await agent.newSession({ cwd: options.cwd, mcpServers: [] })
       acpSessionId = created.sessionId
     }
-    if (acpSessionId && supportsLoad) {
+    const startFresh = async (reason: string) => {
+      await createSession()
+      await options.onEvent({ type: 'diagnostic', level: 'warning', message: `${reason}, so it starts fresh and can't see the conversation above.` })
+    }
+    if (acpSessionId && !supportsLoad) {
+      await startFresh("This Claude can't resume earlier sessions")
+    } else if (acpSessionId) {
       try {
         await agent.loadSession!({ sessionId: acpSessionId, cwd: options.cwd, mcpServers: [] })
       } catch (error) {
         const code = error instanceof RequestError ? error.code : null
         if (code !== ACP_RESOURCE_NOT_FOUND && code !== ACP_INVALID_PARAMS) throw error
-        await createSession()
-        await options.onEvent({ type: 'diagnostic', level: 'warning', message: "Claude no longer has the earlier session, so it starts fresh and can't see the conversation above." })
+        await startFresh('Claude no longer has the earlier session')
       }
     } else {
       await createSession()
