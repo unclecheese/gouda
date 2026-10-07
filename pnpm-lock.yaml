@@ -375,6 +375,9 @@ importers:
       '@gouda/plugin-changes':
         specifier: workspace:*
         version: link:../changes
+      '@gouda/plugin-editor':
+        specifier: workspace:*
+        version: link:../editor
       '@gouda/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
