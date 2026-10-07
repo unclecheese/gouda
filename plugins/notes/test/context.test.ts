@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from 'vitest'
 import type { Project, Worktree } from '@gouda/protocol/domain.ts'
+import type { WorktreeContext } from '@gouda/plugin-agents/contract/context.ts'
 import { addProject } from '@gouda/server/test/helpers.ts'
 import { initRepo } from '@gouda/server/test/repos.ts'
 import type { TestService } from '@gouda/server/testkit'
@@ -12,7 +13,7 @@ afterEach(async () => svc?.close())
 
 async function setup() {
   const notes = notesPlugin()
-  ;({ svc, agentState } = await bootWithAgents({ context: [notes.context], plugins: [notes] }))
+  ;({ svc, agentState } = await bootWithAgents({ sections: [notes.contextSection], plugins: [notes] }))
   const project = await addProject(svc, await initRepo())
   const worktree = ((await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[])[0]!
   return { project, worktree }
@@ -27,12 +28,16 @@ async function write(where: Worktree | Project | 'global', title: string, body: 
   return slug
 }
 
-/** Starts a session in the worktree and returns the system prompt append Claude was given. */
+/** Starts a session in the worktree and returns the system prompt append Claude was given, without its heading. */
 async function appendFor(worktree: Worktree) {
   const session = (await newSession(svc, worktree))
   await turn(svc, session.id, 'echo hi')
-  return sessionStarts(agentState).at(-1)!.meta?.systemPrompt?.append
+  const append = sessionStarts(agentState).at(-1)!.meta?.systemPrompt?.append
+  return append?.slice(append.indexOf('\n\n') + 2)
 }
+
+const notesSection = async (worktree: Worktree) =>
+  ((await svc.get(`/v1/worktrees/${worktree.id}/context`)).body as WorktreeContext).sections.find((s) => s.id === 'notes')!
 
 test('included notes go to Claude worktree first, then project, then everywhere', async () => {
   const { project, worktree } = await setup()
@@ -70,7 +75,23 @@ test('at most ten notes go, each cut to 2000 bytes', async () => {
   for (let i = 0; i < 11; i++) await write('global', `Global ${i}`, `body ${i}`)
   const append = (await appendFor(worktree))!
   expect(append.match(/^### /gm)).toHaveLength(10)
-  expect(append).toContain(`### Long (scratch)\n${'é'.repeat(1000)}\n###`)
+  expect(append).toContain(`### Long (scratch)\n${'é'.repeat(998)}…\n###`)
+  expect((await notesSection(worktree)).omitted).toBe(2)
+})
+
+test('the Notes section lists each note with where to edit it', async () => {
+  const { project, worktree } = await setup()
+  const slug = await write(project, 'Conventions', 'Tabs.')
+  expect(await notesSection(worktree)).toMatchObject({
+    label: 'Notes',
+    defaultIncluded: true,
+    included: true,
+    budget: { maxItems: 10, maxBytesPerItem: 2000, overflow: 'truncate-tail' },
+    items: [{
+      id: `project:${slug}`, kind: 'scratch', label: 'Conventions', body: 'Tabs.', details: ['Project'],
+      origin: { author: 'user' }, jump: { tool: 'notes', label: 'Edit in Notes', scope: 'project', id: slug },
+    }],
+  })
 })
 
 test('a worktree with no included notes sends no append', async () => {

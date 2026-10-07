@@ -10,7 +10,7 @@ import { bootService, type TestService } from '@gouda/server/testkit'
 import type { AgentEventRecord } from '../src/contract/events.ts'
 import { agentsPlugin } from '../src/server/plugin.ts'
 import type { ExternalSession } from '../src/contract/external.ts'
-import type { ContextProvider } from '../src/server/context.ts'
+import type { ContextSection } from '../src/server/context.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 
 export const FAKE_AGENT = fileURLToPath(new URL('./fake-agent.ts', import.meta.url))
@@ -21,7 +21,7 @@ export async function bootWithAgents(options: {
   agentEnv?: Record<string, string>
   launch?: Parameters<typeof agentsPlugin>[0]
   claudeSessions?: ExternalSession[]
-  context?: ContextProvider[]
+  sections?: ContextSection[]
   plugins?: ServerPlugin[]
 } = {}) {
   const agentState = options.agentState ?? (await mkdtemp(join(tmpdir(), 'gouda-fake-agent-')))
@@ -29,7 +29,7 @@ export async function bootWithAgents(options: {
   const svc = await bootService({
     dataDir: options.dataDir,
     plugins: [
-      agentsPlugin({ ...(options.launch ?? fake), listClaudeSessions: async () => options.claudeSessions ?? [], context: options.context }),
+      agentsPlugin({ ...(options.launch ?? fake), listClaudeSessions: async () => options.claudeSessions ?? [], sections: options.sections }),
       ...(options.plugins ?? []),
     ],
   })

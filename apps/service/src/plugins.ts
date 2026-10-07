@@ -9,5 +9,5 @@ import { terminalPlugin } from '@gouda/plugin-terminal/server/plugin.ts'
 
 export const plugins = (): ServerPlugin[] => {
   const notes = notesPlugin()
-  return [agentsPlugin({ context: [notes.context] }), changesPlugin(), terminalPlugin(), githubPlugin(), notes, dockerPlugin(), databasePlugin()]
+  return [agentsPlugin({ sections: [notes.contextSection] }), changesPlugin(), terminalPlugin(), githubPlugin(), notes, dockerPlugin(), databasePlugin()]
 }
