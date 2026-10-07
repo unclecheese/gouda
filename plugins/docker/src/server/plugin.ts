@@ -165,6 +165,9 @@ export function dockerPlugin(options: DockerPluginOptions = {}): ServerPlugin {
         return c.json({ ok: true })
       })
       app.get('/v1/docker/images', async (c) => c.json(await run(() => docker.images())))
+      for (const kind of ['images', 'volumes', 'networks'] as const) {
+        app.get(`/v1/docker/${kind}/unused`, async (c) => c.json({ count: await run(() => docker.unused(kind)) }))
+      }
       app.post('/v1/docker/images/:ref/remove', async (c) => {
         const target = ref(c.req.param('ref'))
         const force = (await body(c.req)).force === true

@@ -1,4 +1,4 @@
-import { createSignal, For, onCleanup, Show, type JSX } from 'solid-js'
+import { createEffect, createSignal, For, on, onCleanup, Show, type JSX } from 'solid-js'
 import { ConfirmButton } from '@gouda/ui/kit.tsx'
 import { BUILTIN_NETWORKS, type DockerChanged, type DockerImage, type DockerNetwork, type DockerPruneKind, type DockerScope, type DockerVolume } from '../contract.ts'
 import { errorText, type DockerApi } from './api.ts'
@@ -39,6 +39,10 @@ function ObjectList<T>(props: Common & {
 }) {
   const objects = createObjects<T>(props.api, props.scope, props.onError)
   const [note, setNote] = createSignal('')
+  const [unused, setUnused] = createSignal<number | null>(null)
+  createEffect(on(objects.items, () => {
+    props.api.get<{ count: number }>(`/v1/docker/${props.scope}/unused`).then(({ count }) => setUnused(count), () => setUnused(null))
+  }))
   const act = (work: () => Promise<unknown>) => {
     void work().catch((e) => props.onError(errorText(e))).finally(() => objects.load())
   }
@@ -59,7 +63,13 @@ function ObjectList<T>(props: Common & {
         <span>{objects.items()?.length ?? 0} {props.noun}</span>
         <Show when={note()}><span class="docker-note">{note()}</span></Show>
         <span class="spacer" />
-        <ConfirmButton title={`Runs ${PRUNE_COMMAND[props.scope]}`} confirmLabel={props.pruneConfirm} skipConfirm={props.skipConfirm} onConfirm={() => void prune()}>
+        <ConfirmButton
+          title={unused() === 0 ? 'Nothing unused to remove' : `Runs ${PRUNE_COMMAND[props.scope]}`}
+          disabled={unused() === 0}
+          confirmLabel={props.pruneConfirm}
+          skipConfirm={props.skipConfirm}
+          onConfirm={() => void prune()}
+        >
           Remove unused
         </ConfirmButton>
       </div>

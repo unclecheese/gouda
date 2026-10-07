@@ -21,8 +21,9 @@ export type FakeState = {
   down?: boolean
   containers: FakeContainer[]
   images: Array<{ ID: string; Repository: string; Tag: string; Size: string; Containers: string }>
-  volumes: Array<{ Name: string; Driver: string; Mountpoint: string; Labels: string }>
-  networks: Array<{ ID: string; Name: string; Driver: string; Scope: string; Internal: string }>
+  /** InUse is the fake's own field: whether a container uses the volume or network, for `-f dangling=true`. */
+  volumes: Array<{ Name: string; Driver: string; Mountpoint: string; Labels: string; InUse?: boolean }>
+  networks: Array<{ ID: string; Name: string; Driver: string; Scope: string; Internal: string; InUse?: boolean }>
   /** Calls whose argument string starts with a key fail with that stderr. */
   failures?: Record<string, string>
 }
@@ -32,6 +33,7 @@ const statePath = join(dir, 'state.json')
 const load = (): FakeState => JSON.parse(readFileSync(statePath, 'utf8'))
 const save = (state: FakeState) => writeFileSync(statePath, JSON.stringify(state))
 const args = process.argv.slice(2)
+const filtered = (filter: string) => args.some((a, i) => a === '-f' && args[i + 1] === filter)
 appendFileSync(join(dir, 'calls.jsonl'), `${JSON.stringify(args)}\n`)
 
 const out = (text: string) => process.stdout.write(text)
@@ -103,7 +105,7 @@ async function main() {
       return out(`${ref}\n`)
     }
     case 'images':
-      for (const image of state.images) out(`${JSON.stringify(image)}\n`)
+      for (const image of state.images.filter((i) => !filtered('dangling=true') || (i.Repository === '<none>' && i.Tag === '<none>'))) out(`${JSON.stringify(image)}\n`)
       return
     case 'rmi': {
       const ref = rest.filter((a) => a !== '-f')[0]!
@@ -120,8 +122,12 @@ async function main() {
         event(command, 'prune', '')
         return out(`Deleted ${command}s:\nabc\n\nTotal reclaimed space: 1.21GB\n`)
       }
-      if (command === 'volume' && sub === 'ls') return state.volumes.forEach((v) => out(`${JSON.stringify(v)}\n`))
-      if (command === 'network' && sub === 'ls') return state.networks.forEach((n) => out(`${JSON.stringify(n)}\n`))
+      if (command === 'volume' && sub === 'ls') {
+        return state.volumes
+          .filter((v) => (!filtered('dangling=true') || !v.InUse) && (!filtered('label=com.docker.volume.anonymous') || v.Labels.includes('com.docker.volume.anonymous')))
+          .forEach((v) => out(`${JSON.stringify(v)}\n`))
+      }
+      if (command === 'network' && sub === 'ls') return state.networks.filter((n) => !filtered('dangling=true') || !n.InUse).forEach((n) => out(`${JSON.stringify(n)}\n`))
       if (sub === 'rm') {
         const ref = more.filter((a) => a !== '-f')[0]!
         if (command === 'volume') state.volumes = state.volumes.filter((v) => v.Name !== ref)

@@ -228,6 +228,9 @@ test('selecting a container shows its detail beside the list', async () => {
 const OBJECTS = {
   '/v1/docker/info': INFO,
   '/v1/docker/containers': [],
+  '/v1/docker/images/unused': { count: 1 },
+  '/v1/docker/volumes/unused': { count: 1 },
+  '/v1/docker/networks/unused': { count: 1 },
   '/v1/docker/images': [
     { id: 'img1', repository: 'postgres', tag: '16', size: '432MB', createdAt: null, containers: 2 },
     { id: 'img2', repository: 'redis', tag: '7', size: '40MB', createdAt: null, containers: null },
@@ -274,6 +277,18 @@ test('Remove unused prunes after confirming and says what it freed', async () =>
   fireEvent.click(prune)
   expect(await screen.findByText('Freed 1.21GB')).toBeTruthy()
   expect(fake.calls).toContainEqual({ method: 'POST', path: '/v1/docker/prune', body: { kind: 'volumes' } })
+})
+
+test('Remove unused is disabled while there is nothing to remove, and re-checks after changes', async () => {
+  const fake = mount({ ...OBJECTS, '/v1/docker/volumes/unused': { count: 0 } })
+  await openTab('Volumes')
+  const prune = await screen.findByText('Remove unused')
+  await waitFor(() => expect((prune as HTMLButtonElement).disabled).toBe(true))
+  expect(prune.getAttribute('title')).toBe('Nothing unused to remove')
+  fake.routes['/v1/docker/volumes/unused'] = { count: 2 }
+  fake.emit('docker:changed', { scopes: ['volumes'] })
+  await waitFor(() => expect((prune as HTMLButtonElement).disabled).toBe(false))
+  expect(prune.getAttribute('title')).toBe('Runs docker volume prune')
 })
 
 test('Volumes show their project or driver, and anonymous ones by a short id', async () => {

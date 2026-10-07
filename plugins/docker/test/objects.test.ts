@@ -39,6 +39,19 @@ test('images, volumes and networks are listed', async () => {
   ])
 })
 
+test('unused counts what Remove unused would remove', async () => {
+  const docker = await objects()
+  svc = await bootWithDocker(docker)
+  const unused = async (kind: string) => (await svc!.get(`/v1/docker/${kind}/unused`)).body
+  expect([await unused('images'), await unused('volumes'), await unused('networks')]).toEqual([{ count: 1 }, { count: 1 }, { count: 1 }])
+  docker.update((state) => {
+    state.images = state.images.filter((i) => i.Repository !== '<none>')
+    state.volumes = state.volumes.map((v) => ({ ...v, InUse: v.Labels.includes('anonymous') }))
+    state.networks = state.networks.map((n) => ({ ...n, InUse: n.Name !== 'bridge' }))
+  })
+  expect([await unused('images'), await unused('volumes'), await unused('networks')]).toEqual([{ count: 0 }, { count: 0 }, { count: 0 }])
+})
+
 test('each kind can be removed', async () => {
   const docker = await objects()
   svc = await bootWithDocker(docker)

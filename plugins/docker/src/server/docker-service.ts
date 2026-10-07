@@ -1,5 +1,5 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
-import { DOCKER_SCOPES, type DockerContainerSummary, type DockerImage, type DockerInfo, type DockerNetwork, type DockerScope, type DockerVolume } from '../contract.ts'
+import { BUILTIN_NETWORKS, DOCKER_SCOPES, type DockerContainerSummary, type DockerImage, type DockerInfo, type DockerNetwork, type DockerScope, type DockerVolume } from '../contract.ts'
 import { DockerCliError, type DockerCli } from './cli.ts'
 import { eventScope, parseImagesOutput, parseJsonLines, parseNetworksOutput, parsePsOutput, parseVolumesOutput } from './parse.ts'
 
@@ -82,6 +82,14 @@ export class DockerService {
 
   networks(): Promise<DockerNetwork[]> {
     return this.cached('networks', async () => parseNetworksOutput(await this.#cli.run(['network', 'ls', '--format', '{{json .}}'])))
+  }
+
+  /** How many objects `docker <kind> prune -f` would remove: dangling images, unused anonymous volumes, unused custom networks. */
+  async unused(kind: 'images' | 'volumes' | 'networks'): Promise<number> {
+    const json = ['--format', '{{json .}}']
+    if (kind === 'images') return parseImagesOutput(await this.#cli.run(['images', '-f', 'dangling=true', ...json])).length
+    if (kind === 'volumes') return parseVolumesOutput(await this.#cli.run(['volume', 'ls', '-f', 'dangling=true', '-f', 'label=com.docker.volume.anonymous', ...json])).length
+    return parseNetworksOutput(await this.#cli.run(['network', 'ls', '-f', 'dangling=true', ...json])).filter((n) => !BUILTIN_NETWORKS.has(n.name)).length
   }
 
   /** Mutations dirty the cache straight away; the watcher confirms shortly after, but may lag. */
