@@ -1,4 +1,4 @@
-import { createResource, createSignal, For, Show } from 'solid-js'
+import { createResource, createSignal, For, Show, type JSX } from 'solid-js'
 import type { Project } from '@gouda/protocol/domain.ts'
 import { PROJECT_PALETTE } from '@gouda/core/colour.ts'
 import { Button, Dialog, Field, SegmentedControl, TextInput } from '@gouda/ui/kit.tsx'
@@ -7,7 +7,10 @@ import { initials, ProjectBadge } from '../shell/ProjectBadge.tsx'
 
 type Mode = 'icon' | 'colour'
 
-export function ProjectSettingsDialog(props: { project: Project; onClose(): void }) {
+/** A plugin's own section of the dialog. Its save resolves false to keep the dialog open, having shown why. */
+export type ProjectSettingsSave = () => Promise<boolean>
+
+export function ProjectSettingsDialog(props: { project: Project; onClose(): void; database?: (register: (save: ProjectSettingsSave) => void) => JSX.Element }) {
   const app = useApp()
   const [name, setName] = createSignal(props.project.name)
   const [mode, setMode] = createSignal<Mode>(props.project.iconPath ? 'icon' : 'colour')
@@ -18,6 +21,7 @@ export function ProjectSettingsDialog(props: { project: Project; onClose(): void
   const [postCreate, setPostCreate] = createSignal(props.project.postCreateCommand ?? '')
   const [error, setError] = createSignal<string | null>(null)
   const [busy, setBusy] = createSignal(false)
+  const sections: ProjectSettingsSave[] = []
   const [suggestion] = createResource(() =>
     app.api.get<{ path: string | null }>(`/v1/projects/${props.project.id}/icon-suggestion`).then((r) => r.path, () => null),
   )
@@ -44,7 +48,8 @@ export function ProjectSettingsDialog(props: { project: Project; onClose(): void
         iconPath: mode() === 'icon' ? iconPath() : null,
         iconBackground: mode() === 'icon' ? background() : props.project.iconBackground,
       })
-      props.onClose()
+      const saved = await Promise.all(sections.map((section) => section()))
+      if (saved.every(Boolean)) props.onClose()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -112,6 +117,7 @@ export function ProjectSettingsDialog(props: { project: Project; onClose(): void
         <Field label="Post-create command" hint="Runs in each new worktree after it's created.">
           <TextInput placeholder="pnpm install" value={postCreate()} onInput={(e) => setPostCreate(e.currentTarget.value)} />
         </Field>
+        {props.database?.((save) => sections.push(save))}
         <button type="submit" hidden />
       </form>
     </Dialog>

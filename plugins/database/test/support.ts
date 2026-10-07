@@ -12,12 +12,12 @@ export function testEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   return { ...env, ...extra }
 }
 
-export async function bootWithDatabase(env: Record<string, string> = {}): Promise<TestService> {
-  return bootService({ plugins: [databasePlugin()], env: testEnv(env) })
+export async function bootWithDatabase(env: Record<string, string> = {}, dataDir?: string): Promise<TestService> {
+  return bootService({ plugins: [databasePlugin()], env: testEnv(env), dataDir })
 }
 
-export async function primaryWorktree(svc: TestService): Promise<{ project: Project; worktree: Worktree }> {
-  const project = await addProject(svc, await initRepo())
+export async function primaryWorktree(svc: TestService, repoPath?: string): Promise<{ project: Project; worktree: Worktree }> {
+  const project = await addProject(svc, repoPath ?? await initRepo())
   const worktree = ((await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[])[0]!
   return { project, worktree }
 }
