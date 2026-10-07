@@ -71,7 +71,7 @@ export function createService(options: ServiceOptions) {
   const sockets: Array<{ pattern: RegExp; handler: SocketHandler }> = []
   const app = new Hono()
 
-  app.use('/v1/*', cors({ origin: (origin) => origin, allowHeaders: ['authorization', 'content-type'], allowMethods: ['GET', 'POST', 'PATCH', 'DELETE'] }))
+  app.use('/v1/*', cors({ origin: (origin) => origin, allowHeaders: ['authorization', 'content-type'], allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] }))
   app.use('/v1/*', async (c, next) => {
     if (c.req.method === 'OPTIONS') return next()
     const header = c.req.header('authorization') ?? ''
