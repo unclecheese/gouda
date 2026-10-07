@@ -506,6 +506,9 @@ importers:
 
   plugins/workflows:
     dependencies:
+      '@gouda/plugin-agents':
+        specifier: workspace:*
+        version: link:../agents
       '@gouda/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol

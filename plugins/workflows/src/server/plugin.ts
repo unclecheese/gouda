@@ -1,14 +1,18 @@
 import { homedir } from 'node:os'
+import type { AgentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { StepKindContribution } from '../contract.ts'
 import { builtinStepKinds, registerStepKind } from './kinds.ts'
 import { workflowRoutes } from './routes.ts'
 import { WorkflowRunner } from './runs/runner.ts'
+import { agentStep } from './steps/agent.ts'
 import { WorkflowStore } from './store.ts'
 
 export type WorkflowsPluginOptions = {
   /** The folder whose `.gouda/workflows` holds personal workflows. Defaults to the home folder. */
   home?: string
+  /** Runs the steps that ask Claude. Without it, a workflow with one can be listed but not run. */
+  agents?: Pick<AgentsPlugin, 'executeTurn'>
 }
 
 export type WorkflowsPlugin = ServerPlugin & {
@@ -17,7 +21,7 @@ export type WorkflowsPlugin = ServerPlugin & {
 }
 
 export function workflowsPlugin(options: WorkflowsPluginOptions = {}): WorkflowsPlugin {
-  const kinds = builtinStepKinds()
+  const kinds = builtinStepKinds(options.agents ? { agent: agentStep(options.agents) } : {})
   return {
     id: 'workflows',
     register: (id, contribution) => registerStepKind(kinds, id, contribution),

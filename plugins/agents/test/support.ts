@@ -8,7 +8,7 @@ import { addProject, waitFor } from '@gouda/server/test/helpers.ts'
 import { initRepo } from '@gouda/server/test/repos.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
 import type { AgentEventRecord } from '../src/contract/events.ts'
-import { agentsPlugin } from '../src/server/plugin.ts'
+import { agentsPlugin, type AgentsPlugin } from '../src/server/plugin.ts'
 import type { ExternalSession } from '../src/contract/external.ts'
 import type { ContextSection } from '../src/server/context.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
@@ -22,12 +22,14 @@ export async function bootWithAgents(options: {
   launch?: Parameters<typeof agentsPlugin>[0]
   claudeSessions?: ExternalSession[]
   sections?: ContextSection[]
-  plugins?: ServerPlugin[]
+  /** Further plugins, or a function making them from the agents plugin for those that call it. */
+  plugins?: ServerPlugin[] | ((agents: AgentsPlugin) => ServerPlugin[])
 } = {}) {
   const agentState = options.agentState ?? (await mkdtemp(join(tmpdir(), 'gouda-fake-agent-')))
   const fake = { launch: () => ({ file: process.execPath, args: [FAKE_AGENT], env: { FAKE_AGENT_STATE: agentState, ...options.agentEnv } }) }
   const agents = agentsPlugin({ ...(options.launch ?? fake), listClaudeSessions: async () => options.claudeSessions ?? [], sections: options.sections })
-  const svc = await bootService({ dataDir: options.dataDir, plugins: [agents, ...(options.plugins ?? [])] })
+  const others = typeof options.plugins === 'function' ? options.plugins(agents) : (options.plugins ?? [])
+  const svc = await bootService({ dataDir: options.dataDir, plugins: [agents, ...others] })
   return { svc, agentState, agents }
 }
 
