@@ -231,6 +231,25 @@ test('an agent step shows its Claude session live, and opens it in the Agent too
   expect(selected.querySelector('.tab-name')!.textContent).toBe('Plan · Ship it')
 })
 
+test('a ci-loop step shows the Claude session its fixes run in', async () => {
+  const live = run('r2', 'Ship it', { status: 'running' })
+  mount({
+    '/v1/workflow-runs/worktrees': ['w1'],
+    '/v1/worktrees/w1/workflow-runs': [live],
+    '/v1/workflow-runs/r2': detail(live, [step('fix', { kind: 'ci-loop', status: 'running', iteration: 2, sessionId: 's1' })]),
+    '/v1/sessions': [session('s1', { title: 'Fix the checks · Ship it', state: 'running', origin: { kind: 'workflow', runId: 'r2', stepId: 'fix' } })],
+    '/v1/sessions/s1/events': [said('s1', 1, 'Fixing the failing test.')],
+    '/v1/sessions/s1/commands': [],
+  })
+  const body = await waitFor(() => {
+    const found = document.querySelector<HTMLElement>('.workflows-agent')
+    expect(found).toBeTruthy()
+    return found!
+  })
+  expect(within(body).getByText('Fix the checks · Ship it')).toBeTruthy()
+  await waitFor(() => expect(within(body).getByText('Fixing the failing test.')).toBeTruthy())
+})
+
 test('a workflow session’s tab is badged, and the badge opens the run it belongs to', async () => {
   const newer = run('r2', 'Nightly', { createdAt: Date.now() - 10_000 })
   const older = run('r1', 'Ship it')
