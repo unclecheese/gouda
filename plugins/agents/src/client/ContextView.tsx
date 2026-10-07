@@ -1,0 +1,130 @@
+import { createSignal, For, onCleanup, Show } from 'solid-js'
+import { Alert, Badge, Fold, Icon, IconButton, Meter } from '@gouda/ui/kit.tsx'
+import { bytesOf, type ContextItem, type ContextJump, type ContextSectionState, type WorktreeContext } from '../contract/context.ts'
+import type { AgentsApi } from './api.ts'
+import './context.css'
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+
+/** Bytes, and roughly how many tokens they cost: `68 B · ~17 tok`, `2.1 KB · ~525 tok`. */
+export function formatSize(bytes: number): string {
+  const tokens = Math.round(bytes / 4)
+  const size = bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`
+  return `${size} · ~${tokens >= 1000 ? `${(tokens / 1000).toFixed(1)}k` : tokens} tok`
+}
+
+/** "2 sections · 5 items · 1 incomplete", counting the sections on show. */
+export function contextSummary(sections: ContextSectionState[]): string {
+  const items = sections.reduce((sum, section) => sum + section.items.length, 0)
+  const absent = sections.filter((section) => section.absent).length
+  return [plural(sections.length, 'section'), plural(items, 'item'), ...(absent ? [`${absent} incomplete`] : [])].join(' · ')
+}
+
+/** The most a section can weigh under its budget, or null when the budget doesn't say. */
+const capOf = ({ budget }: ContextSectionState) => (budget.maxBytesPerItem == null ? null : (budget.maxItems ?? 1) * budget.maxBytesPerItem)
+
+/** What Claude is told about a worktree: one fold per section, and the exact block it gets. */
+export function ContextView(props: {
+  api: AgentsApi
+  worktreeId: string
+  /** Channels whose events can change a section, so the tool reads the context again. */
+  watch: string[]
+  onJump(jump: ContextJump): void
+}) {
+  const [context, setContext] = createSignal<WorktreeContext | null>(null)
+  const [error, setError] = createSignal<string | null>(null)
+  const [open, setOpen] = createSignal<ReadonlySet<string>>(new Set())
+
+  let generation = 0
+  const load = async () => {
+    const mine = ++generation
+    try {
+      const next = await props.api.get<WorktreeContext>(`/v1/worktrees/${props.worktreeId}/context`)
+      if (mine !== generation) return
+      setContext(next)
+      setError(null)
+    } catch (err) {
+      if (mine === generation) setError(err instanceof Error ? err.message : String(err))
+    }
+  }
+  void load()
+  for (const channel of props.watch) onCleanup(props.api.on(channel, () => void load()))
+
+  const shown = () => context()?.sections.filter((section) => section.items.length || section.absent) ?? []
+  const toggle = (key: string) => {
+    const next = new Set(open())
+    if (!next.delete(key)) next.add(key)
+    setOpen(next)
+  }
+
+  const ItemRow = (row: { section: ContextSectionState; item: ContextItem }) => {
+    const key = () => `${row.section.id}:${row.item.id}`
+    const expandable = () => !!row.item.body || !!row.item.details?.length
+    return (
+      <div class="context-item">
+        <div class="context-item-head">
+          <button type="button" class="context-item-toggle" aria-expanded={open().has(key())} disabled={!expandable()} onClick={() => toggle(key())}>
+            <Icon name={open().has(key()) ? 'chevron-down' : 'chevron-right'} size={11} stroke={2.5} />
+            <span class="context-item-label">{row.item.label}</span>
+            <Badge>{row.item.kind}</Badge>
+            <Show when={row.item.origin?.author}>{(author) => <Badge>{author()}</Badge>}</Show>
+          </button>
+          <Show when={row.item.jump}>{(jump) => <IconButton icon="square-pen" size={13} title={jump().label} onClick={() => props.onJump(jump())} />}</Show>
+        </div>
+        <Show when={open().has(key())}>
+          <div class="context-item-body">
+            <Show when={row.item.body}>{(body) => <pre class="context-text">{body()}</pre>}</Show>
+            <For each={row.item.details}>{(detail) => <div class="context-detail">{detail}</div>}</For>
+          </div>
+        </Show>
+      </div>
+    )
+  }
+
+  const SectionFold = (fold: { section: ContextSectionState }) => {
+    const bytes = () => bytesOf(fold.section.compact)
+    return (
+      <Fold
+        title={fold.section.label}
+        count={fold.section.items.length}
+        actions={
+          <span class="context-meta">
+            <Show when={fold.section.omitted}>{(omitted) => <span>+{omitted()} omitted</span>}</Show>
+            <span>{formatSize(bytes())}</span>
+            <Show when={capOf(fold.section)}>{(cap) => <Meter label={`${fold.section.label} budget`} value={bytes() / cap()} warnAt={0.8} />}</Show>
+          </span>
+        }
+      >
+        <Show when={fold.section.absent}>{(absent) => <Alert tone="warn">{absent().reason}</Alert>}</Show>
+        <For each={fold.section.items}>{(item) => <ItemRow section={fold.section} item={item} />}</For>
+      </Fold>
+    )
+  }
+
+  return (
+    <div class="context">
+      <div class="context-head">
+        <span class="context-title">Context</span>
+        <Show when={context()}><span class="context-summary">{contextSummary(shown())}</span></Show>
+        <IconButton icon="refresh" title="Refresh" onClick={() => void load()} />
+      </div>
+      <Show when={error()}>{(message) => <div class="context-error"><Alert>{message()}</Alert></div>}</Show>
+      <div class="context-body">
+        <Show when={context()} fallback={<p class="context-empty">{error() ? '' : 'Loading…'}</p>}>
+          <Show when={shown().length} fallback={<p class="context-empty">Nothing to tell Claude about this worktree yet.</p>}>
+            <For each={shown()}>{(section) => <SectionFold section={section} />}</For>
+          </Show>
+        </Show>
+      </div>
+      <Show when={context()}>
+        {(ctx) => (
+          <div class="context-foot">
+            <Fold title="What Claude gets" defaultOpen={false} actions={<span class="context-meta">{formatSize(bytesOf(ctx().block))}</span>}>
+              <pre class="context-text context-block">{ctx().block}</pre>
+            </Fold>
+          </div>
+        )}
+      </Show>
+    </div>
+  )
+}
