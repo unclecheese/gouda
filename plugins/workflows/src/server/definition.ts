@@ -1,0 +1,253 @@
+import type {
+  StepField,
+  StepKindDescription,
+  StepValidationContext,
+  WorkflowDef,
+  WorkflowInputSchema,
+  WorkflowStepDef,
+  WorkflowValue,
+} from '../contract.ts'
+import { readStepField } from '../step-fields.ts'
+
+const TEMPLATE_RE = /\$\{steps\.([^}]+)\.output\}/g
+const STEP_TEMPLATE_TOKEN_RE = /\$\{steps\.[^}]*\}/g
+const INPUT_RE = /\$\{inputs\.([^}]+)\}/g
+const INPUT_TOKEN_RE = /\$\{inputs\.[^}]*\}/g
+const INPUT_NAME_RE = /^[A-Za-z][A-Za-z0-9_]*$/
+const STEP_ID_RE = /^[A-Za-z0-9][A-Za-z0-9:_-]*$/
+const INPUT_TYPES = new Set(['string', 'number', 'boolean'])
+
+/**
+ * The edges, derived and never stored. A step with an `after` list waits on exactly those steps; a
+ * step without one waits on the step declared before it, which is what a plain list always meant.
+ * `after = []` is an explicit root.
+ */
+export function workflowEdges(steps: readonly WorkflowStepDef[]): Map<string, string[]> {
+  const edges = new Map<string, string[]>()
+  steps.forEach((step, index) => {
+    const previous = index > 0 ? steps[index - 1]!.id : undefined
+    edges.set(step.id, step.after ?? (previous ? [previous] : []))
+  })
+  return edges
+}
+
+/** Every transitive predecessor of `id`, or `null` when the walk meets a cycle. */
+export function workflowAncestors(edges: ReadonlyMap<string, string[]>, id: string): Set<string> | null {
+  const seen = new Set<string>()
+  const stack = [...(edges.get(id) ?? [])]
+  while (stack.length) {
+    const current = stack.pop()!
+    if (current === id) return null
+    if (seen.has(current)) continue
+    seen.add(current)
+    stack.push(...(edges.get(current) ?? []))
+  }
+  return seen
+}
+
+/** The first cycle the graph holds, named the way the error reads: `a → b → a`. */
+function findCycle(edges: ReadonlyMap<string, string[]>): string[] | null {
+  const state = new Map<string, 'open' | 'closed'>()
+  const path: string[] = []
+  const walk = (id: string): string[] | null => {
+    const seen = state.get(id)
+    if (seen === 'closed') return null
+    if (seen === 'open') return [...path.slice(path.indexOf(id)), id]
+    state.set(id, 'open')
+    path.push(id)
+    for (const next of edges.get(id) ?? []) {
+      const cycle = walk(next)
+      if (cycle) return cycle
+    }
+    path.pop()
+    state.set(id, 'closed')
+    return null
+  }
+  for (const id of edges.keys()) {
+    const cycle = walk(id)
+    if (cycle) return cycle
+  }
+  return null
+}
+
+export type WorkflowValidationCatalog = {
+  stepKinds: ReadonlySet<string>
+  policies: ReadonlySet<string>
+  /** A kind's description, for the host-applied field checks below. Absent for a kind that has none. */
+  describeStepKind?: (kind: string) => StepKindDescription | undefined
+  validateStepKind?: (kind: string, step: WorkflowStepDef, context: StepValidationContext) => string[]
+}
+
+export function templateReferences(text: string | undefined): string[] {
+  if (!text) return []
+  return [...text.matchAll(TEMPLATE_RE)].map((match) => match[1]!)
+}
+
+export function inputReferences(text: string | undefined): string[] {
+  if (!text) return []
+  return [...text.matchAll(INPUT_RE)].map((match) => match[1]!)
+}
+
+function invalidTemplateExpressions(text: string | undefined): string[] {
+  if (!text) return []
+  return [
+    ...(text.match(STEP_TEMPLATE_TOKEN_RE) ?? []).filter((token) => !/^\$\{steps\.[^}]+\.output\}$/.test(token)),
+    ...(text.match(INPUT_TOKEN_RE) ?? []).filter((token) => !/^\$\{inputs\.[^}]+\}$/.test(token)),
+  ]
+}
+
+/** Every string a definition may hold a reference in: the prompt and one level of `with`. Anywhere
+ *  else, a `${...}` is just text. */
+function templatedStrings(step: WorkflowStepDef): (string | undefined)[] {
+  return [step.prompt, ...Object.values(step.with ?? {}).filter((value): value is string => typeof value === 'string')]
+}
+
+/** What is wrong with an input's schema, if anything. */
+export function inputSchemaProblem(schema: unknown): string | null {
+  if (!schema || typeof schema !== 'object' || Array.isArray(schema)) return 'schema must be an object'
+  const { type, enum: choices, ...rest } = schema as Record<string, unknown>
+  if (typeof type !== 'string' || !INPUT_TYPES.has(type)) return 'schema type must be string, number or boolean'
+  const extra = Object.keys(rest)
+  if (extra.length) return `schema cannot take ${extra.join(', ')}`
+  if (choices === undefined) return null
+  if (!Array.isArray(choices) || !choices.length) return 'schema enum must list at least one value'
+  return choices.every((choice) => typeof choice === type) ? null : `schema enum values must all be ${type}s`
+}
+
+/** What is wrong with a value for a valid input schema, if anything. */
+export function inputValueProblem(value: WorkflowValue, schema: WorkflowInputSchema): string | null {
+  if (typeof value !== schema.type) return `must be a ${schema.type}`
+  if (schema.enum && !schema.enum.includes(value as string | number | boolean)) return `must be one of ${schema.enum.join(', ')}`
+  return null
+}
+
+const positiveInteger = (value: unknown): boolean => Number.isSafeInteger(value) && (value as number) > 0
+
+/**
+ * The checks a description states, applied by the host before the kind's own validator runs. A
+ * validator can then assume the shape and check the meaning.
+ */
+function fieldProblems(label: string, step: WorkflowStepDef, kind: string, fields: readonly StepField[]): string[] {
+  const errors: string[] = []
+  for (const field of fields) {
+    const value = readStepField(step, kind, field.id)
+    const missing = value == null || (typeof value === 'string' && !value.trim())
+    if (missing) {
+      if (field.required) errors.push(`${label} needs ${field.label.toLowerCase()}`)
+      continue
+    }
+    if (field.type === 'number') {
+      if (typeof value !== 'number' || !Number.isFinite(value)) errors.push(`${label} ${field.label.toLowerCase()} must be a number`)
+      else if ((field.min != null && value < field.min) || (field.max != null && value > field.max)) {
+        errors.push(`${label} ${field.label.toLowerCase()} must be between ${field.min ?? '-'} and ${field.max ?? '-'}`)
+      }
+    } else if (field.type === 'boolean' && typeof value !== 'boolean') {
+      errors.push(`${label} ${field.label.toLowerCase()} must be true or false`)
+    } else if (field.type === 'select' && field.options && !field.options.some((option) => option.value === value)) {
+      errors.push(`${label} ${field.label.toLowerCase()} must be one of ${field.options.map((option) => option.value).join(', ')}`)
+    }
+  }
+  return errors
+}
+
+/** A qualified kind names the plugin that contributes it. */
+const stepKindPluginId = (kind: string): string | undefined => {
+  const separator = kind.indexOf(':')
+  return separator > 0 ? kind.slice(0, separator) : undefined
+}
+
+export function validateWorkflow(def: WorkflowDef, catalog: WorkflowValidationCatalog): string[] {
+  const errors: string[] = []
+  if (def.formatVersion !== 1) errors.push('Incompatible workflow. Set format_version = 1.')
+  if (!def.name?.trim()) errors.push('workflow has no name')
+  if (!Array.isArray(def.steps) || !def.steps.length) return [...errors, 'workflow has no steps']
+  if (def.posture != null && def.posture !== 'gated' && def.posture !== 'autonomous') errors.push("posture must be 'gated' or 'autonomous'")
+  if (def.maxConcurrency != null && (!Number.isSafeInteger(def.maxConcurrency) || def.maxConcurrency < 1 || def.maxConcurrency > 4)) {
+    errors.push('max_concurrency must be an integer from 1 to 4')
+  }
+  if (def.maxWallTimeMs != null && !positiveInteger(def.maxWallTimeMs)) errors.push('max_wall_time_ms must be a positive integer')
+
+  const indexes = new Map<string, number>()
+  for (const [index, step] of def.steps.entries()) {
+    if (!step.name?.trim()) errors.push(`step ${index + 1} has no name`)
+    if (typeof step.id !== 'string' || !STEP_ID_RE.test(step.id) || step.id.length > 200) {
+      errors.push(`step '${step.name || index + 1}' needs a stable id using letters, numbers, colons, dashes or underscores`)
+    } else if (indexes.has(step.id)) errors.push(`step id '${step.id}' is declared more than once`)
+    else indexes.set(step.id, index)
+  }
+
+  const stepAt = (id: string): WorkflowStepDef | undefined => {
+    const index = indexes.get(id)
+    return index == null ? undefined : def.steps[index]
+  }
+
+  const declaredInputs = new Set<string>()
+  for (const [index, input] of (def.inputs ?? []).entries()) {
+    const name = input?.name ?? ''
+    if (!INPUT_NAME_RE.test(name)) errors.push(`input ${index + 1} has an invalid name '${name}'`)
+    else if (declaredInputs.has(name)) errors.push(`input '${name}' is declared more than once`)
+    else declaredInputs.add(name)
+    if (input.description != null && typeof input.description !== 'string') errors.push(`input '${name}' description must be a string`)
+    if (input.required != null && typeof input.required !== 'boolean') errors.push(`input '${name}' required must be true or false`)
+    if (input.schema) {
+      const problem = inputSchemaProblem(input.schema)
+      if (problem) errors.push(`input '${name}' ${problem}`)
+      else if (input.default != null) {
+        const invalid = inputValueProblem(input.default, input.schema)
+        if (invalid) errors.push(`input '${name}' default ${invalid}`)
+      }
+    } else if (input.default != null && typeof input.default !== 'string') errors.push(`input '${name}' default must be a string`)
+  }
+
+  // The graph. `after` is checked before the cycle walk, because a dangling id would send the walk
+  // looking for a step that is not there.
+  for (const step of def.steps) {
+    for (const id of step.after ?? []) {
+      if (id === step.id) errors.push(`step '${step.name}' waits on itself`)
+      else if (!indexes.has(id)) errors.push(`step '${step.name}' waits on unknown step '${id}'`)
+    }
+  }
+  const edges = workflowEdges(def.steps)
+  const cycle = errors.length ? null : findCycle(edges)
+  if (cycle) errors.push(`workflow '${def.name}' has a cycle: ${cycle.join(' → ')}`)
+  const predecessors = new Map<string, Set<string>>(
+    def.steps.map((step) => [step.id, (cycle ? null : workflowAncestors(edges, step.id)) ?? new Set<string>()]),
+  )
+  const after = (id: string): readonly string[] => edges.get(id) ?? []
+  const precedes = (candidate: string, step: string): boolean => predecessors.get(step)?.has(candidate) ?? false
+
+  for (const [index, step] of def.steps.entries()) {
+    const kind = step.kind ?? 'agent'
+    const label = `step '${step.name || index + 1}'`
+    const described = catalog.describeStepKind?.(kind)
+    if (!catalog.stepKinds.has(kind)) {
+      const pluginId = stepKindPluginId(kind)
+      errors.push(pluginId
+        ? `${label} cannot run. Plugin '${pluginId}' does not provide workflow step '${kind}'.`
+        : `${label} has unknown kind '${kind}'`)
+    }
+    if (step.timeoutMs != null && !positiveInteger(step.timeoutMs)) errors.push(`${label} timeout_ms must be a positive integer`)
+    // The description's own checks first, and the kind's validator only when they pass: the
+    // contract a validator relies on is "the shape is already right".
+    const fieldErrors = described ? fieldProblems(label, step, kind, described.fields) : []
+    errors.push(...fieldErrors)
+    if (!fieldErrors.length) {
+      errors.push(...(catalog.validateStepKind?.(kind, step, { label, index, indexes, stepAt, policies: catalog.policies, after, precedes }) ?? []))
+    }
+    if (step.inputs != null && !described?.runsAgent) errors.push(`${label} is a '${kind}' step, which cannot take inputs`)
+    const strings = templatedStrings(step)
+    for (const expression of strings.flatMap(invalidTemplateExpressions)) {
+      errors.push(`${label} has invalid template expression '${expression}'`)
+    }
+    for (const reference of strings.flatMap(templateReferences)) {
+      // A transitive predecessor, not "declared earlier": two roots are not ordered, so a step
+      // beside this one may well have run first and still be the wrong thing to read.
+      if (!indexes.has(reference)) errors.push(`${label} has invalid template reference '${reference}'`)
+      else if (!precedes(reference, step.id)) errors.push(`${label} references '${reference}', which is not one of its predecessors`)
+    }
+    for (const reference of strings.flatMap(inputReferences)) {
+      if (!declaredInputs.has(reference)) errors.push(`${label} references undeclared input '${reference}'`)
+    }
+  }
+  return errors
+}

@@ -1,0 +1,21 @@
+{
+  "name": "@gouda/plugin-workflows",
+  "private": true,
+  "type": "module",
+  "description": "Workflows: repeatable lists of steps Gouda runs for you in a worktree.",
+  "exports": {
+    "./*": "./src/*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@gouda/protocol": "workspace:*",
+    "@gouda/server": "workspace:*",
+    "@gouda/ui": "workspace:*",
+    "hono": "catalog:",
+    "smol-toml": "^1.9.0",
+    "solid-js": "catalog:"
+  }
+}

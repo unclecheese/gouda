@@ -1,0 +1,191 @@
+import { describe, expect, it } from 'vitest'
+import type { WorkflowDef, WorkflowStepDef } from '../contract.ts'
+import { validateWorkflow, workflowEdges } from './definition.ts'
+import { builtinStepKinds, validationCatalog } from './kinds.ts'
+
+const catalog = validationCatalog(builtinStepKinds())
+
+type Draft = Omit<WorkflowDef, 'formatVersion' | 'steps'> & { steps: Array<Omit<WorkflowStepDef, 'id'> & { id?: string }> }
+
+const check = (def: Draft) => validateWorkflow({
+  ...def,
+  formatVersion: 1,
+  steps: def.steps.map((step, index) => ({
+    id: step.id ?? (/^[A-Za-z0-9][A-Za-z0-9:_-]*$/.test(step.name) ? step.name : `step-${index + 1}`),
+    ...step,
+  })),
+}, catalog)
+
+describe('a definition', () => {
+  it('names the plugin that must provide a qualified kind', () => {
+    expect(check({ name: 'w', steps: [{ name: 'send', kind: 'mail:send' }] }))
+      .toContain("step 'send' cannot run. Plugin 'mail' does not provide workflow step 'mail:send'.")
+  })
+
+  it('flags an unknown bare kind', () => {
+    expect(check({ name: 'w', steps: [{ name: 'spread', kind: 'fan-out' }] })).toEqual(["step 'spread' has unknown kind 'fan-out'"])
+  })
+
+  it('reports a definition with no steps', () => {
+    expect(check({ name: 'Untitled workflow', steps: [] })).toEqual(['workflow has no steps'])
+  })
+
+  it('reports an obsolete definition format with an actionable diagnostic', () => {
+    expect(validateWorkflow({ formatVersion: 2, name: 'Old workflow', steps: [{ id: 'work', name: 'work' }] } as unknown as WorkflowDef, catalog))
+      .toContain('Incompatible workflow. Set format_version = 1.')
+  })
+
+  it('holds concurrency to 1–4 and wall time and timeouts to positive integers', () => {
+    const problems = check({ name: 'w', maxConcurrency: 5, maxWallTimeMs: -1, posture: 'reckless' as never, steps: [{ name: 'a', timeoutMs: 1.5 }] })
+    expect(problems).toEqual([
+      "posture must be 'gated' or 'autonomous'",
+      'max_concurrency must be an integer from 1 to 4',
+      'max_wall_time_ms must be a positive integer',
+      "step 'a' timeout_ms must be a positive integer",
+    ])
+  })
+
+  it('refuses a repeated step id', () => {
+    expect(check({ name: 'w', steps: [{ id: 'a', name: 'one' }, { id: 'a', name: 'two' }] })).toContain("step id 'a' is declared more than once")
+  })
+})
+
+describe('the derived graph', () => {
+  it('reads an absent after as the step before it, and an empty one as a root', () => {
+    const edges = workflowEdges([{ id: 'a', name: 'a' }, { id: 'b', name: 'b' }, { id: 'c', name: 'c', after: [] }, { id: 'd', name: 'd', after: ['a', 'c'] }])
+    expect([...edges]).toEqual([['a', []], ['b', ['a']], ['c', []], ['d', ['a', 'c']]])
+  })
+
+  it('names the cycle it found', () => {
+    const problems = check({ name: 'loop', steps: [{ name: 'a', after: ['b'] }, { name: 'b', after: ['a'] }] })
+    expect(problems.join('\n')).toContain('has a cycle: a → b → a')
+  })
+
+  it('refuses an after that names an unknown step or the step itself', () => {
+    const problems = check({ name: 'w', steps: [{ name: 'a', after: ['ghost'] }, { name: 'b', after: ['b'] }] })
+    expect(problems).toContain("step 'a' waits on unknown step 'ghost'")
+    expect(problems).toContain("step 'b' waits on itself")
+  })
+})
+
+describe('template references follow the graph, not the list', () => {
+  it('refuses a reference to a step that is not a predecessor', () => {
+    // `later` is declared after `first`, so it can never have run.
+    const problems = check({ name: 'w', steps: [{ name: 'first', prompt: '${steps.later.output}' }, { name: 'later' }] })
+    expect(problems.join('\n')).toContain("references 'later', which is not one of its predecessors")
+  })
+
+  it('refuses a reference to a parallel sibling', () => {
+    const problems = check({
+      name: 'w',
+      steps: [
+        { name: 'left', after: [] },
+        { name: 'right', after: [], prompt: 'Read ${steps.left.output}' },
+      ],
+    })
+    expect(problems.join('\n')).toContain("references 'left', which is not one of its predecessors")
+  })
+
+  it('accepts a reference to a predecessor two edges back', () => {
+    expect(check({
+      name: 'w',
+      steps: [
+        { name: 'one', after: [] },
+        { name: 'two', after: ['one'] },
+        { name: 'three', after: ['two'], prompt: '${steps.one.output}' },
+      ],
+    })).toEqual([])
+  })
+
+  it('checks a with table one level deep', () => {
+    const problems = check({ name: 'w', steps: [{ name: 'call', kind: 'agent', with: { url: '${steps.ghost.output}/x', retries: 3 } }] })
+    expect(problems.join('\n')).toContain("invalid template reference 'ghost'")
+  })
+})
+
+describe('inputs', () => {
+  it('refuses a reference to an input the definition does not declare', () => {
+    const problems = check({ name: 'w', inputs: [{ name: 'issue', schema: { type: 'string' } }], steps: [{ name: 'a', prompt: '${inputs.issue} ${inputs.focus}' }] })
+    expect(problems).toEqual(["step 'a' references undeclared input 'focus'"])
+  })
+
+  it('refuses a malformed input name and a malformed reference', () => {
+    const problems = check({ name: 'w', inputs: [{ name: '2bad' }], steps: [{ name: 'a', prompt: '${inputs.}' }] })
+    expect(problems.join('\n')).toContain("input 1 has an invalid name '2bad'")
+    expect(problems.join('\n')).toContain("invalid template expression '${inputs.}'")
+  })
+
+  it('takes a string, number, boolean or enum schema, and a default that matches it', () => {
+    expect(check({
+      name: 'w',
+      inputs: [
+        { name: 'issue', schema: { type: 'string' } },
+        { name: 'tries', schema: { type: 'number' }, default: 3 },
+        { name: 'dry', schema: { type: 'boolean' }, default: false },
+        { name: 'env', schema: { type: 'string', enum: ['staging', 'production'] }, default: 'staging' },
+      ],
+      steps: [{ name: 'a' }],
+    })).toEqual([])
+    expect(check({
+      name: 'w',
+      inputs: [
+        { name: 'list', schema: { type: 'array' } as never },
+        { name: 'tries', schema: { type: 'number' }, default: 'many' },
+        { name: 'env', schema: { type: 'string', enum: ['staging'] }, default: 'production' },
+      ],
+      steps: [{ name: 'a' }],
+    })).toEqual([
+      "input 'list' schema type must be string, number or boolean",
+      "input 'tries' default must be a number",
+      "input 'env' default must be one of staging",
+    ])
+  })
+})
+
+describe('the agent-only fields', () => {
+  it('refuses an inputs mode on a gate', () => {
+    expect(check({ name: 'w', steps: [{ name: 'ok?', id: 'ok', kind: 'gate-human', inputs: 'none' }] }))
+      .toEqual(["step 'ok?' is a 'gate-human' step, which cannot take inputs"])
+  })
+
+  it('accepts the inputs mode on an agent step', () => {
+    expect(check({ name: 'w', steps: [{ name: 'a', inputs: 'none' }] })).toEqual([])
+  })
+})
+
+describe('the host checks a kind’s fields before its validator', () => {
+  it('holds a ci-loop’s iteration ceiling to its range', () => {
+    expect(check({ name: 'w', steps: [{ name: 'fix', kind: 'ci-loop', maxIterations: 9 }] }))
+      .toEqual(["step 'fix' iteration ceiling must be between 1 and 8"])
+  })
+
+  it('wants a policy, and one the service offers', () => {
+    expect(check({ name: 'w', steps: [{ name: 'green', kind: 'gate-policy' }] })).toEqual(["step 'green' needs policy"])
+    expect(check({ name: 'w', steps: [{ name: 'green', kind: 'gate-policy', policy: 'vibes' }] })).toEqual(["step 'green' names unknown policy 'vibes'"])
+    expect(check({ name: 'w', steps: [{ name: 'green', kind: 'gate-policy', policy: 'checks-green' }] })).toEqual([])
+  })
+})
+
+describe('decide and join under the graph rule', () => {
+  it('accepts a plain list', () => {
+    expect(check({
+      name: 'w',
+      steps: [
+        { name: 'route', kind: 'decide', prompt: 'Which?', branches: { yes: 'yes', no: 'no' } },
+        { name: 'yes' },
+        { name: 'no' },
+      ],
+    })).toEqual([])
+  })
+
+  it('refuses a branch target that does not wait on the decision', () => {
+    const problems = check({
+      name: 'w',
+      steps: [
+        { name: 'beside', after: [] },
+        { name: 'route', kind: 'decide', prompt: 'Which?', after: [], branches: { yes: 'beside' } },
+      ],
+    })
+    expect(problems.join('\n')).toContain("target 'beside' does not wait on step 'route'")
+  })
+})

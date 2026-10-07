@@ -89,6 +89,9 @@ importers:
       '@gouda/plugin-terminal':
         specifier: workspace:*
         version: link:../../plugins/terminal
+      '@gouda/plugin-workflows':
+        specifier: workspace:*
+        version: link:../../plugins/workflows
       '@gouda/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
@@ -159,6 +162,9 @@ importers:
       '@gouda/plugin-terminal':
         specifier: workspace:*
         version: link:../../plugins/terminal
+      '@gouda/plugin-workflows':
+        specifier: workspace:*
+        version: link:../../plugins/workflows
       '@gouda/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
@@ -494,6 +500,27 @@ importers:
       '@types/ws':
         specifier: ^8.18.2
         version: 8.18.2
+
+  plugins/workflows:
+    dependencies:
+      '@gouda/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+      '@gouda/server':
+        specifier: workspace:*
+        version: link:../../packages/server
+      '@gouda/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      hono:
+        specifier: 'catalog:'
+        version: 4.13.13
+      smol-toml:
+        specifier: ^1.9.0
+        version: 1.9.0
+      solid-js:
+        specifier: 'catalog:'
+        version: 1.9.15
 
 packages:
 
@@ -2198,6 +2225,10 @@ packages:
 
   siginfo@2.0.0:
     resolution: {integrity: sha512-ybx0WO1/8bSBLEWXZvEd7gMW3Sn3JFlW3TvX1nREbDLRNQNaeNN8WK0meBwPdAaOI7TtRRRJn/Es1zhrrCHu7g==}
+
+  smol-toml@1.9.0:
+    resolution: {integrity: sha512-hpd+HLON7HdZXqYchMM/+LaTTbdK0AU3NngIJ4KVyWbY9bfQqdL9cD+4yf6dUoU2Ap4VsU0JkQi6FxAI1B2mXQ==}
+    engines: {node: '>= 18'}
 
   solid-js@1.9.15:
     resolution: {integrity: sha512-EeiY2xfpZJqPLjXspVEKjAII4yv8NyG//NxZ3IpOFHdUNnnTyL0uJOeS9LWGvA7cFCz5y94cjFwYlmw5Luncsg==}
@@ -4234,6 +4265,8 @@ snapshots:
       side-channel-weakmap: 1.0.2
 
   siginfo@2.0.0: {}
+
+  smol-toml@1.9.0: {}
 
   solid-js@1.9.15:
     dependencies:
