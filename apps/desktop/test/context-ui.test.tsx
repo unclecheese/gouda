@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test } from 'vitest'
-import type { Project, Worktree } from '@gouda/protocol/domain.ts'
+import type { Project, Session, Worktree } from '@gouda/protocol/domain.ts'
 import type { ContextSectionState, WorktreeContext } from '@gouda/plugin-agents/contract/context.ts'
+import { forgetContextSync } from '@gouda/plugin-agents/client/contextSync.ts'
 import type { Note, NoteSummary } from '@gouda/plugin-notes/contract/notes.ts'
 import { StaticServiceProvider } from '../src/api/service.tsx'
 import { App } from '../src/App.tsx'
@@ -25,6 +26,7 @@ if (!globalThis.localStorage?.setItem) {
 beforeEach(() => {
   localStorage.clear()
   globalThis.sessionStorage?.clear?.()
+  forgetContextSync()
 })
 afterEach(cleanup)
 
@@ -210,4 +212,78 @@ test('⌘⇧X opens the Context tool', async () => {
   await waitFor(() => expect(document.querySelector('.main-title')).toBeTruthy())
   fireEvent.keyDown(window, { key: 'X', metaKey: true, shiftKey: true })
   expect(await fold('Notes')).toBeTruthy()
+})
+
+const session = (id: string, extra: Partial<Session> = {}): Session => ({
+  id, worktreeId: 'w1', title: `Session ${id}`, harness: 'claude', acpSessionId: null, state: 'idle', order: 0, createdAt: 0, closedAt: null, ...extra,
+})
+
+const sessions = [session('s1', { title: 'Older', order: 0, createdAt: 1 }), session('s2', { title: 'Newer', order: 1, createdAt: 2 }), session('s0', { title: 'Closed', createdAt: 3, closedAt: 4 })]
+
+const sendButton = () => screen.findByRole('button', { name: 'Send context' })
+const pill = () => document.querySelector('.context-send .g-badge')?.textContent
+
+test('Send context sends to the most recent running session and says so', async () => {
+  const fake = mount({ [CONTEXT]: context([notes()]), '/v1/sessions': sessions, 'POST /v1/sessions/s2/context': { queued: false } })
+  const picker = (await screen.findByRole('combobox', { name: 'Session' })) as HTMLSelectElement
+  expect(picker.value).toBe('s2')
+  expect([...picker.options].map((o) => o.textContent)).toEqual(['Older', 'Newer'])
+  await waitFor(() => expect(pill()).toBe('Not sent yet'))
+  fireEvent.click(await sendButton())
+  expect(await screen.findByText('Sent.')).toBeTruthy()
+  expect(fake.calls).toContainEqual({ method: 'POST', path: '/v1/sessions/s2/context', body: undefined })
+  expect(pill()).toBe('Sent just now')
+})
+
+test('a send to a busy session is queued', async () => {
+  mount({ [CONTEXT]: context([notes()]), '/v1/sessions': sessions, 'POST /v1/sessions/s2/context': { queued: true } })
+  fireEvent.click(await sendButton())
+  expect(await screen.findByText('Queued. It goes to Claude when it is free.')).toBeTruthy()
+})
+
+test('a picked session is the one that gets the context', async () => {
+  const fake = mount({ [CONTEXT]: context([notes()]), '/v1/sessions': sessions, 'POST /v1/sessions/s1/context': { queued: false } })
+  fireEvent.change(await screen.findByRole('combobox', { name: 'Session' }), { target: { value: 's1' } })
+  fireEvent.click(await sendButton())
+  await screen.findByText('Sent.')
+  expect(fake.calls.filter((c) => c.method === 'POST').map((c) => c.path)).toEqual(['/v1/sessions/s1/context'])
+})
+
+test('a failed send shows the reason in the banner', async () => {
+  mount({ [CONTEXT]: context([notes()]), '/v1/sessions': sessions, 'POST /v1/sessions/s2/context': new Error('That session is closed.') })
+  fireEvent.click(await sendButton())
+  expect((await screen.findByRole('alert')).textContent).toContain('That session is closed.')
+  expect(pill()).toBe('Not sent yet')
+})
+
+test('a send with nothing selected, or with no session, says why and sends nothing', async () => {
+  const fake = mount({ [CONTEXT]: context([notes({ included: false })], ''), '/v1/sessions': sessions })
+  fireEvent.click(await sendButton())
+  expect((await screen.findByRole('alert')).textContent).toContain('Nothing selected.')
+  cleanup()
+
+  const none = mount({ [CONTEXT]: context([notes()]), '/v1/sessions': [sessions[2]] })
+  expect(screen.queryByRole('combobox', { name: 'Session' })).toBeNull()
+  fireEvent.click(await sendButton())
+  expect((await screen.findByRole('alert')).textContent).toContain('No session is running in this worktree.')
+  expect([...fake.calls, ...none.calls].filter((c) => c.method === 'POST')).toEqual([])
+})
+
+test('the pill counts the sections that changed since the send, per session', async () => {
+  const docs = (compact: string): ContextSectionState => ({ ...notes(), id: 'docs', label: 'Docs', compact })
+  const fake = mount({ [CONTEXT]: context([pr(), notes(), docs('## Docs\nv1')]), '/v1/sessions': sessions, 'POST /v1/sessions/s2/context': { queued: false } })
+  fireEvent.click(await sendButton())
+  await waitFor(() => expect(pill()).toBe('Sent just now'))
+
+  fake.routes[CONTEXT] = context([pr(), notes(), docs('## Docs\nv2')])
+  fake.emit('notes:changed', { scope: 'global' })
+  await waitFor(() => expect(pill()).toBe('1 change since you sent it'))
+  expect(document.querySelector('.context-send .g-badge')?.getAttribute('data-tone')).toBe('warn')
+
+  fake.routes[CONTEXT] = context([pr({ included: true }), notes(), docs('## Docs\nv2')])
+  fake.emit('notes:changed', { scope: 'global' })
+  await waitFor(() => expect(pill()).toBe('2 changes since you sent it'))
+
+  fireEvent.change(screen.getByRole('combobox', { name: 'Session' }), { target: { value: 's1' } })
+  expect(pill()).toBe('Not sent yet')
 })
