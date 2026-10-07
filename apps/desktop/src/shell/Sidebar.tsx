@@ -16,6 +16,7 @@ export function Sidebar(props: {
   const groups = createMemo(() => {
     const buckets = new Map<SidebarGroup, Worktree[]>()
     for (const worktree of app.projectWorktrees()) {
+      if (worktree.archivedAt != null) continue
       const group = groupOf(worktree, app.data.prs[worktree.id])
       buckets.set(group, [...(buckets.get(group) ?? []), worktree])
     }
@@ -88,7 +89,7 @@ function WorktreeRow(props: { worktree: Worktree; group: SidebarGroup; onContext
   const state = () => app.stateOf(props.worktree.id)
   const pr = () => app.data.prs[props.worktree.id]
   const selected = () => app.worktree()?.id === props.worktree.id
-  const dim = () => props.group === 'merged' || props.group === 'archived'
+  const dim = () => props.group === 'merged'
   const provisioning = () => props.worktree.provisioning
   const meta = () => {
     const p = provisioning()

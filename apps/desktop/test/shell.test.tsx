@@ -45,14 +45,14 @@ function mount(sessions: Session[]) {
 
 const row = (name: string) => screen.getAllByRole('button').find((b) => b.classList.contains('wt-row') && b.querySelector('.wt-name')?.textContent === name)!
 
-test('rows group by lifecycle and show their session state', async () => {
+test('rows group by lifecycle, leave out archived ones, and show their session state', async () => {
   mount([session('s1', 'busy', 'running'), session('s2', 'blocked', 'needs_input'), session('s3', 'blocked', 'running')])
   await waitFor(() => expect(row('busy')).toBeTruthy())
-  expect([...document.querySelectorAll('.group-title')].map((g) => g.firstChild!.textContent)).toEqual(['In progress', 'Archived'])
+  expect([...document.querySelectorAll('.group-title')].map((g) => g.firstChild!.textContent)).toEqual(['In progress'])
   expect(row('busy').querySelector('.g-tag')!.textContent).toBe('Running')
   expect(row('blocked').querySelector('.g-tag')!.textContent).toBe('Needs input')
   expect(row('blocked').hasAttribute('data-attention')).toBe(true)
-  expect(row('old').querySelector('.wt-bar')!.getAttribute('data-group')).toBe('archived')
+  expect(row('old')).toBeUndefined()
 })
 
 test('the project tile and bell flag needs-input anywhere, and update live', async () => {
