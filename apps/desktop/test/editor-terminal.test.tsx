@@ -42,11 +42,11 @@ test('the toggle opens the active file in $EDITOR in a terminal', async () => {
   expect(screen.queryByRole('textbox', { name: 'Contents of a.ts' })).toBeNull()
   expect(opens(fake.calls)).toEqual([{ method: 'POST', path: `${E}/terminal`, body: { path: 'a.ts' } }])
   expect(toggle().getAttribute('aria-pressed')).toBe('true')
-  expect(localStorage.getItem('gouda.editor.mode')).toBe('terminal')
+  expect(localStorage.getItem('gouda.editor.mode')).toBe('"terminal"')
 })
 
 test('in terminal mode, opening a file opens it in $EDITOR', async () => {
-  localStorage.setItem('gouda.editor.mode', 'terminal')
+  localStorage.setItem('gouda.editor.mode', '"terminal"')
   const fake = await mountEditor(files)
   fireEvent.click(await waitFor(() => tree().getByRole('button', { name: 'b.ts' })))
   await screen.findByTestId('xterm')
@@ -102,7 +102,7 @@ test('switching back to the code editor closes the terminal and reads the file a
   fireEvent.click(toggle())
   await waitFor(() => expect(codeEditor().text()).toBe('const a = 2\n'))
   expect(fake.calls).toContainEqual({ method: 'DELETE', path: '/v1/terminals/t1' })
-  expect(localStorage.getItem('gouda.editor.mode')).toBe('graphical')
+  expect(localStorage.getItem('gouda.editor.mode')).toBe('"graphical"')
 })
 
 test("a terminal that can't open says why", async () => {
