@@ -13,7 +13,7 @@ export function Context() {
   }
   return (
     <Show when={app.worktree()?.id} keyed>
-      {(worktreeId) => <ContextView api={app.api} worktreeId={worktreeId} watch={['notes:changed']} onJump={(target) => jump(worktreeId, target)} />}
+      {(worktreeId) => <ContextView api={app.api} worktreeId={worktreeId} watch={['notes:changed', 'github:prs', 'github:pr-synced']} onJump={(target) => jump(worktreeId, target)} />}
     </Show>
   )
 }

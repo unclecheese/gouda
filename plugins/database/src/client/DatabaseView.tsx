@@ -8,7 +8,9 @@ import {
   MAX_ROWS,
   tableLabel,
   type DatabaseCell,
+  type DatabaseColumn,
   type DatabaseConnection,
+  type DatabaseKey,
   type DatabaseQueryResult,
   type DatabaseRows,
   type DatabaseSchemaChanged,
@@ -16,6 +18,7 @@ import {
   type DatabaseTable,
 } from '../contract.ts'
 import { errorText, type DatabaseApi } from './api.ts'
+import { RowDetail } from './RowDetail.tsx'
 import './database.css'
 
 /** What the grid shows: a table's first rows or a query's result, and the line that sums it up. */
@@ -25,20 +28,22 @@ const count = (n: number): string => new Intl.NumberFormat().format(n)
 
 const qid = (identifier: string): string => `"${identifier.replace(/"/g, '""')}"`
 
+const tableResult = (page: DatabaseRows): Result => ({ columns: page.columns, rows: page.rows, footer: `${count(page.rows.length)} of ${count(page.total)} rows` })
+
 /** "SELECT · 12 rows · 34ms" for a statement that returns rows, "UPDATE · 3 affected · 5ms" for one that doesn't. */
-const queryFooter = (result: DatabaseQueryResult): string => {
+const queryResult = (result: DatabaseQueryResult): Result => {
   const shown = result.rows.length
   const outcome = !result.columns.length
     ? `${count(result.rowCount ?? 0)} affected`
     : result.rowCount !== null && result.rowCount > shown
       ? `${count(shown)} of ${count(result.rowCount)} rows`
       : `${count(shown)} rows`
-  return `${result.command || 'OK'} · ${outcome} · ${count(result.ms)}ms`
+  return { columns: result.columns, rows: result.rows, footer: `${result.command || 'OK'} · ${outcome} · ${count(result.ms)}ms` }
 }
 
 /**
  * A worktree's Database tool: connects on open, keeps the worktree's scratch query in a SQL editor
- * that runs on ⌘↵, lists the tables, and shows the chosen table's first rows or the query's result.
+ * that runs on ⌘↵, lists the tables, and shows the chosen table's first rows to edit or the query's result.
  */
 export function DatabaseView(props: { api: DatabaseApi; worktreeId: string }) {
   const base = `/v1/worktrees/${props.worktreeId}/database`
@@ -49,6 +54,11 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string }) {
   const [filter, setFilter] = createSignal('')
   const [selected, setSelected] = createSignal<DatabaseTable | null>(null)
   const [result, setResult] = createSignal<Result | null>(null)
+  /** The table the grid's rows belong to, and its columns. Null for a query's results, which can't be edited. */
+  const [source, setSource] = createSignal<{ table: DatabaseTable; columns: DatabaseColumn[] } | null>(null)
+  const [active, setActive] = createSignal<number | null>(null)
+  const [inserting, setInserting] = createSignal(false)
+  const [busy, setBusy] = createSignal(false)
   const [scratch, setScratch] = createSignal<CodeDocument | null>(null)
   const [scratchError, setScratchError] = createSignal<string | null>(null)
   const [running, setRunning] = createSignal(false)
@@ -70,6 +80,9 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string }) {
       setTables([])
       setSelected(null)
       setResult(null)
+      setSource(null)
+      setActive(null)
+      setInserting(false)
     })
     try {
       const result = await props.api.post<DatabaseConnection>(`${base}/connect`)
@@ -95,6 +108,8 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string }) {
     }
   }
 
+  const query = (table: DatabaseTable) => new URLSearchParams({ schema: table.schema, name: table.name })
+
   const openTable = async (table: DatabaseTable) => {
     const mine = ++selection
     const editor = scratch()
@@ -102,16 +117,74 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string }) {
     batch(() => {
       setSelected(table)
       setError(null)
+      setActive(null)
+      setInserting(false)
     })
     try {
-      const page = await props.api.get<DatabaseRows>(`${base}/rows?${new URLSearchParams({ schema: table.schema, name: table.name })}`)
+      const [page, columns] = await Promise.all([
+        props.api.get<DatabaseRows>(`${base}/rows?${query(table)}`),
+        props.api.get<DatabaseColumn[]>(`${base}/columns?${query(table)}`),
+      ])
       if (mine !== selection) return
-      setResult({ columns: page.columns, rows: page.rows, footer: `${count(page.rows.length)} of ${count(page.total)} rows` })
+      batch(() => {
+        setResult(tableResult(page))
+        setSource({ table, columns })
+      })
       editor?.replace(`SELECT * FROM ${qid(table.schema)}.${qid(table.name)} LIMIT ${MAX_ROWS};`, { expectedText })
     } catch (e) {
       if (mine === selection) setError(errorText(e))
     }
   }
+
+  const keyOf = (row: DatabaseCell[]): DatabaseKey => {
+    const page = result()!
+    return Object.fromEntries(source()!.columns.filter((c) => c.primaryKey).map((c) => [c.name, row[page.columns.indexOf(c.name)] ?? '']))
+  }
+  const sameKey = (a: DatabaseKey, b: DatabaseKey) => Object.keys(a).every((name) => a[name] === b[name])
+
+  /** Runs a row edit, then reloads the table's rows and reopens the row whose key `work` returns, if it's still there. */
+  const write = async (work: (table: DatabaseTable) => Promise<DatabaseKey | null>) => {
+    const from = source()
+    if (!from) return
+    const mine = selection
+    setBusy(true)
+    try {
+      const reopen = await work(from.table)
+      const page = await props.api.get<DatabaseRows>(`${base}/rows?${query(from.table)}`)
+      if (mine !== selection) return
+      batch(() => {
+        setError(null)
+        setInserting(false)
+        setResult(tableResult(page))
+        const index = reopen ? page.rows.findIndex((row) => sameKey(keyOf(row), reopen)) : -1
+        setActive(index < 0 ? null : index)
+      })
+    } catch (e) {
+      if (mine === selection) setError(errorText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const save = (row: DatabaseCell[], edits: Array<[string, DatabaseCell]>) =>
+    write(async (table) => {
+      const key = keyOf(row)
+      for (const [column, value] of edits) {
+        await props.api.post(`${base}/update`, { ...table, column, value, key: { ...key } })
+        if (column in key) key[column] = value ?? ''
+      }
+      return key
+    })
+  const insert = (values: Record<string, DatabaseCell>) =>
+    write(async (table) => {
+      await props.api.post(`${base}/insert`, { ...table, values })
+      return null
+    })
+  const remove = (row: DatabaseCell[]) =>
+    write(async (table) => {
+      await props.api.post(`${base}/delete`, { ...table, key: keyOf(row) })
+      return null
+    })
 
   const run = async () => {
     const editor = scratch()
@@ -124,8 +197,11 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string }) {
       const outcome = await props.api.post<DatabaseQueryResult>(`${base}/query`, { sql })
       if (mine !== selection) return
       batch(() => {
-        setResult({ columns: outcome.columns, rows: outcome.rows, footer: queryFooter(outcome) })
+        setResult(queryResult(outcome))
+        setSource(null)
         setSelected(null)
+        setActive(null)
+        setInserting(false)
         setError(null)
       })
     } catch (e) {
@@ -154,6 +230,11 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string }) {
     return query ? tables().filter((t) => `${t.schema}.${t.name}`.toLowerCase().includes(query)) : tables()
   }
   const isSelected = (table: DatabaseTable) => selected()?.schema === table.schema && selected()?.name === table.name
+  const hasKey = () => !!source()?.columns.some((c) => c.primaryKey)
+  const activeRow = () => {
+    const index = active()
+    return index === null ? undefined : result()?.rows[index]
+  }
 
   return (
     <div class="database">
@@ -202,24 +283,51 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string }) {
         <div class="database-detail">
           <Show when={error()}>{(message) => <div class="database-alert"><Alert>{message()}</Alert></div>}</Show>
           <Show when={result()} fallback={<Show when={!error()}><EmptyState icon="database" title="Choose a table, or run a query" /></Show>}>
-            {(shown) => (
+            {(page) => (
               <>
-                <div class="database-footer">{shown().footer}</div>
-                <div class="database-grid-wrap">
-                  <table class="database-grid">
-                    <thead>
-                      <tr><For each={shown().columns}>{(column) => <th>{column}</th>}</For></tr>
-                    </thead>
-                    <tbody>
-                      <For each={shown().rows}>
-                        {(row) => (
-                          <tr>
-                            <For each={row}>{(value) => <td data-null={value === null ? '' : undefined} title={value ?? undefined}>{value ?? 'NULL'}</td>}</For>
-                          </tr>
-                        )}
-                      </For>
-                    </tbody>
-                  </table>
+                <div class="database-footer">
+                  <span>{page().footer}</span>
+                  <span class="spacer" />
+                  <Show when={hasKey()}>
+                    <Button variant="quiet" icon="plus" disabled={busy()} onClick={() => batch(() => { setActive(null); setInserting(true) })}>Add row</Button>
+                  </Show>
+                </div>
+                <div class="database-result">
+                  <div class="database-grid-wrap">
+                    <table class="database-grid">
+                      <thead>
+                        <tr><For each={page().columns}>{(column) => <th>{column}</th>}</For></tr>
+                      </thead>
+                      <tbody>
+                        <For each={page().rows}>
+                          {(row, index) => (
+                            <tr data-selected={active() === index() ? '' : undefined} onClick={() => batch(() => { setInserting(false); setActive(index()) })}>
+                              <For each={row}>{(value) => <td data-null={value === null ? '' : undefined} title={value ?? undefined}>{value ?? 'NULL'}</td>}</For>
+                            </tr>
+                          )}
+                        </For>
+                      </tbody>
+                    </table>
+                  </div>
+                  <Show when={inserting() && source()}>
+                    {(from) => (
+                      <RowDetail insert table={from().table} columns={page().columns} meta={from().columns} row={[]} busy={busy()} onClose={() => setInserting(false)} onInsert={(values) => void insert(values)} />
+                    )}
+                  </Show>
+                  <Show when={!inserting() && activeRow()} keyed>
+                    {(row) => (
+                      <RowDetail
+                        table={source()?.table ?? null}
+                        columns={page().columns}
+                        meta={source()?.columns ?? []}
+                        row={row}
+                        busy={busy()}
+                        onClose={() => setActive(null)}
+                        onSave={(edits) => void save(row, edits)}
+                        onDelete={() => void remove(row)}
+                      />
+                    )}
+                  </Show>
                 </div>
               </>
             )}

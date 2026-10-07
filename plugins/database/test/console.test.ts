@@ -45,11 +45,11 @@ test('the scratch query starts empty and is kept per worktree', async () => {
 test('the scratch query survives a restart', async () => {
   await svc.close()
   const dataDir = await mkdtemp(join(tmpdir(), 'gouda-database-'))
-  svc = await bootWithDatabase({ DATABASE_URL: pg.url }, { dataDir })
+  svc = await bootWithDatabase({ DATABASE_URL: pg.url }, dataDir)
   ;({ worktree } = await primaryWorktree(svc))
   await svc.put(`${base()}/scratch`, { sql: 'SELECT now();' })
   await svc.close()
-  svc = await bootWithDatabase({ DATABASE_URL: pg.url }, { dataDir })
+  svc = await bootWithDatabase({ DATABASE_URL: pg.url }, dataDir)
   expect((await svc.get(`${base()}/scratch`)).body).toEqual({ sql: 'SELECT now();' })
 })
 

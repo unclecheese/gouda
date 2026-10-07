@@ -1,4 +1,5 @@
 import type { Context } from 'hono'
+import type { Worktree } from '@gouda/protocol/domain.ts'
 import { badRequest, conflict, HttpError } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import {
@@ -11,13 +12,19 @@ import {
   type DatabaseRows,
   type DatabaseSchemaChanged,
   type DatabaseScratch,
+  type DatabaseSettings,
   type DatabaseTable,
+  type DatabaseWrite,
 } from '../contract.ts'
-import { connectionUrl } from './connection-url.ts'
-import { DatabaseEngine } from './engine.ts'
-import { forgetScratch, openDatabaseStore, readScratch, writeScratch } from './store.ts'
+import { connectionUrl, hasConnectionSource } from './connection-url.ts'
+import { cellOf, column, deleteStatement, insertStatement, keyOf, primaryKey, qid, updateStatement, valuesOf, type Statement } from './edits.ts'
+import { DatabaseEngine, type CatalogTable } from './engine.ts'
+import { forgetScratch, forgetSettings, openDatabaseStore, patchSettings, readScratch, readSettings, writeScratch, writeSettings } from './store.ts'
 
-const qid = (identifier: string): string => `"${identifier.replace(/"/g, '""')}"`
+const bodyOf = async (c: Context): Promise<Record<string, unknown>> => {
+  const body = await c.req.json().catch(() => null)
+  return body && typeof body === 'object' ? body : {}
+}
 
 /** Driver and server failures reach the tool as 422s carrying Postgres's own message. */
 function toHttpError(error: unknown): never {
@@ -26,8 +33,6 @@ function toHttpError(error: unknown): never {
   const message = first instanceof Error ? first.message || (first as { code?: string }).code : String(first)
   throw new HttpError(422, 'database_error', message || 'The database refused the request.')
 }
-
-const sqlOf = async (c: Context): Promise<unknown> => ((await c.req.json().catch(() => null)) as { sql?: unknown } | null)?.sql
 
 const tooLarge = (sql: string): boolean => Buffer.byteLength(sql) > MAX_SCRATCH_BYTES
 
@@ -50,10 +55,13 @@ export function databasePlugin(): ServerPlugin {
         await engine.disconnect(worktree.id)
         forgetScratch(store, worktree.id)
       })
+      ctx.onRemoveProject((project) => forgetSettings(store, project.id))
+
+      const urlCommand = (worktree: Worktree) => readSettings(store, worktree.projectId).urlCommand
 
       const availability = async (): Promise<DatabaseAvailability> => {
         const live = ctx.worktrees.list().filter((w) => w.archivedAt == null)
-        return Object.fromEntries(await Promise.all(live.map(async (w) => [w.id, (await connectionUrl(w, ctx.env)) !== null] as const)))
+        return Object.fromEntries(await Promise.all(live.map(async (w) => [w.id, await hasConnectionSource(w, ctx.env, urlCommand(w))] as const)))
       }
       let published = ''
       const publishAvailability = async () => {
@@ -67,25 +75,53 @@ export function databasePlugin(): ServerPlugin {
         if (channel === 'worktrees:changed') void publishAvailability()
       }))
 
-      const tableOf = async (c: Context, worktreeId: string) => {
-        const schema = c.req.query('schema')
-        const name = c.req.query('name')
-        if (!schema || !name) throw badRequest('bad_request', 'Both schema and name are required.')
+      const findTable = async (worktreeId: string, schema: unknown, name: unknown) => {
+        if (typeof schema !== 'string' || typeof name !== 'string' || !schema || !name) throw badRequest('bad_request', 'Both schema and name are required.')
         const table = (await engine.catalog(worktreeId)).find((t) => t.schema === schema && t.name === name)
         if (!table) throw new HttpError(404, 'unknown_table', `There's no table ${schema}.${name}.`)
         return table
       }
+      const tableOf = (c: Context, worktreeId: string) => findTable(worktreeId, c.req.query('schema'), c.req.query('name'))
+
+      /** A row edit: one statement on a catalog table with a primary key. An update or delete that matches no row is a 404. */
+      const edit = (route: string, build: (table: CatalogTable, body: Record<string, unknown>) => Statement, needsRow: boolean) =>
+        ctx.app.post(`/v1/worktrees/:id/database/${route}`, async (c) => {
+          const { id } = ctx.worktrees.get(c.req.param('id'))
+          const body = await bodyOf(c)
+          return c.json(await run(async (): Promise<DatabaseWrite> => {
+            const table = await findTable(id, body.schema, body.name)
+            primaryKey(table)
+            const { sql, params } = build(table, body)
+            const { rowCount } = await engine.query(id, sql, params)
+            if (needsRow && !rowCount) throw new HttpError(404, 'row_not_found', 'That row is no longer in the table.')
+            return { rowCount: rowCount ?? 0 }
+          }))
+        })
 
       const { app } = ctx
+      edit('update', (table, body) => updateStatement(table, column(table, body.column), cellOf(body.value), keyOf(table, body.key)), true)
+      edit('insert', (table, body) => insertStatement(table, valuesOf(table, body.values)), false)
+      edit('delete', (table, body) => deleteStatement(table, keyOf(table, body.key)), true)
       app.get('/v1/database/available', async (c) => {
         const list = await availability()
         published = JSON.stringify(list)
         return c.json(list)
       })
+      app.get('/v1/projects/:id/database/settings', (c) => {
+        const { id } = ctx.projects.get(c.req.param('id'))
+        return c.json(readSettings(store, id) satisfies DatabaseSettings)
+      })
+      app.patch('/v1/projects/:id/database/settings', async (c) => {
+        const { id } = ctx.projects.get(c.req.param('id'))
+        const next = patchSettings(readSettings(store, id), await c.req.json())
+        writeSettings(store, id, next)
+        void publishAvailability()
+        return c.json(next satisfies DatabaseSettings)
+      })
       app.post('/v1/worktrees/:id/database/connect', async (c) => {
         const worktree = ctx.worktrees.get(c.req.param('id'))
-        const url = await connectionUrl(worktree, ctx.env)
-        if (!url) throw conflict('no_database', "No database found. Add DATABASE_URL to the worktree's .env.")
+        const url = await connectionUrl(worktree, ctx.env, urlCommand(worktree))
+        if (!url) throw conflict('no_database', "No database found. Set a connection URL command in Project settings, or add DATABASE_URL to the worktree's .env.")
         return c.json((await run(() => engine.connect(worktree.id, url))) satisfies DatabaseConnection)
       })
       app.post('/v1/worktrees/:id/database/disconnect', async (c) => {
@@ -94,7 +130,7 @@ export function databasePlugin(): ServerPlugin {
       })
       app.post('/v1/worktrees/:id/database/query', async (c) => {
         const { id } = ctx.worktrees.get(c.req.param('id'))
-        const sql = await sqlOf(c)
+        const { sql } = await bodyOf(c)
         if (typeof sql !== 'string' || !sql.trim()) throw badRequest('invalid_query', 'Write some SQL to run.')
         if (tooLarge(sql)) throw new HttpError(413, 'query_too_large', 'The query is over 2 MiB.')
         const started = performance.now()
@@ -107,7 +143,7 @@ export function databasePlugin(): ServerPlugin {
       })
       app.put('/v1/worktrees/:id/database/scratch', async (c) => {
         const { id } = ctx.worktrees.get(c.req.param('id'))
-        const sql = await sqlOf(c)
+        const { sql } = await bodyOf(c)
         if (typeof sql !== 'string') throw badRequest('invalid_scratch', 'The scratch query is text.')
         if (tooLarge(sql)) throw new HttpError(413, 'scratch_too_large', 'The query is over 2 MiB, so it was not saved.')
         writeScratch(store, id, sql)
