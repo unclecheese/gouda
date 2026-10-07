@@ -1,0 +1,21 @@
+{
+  "name": "@gouda/plugin-notes",
+  "private": true,
+  "type": "module",
+  "description": "The Notes tool: Markdown notes per worktree, per project and everywhere, some handed to Claude.",
+  "exports": {
+    "./*": "./src/*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@gouda/plugin-agents": "workspace:*",
+    "@gouda/protocol": "workspace:*",
+    "@gouda/server": "workspace:*",
+    "@gouda/ui": "workspace:*",
+    "hono": "catalog:",
+    "solid-js": "catalog:"
+  }
+}

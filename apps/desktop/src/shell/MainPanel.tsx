@@ -10,6 +10,7 @@ import { restoreWorktree } from '../state/worktrees.ts'
 export type MainSlots = {
   agent: () => JSX.Element
   changes: () => JSX.Element
+  notes: () => JSX.Element
   terminal: () => JSX.Element
   archive: () => JSX.Element
   usage: () => JSX.Element
@@ -93,6 +94,7 @@ export function MainPanel(props: MainSlots) {
               </div>
               <Switch fallback={<ComingSoon icon={tool().icon} title={tool().label} />}>
                 <Match when={worktree().provisioning}><Provisioning worktree={worktree()} /></Match>
+                <Match when={app.ui.tool === 'notes'}>{props.notes()}</Match>
                 <Match when={worktree().archivedAt != null}>
                   <EmptyState
                     icon="archive"

@@ -45,17 +45,23 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &PredefinedMenuItem::select_all(app, None)?,
         ],
     )?;
+    let view_menu = Submenu::with_items(
+        app,
+        "View",
+        true,
+        &[&MenuItem::with_id(app, "notes", "Notes", true, Some("CmdOrCtrl+Shift+D"))?],
+    )?;
     let window_menu = Submenu::with_items(
         app,
         "Window",
         true,
         &[&PredefinedMenuItem::minimize(app, None)?, &PredefinedMenuItem::maximize(app, None)?, &PredefinedMenuItem::fullscreen(app, None)?],
     )?;
-    Menu::with_items(app, &[&app_menu, &file_menu, &edit_menu, &window_menu])
+    Menu::with_items(app, &[&app_menu, &file_menu, &edit_menu, &view_menu, &window_menu])
 }
 
 pub fn forward<R: Runtime>(app: &AppHandle<R>, id: &str) {
-    if matches!(id, "settings" | "new-session" | "close-session") {
+    if matches!(id, "settings" | "new-session" | "close-session" | "notes") {
         let _ = app.emit("menu", id);
     }
 }

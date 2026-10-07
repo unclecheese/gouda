@@ -36,9 +36,9 @@ export function App() {
   )
 }
 
-type Command = 'settings' | 'new-session' | 'close-session'
+type Command = 'settings' | 'new-session' | 'close-session' | 'notes'
 
-const KEYS: Record<string, Command> = { ',': 'settings', t: 'new-session', w: 'close-session' }
+const KEYS: Record<string, Command> = { ',': 'settings', t: 'new-session', w: 'close-session', '⇧d': 'notes' }
 
 /** ⌘ shortcuts. In the app they arrive from the native menu; in a plain browser, from keydown. */
 function Shortcuts() {
@@ -47,13 +47,14 @@ function Shortcuts() {
     if (document.querySelector('.g-overlay')) return
     if (command === 'settings') app.setUi('settingsOpen', true)
     else if (command === 'new-session') void newSession(app)
+    else if (command === 'notes') app.setUi({ tool: 'notes', section: null })
     else {
       const session = app.session()
       if (session && app.ui.tool === 'agent') void closeSession(app, session.id)
     }
   }
   const onKey = (event: KeyboardEvent) => {
-    const command = event.metaKey ? KEYS[event.key] : undefined
+    const command = event.metaKey ? KEYS[event.shiftKey ? `⇧${event.key.toLowerCase()}` : event.key] : undefined
     if (!command) return
     event.preventDefault()
     run(command)

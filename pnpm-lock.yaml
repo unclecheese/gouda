@@ -47,6 +47,9 @@ importers:
       '@gouda/plugin-github':
         specifier: workspace:*
         version: link:../../plugins/github
+      '@gouda/plugin-notes':
+        specifier: workspace:*
+        version: link:../../plugins/notes
       '@gouda/plugin-terminal':
         specifier: workspace:*
         version: link:../../plugins/terminal
@@ -105,6 +108,9 @@ importers:
       '@gouda/plugin-github':
         specifier: workspace:*
         version: link:../../plugins/github
+      '@gouda/plugin-notes':
+        specifier: workspace:*
+        version: link:../../plugins/notes
       '@gouda/plugin-terminal':
         specifier: workspace:*
         version: link:../../plugins/terminal
@@ -226,6 +232,27 @@ importers:
       jose:
         specifier: ^6.2.12
         version: 6.2.12
+      solid-js:
+        specifier: 'catalog:'
+        version: 1.9.15
+
+  plugins/notes:
+    dependencies:
+      '@gouda/plugin-agents':
+        specifier: workspace:*
+        version: link:../agents
+      '@gouda/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+      '@gouda/server':
+        specifier: workspace:*
+        version: link:../../packages/server
+      '@gouda/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      hono:
+        specifier: 'catalog:'
+        version: 4.13.13
       solid-js:
         specifier: 'catalog:'
         version: 1.9.15

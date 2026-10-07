@@ -7,7 +7,7 @@ export const TOOLS: Array<{ id: ToolId; icon: IconName; label: string; ready: bo
   { id: 'agent', icon: 'agent', label: 'Agent', ready: true },
   { id: 'pr', icon: 'pr', label: 'Pull request', ready: false },
   { id: 'changes', icon: 'changes', label: 'Changes', ready: true },
-  { id: 'notes', icon: 'notes', label: 'Notes', ready: false },
+  { id: 'notes', icon: 'notes', label: 'Notes', ready: true },
   { id: 'context', icon: 'context', label: 'Context', ready: false },
   { id: 'editor', icon: 'editor', label: 'Editor', ready: false },
   { id: 'database', icon: 'database', label: 'Database', ready: false },

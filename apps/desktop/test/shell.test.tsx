@@ -80,6 +80,6 @@ test('collapsing the rail moves the project into the sections rail with a hover 
 test('placeholder tools show a coming-soon state', async () => {
   mount([])
   await waitFor(() => expect(row('main')).toBeTruthy())
-  fireEvent.click(screen.getByTitle('Notes (coming soon)'))
+  fireEvent.click(screen.getByTitle('Context (coming soon)'))
   expect(screen.getByText('Coming soon.')).toBeTruthy()
 })
