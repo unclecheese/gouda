@@ -9,7 +9,7 @@
 //   wait             runs until cancelled
 //   fail             the turn fails with an error
 //   title <text>     sets the session title
-//   crash            the process exits mid-turn
+//   crash            the process closes its output mid-turn, then exits a moment later, the way a dying agent does
 //   history          says how many prompts this session has seen (survives a restart via FAKE_AGENT_STATE)
 //
 // Session ids starting `ext-` stand for sessions started outside Gouda: loading one replays a short
@@ -143,7 +143,8 @@ class FakeAgent implements acp.Agent {
           await this.#update(sessionId, { sessionUpdate: 'session_info_update', title: arg })
           break
         case 'crash':
-          process.exit(3)
+          process.stdout.end(() => setTimeout(() => process.exit(3), 300))
+          await new Promise(() => undefined)
           break
         case 'limit': {
           const [status, utilization] = rest

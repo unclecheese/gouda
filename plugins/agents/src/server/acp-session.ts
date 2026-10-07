@@ -13,6 +13,7 @@ import { acpElicitationResponse, normalizeAcpElicitation, normalizeAcpPermission
 // from an agent that never stored it. Either one falls back to a fresh session.
 const ACP_RESOURCE_NOT_FOUND = -32002
 const ACP_INVALID_PARAMS = -32602
+const EXIT_GRACE_MS = 5000
 
 type PendingRequest = { resolve(resolution: unknown): void; drain(): void }
 
@@ -187,6 +188,15 @@ export async function startAcpSession(launch: AcpLaunch, options: DriverOptions)
       try {
         const response = await agent.prompt({ sessionId: acpSessionId!, prompt: [{ type: 'text', text }] })
         return { stopReason: response.stopReason }
+      } catch (error) {
+        // The stream closes a moment before a dying agent exits. Waiting for the exit lets the session
+        // report why it died, once, rather than a bare closed connection first.
+        if (connection.signal.aborted && !stopped) {
+          let grace: NodeJS.Timeout | undefined
+          await Promise.race([exited, new Promise<void>((resolve) => (grace = setTimeout(resolve, EXIT_GRACE_MS)))])
+          clearTimeout(grace)
+        }
+        throw error
       } finally {
         active = false
         // A question the agent gave up on never hears a cancellation otherwise.
