@@ -8,6 +8,7 @@
 //   question         asks a form question, then says the answer
 //   wait             runs until cancelled
 //   fail             the turn fails with an error
+//   doomed           asks for permission, then the turn fails whatever the answer
 //   title <text>     sets the session title
 //   crash            the process closes its output mid-turn, then exits a moment later, the way a dying agent does
 //   history          says how many prompts this session has seen (survives a restart via FAKE_AGENT_STATE)
@@ -138,6 +139,13 @@ class FakeAgent implements acp.Agent {
           await new Promise<void>((resolve) => turn.signal.addEventListener('abort', () => resolve()))
           return { stopReason: 'cancelled' }
         case 'fail':
+          throw new Error('fake failure')
+        case 'doomed':
+          await this.#conn.requestPermission({
+            sessionId,
+            toolCall: { toolCallId: 'd1', title: 'Run make', kind: 'execute' },
+            options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }],
+          })
           throw new Error('fake failure')
         case 'title':
           await this.#update(sessionId, { sessionUpdate: 'session_info_update', title: arg })

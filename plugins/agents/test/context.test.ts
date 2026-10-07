@@ -331,6 +331,19 @@ test('interrupting a turn drops the context queued behind it', async () => {
   expect((await transcript(svc, session.id)).filter((e) => e.type === 'user_message').map((e) => (e as { text: string }).text)).toEqual(['wait', 'echo after'])
 })
 
+test('a turn that fails drops the context queued behind it', async () => {
+  const { svc } = await boot([section('notes')])
+  const session = await newSession(svc, await primaryWorktree(svc))
+  await prompt(svc, session.id, 'doomed')
+  await waitForState(svc, session.id, 'needs_input')
+  expect((await sendContext(svc, session.id)).body).toEqual({ queued: true })
+  const request = (await transcript(svc, session.id)).find((e): e is Extract<AgentEvent, { type: 'request' }> => e.type === 'request')!
+  await svc.post(`/v1/sessions/${session.id}/requests/${request.requestId}`, { optionId: 'allow' })
+  await waitForState(svc, session.id, 'error')
+  await turn(svc, session.id, 'echo after')
+  expect((await transcript(svc, session.id)).filter((e) => e.type === 'user_message').map((e) => (e as { text: string }).text)).toEqual(['doomed', 'echo after'])
+})
+
 test('sending with nothing selected, to a closed session or to no session is refused', async () => {
   const { svc } = await boot([section('notes', { defaultIncluded: false })])
   const worktree = await primaryWorktree(svc)
