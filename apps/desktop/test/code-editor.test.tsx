@@ -1,0 +1,162 @@
+import { cleanup, render, waitFor } from '@solidjs/testing-library'
+import { createSignal, Show } from 'solid-js'
+import { afterEach, expect, test, vi } from 'vitest'
+import { CodeEditor } from '@gouda/ui/code-editor/CodeEditor.tsx'
+import { AUTOSAVE_MS, createDocumentPool } from '@gouda/ui/code-editor/document.ts'
+import { codeEditor } from '@gouda/ui/code-editor/testing.ts'
+
+afterEach(() => {
+  vi.useRealTimers()
+  cleanup()
+})
+
+function setup(texts: Record<string, string> = { 'a.ts': 'const a = 1\n', 'b.md': '# B\n' }) {
+  const saves: Array<{ key: string; text: string }> = []
+  let failing = false
+  const pool = createDocumentPool()
+  const open = (key: string) =>
+    pool.open(key, {
+      text: texts[key]!,
+      path: key,
+      save: async (text) => {
+        if (failing) throw new Error('Disk full')
+        saves.push({ key, text })
+      },
+    })
+  const [current, setCurrent] = createSignal(open(Object.keys(texts)[0]!))
+  const [shown, setShown] = createSignal(true)
+  render(() => <Show when={shown()}><CodeEditor document={current()} label="Code" /></Show>)
+  return { pool, saves, open, current, show: (key: string) => setCurrent(open(key)), unmount: () => setShown(false), fail: (on: boolean) => (failing = on) }
+}
+
+test('the editor shows the document, labelled', () => {
+  setup()
+  expect(codeEditor().text()).toBe('const a = 1\n')
+  expect(codeEditor(document, 'Code').view.contentDOM.getAttribute('aria-label')).toBe('Code')
+})
+
+test('an edit saves itself once typing pauses for 1.5s', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  const { saves, current } = setup()
+  codeEditor().type('x', 0)
+  vi.advanceTimersByTime(AUTOSAVE_MS - 100)
+  codeEditor().type('y', 1)
+  vi.advanceTimersByTime(AUTOSAVE_MS - 100)
+  expect(saves).toEqual([])
+  expect(current().dirty()).toBe(true)
+  vi.advanceTimersByTime(100)
+  await vi.waitFor(() => expect(current().dirty()).toBe(false))
+  expect(saves).toEqual([{ key: 'a.ts', text: 'xyconst a = 1\n' }])
+})
+
+test('⌘S and blur save at once', async () => {
+  const { saves } = setup()
+  codeEditor().type('1')
+  codeEditor().save()
+  await waitFor(() => expect(saves.map((s) => s.text)).toEqual(['1const a = 1\n']))
+  codeEditor().type('2')
+  codeEditor().blur()
+  await waitFor(() => expect(saves.map((s) => s.text)).toEqual(['1const a = 1\n', '12const a = 1\n']))
+})
+
+test('undoing back to the saved text is clean and saves nothing', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  const { saves, current } = setup()
+  codeEditor().type('x', 0)
+  codeEditor().setText('const a = 1\n')
+  expect(current().dirty()).toBe(false)
+  vi.advanceTimersByTime(AUTOSAVE_MS * 2)
+  await current().flush()
+  expect(saves).toEqual([])
+})
+
+test('switching documents saves the one left, and coming back keeps its text and undo history', async () => {
+  const { saves, show, current } = setup()
+  codeEditor().type('edited ', 0)
+  show('b.md')
+  expect(codeEditor().text()).toBe('# B\n')
+  await waitFor(() => expect(saves).toEqual([{ key: 'a.ts', text: 'edited const a = 1\n' }]))
+  show('a.ts')
+  expect(codeEditor().text()).toBe('edited const a = 1\n')
+  codeEditor().press('z')
+  expect(codeEditor().text()).toBe('const a = 1\n')
+  expect(current().dirty()).toBe(true)
+})
+
+test('closing the editor saves what is on screen', async () => {
+  const { saves, unmount } = setup()
+  codeEditor().type('bye ', 0)
+  unmount()
+  await waitFor(() => expect(saves).toEqual([{ key: 'a.ts', text: 'bye const a = 1\n' }]))
+})
+
+test('a failed save keeps the document dirty with the reason, and the next save clears it', async () => {
+  const { saves, current, fail } = setup()
+  fail(true)
+  codeEditor().type('x', 0)
+  await expect(current().flush()).rejects.toThrow('Disk full')
+  expect(current().dirty()).toBe(true)
+  expect(current().error()).toBe('Disk full')
+  fail(false)
+  await current().flush()
+  expect(saves).toEqual([{ key: 'a.ts', text: 'xconst a = 1\n' }])
+  expect(current().error()).toBeNull()
+})
+
+test('edits made while a save is in flight are saved after it', async () => {
+  let release!: () => void
+  const writes: string[] = []
+  const pool = createDocumentPool()
+  const doc = pool.open('slow', { text: 'a', save: (text) => new Promise<void>((resolve) => { writes.push(text); release = resolve }) })
+  render(() => <CodeEditor document={doc} label="Code" />)
+  codeEditor().type('b', 1)
+  const first = doc.flush()
+  codeEditor().type('c', 2)
+  const second = doc.flush()
+  release()
+  await first
+  await waitFor(() => expect(writes).toEqual(['ab', 'abc']))
+  release()
+  await second
+  expect(doc.dirty()).toBe(false)
+})
+
+test('replace with expectedText only lands when the text still matches, and stays undoable', () => {
+  const { current } = setup()
+  expect(current().replace('select 1', { expectedText: 'something else' })).toBe(false)
+  expect(codeEditor().text()).toBe('const a = 1\n')
+  expect(current().replace('select 1', { expectedText: 'const a = 1\n' })).toBe(true)
+  expect(codeEditor().text()).toBe('select 1')
+  expect(current().dirty()).toBe(true)
+  codeEditor().press('z')
+  expect(codeEditor().text()).toBe('const a = 1\n')
+})
+
+test('replace as saved reloads the text without making it dirty, even off screen', async () => {
+  const { current, open, saves, show } = setup()
+  const hidden = open('b.md')
+  hidden.replace('# Reloaded\n', { saved: true })
+  expect(hidden.dirty()).toBe(false)
+  expect(current().replace('reloaded\n', { saved: true })).toBe(true)
+  expect(current().dirty()).toBe(false)
+  show('b.md')
+  expect(codeEditor().text()).toBe('# Reloaded\n')
+  await Promise.all([current().flush(), hidden.flush()])
+  expect(saves).toEqual([])
+})
+
+test('CRLF line endings are kept on save', async () => {
+  const { saves, current } = setup({ 'win.txt': 'one\r\ntwo\r\n' })
+  codeEditor().type('0', 0)
+  await current().flush()
+  expect(saves).toEqual([{ key: 'win.txt', text: '0one\r\ntwo\r\n' }])
+})
+
+test('a known file type gets its grammar, and a pool close saves then forgets', async () => {
+  const { pool, saves } = setup()
+  await waitFor(() => expect(codeEditor().language()).toBe('typescript'))
+  codeEditor().type('// ', 0)
+  await pool.close('a.ts')
+  expect(saves).toEqual([{ key: 'a.ts', text: '// const a = 1\n' }])
+  expect(pool.get('a.ts')).toBeUndefined()
+})
