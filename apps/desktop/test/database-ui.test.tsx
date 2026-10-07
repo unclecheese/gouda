@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-li
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { codeEditor } from '@gouda/ui/code-editor/testing.ts'
 import type { Project, Worktree } from '@gouda/protocol/domain.ts'
-import type { DatabaseColumn, DatabaseQueryResult, DatabaseRows, DatabaseTable } from '@gouda/plugin-database/contract.ts'
+import type { DatabaseColumn, DatabaseCompletions, DatabaseQueryResult, DatabaseRows, DatabaseTable } from '@gouda/plugin-database/contract.ts'
 import { ApiError } from '../src/api/client.ts'
 import { StaticServiceProvider } from '../src/api/service.tsx'
 import { App } from '../src/App.tsx'
@@ -255,6 +255,55 @@ test('a table click leaves the editor alone when its text changed while the rows
   release()
   expect(await screen.findByText('2 of 1,204 rows')).toBeTruthy()
   expect(sql().text()).toBe('SELECT 1; -- mine')
+})
+
+const COMPLETIONS: DatabaseCompletions = {
+  items: [
+    { label: 'id', kind: 'column', detail: 'integer · users' },
+    { label: 'email', kind: 'column', detail: 'text · users' },
+  ],
+}
+const completionPopup = () => [...document.querySelectorAll('.cm-tooltip-autocomplete li')].map((li) => li.querySelector('.cm-completionLabel')?.textContent)
+const completionRequests = (fake: ReturnType<typeof fakeApi>) => fake.calls.filter((c) => c.path === '/v1/worktrees/w1/database/completions').map((c) => c.body)
+
+test("typing '.' in the SQL editor offers the service's completions, and taking one replaces only the name after the dot", async () => {
+  const fake = await open()
+  fake.routes['POST /v1/worktrees/w1/database/completions'] = COMPLETIONS
+  await waitFor(() => expect(badge()!.textContent).toBe('shop_dev'))
+  sql().setText('SELECT \nFROM users u')
+  sql().type('u.', 7)
+  await waitFor(() => expect(completionPopup()).toEqual(['id', 'email']))
+  expect(completionRequests(fake)).toEqual([{ text: 'SELECT u.\nFROM users u', position: { line: 1, column: 10 } }])
+  expect(document.querySelector('.cm-tooltip-autocomplete .cm-completionDetail')?.textContent).toBe('integer · users')
+  // CodeMirror ignores Enter for a moment after the list opens, so a keystroke already on its way doesn't take an item.
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  fireEvent.keyDown(sql().view.contentDOM, { key: 'Enter' })
+  expect(sql().text()).toBe('SELECT u.id\nFROM users u')
+})
+
+test('⌘Space asks for completions where nothing was typed', async () => {
+  const fake = await open()
+  fake.routes['POST /v1/worktrees/w1/database/completions'] = COMPLETIONS
+  await waitFor(() => expect(badge()!.textContent).toBe('shop_dev'))
+  sql().setText('SELECT ')
+  sql().select(7)
+  await new Promise((resolve) => setTimeout(resolve, 150))
+  expect(completionRequests(fake)).toEqual([])
+  sql().press(' ')
+  await waitFor(() => expect(completionPopup()).toEqual(['id', 'email']))
+  expect(completionRequests(fake)).toEqual([{ text: 'SELECT ', position: { line: 1, column: 8 } }])
+})
+
+test('a completions request that fails leaves the editor without a popup or an error', async () => {
+  const fake = await open()
+  fake.routes['POST /v1/worktrees/w1/database/completions'] = new ApiError(500, 'internal', 'boom')
+  await waitFor(() => expect(badge()!.textContent).toBe('shop_dev'))
+  sql().setText('SELECT ')
+  sql().type('u.')
+  await waitFor(() => expect(completionRequests(fake)).toHaveLength(1))
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(completionPopup()).toEqual([])
+  expect(screen.queryByRole('alert')).toBeNull()
 })
 
 test('DDL refreshes the table list for its worktree only', async () => {
