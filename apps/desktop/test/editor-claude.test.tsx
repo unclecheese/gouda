@@ -35,10 +35,10 @@ const session = (id: string, extra: Partial<Session> = {}): Session => ({
 
 const files = {
   [list('')]: listing(['src', true], ['README.md']),
-  [list('src')]: listing(['lib', true], ['a.ts']),
-  [list('src/lib')]: listing(['deep.ts']),
-  [read('src/a.ts')]: { text: 'one\ntwo\nthree\nfour\n' },
-  [read('src/lib/deep.ts')]: { text: 'export {}\n' },
+  [list('src')]: listing(['lib', true], ['a.txt']),
+  [list('src/lib')]: listing(['deep.txt']),
+  [read('src/a.txt')]: { text: 'one\ntwo\nthree\nfour\n' },
+  [read('src/lib/deep.txt')]: { text: 'export {}\n' },
 }
 
 function mount(sessions: Session[] = [session('s1', { order: 0 }), session('s2', { order: 1 })]) {
@@ -67,12 +67,12 @@ const prompt = () => screen.getByRole('textbox', { name: 'Prompt' }) as HTMLText
 
 const shown = (path: string) => waitFor(() => expect(screen.getByRole('textbox', { name: `Contents of ${path}` })).toBeTruthy())
 
-/** Opens `src/a.ts` in the Editor. */
+/** Opens `src/a.txt` in the Editor. */
 async function openFile() {
   await openTool('Editor')
   fireEvent.click(await waitFor(() => row('src')))
-  fireEvent.click(await waitFor(() => row('a.ts')))
-  await shown('src/a.ts')
+  fireEvent.click(await waitFor(() => row('a.txt')))
+  await shown('src/a.txt')
 }
 
 const addToMessage = () => fireEvent.click(screen.getByRole('button', { name: 'Add to your message to Claude' }))
@@ -85,10 +85,10 @@ test('"Add to your message to Claude" puts the path in the active session\'s dra
   mount()
   await openFile()
   addToMessage()
-  await waitFor(() => expect(prompt().value).toBe('src/a.ts '))
+  await waitFor(() => expect(prompt().value).toBe('src/a.txt '))
   expect(screen.getByRole('tab', { name: /Session s2/ }).getAttribute('aria-selected')).toBe('true')
   await waitFor(() => expect(document.activeElement).toBe(prompt()))
-  expect(prompt().selectionStart).toBe('src/a.ts '.length)
+  expect(prompt().selectionStart).toBe('src/a.txt '.length)
 })
 
 test('a selection adds its lines, after what the draft already says', async () => {
@@ -98,12 +98,12 @@ test('a selection adds its lines, after what the draft already says', async () =
   await openFile()
   codeEditor().select(5, 10)
   addToMessage()
-  await waitFor(() => expect(prompt().value).toBe('Look at src/a.ts:2-3 '))
+  await waitFor(() => expect(prompt().value).toBe('Look at src/a.txt:2-3 '))
   await openTool('Editor')
-  await shown('src/a.ts')
+  await shown('src/a.txt')
   codeEditor().select(4, 6)
   addToMessage()
-  await waitFor(() => expect(prompt().value).toBe('Look at src/a.ts:2-3 src/a.ts:2 '))
+  await waitFor(() => expect(prompt().value).toBe('Look at src/a.txt:2-3 src/a.txt:2 '))
 })
 
 test('a selection that ends at the start of a line leaves that line out', async () => {
@@ -111,7 +111,7 @@ test('a selection that ends at the start of a line leaves that line out', async 
   await openFile()
   codeEditor().select(0, 8)
   addToMessage()
-  await waitFor(() => expect(prompt().value).toBe('src/a.ts:1-2 '))
+  await waitFor(() => expect(prompt().value).toBe('src/a.txt:1-2 '))
 })
 
 test('each session keeps its own draft while the composer is off screen', async () => {
@@ -132,17 +132,17 @@ test('with no session running, adding to the message says so and stays in the Ed
   await openFile()
   addToMessage()
   expect(await screen.findByText('No session is running in this worktree.')).toBeTruthy()
-  expect(screen.getByRole('textbox', { name: 'Contents of src/a.ts' })).toBeTruthy()
+  expect(screen.getByRole('textbox', { name: 'Contents of src/a.txt' })).toBeTruthy()
 })
 
 test('reveal opens the folders down to the active file and selects it', async () => {
-  localStorage.setItem('gouda.editor.tabs.w1', JSON.stringify({ files: [{ path: 'src/lib/deep.ts', ephemeral: false }], active: 'src/lib/deep.ts' }))
+  localStorage.setItem('gouda.editor.tabs.w1', JSON.stringify({ files: [{ path: 'src/lib/deep.txt', ephemeral: false }], active: 'src/lib/deep.txt' }))
   mount()
   await openTool('Editor')
-  await shown('src/lib/deep.ts')
-  expect(tree().queryByRole('button', { name: 'deep.ts' })).toBeNull()
+  await shown('src/lib/deep.txt')
+  expect(tree().queryByRole('button', { name: 'deep.txt' })).toBeNull()
   await command('Reveal in file tree')
-  await waitFor(() => expect(row('deep.ts').hasAttribute('data-selected')).toBe(true))
+  await waitFor(() => expect(row('deep.txt').hasAttribute('data-selected')).toBe(true))
   expect(row('src').getAttribute('aria-expanded')).toBe('true')
   expect(row('lib').getAttribute('aria-expanded')).toBe('true')
 })
@@ -151,9 +151,9 @@ test('copy commands put the relative or absolute path on the clipboard and say s
   mount()
   await openFile()
   await command('Copy relative path')
-  await waitFor(() => expect(writeText).toHaveBeenLastCalledWith('src/a.ts'))
-  expect(await screen.findByText('Copied src/a.ts')).toBeTruthy()
+  await waitFor(() => expect(writeText).toHaveBeenLastCalledWith('src/a.txt'))
+  expect(await screen.findByText('Copied src/a.txt')).toBeTruthy()
   await command('Copy absolute path')
-  await waitFor(() => expect(writeText).toHaveBeenLastCalledWith('/code/alpha/src/a.ts'))
-  expect(await screen.findByText('Copied /code/alpha/src/a.ts')).toBeTruthy()
+  await waitFor(() => expect(writeText).toHaveBeenLastCalledWith('/code/alpha/src/a.txt'))
+  expect(await screen.findByText('Copied /code/alpha/src/a.txt')).toBeTruthy()
 })
