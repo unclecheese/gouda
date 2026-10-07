@@ -4,6 +4,7 @@ import { workflowEdges } from '../definition.ts'
 import type { StepKindEntry } from '../kinds.ts'
 import { StepExecution, type FinishStatus } from '../steps/execution.ts'
 import type { RunRecord, WorkflowStore } from '../store.ts'
+import type { Handoffs } from './handoffs.ts'
 import { RunState, TERMINAL_RUN, TERMINAL_STEP } from './state.ts'
 
 export type GateResolution = 'resolved' | 'not-found' | 'already-resolved'
@@ -22,6 +23,7 @@ const FINISHED_NOTICE: Partial<Record<FinishStatus, [WorkflowNotice['kind'], str
 export class WorkflowRunner {
   readonly state: RunState
   readonly #execution: StepExecution
+  readonly #handoffs: Handoffs
   // Ticks computing right now, and runs owed another tick because something settled meanwhile. The
   // guard means "a tick is computing", never "a step is executing".
   readonly #ticking = new Set<string>()
@@ -31,11 +33,13 @@ export class WorkflowRunner {
   readonly #deadlines = new Map<string, ReturnType<typeof setTimeout>>()
   #stopping = false
 
-  constructor(store: WorkflowStore, events: EventBus, kinds: ReadonlyMap<string, StepKindEntry>) {
+  constructor(store: WorkflowStore, events: EventBus, kinds: ReadonlyMap<string, StepKindEntry>, handoffs: Handoffs) {
     this.state = new RunState(store, events)
+    this.#handoffs = handoffs
     this.#execution = new StepExecution({
       state: this.state,
       kind: (kind) => kinds.get(kind),
+      handoff: (run, stepName, text) => handoffs.write(run, stepName, text),
       finishRun: (runId, status, error) => this.finishRun(runId, status, error),
     })
   }
@@ -160,6 +164,7 @@ export class WorkflowRunner {
     if (!run || TERMINAL_RUN.has(run.status)) return
     if (status !== 'done') this.#stopActiveWork(runId, error ?? 'The run stopped.')
     this.state.setRun(runId, { status, error: error ?? null })
+    await this.#handoffs.finish(run)
     const notice = FINISHED_NOTICE[status]
     if (notice) this.state.notify({ worktreeId: run.worktreeId, runId, kind: notice[0], message: `${run.name} ${notice[1]}` })
   }

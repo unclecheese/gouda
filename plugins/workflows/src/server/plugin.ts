@@ -4,6 +4,7 @@ import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { StepKindContribution } from '../contract.ts'
 import { builtinStepKinds, registerStepKind } from './kinds.ts'
 import { workflowRoutes } from './routes.ts'
+import { handoffNotes, type HandoffNotes } from './runs/handoffs.ts'
 import { WorkflowRunner } from './runs/runner.ts'
 import { agentStep } from './steps/agent.ts'
 import { ciLoopStep } from './steps/ci-loop.ts'
@@ -18,6 +19,8 @@ export type WorkflowsPluginOptions = {
   github?: ChecksSource
   /** Runs the steps that ask Claude. Without it, a workflow with one can be listed but not run. */
   agents?: Pick<AgentsPlugin, 'executeTurn'>
+  /** Where each run's handoff note is kept. Without it, runs keep no handoff note. */
+  notes?: HandoffNotes
 }
 
 export type WorkflowsPlugin = ServerPlugin & {
@@ -37,7 +40,7 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
     register: (id, contribution) => registerStepKind(kinds, id, contribution),
     init(ctx) {
       const store = new WorkflowStore(ctx.dataDir)
-      const runner = new WorkflowRunner(store, ctx.events, kinds)
+      const runner = new WorkflowRunner(store, ctx.events, kinds, handoffNotes(options.notes))
       ctx.onClose(() => {
         runner.stop()
         store.close()
