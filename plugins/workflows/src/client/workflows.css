@@ -51,3 +51,6 @@
   white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
 }
 .workflows-log { max-height: 360px; overflow-y: auto; }
+
+.workflows-start { display: flex; flex-direction: column; gap: 14px; }
+.workflows-start-empty { margin: 0; font-size: 12px; color: var(--muted); }

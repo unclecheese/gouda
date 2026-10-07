@@ -1,8 +1,9 @@
 import { createEffect, createSignal, For, on, onCleanup, Show } from 'solid-js'
 import { Alert, Badge, Button, Icon, IconButton, StatusDot } from '@gouda/ui/kit.tsx'
-import type { LoadedWorkflow, WorkflowLayer, WorkflowListing, WorkflowRun, WorkflowRunDetail } from '../contract.ts'
+import type { LoadedWorkflow, WorkflowLayer, WorkflowListing, WorkflowRun, WorkflowRunDetail, WorkflowValue } from '../contract.ts'
 import { errorText, type WorkflowsApi } from './api.ts'
 import { ago, statusLabel, statusTone } from './run-display.ts'
+import { StartDialog } from './StartDialog.tsx'
 import { rememberRun } from './view-state.ts'
 import './workflows.css'
 
@@ -22,12 +23,11 @@ export function WorkflowsSection(props: {
   worktreeName(id: string): string | undefined
   /** Shows the worktree's Workflows tool, on the run it last chose. */
   onOpenRun(worktreeId: string): void
-  onError(error: unknown): void
 }) {
   const [listing, setListing] = createSignal<WorkflowListing | null>(null)
   const [loading, setLoading] = createSignal(false)
   const [error, setError] = createSignal('')
-  const [starting, setStarting] = createSignal<string | null>(null)
+  const [starting, setStarting] = createSignal<LoadedWorkflow | null>(null)
   const [recent, setRecent] = createSignal<WorkflowRun[] | null>(null)
   const [recentFailed, setRecentFailed] = createSignal(false)
   let generation = 0
@@ -70,17 +70,12 @@ export function WorkflowsSection(props: {
     props.onOpenRun(run.worktreeId)
   }
 
-  const start = async (workflow: LoadedWorkflow) => {
+  // Refusals land in the dialog, which stays open to fix them.
+  const start = async (workflow: LoadedWorkflow, inputs: Record<string, WorkflowValue>) => {
     const worktreeId = props.worktreeId
-    if (!worktreeId || starting()) return
-    setStarting(workflow.id)
-    try {
-      open(await props.api.post<WorkflowRunDetail>(`/v1/worktrees/${encodeURIComponent(worktreeId)}/workflow-runs`, { workflowId: workflow.id }))
-    } catch (e) {
-      props.onError(e)
-    } finally {
-      setStarting(null)
-    }
+    if (!worktreeId) return
+    const body = { workflowId: workflow.id, ...(Object.keys(inputs).length ? { inputs } : {}) }
+    open(await props.api.post<WorkflowRunDetail>(`/v1/worktrees/${encodeURIComponent(worktreeId)}/workflow-runs`, body))
   }
 
   const workflows = () => listing()?.workflows ?? []
@@ -110,7 +105,7 @@ export function WorkflowsSection(props: {
                     <span class="workflows-row-meta">
                       {stepCount(workflow)} · <span title={LAYER[workflow.layer].title}>{LAYER[workflow.layer].label}</span>
                     </span>
-                    <Button variant="quiet" icon="play" disabled={starting() != null} onClick={() => void start(workflow)}>Run…</Button>
+                    <Button variant="quiet" icon="play" disabled={starting() != null} onClick={() => setStarting(workflow)}>Run…</Button>
                   </li>
                 )}
               </For>
@@ -159,6 +154,9 @@ export function WorkflowsSection(props: {
           </Show>
         </Show>
       </div>
+      <Show when={starting()}>
+        {(workflow) => <StartDialog workflow={workflow()} start={(inputs) => start(workflow(), inputs)} onClose={() => setStarting(null)} />}
+      </Show>
     </div>
   )
 }
