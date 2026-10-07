@@ -4,7 +4,9 @@ import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { badRequest, HttpError, notFound } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { EditorEntry, EditorFile, EditorListing, EditorSaved, EditorWrite } from '../contract/editor.ts'
+import type { SearchQuery, SearchResult } from '../contract/search.ts'
 import { resolveInRoot } from './confine.ts'
+import { ripgrepArgs, runRipgrep, SearchFailure } from './search.ts'
 
 const HIDDEN = new Set(['.git', 'node_modules'])
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
@@ -28,7 +30,15 @@ const missing = (error: unknown) => {
   return code === 'ENOENT' || code === 'ENOTDIR' || code === 'EISDIR'
 }
 
-export function editorPlugin(): ServerPlugin {
+const SEARCH_STATUS = { invalid_query: 400, cancelled: 409, timeout: 504, search_failed: 500 } as const
+
+export type EditorPluginOptions = {
+  /** The ripgrep binary, `@vscode/ripgrep`'s by default. Tests swap in one that hangs. */
+  ripgrep?: string
+  searchTimeoutMs?: number
+}
+
+export function editorPlugin(options: EditorPluginOptions = {}): ServerPlugin {
   return {
     id: 'editor',
     init(ctx) {
@@ -73,6 +83,24 @@ export function editorPlugin(): ServerPlugin {
         })
         void ctx.gitStatus.refresh(worktree, { force: true })
         return c.json({ revision: createHash('sha256').update(body.content, 'utf8').digest('hex') } satisfies EditorSaved)
+      })
+
+      app.post('/v1/worktrees/:id/editor/search', async (c) => {
+        const body = (await c.req.json().catch(() => null)) as Partial<SearchQuery> | null
+        if (typeof body?.query !== 'string') throw badRequest('invalid_search', 'A search needs a query.')
+        const { abs } = confine(c.req.param('id'), '')
+        if (!body.query.trim()) return c.json({ files: [], truncated: false } satisfies SearchResult)
+        try {
+          const result = await runRipgrep(abs, ripgrepArgs(body.query, body.opts), {
+            signal: c.req.raw.signal,
+            executable: options.ripgrep,
+            timeoutMs: options.searchTimeoutMs,
+          })
+          return c.json(result satisfies SearchResult)
+        } catch (error) {
+          if (error instanceof SearchFailure) throw new HttpError(SEARCH_STATUS[error.code], error.code, error.message)
+          throw error
+        }
       })
     },
   }
