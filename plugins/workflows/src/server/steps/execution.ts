@@ -1,9 +1,16 @@
-import type { StepHandlerContext, StepHandlerOutcome, WorkflowStep, WorkflowStepDef } from '../../contract.ts'
+import type { StepHandler, StepHandlerContext, StepHandlerOutcome, WorkflowStep, WorkflowStepDef } from '../../contract.ts'
 import { stepKindPluginId } from '../definition.ts'
 import type { StepKindEntry } from '../kinds.ts'
 import type { RunState } from '../runs/state.ts'
 import { runSummary, type RunRecord } from '../store.ts'
-import { prepareStep } from './prepare.ts'
+import { Semaphore } from '../runs/semaphore.ts'
+import { prepareStep, type PreparedStep } from './prepare.ts'
+
+/** How many steps run at once across the service. A workflow's `max_concurrency` can only lower it. */
+export const MAX_CONCURRENT_STEPS = 4
+
+// Gates wait on a person or on CI rather than on this machine, so they take no slot.
+const SLOTLESS_KINDS = new Set(['gate-human', 'gate-policy'])
 
 export type FinishStatus = 'done' | 'completed-with-failures' | 'failed' | 'safety-rail' | 'cancelled'
 
@@ -23,6 +30,7 @@ const unavailable = (def: WorkflowStepDef, kind: string): string => {
 /** Runs one step and records its outcome. The runner keeps the graph and the run's lifecycle. */
 export class StepExecution {
   readonly #active = new Map<string, Map<string, AbortController>>()
+  readonly #slots = new Semaphore(MAX_CONCURRENT_STEPS)
   readonly #services: ExecutionServices
   #stopping = false
 
@@ -77,6 +85,25 @@ export class StepExecution {
     }
     const controller = new AbortController()
     this.#register(run.id, step.stepId, controller)
+    let outcome: StepHandlerOutcome | undefined
+    try {
+      const work = () => this.#run(run, step, prepared, handler, controller)
+      outcome = SLOTLESS_KINDS.has(kind)
+        ? await work()
+        : await this.#slots.use(controller.signal, work, { key: run.id, limit: run.def.maxConcurrency ?? MAX_CONCURRENT_STEPS })
+    } catch {
+      // Stopped while it waited for a slot. It never started, so it stays pending.
+    } finally {
+      this.#unregister(run.id, step.stepId)
+    }
+    // Shutting down leaves the rows as they are, for the next start to pick back up.
+    if (this.#stopping || !outcome) return
+    await this.#persist(run, step, def, outcome)
+  }
+
+  async #run(run: RunRecord, step: WorkflowStep, prepared: PreparedStep, handler: StepHandler, controller: AbortController): Promise<StepHandlerOutcome> {
+    const { state } = this.#services
+    if (run.deadlineAt != null && run.deadlineAt <= Date.now()) return { status: 'safety-rail', error: 'Workflow wall-time budget exhausted.' }
     const inputs = {
       ...(prepared.renderedPrompt ? { prompt: prepared.renderedPrompt } : {}),
       ...(prepared.def.with ? { with: prepared.def.with } : {}),
@@ -92,6 +119,12 @@ export class StepExecution {
       upstream: prepared.upstream,
       emit: ({ event }) => state.emit(run.id, step.stepId, event),
     }
+    const { timeoutMs } = prepared.def
+    let timedOut = false
+    const timer = timeoutMs == null ? undefined : setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, timeoutMs)
     let outcome: StepHandlerOutcome
     try {
       outcome = await handler(context)
@@ -100,11 +133,9 @@ export class StepExecution {
         ? { status: 'cancelled', error: 'Step cancelled.' }
         : { status: 'failed', error: error instanceof Error ? error.message : 'Step handler failed.' }
     } finally {
-      this.#unregister(run.id, step.stepId)
+      clearTimeout(timer)
     }
-    // Shutting down leaves the rows as they are, for the next start to pick back up.
-    if (this.#stopping) return
-    await this.#persist(run, step, def, outcome)
+    return timedOut ? { status: 'safety-rail', error: `Wall-time budget exhausted after ${timeoutMs}ms.` } : outcome
   }
 
   async #persist(run: RunRecord, step: WorkflowStep, def: WorkflowStepDef, outcome: StepHandlerOutcome): Promise<void> {

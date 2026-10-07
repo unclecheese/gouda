@@ -3,7 +3,7 @@ import type { LoadedWorkflow, WorkflowDef, WorkflowRunDetail, WorkflowValue } fr
 import { workflowEdges } from '../definition.ts'
 import type { StepKindEntry } from '../kinds.ts'
 import { StepExecution, type FinishStatus } from '../steps/execution.ts'
-import type { WorkflowStore } from '../store.ts'
+import type { RunRecord, WorkflowStore } from '../store.ts'
 import { RunState, TERMINAL_RUN, TERMINAL_STEP } from './state.ts'
 
 /**
@@ -19,6 +19,7 @@ export class WorkflowRunner {
   readonly #owed = new Set<string>()
   // Claimed before the row says running, so a tick that lands while a step is starting can't start it twice.
   readonly #starting = new Set<string>()
+  readonly #deadlines = new Map<string, ReturnType<typeof setTimeout>>()
   #stopping = false
 
   constructor(store: WorkflowStore, events: EventBus, kinds: ReadonlyMap<string, StepKindEntry>) {
@@ -37,12 +38,16 @@ export class WorkflowRunner {
     this.#ticking.clear()
     this.#owed.clear()
     this.#starting.clear()
+    for (const timer of this.#deadlines.values()) clearTimeout(timer)
+    this.#deadlines.clear()
   }
 
   /** Starts a run of the workflow on the worktree. The definition is frozen into the run as it is now. */
   start(worktreeId: string, workflow: LoadedWorkflow, inputs: Record<string, WorkflowValue>): string {
     const { id: workflowId, layer: _layer, file: _file, ...def } = workflow
-    const runId = this.state.store.createRun({ worktreeId, workflowId, def: def satisfies WorkflowDef, inputs, deadlineAt: null })
+    const deadlineAt = def.maxWallTimeMs == null ? null : Date.now() + def.maxWallTimeMs
+    const runId = this.state.store.createRun({ worktreeId, workflowId, def: def satisfies WorkflowDef, inputs, deadlineAt })
+    this.armDeadline({ id: runId, deadlineAt })
     this.state.announce(runId)
     void this.tick(runId)
     return runId
@@ -108,7 +113,20 @@ export class WorkflowRunner {
     }
   }
 
+  /** Stops the run at a limit when its wall time runs out, whatever it is doing then. */
+  armDeadline(run: Pick<RunRecord, 'id' | 'deadlineAt'>): void {
+    clearTimeout(this.#deadlines.get(run.id))
+    this.#deadlines.delete(run.id)
+    if (run.deadlineAt == null || this.#stopping) return
+    this.#deadlines.set(run.id, setTimeout(() => {
+      this.#deadlines.delete(run.id)
+      void this.finishRun(run.id, 'safety-rail', 'Safety rail: workflow deadline exhausted.')
+    }, Math.max(0, run.deadlineAt - Date.now())))
+  }
+
   async finishRun(runId: string, status: FinishStatus, error?: string): Promise<void> {
+    clearTimeout(this.#deadlines.get(runId))
+    this.#deadlines.delete(runId)
     const run = this.state.run(runId)
     if (!run || TERMINAL_RUN.has(run.status)) return
     if (status !== 'done') this.#stopActiveWork(runId, error ?? 'The run stopped.')
