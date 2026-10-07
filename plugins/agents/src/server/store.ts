@@ -23,6 +23,7 @@ const MIGRATIONS = [
     at INTEGER NOT NULL,
     PRIMARY KEY (session_id, seq)
   );`,
+  `ALTER TABLE sessions ADD COLUMN title_locked INTEGER NOT NULL DEFAULT 0;`,
 ]
 
 const toSession = (row: Row): Session => ({
@@ -71,6 +72,16 @@ export class SessionStore {
     const next = { ...this.get(id)!, ...patch }
     this.db.run('UPDATE sessions SET title = ?, acp_session_id = ?, state = ?, closed_at = ? WHERE id = ?', next.title, next.acpSessionId, next.state, next.closedAt, id)
     return next
+  }
+
+  /** A title the user chose. Claude's own titles no longer replace it. */
+  rename(id: string, title: string): Session {
+    this.db.run('UPDATE sessions SET title = ?, title_locked = 1 WHERE id = ?', title, id)
+    return this.get(id)!
+  }
+
+  titleLocked(id: string): boolean {
+    return this.db.get<{ title_locked: number }>('SELECT title_locked FROM sessions WHERE id = ?', id)?.title_locked === 1
   }
 
   /** Nothing is live after a restart, so whatever a session was doing, it's idle now. */

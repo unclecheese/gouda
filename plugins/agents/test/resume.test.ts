@@ -61,6 +61,23 @@ test('an agent that cannot load sessions starts fresh and says so', async () => 
   expect(events).toContainEqual(expect.objectContaining({ type: 'diagnostic', level: 'warning' }))
 })
 
+test("a renamed session keeps its name, even when Claude titles it later and after a restart", async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'gouda-resume-'))
+  const agentState = await mkdtemp(join(tmpdir(), 'gouda-agent-'))
+  const first = await boot(dataDir, agentState)
+  const session = await newSession(first, await primaryWorktree(first))
+  await turn(first, session.id, 'title From Claude')
+  expect(((await first.get('/v1/sessions')).body as Session[])[0]!.title).toBe('From Claude')
+  await first.patch(`/v1/sessions/${session.id}`, { title: 'Mine' })
+  await turn(first, session.id, 'title Claude again')
+  expect(((await first.get('/v1/sessions')).body as Session[])[0]!.title).toBe('Mine')
+  await first.service.close()
+
+  const second = await boot(dataDir, agentState)
+  await turn(second, session.id, 'title Claude once more')
+  expect(((await second.get('/v1/sessions')).body as Session[])[0]!.title).toBe('Mine')
+})
+
 test('a session that was mid-turn at shutdown comes back idle', async () => {
   const dataDir = await mkdtemp(join(tmpdir(), 'gouda-resume-'))
   const agentState = await mkdtemp(join(tmpdir(), 'gouda-agent-'))

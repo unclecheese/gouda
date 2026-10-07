@@ -3,7 +3,7 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import type { Project, Worktree } from '@gouda/protocol/domain.ts'
-import { addProject, createWorktree, waitFor } from './helpers.ts'
+import { addProject, createWorktree } from './helpers.ts'
 import { git, initRepo } from './repos.ts'
 import { bootService, type TestService } from './testkit.ts'
 

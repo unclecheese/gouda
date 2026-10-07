@@ -94,7 +94,7 @@ test('tabs show each session state and close on demand', () => {
   const onClose = vi.fn()
   const onSelect = vi.fn()
   render(() => (
-    <SessionTabs sessions={[session('a', 'running'), session('b', 'needs_input')]} activeId="a" onSelect={onSelect} onNew={() => {}} onClose={onClose} />
+    <SessionTabs sessions={[session('a', 'running'), session('b', 'needs_input')]} activeId="a" onSelect={onSelect} onNew={() => {}} onClose={onClose} onRename={() => {}} />
   ))
   const tabs = screen.getAllByRole('tab')
   expect(tabs.map((t) => t.querySelector('.tab-dot')!.getAttribute('data-state'))).toEqual(['running', 'needs_input'])
@@ -103,4 +103,24 @@ test('tabs show each session state and close on demand', () => {
   expect(onSelect).toHaveBeenCalledWith('b')
   fireEvent.click(tabs[1]!.querySelector('.tab-close')!)
   expect(onClose).toHaveBeenCalledWith('b')
+})
+
+test('double-clicking a tab renames the session; Escape leaves it alone', async () => {
+  const onRename = vi.fn()
+  const sessions: Session[] = [{ id: 's1', worktreeId: 'w', title: 'Fix the checkout flow', harness: 'claude', acpSessionId: null, state: 'idle', order: 0, createdAt: 0, closedAt: null }]
+  render(() => <SessionTabs sessions={sessions} activeId="s1" onSelect={() => {}} onNew={() => {}} onClose={() => {}} onRename={onRename} />)
+  expect(screen.getByRole('tab').getAttribute('title')).toBe('Fix the checkout flow')
+
+  fireEvent.dblClick(screen.getByText('Fix the checkout flow'))
+  const input = screen.getByLabelText('Session title') as HTMLInputElement
+  fireEvent.input(input, { target: { value: 'Checkout' } })
+  fireEvent.keyDown(input, { key: 'Escape' })
+  expect(onRename).not.toHaveBeenCalled()
+
+  fireEvent.dblClick(screen.getByText('Fix the checkout flow'))
+  const again = screen.getByLabelText('Session title') as HTMLInputElement
+  fireEvent.input(again, { target: { value: '  Checkout  ' } })
+  fireEvent.keyDown(again, { key: 'Enter' })
+  expect(onRename).toHaveBeenCalledTimes(1)
+  expect(onRename).toHaveBeenCalledWith('s1', 'Checkout')
 })

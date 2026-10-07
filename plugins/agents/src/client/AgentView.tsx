@@ -44,6 +44,10 @@ export function AgentView(props: {
     if (session) props.api.post(`/v1/sessions/${session.id}/requests/${requestId}`, resolution).catch(props.onError)
   }
 
+  const rename = (id: string, title: string) => {
+    props.api.patch(`/v1/sessions/${id}`, { title }).catch(props.onError)
+  }
+
   const onKey = (event: KeyboardEvent) => {
     if (event.key !== 'Escape' || active()?.state !== 'running') return
     if (document.querySelector('.g-overlay')) return
@@ -55,7 +59,7 @@ export function AgentView(props: {
 
   return (
     <div class="agent">
-      <SessionTabs sessions={props.sessions} activeId={active()?.id ?? null} onSelect={props.onSelect} onNew={props.onNew} onClose={props.onClose} />
+      <SessionTabs sessions={props.sessions} activeId={active()?.id ?? null} onSelect={props.onSelect} onNew={props.onNew} onClose={props.onClose} onRename={rename} />
       <Show
         when={active()}
         keyed

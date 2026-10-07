@@ -61,7 +61,7 @@ export class AgentRuntime {
   rename(sessionId: string, title: string): Session {
     if (!title.trim()) throw badRequest('invalid_title', 'Give the session a title.')
     this.#session(sessionId)
-    const session = this.#deps.store.update(sessionId, { title: title.trim() })
+    const session = this.#deps.store.rename(sessionId, title.trim())
     this.#publishSession(session)
     return session
   }
@@ -215,7 +215,7 @@ export class AgentRuntime {
     const live = this.#liveFor(sessionId)
     switch (event.type) {
       case 'session_title': {
-        this.#publishSession(this.#deps.store.update(sessionId, { title: event.title }))
+        if (!this.#deps.store.titleLocked(sessionId)) this.#publishSession(this.#deps.store.update(sessionId, { title: event.title }))
         return
       }
       case 'usage':
