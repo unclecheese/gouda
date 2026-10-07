@@ -53,6 +53,11 @@ export type DatabaseSaveQuery = { name: string; notes: string; sql: string }
 /** Payload of `database:saved-queries-changed`: a query in the project was saved or deleted. */
 export type DatabaseSavedQueriesChanged = { projectId: string }
 
+/** What Generate SQL sends: a description of what the query should return, and saved queries of the project to show Claude as examples. */
+export type DatabaseGenerate = { prompt: string; queryIds?: string[] }
+
+export type DatabaseGenerated = { sql: string }
+
 export const MAX_ROWS = 500
 
 export const MAX_COMPLETIONS = 200
@@ -64,6 +69,10 @@ export const MAX_QUERY_NOTES = 2000
 export const MAX_QUERY_SQL = 20_000
 
 export const MAX_SCRATCH_BYTES = 2 * 1024 * 1024
+
+export const MAX_GENERATE_PROMPT = 4000
+
+export const MAX_GENERATE_EXAMPLES = 10
 
 export const tableLabel = (table: DatabaseTable): string => (table.schema === 'public' ? table.name : `${table.schema}.${table.name}`)
 

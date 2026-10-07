@@ -47,3 +47,4 @@
   margin: 0; max-height: 160px; overflow: auto; padding: 8px 10px; border: 1px solid var(--stroke-soft); border-radius: 8px; background: var(--surface-low);
   font-family: var(--font-mono); font-size: 11px; line-height: 1.5; color: var(--ink-2); white-space: pre-wrap; word-break: break-word;
 }
+.database-examples { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }

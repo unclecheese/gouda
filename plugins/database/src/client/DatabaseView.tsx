@@ -11,6 +11,8 @@ import {
   type DatabaseColumn,
   type DatabaseCompletions,
   type DatabaseConnection,
+  type DatabaseGenerate,
+  type DatabaseGenerated,
   type DatabaseKey,
   type DatabaseQueryResult,
   type DatabaseRows,
@@ -21,8 +23,9 @@ import {
   type DatabaseScratch,
   type DatabaseTable,
 } from '../contract.ts'
-import { errorText, type DatabaseApi } from './api.ts'
+import { errorText, savedQueryLabel, type DatabaseApi } from './api.ts'
 import { sqlCompletions } from './completions.ts'
+import { GenerateSqlDialog } from './GenerateSqlDialog.tsx'
 import { RowDetail } from './RowDetail.tsx'
 import { SaveQueryDialog } from './SaveQueryDialog.tsx'
 import './database.css'
@@ -33,9 +36,6 @@ type Result = { columns: string[]; rows: DatabaseCell[][]; footer: string }
 const count = (n: number): string => new Intl.NumberFormat().format(n)
 
 const qid = (identifier: string): string => `"${identifier.replace(/"/g, '""')}"`
-
-const savedQueryLabel = (query: DatabaseSavedQuery): string =>
-  query.notes.trim() ? `${query.name} — ${query.notes.trim().split('\n')[0]}` : query.name
 
 const tableResult = (page: DatabaseRows): Result => ({ columns: page.columns, rows: page.rows, footer: `${count(page.rows.length)} of ${count(page.total)} rows` })
 
@@ -54,6 +54,7 @@ const queryResult = (result: DatabaseQueryResult): Result => {
  * A worktree's Database tool: connects on open, keeps the worktree's scratch query in a SQL editor
  * that runs on ⌘↵, lists the tables, and shows the chosen table's first rows to edit or the query's result.
  * The project's saved queries load into the editor from a picker, and Save adds the editor's query to them.
+ * Generate has Claude write the editor's query from a description.
  */
 export function DatabaseView(props: { api: DatabaseApi; worktreeId: string; projectId: string }) {
   const base = `/v1/worktrees/${props.worktreeId}/database`
@@ -77,6 +78,7 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string; proj
   const [loadedName, setLoadedName] = createSignal('')
   /** The SQL the Save dialog is saving, while it's open. */
   const [saving, setSaving] = createSignal<string | null>(null)
+  const [generating, setGenerating] = createSignal(false)
 
   let connection = 0
   let selection = 0
@@ -250,6 +252,15 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string; proj
     await loadSavedQueries()
   }
 
+  /** Generated SQL replaces the editor's text only if nobody changed it while Claude was writing. */
+  const generate = async (request: DatabaseGenerate) => {
+    const editor = scratch()
+    if (!editor) return
+    const expectedText = editor.text()
+    const { sql } = await props.api.post<DatabaseGenerated>(`${base}/generate`, request)
+    if (!editor.replace(sql, { expectedText })) throw new Error('The query changed while generating. Generate again.')
+  }
+
   const runKeys = Prec.highest(keymap.of([{ key: 'Mod-Enter', preventDefault: true, run: () => (void run(), true) }]))
   const editorExtensions = [runKeys, sqlCompletions((body) => props.api.post<DatabaseCompletions>(`${base}/completions`, body))]
 
@@ -309,6 +320,9 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string; proj
         >
           Save
         </Button>
+        <Button disabled={!scratch()} onClick={() => setGenerating(true)}>
+          Generate
+        </Button>
         <Button variant="filled" icon="play" title="Run query ⌘↵" disabled={!scratch() || running() || status() !== 'connected'} onClick={() => void run()}>
           Run
         </Button>
@@ -316,6 +330,9 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string; proj
       </div>
       <Show when={saving()}>
         {(sql) => <SaveQueryDialog sql={sql()} name={loadedName()} existing={savedQueries()} save={saveQuery} onClose={() => setSaving(null)} />}
+      </Show>
+      <Show when={generating()}>
+        <GenerateSqlDialog queries={savedQueries()} generate={generate} onClose={() => setGenerating(false)} />
       </Show>
       <div class="database-console">
         <Show when={scratch()} fallback={<Show when={scratchError()}>{(message) => <div class="database-alert"><Alert>{message()}</Alert></div>}</Show>}>
