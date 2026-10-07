@@ -169,7 +169,18 @@ export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; se
       </div>
       <div class="workflows-tool-detail">
         <Show when={detail()} fallback={<EmptyState icon="workflows" title="No run selected" body="Start one from the Workflows section." />}>
-          {(current) => <StepDetail run={current()} step={step()} tail={tails()[step()?.stepId ?? ''] ?? ''} now={now()} kindLabel={labelFor} sessions={props.sessions} />}
+          {(current) => (
+            <StepDetail
+              api={props.api}
+              run={current()}
+              step={step()}
+              tail={tails()[step()?.stepId ?? ''] ?? ''}
+              now={now()}
+              kindLabel={labelFor}
+              sessions={props.sessions}
+              onError={props.onError}
+            />
+          )}
         </Show>
       </div>
     </div>

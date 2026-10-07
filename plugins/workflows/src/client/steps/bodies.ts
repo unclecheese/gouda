@@ -3,8 +3,10 @@
 import type { Component, JSX } from 'solid-js'
 import type { Session } from '@gouda/protocol/domain.ts'
 import type { WorkflowRunDetail, WorkflowStep } from '../../contract.ts'
+import type { WorkflowsApi } from '../api.ts'
 import { AgentBody } from './AgentBody.tsx'
 import { CommandBody } from './CommandBody.tsx'
+import { GateBody } from './GateBody.tsx'
 import { OutputBody } from './OutputBody.tsx'
 
 /** How the host shows the Claude sessions agent steps run in. */
@@ -22,13 +24,16 @@ export type StepBodyProps = {
   step: WorkflowStep
   /** The streamed stdout and stderr the step has emitted since the tool started watching it. */
   tail: string
+  api: WorkflowsApi
   /** Absent where the host can't show sessions; agent steps then show their output. */
   sessions?: StepSessions
+  onError(error: unknown): void
 }
 
 const BODIES: Record<string, Component<StepBodyProps>> = {
   agent: AgentBody,
   'terminal:command': CommandBody,
+  'gate-human': GateBody,
 }
 
 export const stepBody = (kind: string): Component<StepBodyProps> => BODIES[kind] ?? OutputBody

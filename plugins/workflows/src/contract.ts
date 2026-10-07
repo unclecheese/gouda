@@ -162,6 +162,12 @@ export type WorkflowRunChanged = { worktreeId: string; runId: string; status: Wo
 export type WorkflowStepChanged = { runId: string; stepId: string; status: WorkflowStepStatus }
 /** `workflows:step-event`: something a running step emitted, such as a chunk of a command's output. */
 export type WorkflowStepEventMessage = { runId: string; stepId: string; event: Record<string, unknown> }
+/** `workflows:notice`: something a person should hear about, in the words to tell them. `run-failed` also covers a
+ *  run that finished with failures or stopped at a limit. */
+export type WorkflowNotice = { worktreeId: string; runId: string; stepId?: string; kind: 'gate' | 'run-done' | 'run-failed'; message: string }
+
+/** `POST /v1/workflow-runs/:id/gate`. */
+export type WorkflowGateAnswer = { stepId: string; approved: boolean }
 
 /** `GET /v1/workflows/catalog`: every kind the service can run, with the description its form is drawn from. */
 export type WorkflowCatalog = { kinds: { id: string; pluginId: string | null; describe: StepKindDescription }[] }

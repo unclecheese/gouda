@@ -2,6 +2,7 @@ import { Show } from 'solid-js'
 import { Dynamic } from 'solid-js/web'
 import { Alert, EmptyState, StatusDot } from '@gouda/ui/kit.tsx'
 import type { WorkflowRunDetail, WorkflowStep } from '../contract.ts'
+import type { WorkflowsApi } from './api.ts'
 import { statusLabel, statusTone, stepElapsed } from './run-display.ts'
 import { stepBody, type StepSessions } from './steps/bodies.ts'
 
@@ -12,12 +13,14 @@ const STOPPED_TITLE: Record<string, string> = {
 
 /** One step: what it is, where it stands, and what it's doing, drawn by its kind. */
 export function StepDetail(props: {
+  api: WorkflowsApi
   run: WorkflowRunDetail
   step: WorkflowStep | undefined
   tail: string
   now: number
   kindLabel(kind: string): string
   sessions?: StepSessions
+  onError(error: unknown): void
 }) {
   return (
     <Show when={props.step} fallback={<EmptyState icon="workflows" title="No step selected" body="Choose a step to see what it's doing." />}>
@@ -33,7 +36,7 @@ export function StepDetail(props: {
             {(title) => <div class="workflows-step-alert"><Alert title={title()}>{step().error}</Alert></div>}
           </Show>
           <div class="workflows-step-body">
-            <Dynamic component={stepBody(step().kind)} run={props.run} step={step()} tail={props.tail} sessions={props.sessions} />
+            <Dynamic component={stepBody(step().kind)} api={props.api} run={props.run} step={step()} tail={props.tail} sessions={props.sessions} onError={props.onError} />
           </div>
         </div>
       )}

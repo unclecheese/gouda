@@ -6,6 +6,7 @@ import { builtinStepKinds, registerStepKind } from './kinds.ts'
 import { workflowRoutes } from './routes.ts'
 import { WorkflowRunner } from './runs/runner.ts'
 import { agentStep } from './steps/agent.ts'
+import { humanGate } from './steps/gate.ts'
 import { WorkflowStore } from './store.ts'
 
 export type WorkflowsPluginOptions = {
@@ -21,7 +22,7 @@ export type WorkflowsPlugin = ServerPlugin & {
 }
 
 export function workflowsPlugin(options: WorkflowsPluginOptions = {}): WorkflowsPlugin {
-  const kinds = builtinStepKinds(options.agents ? { agent: agentStep(options.agents) } : {})
+  const kinds = builtinStepKinds({ 'gate-human': humanGate, ...(options.agents ? { agent: agentStep(options.agents) } : {}) })
   return {
     id: 'workflows',
     register: (id, contribution) => registerStepKind(kinds, id, contribution),
