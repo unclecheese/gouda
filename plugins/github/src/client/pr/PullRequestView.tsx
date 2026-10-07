@@ -1,0 +1,75 @@
+import { createSignal, Show } from 'solid-js'
+import { Button, EmptyState, IconButton, Spinner } from '@gouda/ui/kit.tsx'
+import type { GitHubApi } from '../api.ts'
+import { Overview } from './Overview.tsx'
+import { Sections } from './Sections.tsx'
+import { createPull } from './state.ts'
+import './pr.css'
+
+const COLLAPSED_KEY = 'gouda.pr.sectionsCollapsed'
+
+const readCollapsed = () => {
+  try {
+    return localStorage.getItem(COLLAPSED_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+export type PullRequestViewProps = {
+  api: GitHubApi
+  /** `owner/name`. */
+  repo: string
+  number: number
+  onOpen(url: string): void
+  onReconnect(): void
+}
+
+/** The Pull request tool: the overview and sections in a column beside the diff. */
+export function PullRequestView(props: PullRequestViewProps) {
+  const pull = createPull({ api: props.api, repo: props.repo, number: props.number })
+  const [collapsed, setCollapsed] = createSignal(readCollapsed())
+  const toggle = () => {
+    setCollapsed(!collapsed())
+    try {
+      localStorage.setItem(COLLAPSED_KEY, collapsed() ? '1' : '0')
+    } catch {
+      // Without storage the choice lasts until the app closes.
+    }
+  }
+
+  return (
+    <Show
+      when={pull.detail()}
+      fallback={
+        <Show when={pull.loadFailure()} fallback={<div class="pr-loading"><Spinner /></div>}>
+          {(failure) => (
+            <EmptyState
+              icon="alert"
+              title="Couldn't load this pull request."
+              body={failure().text}
+              action={failure().code === 'reauth'
+                ? <Button onClick={() => props.onReconnect()}>Reconnect GitHub</Button>
+                : <Button icon="refresh" onClick={() => void pull.load(true)}>Try again</Button>}
+            />
+          )}
+        </Show>
+      }
+    >
+      <div class="pr" data-collapsed={collapsed() ? '' : undefined}>
+        <aside class="pr-nav" aria-label="Pull request details">
+          <div class="pr-nav-bar">
+            <IconButton icon="panel-left" title={collapsed() ? 'Show details' : 'Hide details'} size={13} onClick={toggle} />
+          </div>
+          <Show when={!collapsed()}>
+            <div class="pr-nav-scroll">
+              <Overview pull={pull} onReconnect={props.onReconnect} />
+              <Sections pull={pull} onOpen={props.onOpen} />
+            </div>
+          </Show>
+        </aside>
+        <div class="pr-main" />
+      </div>
+    </Show>
+  )
+}

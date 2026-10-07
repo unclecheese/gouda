@@ -1,0 +1,68 @@
+import { openDatabase, type Database } from '@gouda/server/db.ts'
+
+// Append-only, like the service's own list. Mirror rows are keyed by `repo` (lower-case owner/name)
+// and pull number, and child rows keep GitHub's order in `position`.
+const MIGRATIONS = [
+  `CREATE TABLE account (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    token TEXT NOT NULL,
+    login TEXT NOT NULL,
+    avatar_url TEXT,
+    scopes TEXT NOT NULL,
+    connected_at INTEGER NOT NULL
+  )`,
+  `CREATE TABLE pull_requests (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    node_id TEXT NOT NULL,
+    state TEXT NOT NULL,
+    draft INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT,
+    head_sha TEXT,
+    head_ref TEXT,
+    base_ref TEXT,
+    author TEXT,
+    updated_at INTEGER,
+    mergeable TEXT,
+    merge_state_status TEXT,
+    auto_merge_enabled INTEGER NOT NULL,
+    PRIMARY KEY (repo, number)
+  );
+  CREATE TABLE pr_labels (repo TEXT NOT NULL, number INTEGER NOT NULL, position INTEGER NOT NULL, name TEXT NOT NULL, color TEXT);
+  CREATE TABLE pr_reviews (repo TEXT NOT NULL, number INTEGER NOT NULL, position INTEGER NOT NULL, id TEXT NOT NULL, author TEXT, state TEXT, body TEXT, submitted_at INTEGER);
+  CREATE TABLE pr_review_requests (repo TEXT NOT NULL, number INTEGER NOT NULL, position INTEGER NOT NULL, login TEXT NOT NULL);
+  CREATE TABLE pr_comments (repo TEXT NOT NULL, number INTEGER NOT NULL, position INTEGER NOT NULL, id TEXT NOT NULL, author TEXT, body TEXT, created_at INTEGER);
+  CREATE TABLE pr_commits (repo TEXT NOT NULL, number INTEGER NOT NULL, position INTEGER NOT NULL, sha TEXT NOT NULL, message TEXT NOT NULL, author TEXT, author_login TEXT, committed_at INTEGER);
+  CREATE TABLE pr_threads (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    position INTEGER NOT NULL,
+    thread_id TEXT NOT NULL,
+    comment_id TEXT NOT NULL,
+    database_id INTEGER,
+    path TEXT,
+    line INTEGER,
+    side TEXT,
+    resolved INTEGER NOT NULL,
+    author TEXT,
+    body TEXT,
+    created_at INTEGER
+  );
+  CREATE TABLE pr_checks (repo TEXT NOT NULL, number INTEGER NOT NULL, position INTEGER NOT NULL, name TEXT NOT NULL, status TEXT, url TEXT, run_id INTEGER);
+  CREATE INDEX pr_labels_pull ON pr_labels(repo, number);
+  CREATE INDEX pr_reviews_pull ON pr_reviews(repo, number);
+  CREATE INDEX pr_review_requests_pull ON pr_review_requests(repo, number);
+  CREATE INDEX pr_comments_pull ON pr_comments(repo, number);
+  CREATE INDEX pr_commits_pull ON pr_commits(repo, number);
+  CREATE INDEX pr_threads_pull ON pr_threads(repo, number);
+  CREATE INDEX pr_checks_pull ON pr_checks(repo, number);
+  CREATE TABLE sync_state (
+    resource TEXT PRIMARY KEY,
+    etag TEXT,
+    fetched_at INTEGER NOT NULL,
+    completeness TEXT
+  );`,
+]
+
+export const openGitHubDatabase = (dataDir: string): Database => openDatabase(dataDir, 'github.sqlite', MIGRATIONS)

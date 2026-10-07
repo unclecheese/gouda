@@ -11,6 +11,7 @@ import { ArchiveView } from '../views/ArchiveView.tsx'
 import { worktreeMenu } from '../state/worktrees.ts'
 import { Agent, createAgentTranscripts } from './Agent.tsx'
 import { Changes } from './Changes.tsx'
+import { PullRequest } from './PullRequest.tsx'
 import { Terminal } from './Terminal.tsx'
 import { GitHubSettings } from '@gouda/plugin-github/client/GitHubSettings.tsx'
 import { openExternal } from '../state/dialogs.ts'
@@ -52,6 +53,7 @@ export function Shell() {
         <MainPanel
           agent={() => <Agent transcripts={transcripts} />}
           changes={() => <Changes />}
+          pullRequest={() => <PullRequest />}
           terminal={() => <Terminal />}
           archive={() => <ArchiveView />}
           usage={() => <UsageMeter limits={app.limits()} />}

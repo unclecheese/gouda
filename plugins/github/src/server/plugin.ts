@@ -3,6 +3,10 @@ import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { DevicePoll } from '../contract.ts'
 import { AccountStore } from './account.ts'
 import { GitHubClient, GitHubUnauthorized } from './client.ts'
+import { openGitHubDatabase } from './db.ts'
+import { PrMirror } from './mirror.ts'
+import { PullService } from './pulls.ts'
+import { pullRoutes } from './routes.ts'
 import { discoveredPull, linkPulls, PrLinks } from './pr-sync.ts'
 
 const DEFAULT_CLIENT_ID = 'Ov23liRC5Y5yDF7BTSeg'
@@ -14,6 +18,8 @@ export type GitHubPluginOptions = {
   clientId?: string
   /** 0 turns off the background sync, for tests. */
   syncIntervalMs?: number
+  /** The clock pull freshness is judged by, for tests. */
+  now?: () => number
 }
 
 export function githubPlugin(options: GitHubPluginOptions = {}): ServerPlugin {
@@ -25,7 +31,9 @@ export function githubPlugin(options: GitHubPluginOptions = {}): ServerPlugin {
         webBase: options.webBase ?? 'https://github.com',
         clientId: options.clientId ?? ctx.env.GITHUB_CLIENT_ID ?? DEFAULT_CLIENT_ID,
       })
-      const accounts = new AccountStore(ctx.dataDir, ctx.dataKey)
+      const db = openGitHubDatabase(ctx.dataDir)
+      const accounts = new AccountStore(db, ctx.dataKey)
+      const pulls = new PullService({ client, accounts, mirror: new PrMirror(db), events: ctx.events, now: options.now ?? Date.now })
       const links = new PrLinks(ctx)
       const announce = () => ctx.events.publish('github:account', accounts.account())
 
@@ -101,8 +109,8 @@ export function githubPlugin(options: GitHubPluginOptions = {}): ServerPlugin {
         if (timer) clearInterval(timer)
         if (relink) clearTimeout(relink)
         offWorktrees()
-        await Promise.all([syncing, ...discovering])
-        accounts.close()
+        await Promise.all([syncing, ...discovering, pulls.drain()])
+        db.close()
       })
 
       const { app } = ctx
@@ -128,6 +136,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): ServerPlugin {
         return c.body(null, 204)
       })
       app.get('/v1/github/prs', (c) => c.json(links.all()))
+      pullRoutes(ctx, pulls)
     },
   }
 }

@@ -10,6 +10,7 @@ import { restoreWorktree } from '../state/worktrees.ts'
 export type MainSlots = {
   agent: () => JSX.Element
   changes: () => JSX.Element
+  pullRequest: () => JSX.Element
   terminal: () => JSX.Element
   archive: () => JSX.Element
   usage: () => JSX.Element
@@ -102,6 +103,7 @@ export function MainPanel(props: MainSlots) {
                   />
                 </Match>
                 <Match when={app.ui.tool === 'agent'}>{props.agent()}</Match>
+                <Match when={app.ui.tool === 'pr'}>{props.pullRequest()}</Match>
                 <Match when={app.ui.tool === 'changes'}>{props.changes()}</Match>
                 <Match when={app.ui.tool === 'terminal'}>{props.terminal()}</Match>
               </Switch>

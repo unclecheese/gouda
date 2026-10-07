@@ -1,11 +1,13 @@
 import { For } from 'solid-js'
 import { Icon, type IconName } from '@gouda/ui/kit.tsx'
-import { useApp } from '../state/app.tsx'
+import { useApp, type App } from '../state/app.tsx'
 import type { ToolId } from '../state/ui.ts'
 
-export const TOOLS: Array<{ id: ToolId; icon: IconName; label: string; ready: boolean }> = [
+type Tool = { id: ToolId; icon: IconName; label: string; ready: boolean; unavailable?(app: App): string | null }
+
+export const TOOLS: Tool[] = [
   { id: 'agent', icon: 'agent', label: 'Agent', ready: true },
-  { id: 'pr', icon: 'pr', label: 'Pull request', ready: false },
+  { id: 'pr', icon: 'pr', label: 'Pull request', ready: true, unavailable: (app) => (app.data.prs[app.worktree()?.id ?? ''] ? null : 'No pull request for this branch') },
   { id: 'changes', icon: 'changes', label: 'Changes', ready: true },
   { id: 'notes', icon: 'notes', label: 'Notes', ready: false },
   { id: 'context', icon: 'context', label: 'Context', ready: false },
@@ -24,10 +26,10 @@ export function ToolsRail() {
           <button
             type="button"
             class="tool"
-            title={tool.ready ? tool.label : `${tool.label} (coming soon)`}
+            title={tool.unavailable?.(app) ?? (tool.ready ? tool.label : `${tool.label} (coming soon)`)}
             aria-pressed={app.ui.tool === tool.id}
             data-active={app.ui.tool === tool.id ? '' : undefined}
-            disabled={!app.worktree()}
+            disabled={!app.worktree() || tool.unavailable?.(app) != null}
             onClick={() => app.setUi({ tool: tool.id, section: null })}
           >
             <Icon name={tool.icon} size={16} />

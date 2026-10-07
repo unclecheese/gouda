@@ -1,25 +1,14 @@
-import { openDatabase, type Database } from '@gouda/server/db.ts'
+import type { Database } from '@gouda/server/db.ts'
 import type { GitHubAccount } from '../contract.ts'
 import { decryptSecret, encryptSecret } from './secret-box.ts'
-
-const MIGRATIONS = [
-  `CREATE TABLE account (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    token TEXT NOT NULL,
-    login TEXT NOT NULL,
-    avatar_url TEXT,
-    scopes TEXT NOT NULL,
-    connected_at INTEGER NOT NULL
-  )`,
-]
 
 /** The one connected GitHub account, its token encrypted under the data key. */
 export class AccountStore {
   readonly #db: Database
   readonly #key: string
 
-  constructor(dataDir: string, key: string) {
-    this.#db = openDatabase(dataDir, 'github.sqlite', MIGRATIONS)
+  constructor(db: Database, key: string) {
+    this.#db = db
     this.#key = key
   }
 
@@ -45,9 +34,5 @@ export class AccountStore {
 
   clear(): void {
     this.#db.run('DELETE FROM account')
-  }
-
-  close(): void {
-    this.#db.close()
   }
 }

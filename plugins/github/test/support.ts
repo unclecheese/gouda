@@ -1,0 +1,40 @@
+import { git, initRepo } from '@gouda/server/test/repos.ts'
+import { addProject } from '@gouda/server/test/helpers.ts'
+import { bootService, type TestService } from '@gouda/server/testkit'
+import type { ServerPlugin } from '@gouda/server/service.ts'
+import { githubPlugin, type GitHubPluginOptions } from '../src/server/plugin.ts'
+import { stubGitHub } from './stub-github.ts'
+
+export type StubGitHub = Awaited<ReturnType<typeof stubGitHub>>
+
+/** A service with the github plugin pointed at a fresh stub, connected as octocat, on a moving clock. */
+export async function bootGitHub(options: { plugins?: ServerPlugin[]; github?: GitHubPluginOptions } = {}) {
+  const gh = await stubGitHub()
+  const clock = { now: 1_000_000 }
+  const svc: TestService = await bootService({
+    plugins: [githubPlugin({ apiBase: gh.base, webBase: gh.base, clientId: 'client-xyz', syncIntervalMs: 0, now: () => clock.now, ...options.github }), ...(options.plugins ?? [])],
+  })
+  const start = await svc.post('/v1/github/device/start', {})
+  gh.state.tokenResponses.push({ access_token: 'gho_test', scope: 'repo' })
+  await svc.post('/v1/github/device/poll', { deviceCode: start.body.deviceCode })
+  return {
+    svc,
+    gh,
+    clock,
+    async close() {
+      await svc.close()
+      await gh.close()
+    },
+  }
+}
+
+/** A project whose origin is acme/widgets. */
+export async function widgetsProject(svc: TestService) {
+  const repo = await initRepo()
+  git(repo, 'remote', 'add', 'origin', 'git@github.com:acme/widgets.git')
+  return { repo, project: await addProject(svc, repo) }
+}
+
+export const PR = '/v1/github/repos/acme/widgets/pulls'
+
+export const graphqlCalls = (gh: StubGitHub) => gh.state.requests.filter((r) => r.path === '/graphql')

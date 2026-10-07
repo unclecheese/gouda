@@ -268,3 +268,82 @@ export function ToastStack(props: { toasts: Toast[]; onDismiss(id: number): void
     </Portal>
   )
 }
+
+export type Tone = 'ok' | 'warn' | 'danger' | 'accent' | 'neutral' | 'muted'
+
+export function Badge(props: ParentProps<{ tone?: Tone; title?: string }>) {
+  return <span class="g-badge" data-tone={props.tone ?? 'neutral'} title={props.title}>{props.children}</span>
+}
+
+/** A status dot. `mixed` splits it red and amber, for failures alongside work still running. */
+export function StatusDot(props: { tone: Tone; mixed?: boolean; title?: string }) {
+  return <span class="g-status-dot" data-tone={props.tone} data-mixed={props.mixed ? '' : undefined} title={props.title} />
+}
+
+export function Avatar(props: { src: string; alt: string; size?: number }) {
+  return <img class="g-avatar" src={props.src} alt={props.alt} width={props.size ?? 16} height={props.size ?? 16} />
+}
+
+export function Chip(props: ParentProps<{ leading?: JSX.Element; title?: string; colour?: string | null; onRemove?(): void; removeLabel?: string }>) {
+  return (
+    <span class="g-chip" title={props.title} style={props.colour ? { '--chip-colour': props.colour } : undefined} data-coloured={props.colour ? '' : undefined}>
+      {props.leading}
+      <span class="g-chip-text">{props.children}</span>
+      <Show when={props.onRemove}>
+        <button type="button" class="g-chip-remove" aria-label={props.removeLabel ?? 'Remove'} title={props.removeLabel ?? 'Remove'} onClick={() => props.onRemove?.()}>
+          <Icon name="x" size={10} stroke={2.4} />
+        </button>
+      </Show>
+    </span>
+  )
+}
+
+export type Fact = { label: string; value: JSX.Element; wide?: boolean }
+
+/** Label and value pairs in a two-column grid. */
+export function Facts(props: { items: Fact[] }) {
+  return (
+    <dl class="g-facts">
+      <For each={props.items}>
+        {(item) => (
+          <div class="g-fact" data-wide={item.wide ? '' : undefined}>
+            <dt class="g-label">{item.label}</dt>
+            <dd>{item.value}</dd>
+          </div>
+        )}
+      </For>
+    </dl>
+  )
+}
+
+/** A titled section that folds closed. */
+export function Fold(props: ParentProps<{ title: string; count?: number; leading?: JSX.Element; actions?: JSX.Element; defaultOpen?: boolean }>) {
+  const [open, setOpen] = createSignal(props.defaultOpen ?? true)
+  return (
+    <section class="g-fold" data-open={open() ? '' : undefined} aria-label={props.title}>
+      <div class="g-fold-head">
+        <button type="button" class="g-fold-toggle" aria-expanded={open()} onClick={() => setOpen(!open())}>
+          <Icon name={open() ? 'chevron-down' : 'chevron-right'} size={11} stroke={2.5} />
+          <span class="g-label">{props.title}</span>
+          <Show when={props.count != null}><span class="g-fold-count">{props.count}</span></Show>
+          {props.leading}
+        </button>
+        <Show when={props.actions}><span class="g-fold-actions">{props.actions}</span></Show>
+      </div>
+      <Show when={open()}><div class="g-fold-body">{props.children}</div></Show>
+    </section>
+  )
+}
+
+export function Alert(props: ParentProps<{ tone?: 'warn' | 'danger'; title?: string; actions?: JSX.Element }>) {
+  return (
+    <div class="g-alert" data-tone={props.tone ?? 'danger'} role="alert">
+      <Icon name="alert" size={13} />
+      <div class="g-alert-body">
+        <Show when={props.title}><div class="g-alert-title">{props.title}</div></Show>
+        <div>{props.children}</div>
+        <Show when={props.actions}><div class="g-alert-actions">{props.actions}</div></Show>
+      </div>
+    </div>
+  )
+}
