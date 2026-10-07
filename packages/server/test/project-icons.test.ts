@@ -72,6 +72,17 @@ test('the icon, colour and label can be changed in settings', async () => {
   expect((await svc.patch(`/v1/projects/${project.id}`, { label: '' })).body.label).toBeNull()
 })
 
+test('an icon can sit on the project colour', async () => {
+  const svc = await boot()
+  const repo = await initRepo()
+  put(repo, 'icon.png', png(128))
+  const project = await addProject(svc, repo)
+  expect(project.iconBackground).toBe(false)
+  const res = await svc.patch(`/v1/projects/${project.id}`, { iconBackground: true, colour: '#7ee787' })
+  expect(res.body).toMatchObject({ iconPath: 'icon.png', iconBackground: true, colour: '#7ee787' })
+  expect((await svc.patch(`/v1/projects/${project.id}`, { iconBackground: 'yes' })).status).toBe(400)
+})
+
 test('icon paths must be a readable image inside the repo', async () => {
   const svc = await boot()
   const repo = await initRepo()

@@ -42,7 +42,13 @@ export function ProjectBadge(props: { project: Project; size: number; plain?: bo
         </span>
       }
     >
-      {(url) => <img class="project-badge" src={url()} alt="" style={box()} />}
+      {(url) => (
+        <Show when={props.project.iconBackground} fallback={<img class="project-badge" src={url()} alt="" style={box()} />}>
+          <span class="project-badge" style={{ ...box(), background: props.project.colour, padding: `${Math.round(props.size * 0.14)}px` }}>
+            <img src={url()} alt="" style={{ width: '100%', height: '100%', 'object-fit': 'contain' }} />
+          </span>
+        </Show>
+      )}
     </Show>
   )
 }

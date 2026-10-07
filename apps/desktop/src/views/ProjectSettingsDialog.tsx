@@ -14,6 +14,7 @@ export function ProjectSettingsDialog(props: { project: Project; onClose(): void
   const [iconPath, setIconPath] = createSignal(props.project.iconPath ?? '')
   const [colour, setColour] = createSignal(props.project.colour)
   const [label, setLabel] = createSignal(props.project.label ?? '')
+  const [background, setBackground] = createSignal(props.project.iconBackground)
   const [postCreate, setPostCreate] = createSignal(props.project.postCreateCommand ?? '')
   const [error, setError] = createSignal<string | null>(null)
   const [busy, setBusy] = createSignal(false)
@@ -27,6 +28,7 @@ export function ProjectSettingsDialog(props: { project: Project; onClose(): void
     colour: colour(),
     label: label().trim() || null,
     iconPath: mode() === 'icon' ? props.project.iconPath : null,
+    iconBackground: background(),
   })
 
   const save = async (event?: Event) => {
@@ -40,6 +42,7 @@ export function ProjectSettingsDialog(props: { project: Project; onClose(): void
         colour: colour(),
         label: label(),
         iconPath: mode() === 'icon' ? iconPath() : null,
+        iconBackground: mode() === 'icon' ? background() : props.project.iconBackground,
       })
       props.onClose()
     } catch (e) {
@@ -78,21 +81,7 @@ export function ProjectSettingsDialog(props: { project: Project; onClose(): void
           fallback={
             <>
               <Field label="Colour">
-                <div class="swatches">
-                  <For each={PROJECT_PALETTE}>
-                    {(c) => (
-                      <button
-                        type="button"
-                        class="swatch"
-                        title={c}
-                        aria-label={`Colour ${c}`}
-                        data-active={colour().toLowerCase() === c ? '' : undefined}
-                        style={{ background: c }}
-                        onClick={() => setColour(c)}
-                      />
-                    )}
-                  </For>
-                </div>
+                <Swatches colour={colour()} onPick={setColour} />
               </Field>
               <Field label="Label" hint="Up to three characters. Blank uses the project's initials." error={error()}>
                 <TextInput maxLength={3} placeholder={initials(name())} value={label()} onInput={(e) => { setLabel(e.currentTarget.value); setError(null) }} />
@@ -102,6 +91,16 @@ export function ProjectSettingsDialog(props: { project: Project; onClose(): void
         >
           <Field label="Icon path" hint="An image in the repo, relative to its root: PNG, SVG, ICO, GIF, WebP or JPEG." error={error()}>
             <TextInput placeholder="public/apple-touch-icon.png" value={iconPath()} onInput={(e) => { setIconPath(e.currentTarget.value); setError(null) }} />
+          </Field>
+          <Field label="Background" hint="For transparent icons that get lost on the dark rail.">
+            <Swatches
+              colour={background() ? colour() : null}
+              onPick={(c) => {
+                setBackground(c != null)
+                if (c) setColour(c)
+              }}
+              allowNone
+            />
           </Field>
           <Show when={suggestion() && suggestion() !== iconPath()}>
             <span class="g-field-hint">
@@ -116,5 +115,28 @@ export function ProjectSettingsDialog(props: { project: Project; onClose(): void
         <button type="submit" hidden />
       </form>
     </Dialog>
+  )
+}
+
+function Swatches(props: { colour: string | null; onPick(colour: string | null): void; allowNone?: boolean }) {
+  return (
+    <div class="swatches">
+      <Show when={props.allowNone}>
+        <button type="button" class="swatch none" title="None" aria-label="No background" data-active={props.colour == null ? '' : undefined} onClick={() => props.onPick(null)} />
+      </Show>
+      <For each={PROJECT_PALETTE}>
+        {(c) => (
+          <button
+            type="button"
+            class="swatch"
+            title={c}
+            aria-label={`Colour ${c}`}
+            data-active={props.colour?.toLowerCase() === c ? '' : undefined}
+            style={{ background: c }}
+            onClick={() => props.onPick(c)}
+          />
+        )}
+      </For>
+    </div>
   )
 }

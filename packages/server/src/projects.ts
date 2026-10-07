@@ -19,6 +19,7 @@ const toProject = (row: Row): Project => ({
   colour: row.colour as string,
   label: (row.label as string | null) ?? null,
   iconPath: (row.icon_path as string | null) ?? null,
+  iconBackground: row.icon_background === 1,
   githubRepo: (row.github_repo as string | null) ?? null,
   defaultBranch: row.default_branch as string,
   postCreateCommand: (row.post_create_command as string | null) ?? null,
@@ -26,7 +27,7 @@ const toProject = (row: Row): Project => ({
   createdAt: row.created_at as number,
 })
 
-export type ProjectPatch = { name?: unknown; postCreateCommand?: unknown; colour?: unknown; label?: unknown; iconPath?: unknown }
+export type ProjectPatch = { name?: unknown; postCreateCommand?: unknown; colour?: unknown; label?: unknown; iconPath?: unknown; iconBackground?: unknown }
 
 export class ProjectStore {
   readonly #db: Database
@@ -71,6 +72,7 @@ export class ProjectStore {
       colour: allocateColour(this.list().map((p) => p.colour)),
       label: null,
       iconPath: await findIcon(repoPath),
+      iconBackground: false,
       githubRepo: remote ? githubRepoFromRemote(remote) : null,
       defaultBranch: await this.#git.defaultBranch(repoPath),
       postCreateCommand: null,
@@ -110,9 +112,14 @@ export class ProjectStore {
     }
     let iconPath = project.iconPath
     if ('iconPath' in input) iconPath = input.iconPath == null ? null : validIconPath(project.repoPath, String(input.iconPath))
+    let iconBackground = project.iconBackground
+    if ('iconBackground' in input) {
+      if (typeof input.iconBackground !== 'boolean') throw badRequest('invalid_icon_background', 'iconBackground is true or false.')
+      iconBackground = input.iconBackground
+    }
     this.#db.run(
-      'UPDATE projects SET name = ?, slug = ?, post_create_command = ?, colour = ?, label = ?, icon_path = ? WHERE id = ?',
-      name, slugify(name), postCreate, colour, label, iconPath, id,
+      'UPDATE projects SET name = ?, slug = ?, post_create_command = ?, colour = ?, label = ?, icon_path = ?, icon_background = ? WHERE id = ?',
+      name, slugify(name), postCreate, colour, label, iconPath, iconBackground ? 1 : 0, id,
     )
     this.#events.publish('projects:changed')
     return this.get(id)

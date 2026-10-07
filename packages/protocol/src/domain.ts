@@ -8,6 +8,8 @@ export type Project = {
   label: string | null
   /** Repo-relative path of the tile's icon. Null means a colour tile. */
   iconPath: string | null
+  /** Whether the icon sits on the project colour, for transparent icons that disappear on the dark rail. */
+  iconBackground: boolean
   githubRepo: string | null
   defaultBranch: string
   postCreateCommand: string | null

@@ -11,7 +11,7 @@ beforeEach(() => globalThis.localStorage?.clear?.())
 afterEach(cleanup)
 
 const project = (extra: Partial<Project> = {}): Project => ({
-  id: 'p1', name: 'Runn CLI', slug: 'runn-cli', repoPath: '/code/runn-cli', colour: '#4fc3f7', label: null, iconPath: null,
+  id: 'p1', name: 'Runn CLI', slug: 'runn-cli', repoPath: '/code/runn-cli', colour: '#4fc3f7', label: null, iconPath: null, iconBackground: false,
   githubRepo: null, defaultBranch: 'main', postCreateCommand: null, order: 0, createdAt: 0, ...extra,
 })
 
@@ -58,6 +58,21 @@ test('settings offer a found icon, and save a colour and label', async () => {
   await waitFor(() => expect(fake.calls).toContainEqual({
     method: 'PATCH',
     path: '/v1/projects/p1',
-    body: { name: 'Runn CLI', postCreateCommand: '', colour: '#7ee787', label: 'CLI', iconPath: null },
+    body: { name: 'Runn CLI', postCreateCommand: '', colour: '#7ee787', label: 'CLI', iconPath: null, iconBackground: false },
   }))
+})
+
+test('an icon can be given a background colour', async () => {
+  const fake = mount(() => <ProjectSettingsDialog project={project({ iconPath: 'mark.svg' })} onClose={() => {}} />, {
+    '/v1/projects/p1/icon-suggestion': { path: 'mark.svg' },
+    '/v1/projects/p1/icon': { dataUrl: 'data:image/svg+xml;base64,AAAA' },
+  })
+  expect(screen.getByLabelText('No background').hasAttribute('data-active')).toBe(true)
+  fireEvent.click(screen.getByLabelText('Colour #7ee787'))
+  await waitFor(() => expect(document.querySelector<HTMLElement>('span.project-badge')?.style.background).toBe('rgb(126, 231, 135)'))
+  fireEvent.click(screen.getByText('save'))
+  await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({
+    method: 'PATCH',
+    body: expect.objectContaining({ iconPath: 'mark.svg', iconBackground: true, colour: '#7ee787' }),
+  })))
 })
