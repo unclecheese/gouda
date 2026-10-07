@@ -1,4 +1,4 @@
-import { createSignal, For, onCleanup, Show } from 'solid-js'
+import { createSignal, For, Index, onCleanup, Show } from 'solid-js'
 import { Alert, Badge, Fold, Icon, IconButton, Meter } from '@gouda/ui/kit.tsx'
 import { bytesOf, type ContextItem, type ContextJump, type ContextSectionState, type WorktreeContext } from '../contract/context.ts'
 import type { AgentsApi } from './api.ts'
@@ -50,6 +50,25 @@ export function ContextView(props: {
   void load()
   for (const channel of props.watch) onCleanup(props.api.on(channel, () => void load()))
 
+  const include = async (id: string, included: boolean) => {
+    const before = context()
+    if (!before) return
+    const mine = ++generation
+    const sections = before.sections.map((section) => (section.id === id ? { ...section, included } : section))
+    setContext({ ...before, sections })
+    try {
+      const selection = Object.fromEntries(sections.map((section) => [section.id, section.included]))
+      const next = await props.api.put<WorktreeContext>(`/v1/worktrees/${props.worktreeId}/context/selection`, selection)
+      if (mine !== generation) return
+      setContext(next)
+      setError(null)
+    } catch (err) {
+      if (mine !== generation) return
+      setContext(before)
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
   const shown = () => context()?.sections.filter((section) => section.items.length || section.absent) ?? []
   const toggle = (key: string) => {
     const next = new Set(open())
@@ -92,6 +111,14 @@ export function ContextView(props: {
             <Show when={fold.section.omitted}>{(omitted) => <span>+{omitted()} omitted</span>}</Show>
             <span>{formatSize(bytes())}</span>
             <Show when={capOf(fold.section)}>{(cap) => <Meter label={`${fold.section.label} budget`} value={bytes() / cap()} warnAt={0.8} />}</Show>
+            <label class="g-check" title={`Include ${fold.section.label} in Claude's context`}>
+              <input
+                type="checkbox"
+                aria-label={`Include ${fold.section.label} in Claude's context`}
+                checked={fold.section.included}
+                onChange={(e) => void include(fold.section.id, e.currentTarget.checked)}
+              />
+            </label>
           </span>
         }
       >
@@ -112,7 +139,7 @@ export function ContextView(props: {
       <div class="context-body">
         <Show when={context()} fallback={<p class="context-empty">{error() ? '' : 'Loading…'}</p>}>
           <Show when={shown().length} fallback={<p class="context-empty">Nothing to tell Claude about this worktree yet.</p>}>
-            <For each={shown()}>{(section) => <SectionFold section={section} />}</For>
+            <Index each={shown()}>{(section) => <SectionFold section={section()} />}</Index>
           </Show>
         </Show>
       </div>

@@ -1,9 +1,11 @@
 import { mkdtemp } from 'node:fs/promises'
+import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import type { Worktree } from '@gouda/protocol/domain.ts'
-import { waitFor } from '@gouda/server/test/helpers.ts'
+import { addProject, createWorktree, waitFor } from '@gouda/server/test/helpers.ts'
+import { initRepo } from '@gouda/server/test/repos.ts'
 import type { TestService } from '@gouda/server/testkit'
 import type { ContextItem, WorktreeContext } from '../src/contract/context.ts'
 import type { ContextSection } from '../src/server/context.ts'
@@ -41,6 +43,12 @@ const contextOf = async (svc: TestService, worktree: Worktree, query = '') => {
 }
 
 const heading = (worktree: Worktree) => `# Worktree: ${worktree.name} (repo · ${worktree.branch})`
+
+const select = async (svc: TestService, worktree: Worktree, selection: Record<string, boolean>) => {
+  const res = await svc.put(`/v1/worktrees/${worktree.id}/context/selection`, selection)
+  expect(res.status).toBe(200)
+  return res.body as WorktreeContext
+}
 
 test('the default sections reach Claude as a system prompt append when a session starts', async () => {
   const seen: string[] = []
@@ -185,4 +193,86 @@ test('the block is capped at 512 KiB', async () => {
 
 test('two sections with one id are refused', async () => {
   await expect(boot([section('a'), section('a')])).rejects.toThrow(/'a'/)
+})
+
+test('a selection is kept per worktree across restarts, and the context reports it', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'gouda-context-'))
+  const sections = () => [section('notes', { order: 30 }), section('pr', { order: 10, defaultIncluded: false })]
+  const first = await boot(sections(), { dataDir })
+  const worktree = await primaryWorktree(first.svc)
+  const answer = await select(first.svc, worktree, { pr: true, notes: false })
+  expect(answer.sections.map((s) => [s.id, s.included])).toEqual([['pr', true], ['notes', false]])
+  expect(answer.block).toBe(`${heading(worktree)}\n\n## pr\n- pr one`)
+  await first.svc.service.close()
+
+  const second = await boot(sections(), { dataDir })
+  const context = await contextOf(second.svc, worktree)
+  expect(context.sections.map((s) => [s.id, s.included])).toEqual([['pr', true], ['notes', false]])
+  expect(context.block).toBe(`${heading(worktree)}\n\n## pr\n- pr one`)
+})
+
+test('a toggle stores every section, so a later change to a default leaves the worktree as it was curated', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'gouda-context-'))
+  const first = await boot([section('a', { order: 1 }), section('b', { order: 2, defaultIncluded: false })], { dataDir })
+  const worktree = await primaryWorktree(first.svc)
+  await select(first.svc, worktree, { b: true })
+  await first.svc.service.close()
+
+  const second = await boot([section('a', { order: 1, defaultIncluded: false }), section('b', { order: 2 }), section('c', { order: 3 })], { dataDir })
+  const context = await contextOf(second.svc, worktree)
+  expect(context.sections.map((s) => [s.id, s.included])).toEqual([['a', true], ['b', true], ['c', true]])
+})
+
+test('an untouched worktree follows the defaults', async () => {
+  const { svc } = await boot([section('a', { order: 1 }), section('b', { order: 2, defaultIncluded: false })])
+  const project = await addProject(svc, await initRepo())
+  const [primary] = (await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[]
+  const feature = await createWorktree(svc, project, { name: 'feature' })
+  await select(svc, primary!, { a: false, b: true })
+  expect((await contextOf(svc, feature)).sections.map((s) => s.included)).toEqual([true, false])
+})
+
+test('a selection must map section ids to true or false', async () => {
+  const { svc } = await boot([section('a')])
+  const worktree = await primaryWorktree(svc)
+  expect((await svc.put(`/v1/worktrees/${worktree.id}/context/selection`, { a: 'yes' })).status).toBe(400)
+  expect((await svc.put(`/v1/worktrees/${worktree.id}/context/selection`, [true])).status).toBe(400)
+  expect((await svc.put('/v1/worktrees/nope/context/selection', { a: true })).status).toBe(404)
+  expect((await contextOf(svc, worktree)).sections[0]!.included).toBe(true)
+})
+
+test('a session starts and resumes with exactly the selected sections', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'gouda-context-'))
+  const agentState = await mkdtemp(join(tmpdir(), 'gouda-agent-'))
+  const sections = () => [section('notes', { order: 30 }), section('pr', { order: 10, defaultIncluded: false }), section('docs', { order: 20 })]
+  const first = await boot(sections(), { dataDir, agentState })
+  const worktree = await primaryWorktree(first.svc)
+  await select(first.svc, worktree, { pr: true, notes: false })
+  const session = await newSession(first.svc, worktree)
+  await turn(first.svc, session.id, 'echo hi')
+  await select(first.svc, worktree, { docs: false })
+  await first.svc.service.close()
+
+  const second = await boot(sections(), { dataDir, agentState })
+  await turn(second.svc, session.id, 'echo again')
+  expect(sessionStarts(agentState).map((start) => [start.method, start.meta?.systemPrompt?.append])).toEqual([
+    ['new', `${heading(worktree)}\n\n## pr\n- pr one\n\n## docs\n- docs one`],
+    ['load', `${heading(worktree)}\n\n## pr\n- pr one`],
+  ])
+})
+
+test('deleting a worktree forgets its selection', async () => {
+  const { svc } = await boot([section('a')])
+  const project = await addProject(svc, await initRepo())
+  const feature = await createWorktree(svc, project, { name: 'feature' })
+  const [primary] = ((await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[]).filter((w) => w.isPrimary)
+  await select(svc, feature, { a: false })
+  await select(svc, primary!, { a: false })
+  await svc.post(`/v1/worktrees/${feature.id}/archive`)
+  expect((await svc.del(`/v1/worktrees/${feature.id}`)).status).toBe(204)
+  await svc.service.close()
+
+  const db = new DatabaseSync(join(svc.dataDir, 'agents.sqlite'), { readOnly: true })
+  expect(db.prepare('SELECT worktree_id FROM context_selection').all().map((row) => row.worktree_id)).toEqual([primary!.id])
+  db.close()
 })
