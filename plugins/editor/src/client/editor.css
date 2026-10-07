@@ -27,6 +27,10 @@
 .editor-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
 .editor-state { margin-left: auto; flex-shrink: 0; color: var(--faint); }
 .editor-state[data-error] { color: var(--bad); }
+.editor-tabs { overflow-x: auto; scrollbar-width: none; }
+.editor-tabs .tab { flex-shrink: 0; cursor: default; }
+.editor-tabs .tab[data-preview] .tab-name { font-style: italic; }
+.editor-tabs .tab-dot[data-state='dirty'] { background: var(--ink-2); }
 .editor-search { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .editor-search-bar { display: flex; flex-direction: column; gap: 6px; padding: 10px 10px 6px; flex-shrink: 0; }
 .editor-search-bar .g-input { height: 28px; font-size: 12px; }

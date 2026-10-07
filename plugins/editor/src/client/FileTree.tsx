@@ -8,8 +8,8 @@ type Listing = { entries: EditorEntry[] | null; error: string | null }
 const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name)
 const indent = (depth: number) => ({ 'padding-left': `${10 + depth * 14}px` })
 
-/** A worktree's files, each folder listed the first time it's opened. */
-export function FileTree(props: { list(dir: string): Promise<EditorListing>; selected: string | null; onOpen(path: string): void }) {
+/** A worktree's files, each folder listed the first time it's opened. A click previews a file and a double click pins it. */
+export function FileTree(props: { list(dir: string): Promise<EditorListing>; selected: string | null; onOpen(path: string): void; onPin(path: string): void }) {
   const [listings, setListings] = createStore<Record<string, Listing>>({})
   const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set())
 
@@ -53,6 +53,7 @@ export function FileTree(props: { list(dir: string): Promise<EditorListing>; sel
                   aria-expanded={entry.dir ? open() : undefined}
                   title={path}
                   onClick={() => (entry.dir ? toggle(path) : props.onOpen(path))}
+                  onDblClick={() => !entry.dir && props.onPin(path)}
                 >
                   <span class="editor-tree-chevron">
                     <Show when={entry.dir}><Icon name={open() ? 'chevron-down' : 'chevron-right'} size={11} stroke={2.5} /></Show>

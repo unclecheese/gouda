@@ -1,17 +1,20 @@
 import type { Text } from '@codemirror/state'
-import { createEffect, createSignal, on, Show } from 'solid-js'
+import { batch, createEffect, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js'
 import { CodeEditor } from '@gouda/ui/code-editor/CodeEditor.tsx'
-import { createDocumentPool, type CodeDocument } from '@gouda/ui/code-editor/document.ts'
-import { EmptyState, Tabs } from '@gouda/ui/kit.tsx'
+import type { CodeDocument } from '@gouda/ui/code-editor/document.ts'
+import { EmptyState, Icon, Tabs } from '@gouda/ui/kit.tsx'
 import type { EditorFile, EditorListing, EditorSaved } from '../contract/editor.ts'
 import type { LineMarkers } from '../contract/markers.ts'
 import type { EditorApi, EditorRequest } from './api.ts'
 import { FileTree } from './FileTree.tsx'
 import { lineMarkersEffect, lineMarkersExtension } from './line-markers.ts'
 import { SearchPanel } from './SearchPanel.tsx'
+import { editorSession, onCloseTab } from './session.ts'
+import { closeTab, openTab, pinTab, readTabs, writeTabs, type OpenTabs } from './tabs.ts'
 import './editor.css'
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
+const basename = (path: string) => path.slice(path.lastIndexOf('/') + 1)
 
 const sha256 = async (text: string) => {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
@@ -29,13 +32,28 @@ export function EditorView(props: {
 }) {
   const base = `/v1/worktrees/${props.worktreeId}/editor`
   const query = (path: string) => `?path=${encodeURIComponent(path)}`
-  const pool = createDocumentPool()
+  const { pool, viewStates } = editorSession(props.api, props.worktreeId)
   const [missing, setMissing] = createSignal(false)
-  const [selected, setSelected] = createSignal<string | null>(null)
-  const [document, setDocument] = createSignal<CodeDocument | null>(null)
-  const [failure, setFailure] = createSignal<string | null>(null)
-  const [tab, setTab] = createSignal<SidebarTab>('files')
+  const [tabs, setTabs] = createSignal<OpenTabs>(readTabs(props.worktreeId))
+  const [documents, setDocuments] = createSignal<Record<string, CodeDocument>>(
+    Object.fromEntries(tabs().files.flatMap((tab) => {
+      const pooled = pool.get(tab.path)
+      return pooled ? [[tab.path, pooled]] : []
+    })),
+  )
+  const [failure, setFailure] = createSignal<{ path: string; reason: string } | null>(null)
+  // Files read from disk since this mount opened their tab. Any other file is read before it shows.
+  const loaded = new Set<string>()
+  const [sidebar, setSidebar] = createSignal<SidebarTab>('files')
+  const [reveal, setReveal] = createSignal<{ path: string; line: number } | null>(null)
+  let root!: HTMLDivElement
   let searchPanel!: HTMLDivElement
+
+  const active = () => tabs().active
+  const document = () => {
+    const path = active()
+    return path ? documents()[path] : undefined
+  }
 
   const list = (dir: string) =>
     props.api.get<EditorListing>(`${base}/list${query(dir)}`).catch((error: unknown) => {
@@ -61,57 +79,131 @@ export function EditorView(props: {
     if (!doc.dirty() && !doc.saving()) void showMarkers(doc, saved)
   })
 
-  const open = async (path: string) => {
-    setSelected(path)
-    const pooled = pool.get(path)
-    if (pooled) {
-      setFailure(null)
-      return setDocument(pooled)
-    }
+  const update = (next: OpenTabs) => {
+    const open = new Set(next.files.map((tab) => tab.path))
+    for (const path of loaded) if (!open.has(path)) loaded.delete(path)
+    batch(() => {
+      setDocuments((current) => Object.fromEntries(Object.entries(current).filter(([path]) => open.has(path))))
+      setTabs(next)
+    })
+  }
+
+  const load = async (path: string) => {
+    if (loaded.has(path)) return
     try {
       const { text } = await props.api.get<EditorFile>(`${base}/read${query(path)}`)
-      if (selected() !== path) return
-      setFailure(null)
-      return setDocument(pool.open(path, { text, path, save: save(path) }))
+      if (!tabs().files.some((tab) => tab.path === path)) return
+      let document = pool.get(path)
+      if (document && !document.dirty() && !document.saving() && document.text() !== text) document.replace(text, { saved: true })
+      document ??= pool.open(path, { text, path, save: save(path) })
+      loaded.add(path)
+      setDocuments((current) => ({ ...current, [path]: document }))
     } catch (error) {
-      if (selected() !== path) return
-      setDocument(null)
-      setFailure(message(error))
+      setFailure({ path, reason: message(error) })
     }
   }
 
-  const openAt = async (path: string, line?: number) => {
-    const opened = await open(path)
-    if (opened && line !== undefined && selected() === path) opened.revealLine(line)
+  const close = async (path: string) => {
+    const document = pool.get(path)
+    try {
+      await document?.flush()
+    } catch {
+      return setTabs((current) => ({ ...current, active: path }))
+    }
+    if (document?.dirty()) return
+    update(closeTab(tabs(), path))
   }
 
+  const openAt = (path: string, line?: number) => {
+    setReveal(line === undefined ? null : { path, line })
+    update(openTab(tabs(), path, true))
+  }
+
+  createEffect(on(active, (path) => path && void load(path)))
+  createEffect(() => {
+    const doc = document()
+    const target = reveal()
+    if (!doc || doc.key !== target?.path) return
+    setReveal(null)
+    doc.revealLine(target.line)
+  })
   createEffect(on(() => props.request, (request) => {
     if (!request) return
     props.onRequestTaken?.()
-    if ('find' in request) {
-      setTab('search')
-      queueMicrotask(() => searchPanel.querySelector('input')?.focus())
-    } else void openAt(request.open.path, request.open.line)
+    if ('open' in request) return openAt(request.open.path, request.open.line)
+    setSidebar('search')
+    queueMicrotask(() => searchPanel.querySelector('input')?.focus())
   }))
+  createEffect(() => {
+    const edited = document()
+    if (edited?.dirty()) setTabs((current) => pinTab(current, edited.key))
+  })
+  createEffect(() => writeTabs(props.worktreeId, tabs()))
+  onMount(() => onCleanup(onCloseTab(root, () => {
+    const path = active()
+    if (path) void close(path)
+  })))
 
   return (
     <Show when={!missing()} fallback={<EmptyState icon="folder" title="Can't find this worktree's files" body="Its folder isn't where Gouda expects it." />}>
-      <div class="editor">
+      <div class="editor" ref={root}>
         <div class="editor-sidebar">
-          <Tabs label="Sidebar" tabs={[{ id: 'files', label: 'Files' }, { id: 'search', label: 'Search' }]} active={tab()} onChange={setTab} />
-          <div class="editor-sidebar-panel" hidden={tab() !== 'files'}>
-            <FileTree list={list} selected={selected()} onOpen={(path) => void open(path)} />
+          <Tabs label="Sidebar" tabs={[{ id: 'files', label: 'Files' }, { id: 'search', label: 'Search' }]} active={sidebar()} onChange={setSidebar} />
+          <div class="editor-sidebar-panel" hidden={sidebar() !== 'files'}>
+            <FileTree
+              list={list}
+              selected={active()}
+              onOpen={(path) => update(openTab(tabs(), path, true))}
+              onPin={(path) => update(openTab(tabs(), path, false))}
+            />
           </div>
-          <div class="editor-sidebar-panel" hidden={tab() !== 'search'} ref={searchPanel}>
-            <SearchPanel api={props.api} worktreeId={props.worktreeId} active={tab() === 'search'} onOpen={(path, line) => void openAt(path, line)} />
+          <div class="editor-sidebar-panel" hidden={sidebar() !== 'search'} ref={searchPanel}>
+            <SearchPanel api={props.api} worktreeId={props.worktreeId} active={sidebar() === 'search'} onOpen={openAt} />
           </div>
         </div>
         <div class="editor-main">
+          <Show when={tabs().files.length}>
+            <div class="tabstrip editor-tabs" role="tablist" aria-label="Open files">
+              <For each={tabs().files}>
+                {(tab) => (
+                  <div
+                    class="tab"
+                    role="tab"
+                    aria-label={basename(tab.path)}
+                    aria-selected={active() === tab.path}
+                    data-active={active() === tab.path ? '' : undefined}
+                    data-preview={tab.ephemeral ? '' : undefined}
+                    title={tab.path}
+                    onClick={() => update(openTab(tabs(), tab.path, true))}
+                    onDblClick={() => update(pinTab(tabs(), tab.path))}
+                    onAuxClick={(e) => e.button === 1 && void close(tab.path)}
+                  >
+                    <span class="tab-name">{basename(tab.path)}</span>
+                    <Show when={documents()[tab.path]?.dirty()}>
+                      <span class="tab-dot" data-state="dirty" role="img" aria-label="Unsaved changes" />
+                    </Show>
+                    <button
+                      type="button"
+                      class="tab-close"
+                      aria-label={`Close ${basename(tab.path)}`}
+                      title="Close (⌘W)"
+                      onClick={(e) => { e.stopPropagation(); void close(tab.path) }}
+                    >
+                      <Icon name="x" size={10} stroke={2.4} />
+                    </button>
+                  </div>
+                )}
+              </For>
+            </div>
+          </Show>
           <Show
             when={document()}
             fallback={
-              <Show when={failure()} fallback={<EmptyState icon="editor" title="No file open" body="Pick a file from the tree to edit it." />}>
-                {(reason) => <EmptyState icon="alert" title={`Can't open ${selected()}`} body={reason()} />}
+              <Show
+                when={failure()?.path === active() && failure()}
+                fallback={<EmptyState icon="editor" title="No file open" body="Pick a file from the tree to edit it." />}
+              >
+                {(failed) => <EmptyState icon="alert" title={`Can't open ${failed().path}`} body={failed().reason} />}
               </Show>
             }
           >
@@ -123,7 +215,7 @@ export function EditorView(props: {
                     {(error) => <span class="editor-state" data-error="" role="alert">Couldn't save: {error()}</span>}
                   </Show>
                 </div>
-                <CodeEditor document={doc()} extensions={lineMarkersExtension} label={`Contents of ${doc().key}`} />
+                <CodeEditor document={doc()} extensions={lineMarkersExtension} label={`Contents of ${doc().key}`} viewState={viewStates} />
               </>
             )}
           </Show>

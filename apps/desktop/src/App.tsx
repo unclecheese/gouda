@@ -1,5 +1,6 @@
 import { listen } from '@tauri-apps/api/event'
 import { onCleanup, onMount, Show } from 'solid-js'
+import { closeFocusedTab } from '@gouda/plugin-editor/client/session.ts'
 import { Button, EmptyState, Spinner } from '@gouda/ui/kit.tsx'
 import { useService } from './api/service.tsx'
 import { AppProvider, useApp } from './state/app.tsx'
@@ -59,6 +60,7 @@ function Shortcuts() {
     else if (command === 'database') {
       if (app.database(app.worktree()?.id)) app.setUi({ tool: 'database', section: null })
     }
+    else if (app.ui.tool === 'editor') closeFocusedTab()
     else {
       const session = app.session()
       if (session && app.ui.tool === 'agent') void closeSession(app, session.id)

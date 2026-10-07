@@ -146,10 +146,10 @@ export class CodeDocument {
     const at = this.#reveal
     this.#reveal = null
     if (at !== null) {
-      // The editor takes this state once attach returns, so the scroll has to wait for that.
+      // The editor takes this state, and may restore an older selection, once attach returns, so the reveal waits for that.
       queueMicrotask(() => {
         if (this.#view !== view) return
-        view.dispatch({ effects: EditorView.scrollIntoView(at, { y: 'center' }) })
+        view.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: 'center' }) })
         view.focus()
       })
     }
