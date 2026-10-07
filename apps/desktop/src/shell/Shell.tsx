@@ -13,6 +13,7 @@ import { Agent, createAgentTranscripts } from './Agent.tsx'
 import { Changes } from './Changes.tsx'
 import { Terminal } from './Terminal.tsx'
 import { GitHubSettings } from '@gouda/plugin-github/client/GitHubSettings.tsx'
+import { DockerSection } from '@gouda/plugin-docker/client/DockerSection.tsx'
 import { openExternal } from '../state/dialogs.ts'
 import { Footer } from './Footer.tsx'
 import { MainPanel } from './MainPanel.tsx'
@@ -54,6 +55,7 @@ export function Shell() {
           changes={() => <Changes />}
           terminal={() => <Terminal />}
           archive={() => <ArchiveView />}
+          docker={() => <DockerSection api={app.api} />}
           usage={() => <UsageMeter limits={app.limits()} />}
           onResumeSession={setResuming}
         />

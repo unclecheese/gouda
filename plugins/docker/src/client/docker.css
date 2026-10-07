@@ -1,0 +1,29 @@
+.docker { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.docker-count { font-size: 11px; color: var(--muted); }
+.docker-alert { padding: 10px 14px 0; }
+.docker-body { flex: 1; min-height: 0; display: flex; }
+.docker-list { width: 380px; flex: none; display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--stroke-soft); }
+.docker-detail { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.docker-toolbar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; flex: none; font-size: 11px; color: var(--muted); }
+.docker-toolbar .spacer { flex: 1; }
+.docker-filter { flex: 1; height: 28px; }
+.docker-rows { flex: 1; min-height: 0; overflow-y: auto; padding: 2px 0 12px; }
+.docker-empty { padding: 10px 14px; font-size: 11.5px; color: var(--faint); }
+.docker-banner { padding: 0 12px 8px; }
+.docker-heading { display: flex; align-items: center; gap: 8px; padding: 14px 14px 4px; }
+.docker-heading-count { font-size: 10.5px; color: var(--faint); }
+
+.docker-row {
+  display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 10px 0 14px; font-size: 12px; color: var(--ink-2);
+  transition: background var(--ease); min-width: 0;
+}
+.docker-row[data-depth='1'] { padding-left: 34px; }
+.docker-row[role='button'] { cursor: pointer; }
+.docker-row:hover { background: var(--surface-low); }
+.docker-row[data-selected] { background: var(--surface-high); box-shadow: inset 0 0 0 1px var(--stroke); color: var(--ink); }
+.docker-twist { color: var(--faint); }
+.docker-row-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.docker-row-meta { flex: none; display: flex; align-items: center; gap: 6px; font-size: 10.5px; color: var(--faint); white-space: nowrap; }
+.docker-row-actions { flex: none; display: none; align-items: center; gap: 2px; }
+.docker-row:hover .docker-row-actions, .docker-row[data-selected] .docker-row-actions, .docker-row:focus-within .docker-row-actions { display: flex; }
+.docker-row-actions .g-icon-button { width: 22px; height: 22px; }

@@ -37,6 +37,7 @@ export function fakeApi(given: Record<string, unknown>) {
   }
   return {
     api,
+    routes,
     calls,
     emit(channel: string, payload: unknown) {
       for (const handler of handlers.get(channel) ?? []) handler(payload, channel)

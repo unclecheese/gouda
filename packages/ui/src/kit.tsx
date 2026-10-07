@@ -268,3 +268,40 @@ export function ToastStack(props: { toasts: Toast[]; onDismiss(id: number): void
     </Portal>
   )
 }
+
+export function Tabs<T extends string>(props: { tabs: Array<{ id: T; label: string }>; active: T; onChange(id: T): void; label?: string }) {
+  return (
+    <div class="g-tabs" role="tablist" aria-label={props.label}>
+      <For each={props.tabs}>
+        {(tab) => (
+          <button
+            type="button"
+            role="tab"
+            class="g-tab"
+            aria-selected={props.active === tab.id}
+            data-active={props.active === tab.id ? '' : undefined}
+            onClick={() => props.onChange(tab.id)}
+          >
+            {tab.label}
+          </button>
+        )}
+      </For>
+    </div>
+  )
+}
+
+export type Tone = 'ok' | 'warn' | 'danger' | 'muted'
+
+export function StatusDot(props: { tone: Tone; title?: string }) {
+  return <span class="g-status-dot" data-tone={props.tone} title={props.title} />
+}
+
+export function Alert(props: ParentProps<{ tone?: 'danger' | 'warn'; action?: JSX.Element }>) {
+  return (
+    <div class="g-alert" data-tone={props.tone ?? 'danger'} role="alert">
+      <Icon name="alert" size={13} />
+      <span class="g-alert-body">{props.children}</span>
+      {props.action}
+    </div>
+  )
+}
