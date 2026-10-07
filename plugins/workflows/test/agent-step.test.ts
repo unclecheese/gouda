@@ -96,6 +96,26 @@ test('a turn that fails fails the step and halts the run', async () => {
   expect(await sessions()).toHaveLength(1)
 })
 
+test('a retry with an edited prompt is another turn in the step’s session, and the run keeps what was first asked', async () => {
+  const { agentState, write, start } = await boot()
+  write('broken', 'format_version = 1\nname = "Broken"\n[[steps]]\nid = "a"\nname = "Try"\nprompt = "fail"\n[[steps]]\nid = "b"\nname = "Next"\nprompt = "echo next"\n')
+  const runId = await start('repo:broken')
+  const sessionId = (await settled(runId)).steps[0]!.sessionId
+
+  expect(await svc!.post(`/v1/workflow-runs/${runId}/retry`, { stepId: 'a', prompt: 'fail harder' })).toEqual({ status: 200, body: { ok: true } })
+  expect((await settled(runId)).status).toBe('failed')
+  expect(await svc!.post(`/v1/workflow-runs/${runId}/retry`, { stepId: 'a', prompt: 'history' })).toEqual({ status: 200, body: { ok: true } })
+  const run = await settled(runId)
+
+  expect(run.status).toBe('done')
+  expect(run.steps[0]).toMatchObject({ status: 'done', result: 'seen 3', sessionId, inputs: { prompt: 'history', originalPrompt: 'fail' } })
+  expect(run.def.steps.map((s) => s.prompt)).toEqual(['history', 'echo next'])
+  const prompts = promptsReceived(agentState)
+  expect(prompts.map((p) => p.text.split('\n', 1)[0])).toEqual(['fail', 'fail harder', 'history', 'echo next'])
+  expect(new Set(prompts.slice(0, 3).map((p) => p.sessionId)).size).toBe(1)
+  expect(await sessions()).toHaveLength(2)
+})
+
 test('stopping a run cancels the turn its agent step is waiting on', async () => {
   const { write, start, halt } = await boot()
   write('race', [

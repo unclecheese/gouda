@@ -30,6 +30,7 @@ export class WorkflowRunner {
   /** Settles once the restart sweep has run. Anything that changes a run waits for it, so it can't race the sweep. */
   reconciled: Promise<void> = Promise.resolve()
   readonly #handoffs: Handoffs
+  readonly #kinds: ReadonlyMap<string, StepKindEntry>
   // Ticks computing right now, and runs owed another tick because something settled meanwhile. The
   // guard means "a tick is computing", never "a step is executing".
   readonly #ticking = new Set<string>()
@@ -42,6 +43,7 @@ export class WorkflowRunner {
   constructor(store: WorkflowStore, events: EventBus, kinds: ReadonlyMap<string, StepKindEntry>, handoffs: Handoffs) {
     this.state = new RunState(store, events)
     this.#handoffs = handoffs
+    this.#kinds = kinds
     this.#execution = new StepExecution({
       state: this.state,
       kind: (kind) => kinds.get(kind),
@@ -98,8 +100,9 @@ export class WorkflowRunner {
     return this.#termination.kill(runId, stepId)
   }
 
-  retryStep(runId: string, stepId: string): RetryOutcome {
-    const result = retryStep(this.state, runId, stepId)
+  retryStep(runId: string, stepId: string, prompt?: string): RetryOutcome {
+    const edited = prompt === undefined ? undefined : { prompt, runsAgent: (kind: string) => this.#kinds.get(kind)?.describe.runsAgent === true }
+    const result = retryStep(this.state, runId, stepId, edited)
     if (result.outcome !== 'retried') return result
     this.armDeadline(this.state.run(runId)!)
     void this.tick(runId)

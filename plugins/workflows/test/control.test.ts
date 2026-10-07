@@ -163,6 +163,12 @@ test('retrying a failed step runs it again and the run carries on from there', a
   })
   expect((await svc.post(`/v1/workflow-runs/${runId}/retry`, { stepId: 'nope' })).status).toBe(404)
   expect((await svc.post(`/v1/workflow-runs/${runId}/retry`, {})).status).toBe(400)
+  expect((await svc.post(`/v1/workflow-runs/${runId}/retry`, { stepId: 'b', prompt: 5 })).status).toBe(400)
+  expect((await svc.post(`/v1/workflow-runs/${runId}/retry`, { stepId: 'b', prompt: '  ' })).status).toBe(400)
+  expect(await svc.post(`/v1/workflow-runs/${runId}/retry`, { stepId: 'b', prompt: 'try harder' })).toEqual({
+    status: 409, body: { error: 'not_retryable', message: 'Only a step that runs an agent takes an edited prompt.' },
+  })
+  expect(statuses((await svc.get(`/v1/workflow-runs/${runId}`)).body as WorkflowRunDetail)).toEqual([['a', 'done'], ['b', 'failed'], ['c', 'pending']])
   expect(await svc.post(`/v1/workflow-runs/${runId}/retry`, { stepId: 'b' })).toEqual({ status: 200, body: { ok: true } })
 
   const run = await until(svc, runId, runIs('done'))

@@ -3,6 +3,7 @@ import { stepUnavailable, type StepKindEntry } from '../kinds.ts'
 import type { RunState } from '../runs/state.ts'
 import { runSummary, type RunRecord } from '../store.ts'
 import { untakenSteps } from '../runs/graph.ts'
+import { retryRecord } from '../runs/retry.ts'
 import { Semaphore } from '../runs/semaphore.ts'
 import { chosenBranch, unmatchedVerdict } from './decide.ts'
 import { prepareStep, type PreparedStep } from './prepare.ts'
@@ -101,6 +102,7 @@ export class StepExecution {
     const { state } = this.#services
     if (run.deadlineAt != null && run.deadlineAt <= Date.now()) return { status: 'safety-rail', error: 'Workflow wall-time budget exhausted.' }
     const inputs = {
+      ...retryRecord(step.inputs),
       ...(prepared.renderedPrompt ? { prompt: prepared.renderedPrompt } : {}),
       ...(prepared.def.with ? { with: prepared.def.with } : {}),
     }

@@ -49,7 +49,7 @@ test('a retry is refused for a step that has not failed, a live or finished run,
   expect(retryStep(failed.state, failed.runId, 'a')).toEqual({ outcome: 'refused', error: 'Select a failed step to retry; this step is done.' })
   expect(retryStep(failed.state, failed.runId, 'nope')).toEqual({ outcome: 'not-found' })
   failed.state.setRun(failed.runId, { deadlineAt: 1_000 })
-  expect(retryStep(failed.state, failed.runId, 'b', 2_000)).toEqual({ outcome: 'refused', error: 'The original workflow deadline has expired. Start a fresh run.' })
+  expect(retryStep(failed.state, failed.runId, 'b', undefined, 2_000)).toEqual({ outcome: 'refused', error: 'The original workflow deadline has expired. Start a fresh run.' })
   expect(failed.statuses()).toEqual({ a: 'done', b: 'failed' })
 
   const done = runWith([step('a')], 'done', { a: 'failed' })
