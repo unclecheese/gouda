@@ -4,6 +4,7 @@ import { Checks } from './Checks.tsx'
 import { Conversation } from './Conversation.tsx'
 import { Files } from './Files.tsx'
 import { Labels, Reviewers } from './People.tsx'
+import { ThreadSnippet } from './Threads.tsx'
 import { checksDot, checksSummary, conversationEntries, hasRenderableBody } from './model.ts'
 import { HtmlBody, htmlText } from './HtmlBody.tsx'
 import type { Pull } from './state.ts'
@@ -41,7 +42,7 @@ export function Sections(props: { pull: Pull; onOpen(url: string): void }) {
         <Files pull={props.pull} />
       </Fold>
       <Fold title="Conversation" count={conversationEntries(props.pull.detail()).length}>
-        <Conversation pull={props.pull} onOpen={props.onOpen} />
+        <Conversation pull={props.pull} onOpen={props.onOpen} snippet={(thread) => <ThreadSnippet pull={props.pull} thread={thread} />} />
       </Fold>
     </>
   )

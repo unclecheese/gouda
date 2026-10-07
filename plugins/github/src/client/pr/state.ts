@@ -54,7 +54,7 @@ export function createPull(scope: PullScope) {
     () => (conflicting() ? { base: detail()?.pull?.baseRef ?? '' } : false),
     ({ base }) => api.get<PullConflicts>(path(`/conflicts?base=${encodeURIComponent(base)}`)).catch((): PullConflicts => ({ available: false, files: [] })),
   )
-  const [fileRequest, setFileRequest] = createSignal<{ path: string; line?: number; at: number } | null>(null)
+  const [fileRequest, setFileRequest] = createSignal<{ path: string; line?: { side: 'LEFT' | 'RIGHT'; number: number }; at: number } | null>(null)
   const [mergeMethod, setMergeMethod] = createSignal('squash')
 
   /** Runs an action, re-reads the pull after it, and keeps its failure for the overview to show. */
@@ -103,7 +103,7 @@ export function createPull(scope: PullScope) {
     conflicts: () => (conflicts.loading ? undefined : conflicts()),
     conflictsLoading: () => conflicts.loading,
     /** Asks the diff to show a file; the time makes asking twice scroll twice. */
-    openFile: (file: string, line?: number) => setFileRequest({ path: file, line, at: Date.now() }),
+    openFile: (file: string, line?: { side: 'LEFT' | 'RIGHT'; number: number }) => setFileRequest({ path: file, line, at: Date.now() }),
     fileRequest,
     mergeMethod,
     setMergeMethod,

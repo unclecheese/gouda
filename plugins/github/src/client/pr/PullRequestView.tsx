@@ -5,6 +5,7 @@ import { Overview } from './Overview.tsx'
 import { PrDiff } from './PrDiff.tsx'
 import { Sections } from './Sections.tsx'
 import { createPull } from './state.ts'
+import { createThreadExtras } from './Threads.tsx'
 import './pr.css'
 
 const COLLAPSED_KEY = 'gouda.pr.sectionsCollapsed'
@@ -29,6 +30,7 @@ export type PullRequestViewProps = {
 /** The Pull request tool: the overview and sections in a column beside the diff. */
 export function PullRequestView(props: PullRequestViewProps) {
   const pull = createPull({ api: props.api, repo: props.repo, number: props.number })
+  const extras = createThreadExtras(pull, props.onOpen)
   const [collapsed, setCollapsed] = createSignal(readCollapsed())
   const toggle = () => {
     setCollapsed(!collapsed())
@@ -70,7 +72,7 @@ export function PullRequestView(props: PullRequestViewProps) {
           </Show>
         </aside>
         <div class="pr-main">
-          <PrDiff pull={pull} />
+          <PrDiff pull={pull} extras={extras} />
         </div>
       </div>
     </Show>

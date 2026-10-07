@@ -160,7 +160,7 @@ function ThreadCard(props: { thread: Thread; near: Accessor<boolean>; pull: Pull
         <Byline author={comments()[0]?.author} action="commented" createdAt={comments()[0]?.createdAt ?? null} />
         <Show when={props.thread.resolved}><Badge tone="ok">Resolved</Badge></Show>
       </div>
-      <button type="button" class="pr-link" title={path()} onClick={() => props.thread.path && props.pull.openFile(props.thread.path, props.thread.line ?? undefined)}>
+      <button type="button" class="pr-link" title={path()} onClick={() => props.thread.path && props.pull.openFile(props.thread.path, props.thread.line != null ? { side: props.thread.side === 'LEFT' ? 'LEFT' : 'RIGHT', number: props.thread.line } : undefined)}>
         {fileName()}{props.thread.line != null ? `, line ${props.thread.line}` : ''}
       </button>
       <Show when={props.near() && props.snippet}>{props.snippet!(props.thread)}</Show>

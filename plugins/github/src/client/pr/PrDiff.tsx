@@ -6,6 +6,7 @@ import { diffLines, expandGap, withGaps, type DiffGap, type DiffLine, type DiffR
 import type { PullFile } from '../../contract.ts'
 import { fileStatus } from './Files.tsx'
 import { createNear } from './lazy.ts'
+import { lineIndex } from './Threads.tsx'
 import type { Pull } from './state.ts'
 
 /** What a caller can draw beside and under each line of one file's diff. */
@@ -67,7 +68,11 @@ export function PrDiff(props: { pull: Pull; extras?(file: PullFile): LineExtras 
     const match = currentMatch()
     if (match) reveal(match.path, match.row)
   }, { defer: true }))
-  createEffect(on(props.pull.fileRequest, (request) => request && reveal(request.path), { defer: true }))
+  createEffect(on(props.pull.fileRequest, (request) => {
+    if (!request) return
+    const row = request.line ? lineIndex(rows().get(request.path) ?? [], request.line.side, request.line.number) : -1
+    reveal(request.path, row >= 0 ? row : undefined)
+  }, { defer: true }))
 
   const openFind = () => {
     setFindOpen(true)

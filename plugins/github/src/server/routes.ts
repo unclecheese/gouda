@@ -112,6 +112,9 @@ export function pullRoutes(ctx: ServiceContext, pulls: PullService): void {
     if (typeof value !== 'string' || !value.trim()) throw badRequest(`empty_${field}`, `A ${field} is required.`)
     return value.trim()
   }
+  const comment = async (c: RouteContext) => text(c, 'body').catch(() => {
+    throw badRequest('empty_body', 'Write something first.')
+  })
   const setLabels = async (repo: string, number: number, res: Response) => {
     const labels = ((await res.json()) as Label[]).map((l) => ({ name: l.name, color: l.color ?? null }))
     pulls.mirror.replaceLabels(repo, number, labels)
@@ -143,15 +146,13 @@ export function pullRoutes(ctx: ServiceContext, pulls: PullService): void {
   })
 
   app.post(`${base}/comments`, async (c) => {
-    const body = await text(c, 'body').catch(() => {
-      throw badRequest('empty_body', 'Write something first.')
-    })
+    const body = await comment(c)
     const { repo, number, token } = await writeTarget(pulls, c)
     const res = await pulls.client.restOk(token, `/repos/${repo}/issues/${number}/comments`, { method: 'POST', body: { body }, accept: 'application/vnd.github.full+json' })
     const made = (await res.json()) as { node_id: string; user: { login: string } | null; body_html?: string; created_at: string }
-    const comment = { id: made.node_id, author: made.user?.login ?? null, body: made.body_html ?? body, createdAt: Date.parse(made.created_at) }
-    pulls.mirror.addComment(repo, number, comment)
-    return c.json(done(repo, number, comment))
+    const added = { id: made.node_id, author: made.user?.login ?? null, body: made.body_html ?? body, createdAt: Date.parse(made.created_at) }
+    pulls.mirror.addComment(repo, number, added)
+    return c.json(done(repo, number, added))
   })
 
   app.post(`${base}/reviews`, async (c) => {
@@ -163,6 +164,42 @@ export function pullRoutes(ctx: ServiceContext, pulls: PullService): void {
     await pulls.client.restOk(token, `/repos/${repo}/pulls/${number}/reviews`, { method: 'POST', body: { event, body: trimmed } })
     pulls.mirror.invalidate(detailResource(repo, number))
     return c.json(done(repo, number, { ok: true }))
+  })
+
+  const afterThreadWrite = (repo: string, number: number) => {
+    pulls.mirror.invalidate(detailResource(repo, number))
+    return done(repo, number, { ok: true })
+  }
+
+  app.post(`${base}/review-comments`, async (c) => {
+    const body = await comment(c)
+    const { path, line, side = 'RIGHT' } = await bodyOf(c)
+    if (typeof path !== 'string' || !path || !Number.isInteger(line) || (line as number) <= 0 || (side !== 'LEFT' && side !== 'RIGHT')) {
+      throw badRequest('bad_request', 'A line comment needs a path, a line and a side.')
+    }
+    const { repo, number, ref, token } = await writeTarget(pulls, c)
+    if (!ref.headSha) throw notLoaded('head_sha_unknown')
+    await pulls.client.restOk(token, `/repos/${repo}/pulls/${number}/comments`, { method: 'POST', body: { body, commit_id: ref.headSha, path, line, side } })
+    return c.json(afterThreadWrite(repo, number))
+  })
+
+  app.post(`${base}/review-comments/:commentId/replies`, async (c) => {
+    const body = await comment(c)
+    const commentId = Number(c.req.param('commentId'))
+    if (!Number.isInteger(commentId) || commentId <= 0) throw badRequest('bad_request', 'That is not a review comment.')
+    const { repo, number, token } = await writeTarget(pulls, c)
+    await pulls.client.restOk(token, `/repos/${repo}/pulls/${number}/comments/${commentId}/replies`, { method: 'POST', body: { body } })
+    return c.json(afterThreadWrite(repo, number))
+  })
+
+  app.post(`${base}/threads/:threadId/resolve`, async (c) => {
+    const resolved = (await bodyOf(c)).resolved === true
+    const threadId = c.req.param('threadId')
+    const { repo, number, token } = await writeTarget(pulls, c)
+    const field = resolved ? 'resolveReviewThread' : 'unresolveReviewThread'
+    await pulls.client.graphql(token, `mutation($id:ID!){ ${field}(input:{threadId:$id}){ thread { id } } }`, { id: threadId })
+    pulls.mirror.setThreadResolved(repo, number, threadId, resolved)
+    return c.json(done(repo, number, { resolved }))
   })
 
   app.get(`${base}/files`, async (c) => {

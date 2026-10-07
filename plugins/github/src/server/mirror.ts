@@ -174,6 +174,10 @@ export class PrMirror {
     return next.state !== before.state || next.draft !== before.draft || next.autoMergeEnabled !== before.autoMergeEnabled
   }
 
+  setThreadResolved(repo: string, number: number, threadId: string, resolved: boolean): void {
+    this.#db.run('UPDATE pr_threads SET resolved = ? WHERE repo = ? AND number = ? AND thread_id = ?', resolved ? 1 : 0, repo, number, threadId)
+  }
+
   /** The newest comment goes after every mirrored one until the next refresh re-reads GitHub's order. */
   addComment(repo: string, number: number, comment: Comment): void {
     const last = this.#db.get<{ n: number | null }>('SELECT MAX(position) AS n FROM pr_comments WHERE repo = ? AND number = ?', repo, number)?.n ?? -1
