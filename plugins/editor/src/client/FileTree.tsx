@@ -1,24 +1,43 @@
 import { createSignal, For, Show } from 'solid-js'
 import { createStore } from 'solid-js/store'
-import { Icon, Spinner } from '@gouda/ui/kit.tsx'
+import { Alert, Button, Icon, Spinner } from '@gouda/ui/kit.tsx'
 import type { EditorEntry, EditorListing } from '../contract/editor.ts'
 
 type Listing = { entries: EditorEntry[] | null; error: string | null }
 
+/** Lets the Editor ask the tree to read its folders again. */
+export type FileTreeHandle = { refresh(): Promise<void> }
+
 const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name)
+const parentOf = (dir: string) => dir.slice(0, Math.max(0, dir.lastIndexOf('/')))
+const depth = (dir: string) => (dir ? dir.split('/').length : 0)
 const indent = (depth: number) => ({ 'padding-left': `${10 + depth * 14}px` })
 
-/** A worktree's files, each folder listed the first time it's opened. A click previews a file and a double click pins it. */
-export function FileTree(props: { list(dir: string): Promise<EditorListing>; selected: string | null; onOpen(path: string): void; onPin(path: string): void }) {
-  const [listings, setListings] = createStore<Record<string, Listing>>({})
+/**
+ * A worktree's files, each folder listed the first time it's opened. A click previews a file and a
+ * double click pins it. A folder that fails to list keeps its last good listing and offers Retry.
+ */
+export function FileTree(props: {
+  list(dir: string): Promise<EditorListing>
+  selected: string | null
+  onOpen(path: string): void
+  onPin(path: string): void
+  ref?(tree: FileTreeHandle): void
+}) {
+  const [listings, setListings] = createStore<Record<string, Listing | undefined>>({})
   const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set())
+  const asked = new Map<string, number>()
+  let refreshes = 0
 
   const load = async (dir: string) => {
-    setListings(dir, { entries: null, error: null })
+    const ask = (asked.get(dir) ?? 0) + 1
+    asked.set(dir, ask)
+    if (!listings[dir]) setListings(dir, { entries: null, error: null })
     try {
-      setListings(dir, { entries: (await props.list(dir)).entries })
+      const { entries } = await props.list(dir)
+      if (asked.get(dir) === ask) setListings(dir, { entries, error: null })
     } catch (error) {
-      setListings(dir, { error: error instanceof Error ? error.message : String(error) })
+      if (asked.get(dir) === ask) setListings(dir, 'error', error instanceof Error ? error.message : String(error))
     }
   }
   const toggle = (dir: string) => {
@@ -27,15 +46,37 @@ export function FileTree(props: { list(dir: string): Promise<EditorListing>; sel
     setExpanded(next.add(dir))
     if (!listings[dir]?.entries) void load(dir)
   }
+
+  /** Lists every loaded folder again, parents first, forgetting folders that have gone. */
+  const refresh = async () => {
+    const run = ++refreshes
+    const dirs = Object.keys(listings).sort((a, b) => depth(a) - depth(b))
+    for (const dir of dirs) {
+      if (run !== refreshes) return
+      const parent = parentOf(dir)
+      if (dir && !listings[parent]?.entries?.some((entry) => entry.dir && join(parent, entry.name) === dir)) {
+        asked.delete(dir)
+        setListings(dir, undefined)
+        continue
+      }
+      await load(dir)
+    }
+  }
+  props.ref?.({ refresh })
   void load('')
+
+  const errors = () =>
+    Object.entries(listings)
+      .flatMap(([dir, listing]) => (listing?.error ? [{ dir, error: listing.error }] : []))
+      .sort((a, b) => depth(a.dir) - depth(b.dir) || a.dir.localeCompare(b.dir))
 
   const Folder = (folder: { dir: string; depth: number }) => (
     <Show
       when={listings[folder.dir]?.entries}
       fallback={
-        <div class="editor-tree-note" style={indent(folder.depth + 1)} role={listings[folder.dir]?.error ? 'alert' : undefined}>
-          {listings[folder.dir]?.error ?? <Spinner size={11} />}
-        </div>
+        <Show when={!listings[folder.dir]?.error}>
+          <div class="editor-tree-note" style={indent(folder.depth + 1)}><Spinner size={11} /></div>
+        </Show>
       }
     >
       {(entries) => (
@@ -72,6 +113,15 @@ export function FileTree(props: { list(dir: string): Promise<EditorListing>; sel
 
   return (
     <section class="editor-tree" aria-label="Files">
+      <For each={errors()}>
+        {(failed) => (
+          <div class="editor-tree-error">
+            <Alert actions={<Button variant="quiet" onClick={() => void load(failed.dir)}>Retry</Button>}>
+              {failed.dir || 'Worktree'}: {failed.error}
+            </Alert>
+          </div>
+        )}
+      </For>
       <Folder dir="" depth={0} />
     </section>
   )
