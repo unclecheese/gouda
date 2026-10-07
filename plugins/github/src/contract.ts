@@ -8,3 +8,46 @@ export type DevicePoll =
   | { status: 'pending'; slowDown: boolean }
   | { status: 'denied' | 'expired' }
   | { status: 'connected'; account: GitHubAccount }
+
+export type Pull = {
+  number: number
+  title: string
+  state: string
+  draft: boolean
+  author: string | null
+  headRef: string | null
+  baseRef: string | null
+  updatedAt: number | null
+  mergeable: string | null
+  mergeStateStatus: string | null
+  autoMergeEnabled: boolean
+}
+export type Review = { id: string; author: string | null; state: string | null; body: string | null; submittedAt: number | null }
+export type Comment = { id: string; author: string | null; body: string | null; createdAt: number | null }
+export type PullCommit = { sha: string; message: string; author: string | null; authorLogin: string | null; committedAt: number | null }
+export type Check = { name: string; status: string | null; url: string | null; runId: number | null }
+export type Label = { name: string; color: string | null }
+export type ThreadComment = { id: string; databaseId: number | null; author: string | null; body: string | null; createdAt: number | null }
+export type Thread = { threadId: string; path: string | null; line: number | null; side: string | null; resolved: boolean; comments: ThreadComment[] }
+
+export type PullDetail = {
+  pull: (Pull & { body: string | null; headSha: string | null }) | null
+  labels: Label[]
+  reviews: Review[]
+  requestedReviewers: string[]
+  comments: Comment[]
+  commits: PullCommit[]
+  checks: Check[]
+  threads: Thread[]
+}
+
+export type PullFile = { path: string; status: string | null; additions: number | null; deletions: number | null; sha: string | null; viewed: boolean; patch: string | null }
+export type FilesCompleteness = { kind: 'complete' } | { kind: 'incomplete'; received: number; reportedTotal: number | null; limit: number }
+export type PullFiles = { files: PullFile[]; completeness: FilesCompleteness }
+export type PullConflicts = { available: boolean; files: string[] }
+
+export type JobStep = { number: number; name: string; status: string | null; conclusion: string | null }
+export type RunJob = { id: number; name: string; status: string | null; conclusion: string | null; steps: JobStep[] }
+
+/** Published after a pull's mirror is refreshed or written. `repo` is `owner/name`, lower case. */
+export type PrSynced = { repo: string; number: number; headSha: string | null }

@@ -51,7 +51,7 @@ test('Info lists what the container is and how it runs', async () => {
   fireEvent.click(screen.getByText('5535 → 5432/tcp'))
   expect(writeText).toHaveBeenCalledWith('http://localhost:5535')
   expect(onNotify).toHaveBeenCalledWith('Copied http://localhost:5535')
-  expect((screen.getByText('9000/tcp') as HTMLButtonElement).disabled).toBe(true)
+  expect(screen.getByText('9000/tcp').closest('button')!.disabled).toBe(true)
   fireEvent.click(screen.getByText('Show 2 variables'))
   expect(screen.getByText('POSTGRES_DB=shop')).toBeTruthy()
 })

@@ -1,0 +1,28 @@
+import { Show } from 'solid-js'
+import { EmptyState } from '@gouda/ui/kit.tsx'
+import { PullRequestView } from '@gouda/plugin-github/client/pr/PullRequestView.tsx'
+import { openExternal } from '../state/dialogs.ts'
+import { useApp } from '../state/app.tsx'
+
+export function PullRequest() {
+  const app = useApp()
+  const target = () => {
+    const worktree = app.worktree()
+    const pr = worktree ? app.data.prs[worktree.id] : undefined
+    const repo = app.project()?.githubRepo
+    return pr && repo ? { repo, number: pr.number, key: `${repo}#${pr.number}` } : null
+  }
+  return (
+    <Show when={target()} keyed fallback={<EmptyState icon="pr" title="No pull request for this branch" />}>
+      {(t) => (
+        <PullRequestView
+          api={app.api}
+          repo={t.repo}
+          number={t.number}
+          onOpen={(url) => void openExternal(url).catch(app.fail)}
+          onReconnect={() => app.setUi('settingsOpen', true)}
+        />
+      )}
+    </Show>
+  )
+}

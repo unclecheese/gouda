@@ -14,6 +14,7 @@ import { Agent, createAgentTranscripts } from './Agent.tsx'
 import { Changes } from './Changes.tsx'
 import { Docker, DockerTool } from './Docker.tsx'
 import { Notes } from './Notes.tsx'
+import { PullRequest } from './PullRequest.tsx'
 import { Terminal } from './Terminal.tsx'
 import { GitHubSettings } from '@gouda/plugin-github/client/GitHubSettings.tsx'
 import { DockerStatus } from '@gouda/plugin-docker/client/DockerStatus.tsx'
@@ -57,6 +58,7 @@ export function Shell() {
           agent={() => <Agent transcripts={transcripts} />}
           changes={() => <Changes />}
           notes={() => <Notes />}
+          pullRequest={() => <PullRequest />}
           terminal={() => <Terminal />}
           archive={() => <ArchiveView />}
           docker={() => <Docker />}

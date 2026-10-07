@@ -290,50 +290,80 @@ export function Tabs<T extends string>(props: { tabs: Array<{ id: T; label: stri
   )
 }
 
-export type Tone = 'ok' | 'warn' | 'danger' | 'muted'
+export type Tone = 'ok' | 'warn' | 'danger' | 'accent' | 'neutral' | 'muted'
 
-export function StatusDot(props: { tone: Tone; title?: string }) {
-  return <span class="g-status-dot" data-tone={props.tone} title={props.title} />
-}
-
-export function Alert(props: ParentProps<{ tone?: 'danger' | 'warn'; action?: JSX.Element }>) {
-  return (
-    <div class="g-alert" data-tone={props.tone ?? 'danger'} role="alert">
-      <Icon name="alert" size={13} />
-      <span class="g-alert-body">{props.children}</span>
-      {props.action}
-    </div>
-  )
-}
-
-export function Badge(props: ParentProps<{ tone?: 'ok' | 'warn' | 'danger' | 'neutral'; title?: string }>) {
+export function Badge(props: ParentProps<{ tone?: Tone; title?: string }>) {
   return <span class="g-badge" data-tone={props.tone ?? 'neutral'} title={props.title}>{props.children}</span>
 }
 
-export type Fact = { label: string; value: JSX.Element; mono?: boolean }
+/** A status dot. `mixed` splits it red and amber, for failures alongside work still running. */
+export function StatusDot(props: { tone: Tone; mixed?: boolean; title?: string }) {
+  return <span class="g-status-dot" data-tone={props.tone} data-mixed={props.mixed ? '' : undefined} title={props.title} />
+}
 
-export function Facts(props: { items: Fact[] }) {
+export function Avatar(props: { src: string; alt: string; size?: number }) {
+  return <img class="g-avatar" src={props.src} alt={props.alt} width={props.size ?? 16} height={props.size ?? 16} />
+}
+
+/** A small labelled pill. With `onClick` it's a toggle button (`selected`); with `onRemove` it gets an × button. */
+export function Chip(props: ParentProps<{ leading?: JSX.Element; title?: string; colour?: string | null; onRemove?(): void; removeLabel?: string; onClick?(): void; selected?: boolean; disabled?: boolean }>) {
+  const style = () => (props.colour ? { '--chip-colour': props.colour } : undefined)
+  const body = () => (
+    <>
+      {props.leading}
+      <span class="g-chip-text">{props.children}</span>
+      <Show when={props.onRemove}>
+        <button type="button" class="g-chip-remove" aria-label={props.removeLabel ?? 'Remove'} title={props.removeLabel ?? 'Remove'} onClick={() => props.onRemove?.()}>
+          <Icon name="x" size={10} stroke={2.4} />
+        </button>
+      </Show>
+    </>
+  )
   return (
-    <dl class="g-facts">
-      <For each={props.items}>
-        {(fact) => (
-          <>
-            <dt>{fact.label}</dt>
-            <dd data-mono={fact.mono ? '' : undefined}>{fact.value}</dd>
-          </>
-        )}
-      </For>
-    </dl>
+    <Show
+      when={props.onClick}
+      fallback={<span class="g-chip" title={props.title} style={style()} data-coloured={props.colour ? '' : undefined}>{body()}</span>}
+    >
+      <button
+        type="button"
+        class="g-chip"
+        title={props.title}
+        style={style()}
+        data-coloured={props.colour ? '' : undefined}
+        aria-pressed={props.selected}
+        data-selected={props.selected ? '' : undefined}
+        disabled={props.disabled}
+        onClick={() => props.onClick?.()}
+      >
+        {body()}
+      </button>
+    </Show>
   )
 }
 
-export function Chip(props: ButtonAttrs & { selected?: boolean; leading?: JSX.Element }) {
-  const [own, rest] = splitProps(props, ['selected', 'leading', 'children'])
+export type Fact = { label: string; value: JSX.Element; mono?: boolean; wide?: boolean }
+
+/** Label and value pairs: a two-column grid of cards, or label-beside-value rows with `grouping="rows"`. */
+export function Facts(props: { items: Fact[]; grouping?: 'rows' }) {
   return (
-    <button type="button" class="g-chip" aria-pressed={own.selected} data-selected={own.selected ? '' : undefined} {...rest}>
-      {own.leading}
-      {own.children}
-    </button>
+    <dl class="g-facts" data-grouping={props.grouping}>
+      <For each={props.items}>
+        {(item) => (
+          <Show
+            when={props.grouping === 'rows'}
+            fallback={
+              <div class="g-fact" data-wide={item.wide ? '' : undefined}>
+                <dt class="g-label">{item.label}</dt>
+                <dd data-mono={item.mono ? '' : undefined}>{item.value}</dd>
+              </div>
+            }
+          >
+            <dt>{item.label}</dt>
+            <dd data-mono={item.mono ? '' : undefined}>{item.value}</dd>
+          </Show>
+        )}
+      </For>
+    </dl>
   )
 }
 
@@ -344,5 +374,86 @@ export function Meter(props: { value: number; label: string }) {
     <span class="g-meter" role="meter" aria-label={props.label} aria-valuemin={0} aria-valuemax={1} aria-valuenow={value()} data-level={value() > 0.9 ? 'high' : value() > 0.7 ? 'warn' : undefined}>
       <span class="g-meter-fill" style={{ width: `${value() * 100}%` }} />
     </span>
+  )
+}
+
+/** A titled section that folds closed. */
+export function Fold(props: ParentProps<{ title: string; count?: number; leading?: JSX.Element; actions?: JSX.Element; defaultOpen?: boolean; onToggle?(open: boolean): void }>) {
+  const [open, setOpenSignal] = createSignal(props.defaultOpen ?? true)
+  const setOpen = (next: boolean) => {
+    setOpenSignal(next)
+    props.onToggle?.(next)
+  }
+  return (
+    <section class="g-fold" data-open={open() ? '' : undefined} aria-label={props.title}>
+      <div class="g-fold-head">
+        <button type="button" class="g-fold-toggle" aria-expanded={open()} onClick={() => setOpen(!open())}>
+          <Icon name={open() ? 'chevron-down' : 'chevron-right'} size={11} stroke={2.5} />
+          <span class="g-label">{props.title}</span>
+          <Show when={props.count != null}><span class="g-fold-count">{props.count}</span></Show>
+          {props.leading}
+        </button>
+        <Show when={props.actions}><span class="g-fold-actions">{props.actions}</span></Show>
+      </div>
+      <Show when={open()}><div class="g-fold-body">{props.children}</div></Show>
+    </section>
+  )
+}
+
+export function Alert(props: ParentProps<{ tone?: 'warn' | 'danger'; title?: string; actions?: JSX.Element }>) {
+  return (
+    <div class="g-alert" data-tone={props.tone ?? 'danger'} role="alert">
+      <Icon name="alert" size={13} />
+      <div class="g-alert-body">
+        <Show when={props.title}><div class="g-alert-title">{props.title}</div></Show>
+        <div>{props.children}</div>
+        <Show when={props.actions}><div class="g-alert-actions">{props.actions}</div></Show>
+      </div>
+    </div>
+  )
+}
+
+/** A button that opens a filterable list; picking a row closes it. */
+export function Picker<T>(props: {
+  label: string
+  placeholder: string
+  emptyText: string
+  results(query: string): T[]
+  rowLabel(item: T): string
+  leading?(item: T): JSX.Element
+  onOpen?(): void
+  onSelect(item: T): void
+}) {
+  const [open, setOpen] = createSignal(false)
+  const [query, setQuery] = createSignal('')
+  let ref: HTMLDivElement | undefined
+  const close = () => {
+    setOpen(false)
+    setQuery('')
+  }
+  const onDown = (event: MouseEvent) => {
+    if (ref && !ref.contains(event.target as Node)) close()
+  }
+  onMount(() => window.addEventListener('mousedown', onDown, true))
+  onCleanup(() => window.removeEventListener('mousedown', onDown, true))
+  return (
+    <div class="g-picker" ref={ref}>
+      <Button variant="quiet" icon="plus" onClick={() => (open() ? close() : (setOpen(true), props.onOpen?.()))}>{props.label}</Button>
+      <Show when={open()}>
+        <div class="g-picker-pop" onKeyDown={(e) => e.key === 'Escape' && close()}>
+          <TextInput autofocus placeholder={props.placeholder} aria-label={props.placeholder} value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
+          <div class="g-picker-list" role="listbox">
+            <For each={props.results(query())} fallback={<div class="g-picker-empty">{props.emptyText}</div>}>
+              {(item) => (
+                <button type="button" role="option" class="g-menu-item" onClick={() => { close(); props.onSelect(item) }}>
+                  {props.leading?.(item)}
+                  {props.rowLabel(item)}
+                </button>
+              )}
+            </For>
+          </div>
+        </div>
+      </Show>
+    </div>
   )
 }

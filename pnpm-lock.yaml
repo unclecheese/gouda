@@ -260,6 +260,9 @@ importers:
 
   plugins/github:
     dependencies:
+      '@gouda/plugin-changes':
+        specifier: workspace:*
+        version: link:../changes
       '@gouda/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
@@ -269,6 +272,9 @@ importers:
       '@gouda/ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      dompurify:
+        specifier: ^3.4.12
+        version: 3.4.16
       jose:
         specifier: ^6.2.12
         version: 6.2.12

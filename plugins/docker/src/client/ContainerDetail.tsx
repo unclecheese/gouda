@@ -210,7 +210,7 @@ export function ContainerDetail(props: ContainerDetailProps) {
             <Tabs tabs={tabs()} active={shown()} onChange={(id) => { setTab(id); remember() }} label="Container detail" />
             <Switch>
               <Match when={shown() === 'info'}>
-                <div class="docker-info"><Facts items={facts(d())} /></div>
+                <div class="docker-info"><Facts grouping="rows" items={facts(d())} /></div>
               </Match>
               <Match when={shown() === 'logs'}>
                 <div class="docker-findbar">
@@ -256,6 +256,7 @@ export function ContainerDetail(props: ContainerDetailProps) {
                   {(s) => (
                     <div class="docker-info">
                       <Facts
+                        grouping="rows"
                         items={[
                           { label: 'CPU', value: <span class="docker-meter"><Meter label="CPU" value={s().cpuPercent / 100} />{s().cpuPercent.toFixed(1)}%</span> },
                           { label: 'Memory', value: <span class="docker-meter"><Meter label="Memory" value={s().memPercent / 100} />{s().memUsage} ({s().memPercent.toFixed(1)}%)</span> },

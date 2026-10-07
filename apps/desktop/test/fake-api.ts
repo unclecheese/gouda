@@ -1,6 +1,6 @@
 import type { ApiClient, EventHandler } from '../src/api/client.ts'
 
-/** An in-memory ApiClient: GETs read from `routes`, everything else is recorded. */
+/** An in-memory ApiClient: GETs read from `routes`, everything else is recorded. A route holding an Error throws it. */
 export function fakeApi(given: Record<string, unknown>) {
   const routes: Record<string, unknown> = {
     '/v1/settings': { claudePath: null, createWorktreeCommand: null, removeWorktreeCommand: null, needsInputSound: null },
@@ -14,10 +14,12 @@ export function fakeApi(given: Record<string, unknown>) {
     async get<T>(path: string) {
       calls.push({ method: 'GET', path })
       if (!(path in routes)) throw new Error(`no fake route for ${path}`)
+      if (routes[path] instanceof Error) throw routes[path]
       return structuredClone(routes[path]) as T
     },
     async post<T>(path: string, body?: unknown) {
       calls.push({ method: 'POST', path, body })
+      if (routes[`POST ${path}`] instanceof Error) throw routes[`POST ${path}`]
       return (routes[`POST ${path}`] ?? null) as T
     },
     async patch<T>(path: string, body: unknown) {
@@ -26,7 +28,8 @@ export function fakeApi(given: Record<string, unknown>) {
     },
     async del<T>(path: string) {
       calls.push({ method: 'DELETE', path })
-      return null as T
+      if (routes[`DELETE ${path}`] instanceof Error) throw routes[`DELETE ${path}`]
+      return (routes[`DELETE ${path}`] ?? null) as T
     },
     socketUrl: (path) => `ws://fake${path}`,
     on(channel, handler) {

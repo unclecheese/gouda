@@ -1,14 +1,40 @@
 import type { PullRequest } from '@gouda/protocol/domain.ts'
 import type { DevicePoll, DeviceStart } from '../contract.ts'
+import { failure, ghError } from './errors.ts'
 
 const SCOPES = 'repo read:org read:user'
+const REQUEST_TIMEOUT_MS = 15_000
 const TERMINAL_ERRORS = new Set(['expired_token', 'access_denied', 'unsupported_grant_type', 'incorrect_client_credentials'])
 
 export class GitHubUnauthorized extends Error {}
 
 export type GitHubEndpoints = { apiBase: string; webBase: string; clientId: string }
 
-type RawPull = { number: number; title: string; state: string; draft?: boolean; merged_at?: string | null; html_url: string; updated_at: string; head: { ref: string } }
+type RawPull = {
+  number: number
+  title: string
+  state: string
+  draft?: boolean
+  merged_at?: string | null
+  html_url: string
+  updated_at: string
+  head: { ref: string; repo: { full_name: string } | null }
+  base: { repo: { full_name: string } }
+}
+
+/** A pull request with the repos it goes between, which linking needs to turn down forks. */
+export type RepoPull = PullRequest & { headRepo: string | null; baseRepo: string }
+
+const toPull = (p: RawPull): RepoPull => ({
+  number: p.number,
+  title: p.title,
+  url: p.html_url,
+  state: p.merged_at ? 'merged' : p.state === 'closed' ? 'closed' : p.draft ? 'draft' : 'open',
+  headBranch: p.head.ref,
+  updatedAt: Date.parse(p.updated_at) || 0,
+  headRepo: p.head.repo?.full_name ?? null,
+  baseRepo: p.base.repo.full_name,
+})
 
 export class GitHubClient {
   readonly #endpoints: GitHubEndpoints
@@ -51,22 +77,62 @@ export class GitHubClient {
     return { login: body.login, avatarUrl: body.avatar_url ?? null, scopes }
   }
 
-  async pulls(token: string, repo: string): Promise<PullRequest[]> {
+  async pulls(token: string, repo: string): Promise<RepoPull[]> {
     const res = await this.#api(token, `/repos/${repo}/pulls?state=all&sort=updated&direction=desc&per_page=100`)
-    return ((await res.json()) as RawPull[]).map((p) => ({
-      number: p.number,
-      title: p.title,
-      url: p.html_url,
-      state: p.merged_at ? 'merged' : p.state === 'closed' ? 'closed' : p.draft ? 'draft' : 'open',
-      headBranch: p.head.ref,
-      updatedAt: Date.parse(p.updated_at) || 0,
-    }))
+    return ((await res.json()) as RawPull[]).map(toPull)
+  }
+
+  /** Open pull requests from `branch` in the repo itself, at most two: two means it's ambiguous. */
+  async openPullsFor(token: string, repo: string, branch: string): Promise<RepoPull[]> {
+    const query = new URLSearchParams({ state: 'open', head: `${repo.split('/')[0]}:${branch}`, per_page: '2' })
+    const res = await this.#api(token, `/repos/${repo}/pulls?${query}`)
+    return ((await res.json()) as RawPull[]).map(toPull)
+  }
+
+  /** A REST call whose response the caller reads, failures included. */
+  rest(token: string, path: string, init: { method?: string; body?: unknown; accept?: string; redirect?: RequestRedirect } = {}): Promise<Response> {
+    return fetch(this.#endpoints.apiBase + path, {
+      method: init.method ?? 'GET',
+      redirect: init.redirect,
+      headers: {
+        ...this.#headers(token),
+        ...(init.accept ? { accept: init.accept } : {}),
+        ...(init.body !== undefined ? { 'content-type': 'application/json' } : {}),
+      },
+      body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    })
+  }
+
+  /** A REST call that throws the error taxonomy on failure. */
+  async restOk(token: string, path: string, init: Parameters<GitHubClient['rest']>[2] = {}): Promise<Response> {
+    const res = await this.rest(token, path, init)
+    const error = ghError(res)
+    if (error) throw error
+    return res
+  }
+
+  /** GraphQL. An answer carrying `errors` counts as failed: `onErrors` names the failure, `github_unavailable` by default. */
+  async graphql<T>(token: string, query: string, variables: Record<string, unknown>, onErrors = () => failure(502, 'github_unavailable')): Promise<T> {
+    const res = await fetch(`${this.#endpoints.apiBase}/graphql`, {
+      method: 'POST',
+      headers: { ...this.#headers(token), 'content-type': 'application/json' },
+      body: JSON.stringify({ query, variables }),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    })
+    const error = ghError(res)
+    if (error) throw error
+    const body = (await res.json().catch(() => ({}))) as { data?: T; errors?: unknown[] }
+    if (body.errors?.length) throw onErrors()
+    return body.data as T
+  }
+
+  #headers(token: string): Record<string, string> {
+    return { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28', 'user-agent': 'Gouda' }
   }
 
   async #api(token: string, path: string): Promise<Response> {
-    const res = await fetch(this.#endpoints.apiBase + path, {
-      headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28', 'user-agent': 'Gouda' },
-    })
+    const res = await fetch(this.#endpoints.apiBase + path, { headers: this.#headers(token) })
     if (res.status === 401) throw new GitHubUnauthorized('GitHub rejected the stored token.')
     if (!res.ok) throw new Error(`GitHub ${path.split('?')[0]} returned ${res.status}.`)
     return res

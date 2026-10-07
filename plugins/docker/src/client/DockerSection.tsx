@@ -171,7 +171,7 @@ export function DockerSection(props: { api: DockerApi; prefs: DockerPrefs; onNot
                   <div class="docker-banner">
                     <Alert
                       tone="warn"
-                      action={<ConfirmButton confirmLabel="Remove stale projects?" skipConfirm={skipConfirm()} disabled={busy() === 'stale'} onConfirm={() => void removeStale()}>Remove them</ConfirmButton>}
+                      actions={<ConfirmButton confirmLabel="Remove stale projects?" skipConfirm={skipConfirm()} disabled={busy() === 'stale'} onConfirm={() => void removeStale()}>Remove them</ConfirmButton>}
                     >
                       {staleProjects().length} project{staleProjects().length === 1 ? '' : 's'} left over from deleted worktrees
                     </Alert>

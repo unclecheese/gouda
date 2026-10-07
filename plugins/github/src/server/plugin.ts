@@ -1,9 +1,15 @@
+import { join } from 'node:path'
 import type { PullRequest } from '@gouda/protocol/domain.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { DevicePoll } from '../contract.ts'
 import { AccountStore } from './account.ts'
 import { GitHubClient, GitHubUnauthorized } from './client.ts'
-import { linkPulls, PrLinks } from './pr-sync.ts'
+import { BlobStore } from './blobs.ts'
+import { openGitHubDatabase } from './db.ts'
+import { PrMirror } from './mirror.ts'
+import { PullService } from './pulls.ts'
+import { actionsRoutes, pullRoutes, repoRoutes } from './routes.ts'
+import { discoveredPull, linkPulls, PrLinks } from './pr-sync.ts'
 
 const DEFAULT_CLIENT_ID = 'Ov23liRC5Y5yDF7BTSeg'
 const SYNC_INTERVAL_MS = 3 * 60_000
@@ -14,6 +20,8 @@ export type GitHubPluginOptions = {
   clientId?: string
   /** 0 turns off the background sync, for tests. */
   syncIntervalMs?: number
+  /** The clock pull freshness is judged by, for tests. */
+  now?: () => number
 }
 
 export function githubPlugin(options: GitHubPluginOptions = {}): ServerPlugin {
@@ -25,7 +33,9 @@ export function githubPlugin(options: GitHubPluginOptions = {}): ServerPlugin {
         webBase: options.webBase ?? 'https://github.com',
         clientId: options.clientId ?? ctx.env.GITHUB_CLIENT_ID ?? DEFAULT_CLIENT_ID,
       })
-      const accounts = new AccountStore(ctx.dataDir, ctx.dataKey)
+      const db = openGitHubDatabase(ctx.dataDir)
+      const accounts = new AccountStore(db, ctx.dataKey)
+      const pulls = new PullService({ client, accounts, mirror: new PrMirror(db), blobs: new BlobStore(join(ctx.dataDir, 'github-blobs')), events: ctx.events, now: options.now ?? Date.now })
       const links = new PrLinks(ctx)
       const announce = () => ctx.events.publish('github:account', accounts.account())
 
@@ -46,7 +56,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): ServerPlugin {
           for (const project of projects) {
             const worktrees = ctx.worktrees.list(project.id)
             try {
-              Object.assign(next, linkPulls(worktrees, await client.pulls(token, project.githubRepo!)))
+              Object.assign(next, linkPulls(worktrees, await client.pulls(token, project.githubRepo!), project.githubRepo!))
             } catch (error) {
               if (error instanceof GitHubUnauthorized) throw error
               const previous = links.all()
@@ -64,8 +74,30 @@ export function githubPlugin(options: GitHubPluginOptions = {}): ServerPlugin {
       const interval = options.syncIntervalMs ?? SYNC_INTERVAL_MS
       const timer = interval > 0 ? setInterval(() => void sync(), interval) : null
       if (interval > 0) void sync()
-      const offWorktrees = ctx.events.subscribe((channel) => {
+      const discover = async (worktreeId: string) => {
+        const worktree = ctx.worktrees.get(worktreeId)
+        const repo = ctx.projects.get(worktree.projectId).githubRepo
+        if (!repo || worktree.archivedAt != null || links.all()[worktreeId]) return
+        const token = await accounts.token()
+        if (!token) return
+        const pr = discoveredPull(await client.openPullsFor(token, repo, worktree.branch), repo, worktree.branch)
+        if (pr && !links.all()[worktreeId] && ctx.worktrees.get(worktreeId).branch === worktree.branch) links.link(worktreeId, pr)
+      }
+      const discovering = new Set<Promise<void>>()
+      const sessionWorktrees = new Map<string, string>()
+      const offWorktrees = ctx.events.subscribe((channel, payload) => {
         if (channel === 'projects:changed' || channel === 'worktrees:changed') scheduleRelink()
+        if (channel === 'agents:session') {
+          const session = payload as { id: string; worktreeId: string }
+          sessionWorktrees.set(session.id, session.worktreeId)
+        }
+        if (channel === 'agents:event') {
+          const record = payload as { sessionId: string; event: { type: string } }
+          const worktreeId = sessionWorktrees.get(record.sessionId)
+          if (record.event.type !== 'turn_completed' || !worktreeId) return
+          const work = discover(worktreeId).catch(() => {}).finally(() => discovering.delete(work))
+          discovering.add(work)
+        }
       })
       let relink: ReturnType<typeof setTimeout> | null = null
       const scheduleRelink = () => {
@@ -79,8 +111,8 @@ export function githubPlugin(options: GitHubPluginOptions = {}): ServerPlugin {
         if (timer) clearInterval(timer)
         if (relink) clearTimeout(relink)
         offWorktrees()
-        await syncing
-        accounts.close()
+        await Promise.all([syncing, ...discovering, pulls.drain()])
+        db.close()
       })
 
       const { app } = ctx
@@ -106,6 +138,9 @@ export function githubPlugin(options: GitHubPluginOptions = {}): ServerPlugin {
         return c.body(null, 204)
       })
       app.get('/v1/github/prs', (c) => c.json(links.all()))
+      pullRoutes(ctx, pulls)
+      actionsRoutes(ctx, pulls)
+      repoRoutes(ctx, pulls)
     },
   }
 }

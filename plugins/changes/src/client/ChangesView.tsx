@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from
 import { Button, EmptyState, IconButton, Kbd, Label, Spinner } from '@gouda/ui/kit.tsx'
 import type { ChangedFile } from '../contract/changes.ts'
 import type { ChangesApi } from './api.ts'
+import { DiffLines } from './DiffLines.tsx'
 import { diffLines, sections, splitPath, statusLetter, type Entry, type Side } from './model.ts'
 import './changes.css'
 
@@ -198,15 +199,7 @@ function DiffView(props: { path: string; side: Side; diff: string | null }) {
       <Show when={props.diff != null} fallback={<div class="changes-loading"><Spinner /></div>}>
         <Show when={lines().length} fallback={<div class="diff-empty">No textual changes.</div>}>
           <div class="diff-body">
-            <For each={lines()}>
-              {(line) => (
-                <div class="diff-line" data-kind={line.kind}>
-                  <span class="diff-no">{'old' in line ? line.old : ''}</span>
-                  <span class="diff-no">{'new' in line ? line.new : ''}</span>
-                  <span class="diff-text">{line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : line.kind === 'context' ? ' ' : ''}{line.text}</span>
-                </div>
-              )}
-            </For>
+            <DiffLines rows={lines()} />
           </div>
         </Show>
       </Show>

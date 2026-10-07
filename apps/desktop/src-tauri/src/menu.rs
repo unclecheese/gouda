@@ -49,7 +49,10 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         app,
         "View",
         true,
-        &[&MenuItem::with_id(app, "notes", "Notes", true, Some("CmdOrCtrl+Shift+D"))?],
+        &[
+            &MenuItem::with_id(app, "pull-request", "Pull Request", true, Some("CmdOrCtrl+Shift+R"))?,
+            &MenuItem::with_id(app, "notes", "Notes", true, Some("CmdOrCtrl+Shift+D"))?,
+        ],
     )?;
     let window_menu = Submenu::with_items(
         app,
@@ -61,7 +64,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
 }
 
 pub fn forward<R: Runtime>(app: &AppHandle<R>, id: &str) {
-    if matches!(id, "settings" | "new-session" | "close-session" | "notes") {
+    if matches!(id, "settings" | "new-session" | "close-session" | "notes" | "pull-request") {
         let _ = app.emit("menu", id);
     }
 }

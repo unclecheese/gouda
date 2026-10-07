@@ -225,3 +225,31 @@
 .diff-line[data-kind='note'] .diff-text {
   color: var(--muted);
 }
+.diff-gap {
+  display: block;
+  width: 100%;
+  padding: 3px 16px 3px 104px;
+  text-align: left;
+  font-size: 11px;
+  color: var(--accent);
+  background: var(--surface-low);
+}
+.diff-gap:hover {
+  background: var(--surface-container);
+}
+.diff-gutter {
+  width: 20px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.diff-match {
+  background: var(--warn-soft);
+  color: var(--ink-strong);
+  border-radius: 2px;
+}
+.diff-line[data-current] .diff-match {
+  background: var(--warn);
+  color: var(--on-accent);
+}

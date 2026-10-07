@@ -8,8 +8,91 @@ export type StubPull = {
   draft?: boolean
   merged_at?: string | null
   head: string
+  /** The head's repository, when it isn't the base repo (a fork). */
+  headRepo?: string
   updated_at?: string
 }
+
+type Actor = { login: string } | null
+
+export type StubThread = {
+  id: string
+  isResolved: boolean
+  path: string | null
+  line: number | null
+  originalLine?: number | null
+  diffSide: string | null
+  comments: Array<{ id: string; databaseId: number | null; author: Actor; bodyHTML: string | null; createdAt: string | null }>
+}
+
+export type StubContext =
+  | { __typename: 'CheckRun'; id: string; name: string; status: string | null; conclusion: string | null; detailsUrl: string | null; checkSuite: { workflowRun: { databaseId: number | null } | null } | null }
+  | { __typename: 'StatusContext'; id: string; context: string; state: string | null; targetUrl: string | null }
+
+/** A pull request as GitHub's GraphQL API describes it, with every connection as a plain list. */
+export type StubDetail = {
+  id: string
+  number: number
+  title: string
+  state: 'OPEN' | 'CLOSED' | 'MERGED'
+  isDraft: boolean
+  bodyHTML: string | null
+  headRefOid: string | null
+  author: Actor
+  baseRefName: string | null
+  headRefName: string | null
+  updatedAt: string | null
+  mergeable: string | null
+  mergeStateStatus: string | null
+  autoMergeRequest: { mergeMethod: string } | null
+  labels: Array<{ name: string; color: string | null }>
+  reviews: Array<{ id: string; author: Actor; state: string; bodyHTML: string | null; submittedAt: string | null }>
+  reviewRequests: Array<{ id: string; requestedReviewer: { login?: string; name?: string } | null }>
+  comments: Array<{ id: string; author: Actor; bodyHTML: string | null; createdAt: string | null }>
+  commits: Array<{ commit: { oid: string; messageHeadline: string; committedDate: string | null; author: { name: string | null; user: { login: string } | null } | null } }>
+  reviewThreads: StubThread[]
+  checks: StubContext[]
+}
+
+export type StubFile = { filename: string; status: string; additions: number; deletions: number; sha: string | null; patch?: string }
+
+export type StubJob = {
+  id: number
+  name: string
+  status: string | null
+  conclusion: string | null
+  steps: Array<{ number: number; name: string; status: string | null; conclusion: string | null }>
+}
+
+export const stubDetail = (number: number, extra: Partial<StubDetail> = {}): StubDetail => ({
+  id: `PR_${number}`,
+  number,
+  title: `Pull ${number}`,
+  state: 'OPEN',
+  isDraft: false,
+  bodyHTML: null,
+  headRefOid: 'abc123',
+  author: { login: 'octocat' },
+  baseRefName: 'main',
+  headRefName: 'feature',
+  updatedAt: '2026-10-01T00:00:00Z',
+  mergeable: 'MERGEABLE',
+  mergeStateStatus: 'CLEAN',
+  autoMergeRequest: null,
+  labels: [],
+  reviews: [],
+  reviewRequests: [],
+  comments: [],
+  commits: [],
+  reviewThreads: [],
+  checks: [],
+  ...extra,
+})
+
+/** `skip` lets that many matching requests through first. */
+type Failure = { path: string | RegExp; status: number; headers?: Record<string, string>; body?: unknown; skip?: number }
+
+const CONNECTION_FIELDS = new Set(['labels', 'reviews', 'reviewRequests', 'comments', 'commits', 'reviewThreads'])
 
 /** A stand-in for github.com and api.github.com, scripted per test. */
 export async function stubGitHub() {
@@ -18,51 +101,242 @@ export async function stubGitHub() {
     validToken: 'gho_test',
     pulls: new Map<string, StubPull[]>(),
     failingRepos: new Set<string>(),
+    /** Pull detail by `owner/repo#number`. */
+    details: new Map<string, StubDetail>(),
+    files: new Map<string, StubFile[]>(),
+    /** The `changed_files` a pull reports, for a list GitHub capped. */
+    changedFiles: new Map<string, number>(),
+    blobs: new Map<string, string>(),
+    labels: new Map<string, Array<{ name: string; color: string }>>(),
+    mentionable: new Map<string, string[]>(),
+    jobs: new Map<number, StubJob[]>(),
+    logs: new Map<number, string>(),
+    pageSize: 100,
+    /** GraphQL calls are answered with these `errors` while set. */
+    graphqlErrors: null as string[] | null,
+    /** One-shot failures, matched against the request path. */
+    failures: [] as Failure[],
+    /** Holds detail queries until it settles, for tests that need a refresh in flight. */
+    hold: null as Promise<void> | null,
     requests: [] as Array<{ method: string; path: string; auth?: string; body: string }>,
   }
-  const send = (res: ServerResponse, status: number, body: unknown) => {
-    res.writeHead(status, { 'content-type': 'application/json', 'x-oauth-scopes': 'repo, read:org, read:user' })
+  const send = (res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) => {
+    res.writeHead(status, { 'content-type': 'application/json', 'x-oauth-scopes': 'repo, read:org, read:user', ...headers })
     res.end(JSON.stringify(body))
   }
-  const handle = (req: IncomingMessage, res: ServerResponse, body: string) => {
+  let base = ''
+
+  const page = <T>(list: T[], after: string | null) => {
+    const start = after ? Number(after) : 0
+    const end = start + state.pageSize
+    return { pageInfo: { endCursor: String(end), hasNextPage: end < list.length }, nodes: list.slice(start, end) }
+  }
+  const detailById = (id: string) => [...state.details.values()].find((d) => d.id === id)
+  const threadById = (id: string) => {
+    for (const detail of state.details.values()) for (const thread of detail.reviewThreads) if (thread.id === id) return thread
+    return undefined
+  }
+  const threadNode = (thread: StubThread) => ({ ...thread, comments: page(thread.comments, null) })
+
+  const graphql = async (res: ServerResponse, raw: string) => {
+    const { query, variables } = JSON.parse(raw) as { query: string; variables: Record<string, any> }
+    if (state.graphqlErrors) return send(res, 200, { data: null, errors: state.graphqlErrors.map((message) => ({ message })) })
+    if (query.includes('pullRequest(number')) {
+      await state.hold
+      const detail = state.details.get(`${variables.owner}/${variables.repo}#${variables.number}`)
+      if (!detail) return send(res, 200, { data: { repository: { pullRequest: null } } })
+      const { labels, reviews, reviewRequests, comments, commits, reviewThreads, checks, ...scalars } = detail
+      const threads = page(reviewThreads, null)
+      return send(res, 200, {
+        data: {
+          repository: {
+            pullRequest: {
+              ...scalars,
+              labels: page(labels, null),
+              reviews: page(reviews, null),
+              reviewRequests: page(reviewRequests, null),
+              comments: page(comments, null),
+              commits: page(commits, null),
+              reviewThreads: { ...threads, nodes: threads.nodes.map(threadNode) },
+              latestCommit: { nodes: [{ commit: { statusCheckRollup: checks.length ? { id: `ROLLUP_${detail.id}`, contexts: page(checks, null) } : null } }] },
+            },
+          },
+        },
+      })
+    }
+    if (query.includes('mentionableUsers')) {
+      const logins = state.mentionable.get(`${variables.owner}/${variables.repo}`) ?? []
+      return send(res, 200, { data: { repository: { mentionableUsers: { nodes: logins.map((login) => ({ login })) } } } })
+    }
+    if (query.startsWith('query Page')) {
+      const field = /page: (\w+)\(/.exec(query)![1]!
+      const { id, after } = variables as { id: string; after: string }
+      if (id.startsWith('ROLLUP_')) return send(res, 200, { data: { node: { page: page(detailById(id.slice(7))!.checks, after) } } })
+      const thread = threadById(id)
+      if (thread) return send(res, 200, { data: { node: { page: page(thread.comments, after) } } })
+      const detail = detailById(id)!
+      if (!CONNECTION_FIELDS.has(field)) return send(res, 400, { message: `Unknown field ${field}` })
+      const result = page(detail[field as 'labels'] as unknown[], after)
+      if (field === 'reviewThreads') result.nodes = (result.nodes as StubThread[]).map(threadNode)
+      return send(res, 200, { data: { node: { page: result } } })
+    }
+    if (query.startsWith('mutation')) {
+      const target = detailById(variables.id)
+      if (target && query.includes('enablePullRequestAutoMerge')) target.autoMergeRequest = { mergeMethod: variables.m }
+      if (target && query.includes('disablePullRequestAutoMerge')) target.autoMergeRequest = null
+      if (target && query.includes('convertPullRequestToDraft')) target.isDraft = true
+      if (target && query.includes('markPullRequestReadyForReview')) target.isDraft = false
+      const thread = threadById(variables.id)
+      if (thread) thread.isResolved = !query.includes('unresolveReviewThread')
+      return send(res, 200, { data: {} })
+    }
+    send(res, 400, { message: 'Unknown query' })
+  }
+
+  const handle = async (req: IncomingMessage, res: ServerResponse, body: string) => {
     const url = new URL(req.url ?? '/', 'http://stub')
-    state.requests.push({ method: req.method ?? 'GET', path: url.pathname + url.search, auth: req.headers.authorization, body })
+    const method = req.method ?? 'GET'
+    state.requests.push({ method, path: url.pathname + url.search, auth: req.headers.authorization, body })
     if (url.pathname === '/login/device/code') {
       return send(res, 200, { device_code: 'dev-123', user_code: 'ABCD-1234', verification_uri: 'https://github.com/login/device', expires_in: 900, interval: 5 })
     }
     if (url.pathname === '/login/oauth/access_token') {
       return send(res, 200, state.tokenResponses.shift() ?? { error: 'authorization_pending' })
     }
+    if (url.pathname.startsWith('/signed-logs/')) {
+      if (req.headers.authorization) return send(res, 400, { message: 'Token forwarded to blob storage' })
+      res.writeHead(200, { 'content-type': 'text/plain' })
+      return void res.end(state.logs.get(Number(url.pathname.split('/').pop())) ?? '')
+    }
     if (req.headers.authorization !== `Bearer ${state.validToken}`) return send(res, 401, { message: 'Bad credentials' })
+    const failure = state.failures.findIndex((f) => (typeof f.path === 'string' ? url.pathname === f.path : f.path.test(url.pathname)))
+    if (failure >= 0 && state.failures[failure]!.skip) state.failures[failure]!.skip! -= 1
+    else if (failure >= 0) {
+      const f = state.failures.splice(failure, 1)[0]!
+      return send(res, f.status, f.body ?? { message: 'Stub failure' }, f.headers)
+    }
     if (url.pathname === '/user') return send(res, 200, { login: 'octocat', avatar_url: 'https://avatars/octocat.png' })
-    const pulls = /^\/repos\/([^/]+\/[^/]+)\/pulls$/.exec(url.pathname)
-    if (pulls) {
-      if (state.failingRepos.has(pulls[1]!)) return send(res, 502, { message: 'Bad gateway' })
-      const list = state.pulls.get(pulls[1]!) ?? []
+    if (url.pathname === '/graphql') return graphql(res, body)
+    const json = () => (body ? JSON.parse(body) : {})
+
+    const repoPath = /^\/repos\/([^/]+\/[^/]+)(\/.*)$/.exec(url.pathname)
+    if (!repoPath) return send(res, 404, { message: 'Not Found' })
+    const repo = repoPath[1]!
+    const rest = repoPath[2]!
+    const detailOf = (n: string) => state.details.get(`${repo}#${n}`)
+    let m: RegExpExecArray | null
+
+    if (rest === '/pulls' && method === 'GET') {
+      if (state.failingRepos.has(repo)) return send(res, 502, { message: 'Bad gateway' })
+      const wantState = url.searchParams.get('state') ?? 'open'
+      const wantHead = url.searchParams.get('head')
+      const list = (state.pulls.get(repo) ?? []).filter((p) =>
+        (wantState === 'all' || p.state === wantState) && (!wantHead || wantHead === `${(p.headRepo ?? repo).split('/')[0]}:${p.head}`))
       return send(res, 200, list.map((p) => ({
         number: p.number,
         title: p.title,
         state: p.state,
         draft: p.draft ?? false,
         merged_at: p.merged_at ?? null,
-        html_url: `https://github.com/${pulls[1]}/pull/${p.number}`,
+        html_url: `https://github.com/${repo}/pull/${p.number}`,
         updated_at: p.updated_at ?? new Date().toISOString(),
-        head: { ref: p.head },
+        head: { ref: p.head, repo: { full_name: p.headRepo ?? repo } },
+        base: { repo: { full_name: repo } },
       })))
+    }
+    if ((m = /^\/pulls\/(\d+)\/merge$/.exec(rest)) && method === 'PUT') {
+      const detail = detailOf(m[1]!)
+      if (detail) detail.state = 'MERGED'
+      return send(res, 200, { merged: true, message: 'Pull Request successfully merged' })
+    }
+    if ((m = /^\/pulls\/(\d+)$/.exec(rest))) {
+      const detail = detailOf(m[1]!)
+      if (method === 'PATCH' && detail) detail.state = json().state === 'closed' ? 'CLOSED' : 'OPEN'
+      return send(res, 200, { number: Number(m[1]), changed_files: state.changedFiles.get(`${repo}#${m[1]}`) ?? 0 })
+    }
+    if ((m = /^\/pulls\/(\d+)\/files$/.exec(rest))) {
+      const all = state.files.get(`${repo}#${m[1]}`) ?? []
+      const per = Number(url.searchParams.get('per_page') ?? 30)
+      const pageNo = Number(url.searchParams.get('page') ?? 1)
+      const more = pageNo * per < all.length
+      return send(res, 200, all.slice((pageNo - 1) * per, pageNo * per), more ? { link: `<${base}/repos/${repo}${rest}?page=${pageNo + 1}>; rel="next"` } : {})
+    }
+    if ((m = /^\/git\/blobs\/(\w+)$/.exec(rest))) {
+      const text = state.blobs.get(m[1]!)
+      if (text == null) return send(res, 404, { message: 'Not Found' })
+      return send(res, 200, { sha: m[1], encoding: 'base64', content: Buffer.from(text).toString('base64') })
+    }
+    if ((m = /^\/issues\/(\d+)\/comments$/.exec(rest)) && method === 'POST') {
+      const detail = detailOf(m[1]!)
+      const text = String(json().body)
+      const comment = { id: `IC_${(detail?.comments.length ?? 0) + 1}`, author: { login: 'octocat' }, bodyHTML: `<p>${text}</p>`, createdAt: '2026-10-05T00:00:00Z' }
+      detail?.comments.push(comment)
+      return send(res, 201, { node_id: comment.id, user: { login: 'octocat' }, body: text, body_html: comment.bodyHTML, created_at: comment.createdAt })
+    }
+    if ((m = /^\/issues\/(\d+)\/labels$/.exec(rest)) && method === 'POST') {
+      const detail = detailOf(m[1]!)!
+      for (const name of json().labels as string[]) {
+        const known = state.labels.get(repo)?.find((l) => l.name === name)
+        if (!detail.labels.some((l) => l.name === name)) detail.labels.push({ name, color: known?.color ?? 'ededed' })
+      }
+      return send(res, 200, detail.labels)
+    }
+    if ((m = /^\/issues\/(\d+)\/labels\/(.+)$/.exec(rest)) && method === 'DELETE') {
+      const detail = detailOf(m[1]!)!
+      const name = decodeURIComponent(m[2]!)
+      detail.labels = detail.labels.filter((l) => l.name !== name)
+      return send(res, 200, detail.labels)
+    }
+    if (rest === '/labels') return send(res, 200, state.labels.get(repo) ?? [])
+    if ((m = /^\/pulls\/(\d+)\/requested_reviewers$/.exec(rest))) {
+      const detail = detailOf(m[1]!)!
+      const logins = json().reviewers as string[]
+      if (method === 'POST') for (const login of logins) detail.reviewRequests.push({ id: `RR_${login}`, requestedReviewer: { login } })
+      else detail.reviewRequests = detail.reviewRequests.filter((r) => !logins.includes(r.requestedReviewer?.login ?? ''))
+      return send(res, method === 'POST' ? 201 : 200, { requested_reviewers: detail.reviewRequests.map((r) => ({ login: r.requestedReviewer?.login })) })
+    }
+    if ((m = /^\/pulls\/(\d+)\/reviews$/.exec(rest)) && method === 'POST') {
+      const detail = detailOf(m[1]!)
+      const { event, body: text } = json() as { event: string; body: string }
+      const word = event === 'APPROVE' ? 'APPROVED' : event === 'REQUEST_CHANGES' ? 'CHANGES_REQUESTED' : 'COMMENTED'
+      detail?.reviews.push({ id: `R_${detail.reviews.length + 1}`, author: { login: 'octocat' }, state: word, bodyHTML: text ? `<p>${text}</p>` : '', submittedAt: '2026-10-05T00:00:00Z' })
+      return send(res, 200, { id: 1, state: word })
+    }
+    if ((m = /^\/pulls\/(\d+)\/comments$/.exec(rest)) && method === 'POST') {
+      const detail = detailOf(m[1]!)
+      const { body: text, path, line, side } = json() as { body: string; path: string; line: number; side: string }
+      const n = (detail?.reviewThreads.length ?? 0) + 1
+      detail?.reviewThreads.push({ id: `T_new${n}`, isResolved: false, path, line, diffSide: side, comments: [{ id: `TC_new${n}`, databaseId: 9000 + n, author: { login: 'octocat' }, bodyHTML: `<p>${text}</p>`, createdAt: '2026-10-05T00:00:00Z' }] })
+      return send(res, 201, { id: 9000 + n })
+    }
+    if ((m = /^\/pulls\/(\d+)\/comments\/(\d+)\/replies$/.exec(rest)) && method === 'POST') {
+      const id = Number(m[2])
+      const thread = detailOf(m[1]!)?.reviewThreads.find((t) => t.comments.some((c) => c.databaseId === id))
+      thread?.comments.push({ id: `TC_reply${thread.comments.length}`, databaseId: 9500 + thread.comments.length, author: { login: 'octocat' }, bodyHTML: `<p>${json().body}</p>`, createdAt: '2026-10-05T00:00:00Z' })
+      return send(res, 201, { id: 9500 })
+    }
+    if ((m = /^\/actions\/runs\/(\d+)\/jobs$/.exec(rest))) return send(res, 200, { total_count: 1, jobs: state.jobs.get(Number(m[1])) ?? [] })
+    if ((m = /^\/actions\/runs\/(\d+)\/rerun-failed-jobs$/.exec(rest)) && method === 'POST') return send(res, 201, {})
+    if ((m = /^\/actions\/jobs\/(\d+)\/logs$/.exec(rest))) {
+      res.writeHead(302, { location: `${base}/signed-logs/${m[1]}` })
+      return void res.end()
     }
     send(res, 404, { message: 'Not Found' })
   }
   const server = createServer((req, res) => {
     let body = ''
     req.on('data', (chunk) => (body += chunk))
-    req.on('end', () => handle(req, res, body))
+    req.on('end', () => void handle(req, res, body))
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   return {
     ...state,
     state,
     base,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    close: () => new Promise<void>((resolve) => {
+      server.closeAllConnections()
+      server.close(() => resolve())
+    }),
   }
 }

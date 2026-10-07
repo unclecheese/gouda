@@ -51,3 +51,42 @@ export function diffLines(diff: string): DiffLine[] {
   }
   return lines
 }
+
+/** Lines a diff leaves out: new-side lines `from` to `to` (to the end of the file when `to` is null), starting at old line `oldFrom`. */
+export type DiffGap = { kind: 'gap'; from: number; to: number | null; oldFrom: number }
+export type DiffRow = DiffLine | DiffGap
+
+const HUNK = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/
+
+/** The diff's lines with a gap row wherever lines were left out: before, between and after the hunks. */
+export function withGaps(lines: DiffLine[]): DiffRow[] {
+  const rows: DiffRow[] = []
+  let nextNew = 1
+  let nextOld = 1
+  let sawHunk = false
+  for (const line of lines) {
+    if (line.kind === 'hunk') {
+      const match = HUNK.exec(line.text)
+      if (match) {
+        const newStart = Number(match[1])
+        if (newStart > nextNew) rows.push({ kind: 'gap', from: nextNew, to: newStart - 1, oldFrom: nextOld })
+        sawHunk = true
+      }
+    }
+    if (line.kind === 'context' || line.kind === 'add') nextNew = line.new + 1
+    if (line.kind === 'context' || line.kind === 'del') nextOld = line.old + 1
+    rows.push(line)
+  }
+  if (sawHunk) rows.push({ kind: 'gap', from: nextNew, to: null, oldFrom: nextOld })
+  return rows
+}
+
+/** A gap's lines as context, cut from the file's full new-side text. Empty when the gap runs past the end. */
+export function expandGap(gap: DiffGap, text: string): DiffLine[] {
+  const all = text.split('\n')
+  if (all.at(-1) === '') all.pop()
+  const last = Math.min(gap.to ?? all.length, all.length)
+  const lines: DiffLine[] = []
+  for (let n = gap.from; n <= last; n++) lines.push({ kind: 'context', old: gap.oldFrom + (n - gap.from), new: n, text: all[n - 1]! })
+  return lines
+}
