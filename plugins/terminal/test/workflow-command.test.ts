@@ -28,15 +28,15 @@ async function boot() {
   return { svc, worktree }
 }
 
-const workflow = (worktree: Worktree, file: string, steps: Array<{ id: string; with: string }>) => {
+const workflow = (worktree: Worktree, file: string, steps: Array<{ id: string; with: string }>, header = '') => {
   mkdirSync(join(worktree.path, '.gouda', 'workflows'), { recursive: true })
   const text = steps.map((step) => `[[steps]]\nid = "${step.id}"\nname = "${step.id}"\nkind = "terminal:command"\n[steps.with]\n${step.with}\n`).join('\n')
-  writeFileSync(join(worktree.path, '.gouda', 'workflows', `${file}.toml`), `format_version = 1\nname = "${file}"\n${text}`)
+  writeFileSync(join(worktree.path, '.gouda', 'workflows', `${file}.toml`), `format_version = 1\nname = "${file}"\n${header}\n${text}`)
   return `repo:${file}`
 }
 
-async function run(svc: TestService, worktree: Worktree, workflowId: string) {
-  const started = await svc.post(`/v1/worktrees/${worktree.id}/workflow-runs`, { workflowId })
+async function run(svc: TestService, worktree: Worktree, workflowId: string, inputs?: Record<string, unknown>) {
+  const started = await svc.post(`/v1/worktrees/${worktree.id}/workflow-runs`, { workflowId, inputs })
   expect(started.status).toBe(201)
   return waitFor(async () => {
     const detail = (await svc.get(`/v1/workflow-runs/${(started.body as WorkflowRunDetail).id}`)).body as WorkflowRunDetail
@@ -59,6 +59,22 @@ test('commands run in order in the worktree, each producing its exit code and ou
   ])
   expect(detail.steps[0]!.inputs).toEqual({ with: { command: 'printf hello > note.txt; pwd' } })
   expect(detail.steps[0]!.result).toEqual({ durationMs: expect.any(Number) })
+})
+
+test('a command is rendered from the run’s inputs and the steps before it', async () => {
+  const { svc, worktree } = await boot()
+  const id = workflow(worktree, 'templated', [
+    { id: 'branch', with: 'command = "printf %s ${inputs.branch}"' },
+    { id: 'echo', with: "command = \"printf %s '${steps.branch.output}'; printf ' %s' ${inputs.count}\"" },
+  ], '[[inputs]]\nname = "branch"\nrequired = true\n[[inputs]]\nname = "count"\nschema_json = \'{"type":"number"}\'\ndefault_json = "3"\n')
+
+  const detail = await run(svc, worktree, id, { branch: 'feature/x' })
+  expect(detail.status).toBe('done')
+  expect(detail.steps.map((s) => [s.stepId, (s.inputs as { with: { command: string } }).with.command])).toEqual([
+    ['branch', 'printf %s feature/x'],
+    ['echo', `printf %s '{"exitCode":0,"stdout":"feature/x","stderr":"","truncated":false}'; printf ' %s' 3`],
+  ])
+  expect(detail.steps[1]!.structured).toMatchObject({ stdout: '{"exitCode":0,"stdout":"feature/x","stderr":"","truncated":false} 3' })
 })
 
 test('a non-zero exit fails the step and halts the run', async () => {

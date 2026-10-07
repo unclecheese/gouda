@@ -19,7 +19,6 @@ export function Workflows() {
       worktreeId={app.worktree()?.id ?? null}
       worktreeName={(id) => app.data.worktrees.find((w) => w.id === id)?.name}
       onOpenRun={openRun}
-      onError={app.fail}
     />
   )
 }

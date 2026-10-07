@@ -179,6 +179,70 @@ test('starting refuses an unknown workflow, an unreadable one and an archived wo
   expect(archived.status).toBe(409)
 })
 
+const INPUTS = `
+[[inputs]]
+name = "issue"
+label = "Issue"
+required = true
+
+[[inputs]]
+name = "focus"
+default = "anything"
+
+[[inputs]]
+name = "tries"
+schema_json = '{"type":"number"}'
+default_json = "2"
+
+[[inputs]]
+name = "env"
+schema_json = '{"type":"string","enum":["staging","production"]}'
+
+[[inputs]]
+name = "dry"
+schema_json = '{"type":"boolean"}'
+`
+
+test('starting fills defaults, freezes the inputs into the run and renders them into each step', async () => {
+  const { svc, worktree, log } = await boot()
+  write(worktree.path, 'fix', `format_version = 1\nname = "Fix"\n${INPUTS}
+${step('plan', 'say = "Plan for ${inputs.issue} (${inputs.focus}, ${inputs.tries} tries, ${inputs.env})"')}
+${step('apply', 'say = "Apply: ${steps.plan.output}; dry ${inputs.dry}"\ndelayMs = 5')}`)
+
+  const res = await svc.post(`/v1/worktrees/${worktree.id}/workflow-runs`, { workflowId: 'repo:fix', inputs: { issue: 'It crashes', dry: true } })
+  expect(res.status).toBe(201)
+  const started = res.body as WorkflowRunDetail
+  expect(started.inputs).toEqual({ issue: 'It crashes', focus: 'anything', tries: 2, dry: true })
+
+  write(worktree.path, 'fix', `format_version = 1\nname = "Fix"\n${step('plan', 'say = "edited"')}`)
+  const run = await settled(svc, started.id)
+  expect(run.status).toBe('done')
+  expect(run.inputs).toEqual(started.inputs)
+  expect(run.steps.map((s) => [s.stepId, s.result])).toEqual([
+    ['plan', 'Plan for It crashes (anything, 2 tries, )'],
+    ['apply', 'Apply: Plan for It crashes (anything, 2 tries, ); dry true'],
+  ])
+  expect(run.steps[1]!.inputs).toEqual({ with: { say: 'Apply: Plan for It crashes (anything, 2 tries, ); dry true', delayMs: 5 } })
+  expect(log).toContain('start apply after plan=Plan for It crashes (anything, 2 tries, )')
+})
+
+test('starting refuses a missing required input, an undeclared one and a value of the wrong type, before any run exists', async () => {
+  const { svc, worktree, log } = await boot()
+  write(worktree.path, 'fix', `format_version = 1\nname = "Fix"\n${INPUTS}\n${step('plan', 'say = "${inputs.issue}"')}`)
+  const refuse = (inputs: unknown) => svc.post(`/v1/worktrees/${worktree.id}/workflow-runs`, { workflowId: 'repo:fix', inputs })
+
+  expect(await refuse({})).toEqual({ status: 400, body: { error: 'invalid_inputs', message: "workflow 'Fix' needs a value for input 'issue'" } })
+  expect(await refuse({ issue: 'x', branch: 'main' })).toEqual({ status: 400, body: { error: 'invalid_inputs', message: "workflow 'Fix' has no input 'branch'" } })
+  expect(await refuse({ issue: 'x', tries: 'three', env: 'dev' })).toEqual({
+    status: 400,
+    body: { error: 'invalid_inputs', message: "input 'tries' must be a number\ninput 'env' must be one of staging, production" },
+  })
+  expect((await refuse(['x'])).body).toEqual({ error: 'invalid_body', message: 'Inputs must be an object.' })
+
+  expect((await svc.get(`/v1/worktrees/${worktree.id}/workflow-runs`)).body).toEqual([])
+  expect(log).toEqual([])
+})
+
 test('a step whose kind isn’t available lists normally, but starting it is refused, naming the kind', async () => {
   const { svc, worktree } = await boot()
   write(worktree.path, 'ask', 'format_version = 1\nname = "Ask"\n[[steps]]\nid = "plan"\nname = "Plan"\nprompt = "Plan it"\n')
