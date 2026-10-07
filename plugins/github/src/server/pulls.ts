@@ -85,6 +85,6 @@ export class PullService {
   }
 
   async drain(): Promise<void> {
-    await Promise.allSettled([...this.#inFlight.values()])
+    await Promise.allSettled(this.#inFlight.values())
   }
 }

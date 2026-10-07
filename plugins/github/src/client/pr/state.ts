@@ -1,5 +1,5 @@
-import { createMemo, createSignal, onCleanup } from 'solid-js'
-import type { PrSynced, PullDetail } from '../../contract.ts'
+import { createMemo, createResource, createSignal, onCleanup } from 'solid-js'
+import type { PrSynced, PullConflicts, PullDetail } from '../../contract.ts'
 import type { GitHubApi } from '../api.ts'
 import { actionFailure, reviewDecision, type ActionFailure } from './model.ts'
 
@@ -36,6 +36,14 @@ export function createPull(scope: PullScope) {
     window.removeEventListener('focus', onFocus)
   })
 
+  const conflicting = () => detail()?.pull?.mergeable === 'CONFLICTING'
+  const [conflicts] = createResource(
+    () => (conflicting() ? { base: detail()?.pull?.baseRef ?? '' } : false),
+    ({ base }) => api.get<PullConflicts>(path(`/conflicts?base=${encodeURIComponent(base)}`)).catch((): PullConflicts => ({ available: false, files: [] })),
+  )
+  const [fileRequest, setFileRequest] = createSignal<{ path: string; at: number } | null>(null)
+  const [mergeMethod, setMergeMethod] = createSignal('squash')
+
   /** Runs an action, re-reads the pull after it, and keeps its failure for the overview to show. */
   const run = async (name: string, work: () => Promise<unknown>): Promise<boolean> => {
     setBusy(name)
@@ -66,6 +74,14 @@ export function createPull(scope: PullScope) {
     setActionFailure: (error: unknown) => setActionFailed(actionFailure(error)),
     busy,
     run,
+    conflicting,
+    conflicts: () => (conflicts.loading ? undefined : conflicts()),
+    conflictsLoading: () => conflicts.loading,
+    /** Asks the diff to show a file; the time makes asking twice scroll twice. */
+    openFile: (file: string) => setFileRequest({ path: file, at: Date.now() }),
+    fileRequest,
+    mergeMethod,
+    setMergeMethod,
     post: <T,>(suffix: string, body?: unknown) => api.post<T>(path(suffix), body),
     del: <T,>(suffix: string) => api.del<T>(path(suffix)),
     api,

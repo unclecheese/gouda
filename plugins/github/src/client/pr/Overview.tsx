@@ -1,13 +1,21 @@
-import { createMemo, Show } from 'solid-js'
-import { Alert, Avatar, Badge, Button, Chip, Facts, StatusDot, type Fact } from '@gouda/ui/kit.tsx'
+import { createMemo, For, Show } from 'solid-js'
+import { Alert, Avatar, Badge, Button, Chip, ConfirmButton, Facts, StatusDot, type Fact } from '@gouda/ui/kit.tsx'
 import { avatarUrl, checksState, checksSummary, CHECKS_TONE, relativeAge } from './model.ts'
 import type { Pull } from './state.ts'
 
 const STATE_WORD: Record<string, string> = { open: 'Open', draft: 'Draft', closed: 'Closed', merged: 'Merged' }
 
+const MERGE_METHODS = [
+  { value: 'squash', label: 'Squash and merge' },
+  { value: 'merge', label: 'Create a merge commit' },
+  { value: 'rebase', label: 'Rebase and merge' },
+]
+const MERGE_METHOD_WORD: Record<string, string> = { squash: 'squash', merge: 'merge commit', rebase: 'rebase' }
+
 /** What the pull request is, where it stands, and the verbs that change that. */
 export function Overview(props: { pull: Pull; onReconnect(): void }) {
   const pull = () => props.pull.pull()
+  const busy = () => props.pull.busy() != null
   const state = () => (pull()?.draft ? 'draft' : pull()?.state ?? 'open')
   const stateTone = () => (state() === 'open' ? 'ok' : state() === 'draft' ? 'neutral' : 'accent')
 
@@ -62,6 +70,14 @@ export function Overview(props: { pull: Pull; onReconnect(): void }) {
         <h2 class="pr-title">{pull()?.title}</h2>
       </div>
       <Facts items={facts()} />
+      <Show when={state() !== 'closed' && state() !== 'merged'}>
+        <MergeBox pull={props.pull} />
+      </Show>
+      <Show when={state() === 'closed'}>
+        <div class="pr-actions">
+          <Button disabled={busy()} onClick={() => void props.pull.run('reopen', () => props.pull.post('/reopen'))}>Reopen</Button>
+        </div>
+      </Show>
       <Show when={props.pull.actionError()}>
         {(text) => (
           <Alert actions={props.pull.actionNeedsReconnect() ? <Button onClick={() => props.onReconnect()}>Reconnect GitHub</Button> : undefined}>
@@ -69,6 +85,77 @@ export function Overview(props: { pull: Pull; onReconnect(): void }) {
           </Alert>
         )}
       </Show>
+      <Show when={props.pull.conflicting()}>
+        <Alert tone="warn" title="This branch has conflicts">
+          <Show
+            when={props.pull.conflicts()?.available}
+            fallback={props.pull.conflictsLoading() ? 'Checking for conflicting files…' : 'Map this repository to a local checkout to list the conflicting files.'}
+          >
+            <div class="pr-conflicts" aria-label="Conflicting files">
+              <For each={props.pull.conflicts()!.files}>
+                {(file) => (
+                  <button type="button" class="pr-row" title={file} onClick={() => props.pull.openFile(file)}>
+                    <Badge tone="warn">!</Badge>
+                    <span class="pr-row-text">{file}</span>
+                  </button>
+                )}
+              </For>
+            </div>
+          </Show>
+        </Alert>
+      </Show>
+    </div>
+  )
+}
+
+/** Two rows: the one primary verb for this state, then the quieter ones. A draft can't merge, so its primary is the way out of draft. */
+function MergeBox(props: { pull: Pull }) {
+  const p = () => props.pull.pull()
+  const busy = () => props.pull.busy() != null
+  const run = props.pull.run
+  const draft = () => p()?.draft === true
+  const autoMerge = () => !draft() && p()?.autoMergeEnabled === true
+  const blocked = () => !draft() && !autoMerge() && p()?.mergeStateStatus === 'BLOCKED'
+  const method = props.pull.mergeMethod
+  return (
+    <div class="pr-merge">
+      <div class="pr-actions">
+        <Show when={draft()}>
+          <Button variant="filled" disabled={busy()} onClick={() => void run('ready', () => props.pull.post('/draft', { draft: false }))}>Ready for review</Button>
+        </Show>
+        <Show when={autoMerge()}>
+          <Button disabled={busy()} onClick={() => void run('auto-merge', () => props.pull.del('/auto-merge'))}>Turn off auto-merge</Button>
+          <span class="muted">Merges on its own when checks pass.</span>
+        </Show>
+        <Show when={blocked()}>
+          <Button disabled={busy()} onClick={() => void run('auto-merge', () => props.pull.post('/auto-merge', { method: method() }))}>
+            Enable auto-merge ({MERGE_METHOD_WORD[method()] ?? method()})
+          </Button>
+        </Show>
+        <Show when={!draft() && !autoMerge() && !blocked()}>
+          <Button
+            variant="filled"
+            disabled={busy() || props.pull.conflicting()}
+            title={props.pull.conflicting() ? 'Resolve merge conflicts before merging' : undefined}
+            onClick={() => void run('merge', () => props.pull.post('/merge', { method: method() }))}
+          >
+            Merge
+          </Button>
+        </Show>
+        <Show when={!draft() && !autoMerge()}>
+          <select class="g-select" aria-label="Merge method" value={method()} onChange={(e) => props.pull.setMergeMethod(e.currentTarget.value)}>
+            <For each={MERGE_METHODS}>{(m) => <option value={m.value}>{m.label}</option>}</For>
+          </select>
+        </Show>
+      </div>
+      <div class="pr-actions">
+        <Show when={!draft()}>
+          <Button variant="quiet" disabled={busy()} onClick={() => void run('draft', () => props.pull.post('/draft', { draft: true }))}>Convert to draft</Button>
+        </Show>
+        <ConfirmButton variant="quiet" confirmLabel="Close pull request?" disabled={busy()} onConfirm={() => void run('close', () => props.pull.post('/close'))}>
+          Close
+        </ConfirmButton>
+      </div>
     </div>
   )
 }
