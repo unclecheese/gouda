@@ -17,7 +17,7 @@
 //   slowjson <value> replies without a json block, then gives <value> in one when told to carry on
 //   refuse           declines the request
 //
-// Only the first line of a json reply's value counts, so material after the prompt doesn't reach the block.
+// Only the first line of an echo or json argument counts, so material sent after the prompt doesn't come back.
 // A prompt starting "Your turn ended" is a caller telling Claude to carry on.
 //
 // Session ids starting `ext-` stand for sessions started outside Gouda: loading one replays a short
@@ -110,9 +110,9 @@ class FakeAgent implements acp.Agent {
       }
       switch (command) {
         case 'echo': {
-          const mid = Math.ceil(arg.length / 2)
-          await this.#say(sessionId, arg.slice(0, mid), 'm1')
-          await this.#say(sessionId, arg.slice(mid), 'm1')
+          const mid = Math.ceil(value.length / 2)
+          await this.#say(sessionId, value.slice(0, mid), 'm1')
+          await this.#say(sessionId, value.slice(mid), 'm1')
           break
         }
         case 'tool':
