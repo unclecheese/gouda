@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PullDetail, Thread } from '../../contract.ts'
-import { actionFailure, checksState, checksSummary, checkStatusWord, conversationEntries, hasRenderableBody, relativeAge, reviewAction, reviewDecision } from './model.ts'
+import { splitJobLog, stripTimestamps, actionFailure, checksState, checksSummary, checkStatusWord, conversationEntries, hasRenderableBody, relativeAge, reviewAction, reviewDecision } from './model.ts'
 
 const baseDetail = (overrides: Partial<PullDetail> = {}): PullDetail => ({
   pull: null, labels: [], reviews: [], requestedReviewers: [], comments: [], commits: [], checks: [], threads: [], ...overrides,
@@ -118,4 +118,26 @@ it('ages read like acorn', () => {
   expect(relativeAge(now - 5 * 60_000, now)).toBe('5m ago')
   expect(relativeAge(now - 3 * 3_600_000, now)).toBe('3h ago')
   expect(relativeAge(now - 2 * 86_400_000, now)).toBe('2d ago')
+})
+
+describe('splitJobLog', () => {
+  const ts = (s: string) => `2024-06-29T12:34:56.1234567Z ${s}`
+
+  it('strips timestamps and CRLF', () => {
+    expect(stripTimestamps(`${ts('hello')}\r\n${ts('world')}`)).toBe('hello\nworld')
+  })
+
+  it('slices per step when the groups match the steps', () => {
+    const log = [ts('##[group]Set up job'), ts('a'), ts('##[endgroup]'), ts('##[group]Run tests'), ts('b'), ts('##[endgroup]')].join('\n')
+    const { byStep } = splitJobLog(log, [{ number: 1 }, { number: 2 }])
+    expect(byStep.get(1)).toBe('##[group]Set up job\na\n##[endgroup]')
+    expect(byStep.get(2)).toBe('##[group]Run tests\nb\n##[endgroup]')
+  })
+
+  it('gives no slices when the counts differ', () => {
+    const log = [ts('##[group]only one'), ts('x'), ts('##[endgroup]')].join('\n')
+    const { byStep, full } = splitJobLog(log, [{ number: 1 }, { number: 2 }])
+    expect(byStep.size).toBe(0)
+    expect(full).toContain('##[group]only one')
+  })
 })

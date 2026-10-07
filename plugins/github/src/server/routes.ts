@@ -1,7 +1,7 @@
 import { exec } from '@gouda/server/exec.ts'
 import { badRequest } from '@gouda/server/http.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
-import type { PullConflicts } from '../contract.ts'
+import type { PullConflicts, RunJob } from '../contract.ts'
 import { failure, ghError, notLoaded } from './errors.ts'
 import type { PullService } from './pulls.ts'
 
@@ -121,5 +121,49 @@ export function pullRoutes(ctx: ServiceContext, pulls: PullService): void {
     if (merged.code === 0) return c.json({ available: true, files: [] } satisfies PullConflicts)
     if (merged.code === 1) return c.json({ available: true, files: conflictNames(merged.stdout) } satisfies PullConflicts)
     return c.json(unavailable)
+  })
+}
+
+/** GitHub Actions reads and re-runs for the checks section. Uncached: job logs go stale fast. */
+export function actionsRoutes(ctx: ServiceContext, pulls: PullService): void {
+  const { app } = ctx
+  const base = '/v1/github/repos/:owner/:repo/actions'
+  const repoOf = (c: RouteContext) => `${c.req.param('owner')}/${c.req.param('repo')}`
+  const idOf = (c: RouteContext, name: string) => {
+    const id = Number(c.req.param(name))
+    if (!Number.isInteger(id) || id <= 0) throw badRequest('bad_id', 'That is not a run or job id.')
+    return id
+  }
+
+  app.get(`${base}/runs/:runId/jobs`, async (c) => {
+    const res = await pulls.client.restOk(await pulls.token(), `/repos/${repoOf(c)}/actions/runs/${idOf(c, 'runId')}/jobs?per_page=100`)
+    const { jobs = [] } = (await res.json()) as { jobs?: RunJob[] }
+    return c.json({
+      jobs: jobs.map((j) => ({
+        id: j.id,
+        name: j.name,
+        status: j.status,
+        conclusion: j.conclusion,
+        steps: (j.steps ?? []).map((s) => ({ number: s.number, name: s.name, status: s.status, conclusion: s.conclusion })),
+      })),
+    })
+  })
+
+  app.get(`${base}/jobs/:jobId/logs`, async (c) => {
+    const res = await pulls.client.rest(await pulls.token(), `/repos/${repoOf(c)}/actions/jobs/${idOf(c, 'jobId')}/logs`, { redirect: 'manual' })
+    const location = res.headers.get('location')
+    if (res.status >= 300 && res.status < 400 && location) {
+      const blob = await fetch(location, { signal: AbortSignal.timeout(30_000) })
+      if (!blob.ok) throw failure(502, 'github_unavailable')
+      return c.json({ text: await blob.text() })
+    }
+    const error = ghError(res)
+    if (error) throw error
+    return c.json({ text: await res.text() })
+  })
+
+  app.post(`${base}/runs/:runId/rerun`, async (c) => {
+    await pulls.client.restOk(await pulls.token(), `/repos/${repoOf(c)}/actions/runs/${idOf(c, 'runId')}/rerun-failed-jobs`, { method: 'POST' })
+    return c.json({ ok: true })
   })
 }

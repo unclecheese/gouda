@@ -1,6 +1,6 @@
 import { createMemo, For, Show } from 'solid-js'
 import { Alert, Avatar, Badge, Button, Chip, ConfirmButton, Facts, StatusDot, type Fact } from '@gouda/ui/kit.tsx'
-import { avatarUrl, checksState, checksSummary, CHECKS_TONE, relativeAge } from './model.ts'
+import { avatarUrl, checksDot, checksSummary, relativeAge } from './model.ts'
 import type { Pull } from './state.ts'
 
 const STATE_WORD: Record<string, string> = { open: 'Open', draft: 'Draft', closed: 'Closed', merged: 'Merged' }
@@ -32,10 +32,9 @@ export function Overview(props: { pull: Pull; onReconnect(): void }) {
   const checksFact = () => {
     const checks = props.pull.detail()?.checks ?? []
     if (!checks.length) return <span class="muted">No checks</span>
-    const tone = CHECKS_TONE[checksState(checks)]
     return (
       <>
-        <StatusDot tone={tone === 'mixed' ? 'danger' : tone} mixed={tone === 'mixed'} />
+        <StatusDot {...checksDot(checks)} />
         <span>{checksSummary(checks)}</span>
       </>
     )

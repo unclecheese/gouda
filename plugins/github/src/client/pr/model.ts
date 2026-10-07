@@ -46,7 +46,13 @@ export function checksState(checks: readonly Pick<Check, 'status'>[]): ChecksSta
 
 export type Tone = 'ok' | 'warn' | 'danger' | 'muted'
 
-export const CHECKS_TONE: Record<ChecksState, Tone | 'mixed'> = { success: 'ok', failure: 'danger', pending: 'warn', mixed: 'mixed' }
+const CHECKS_TONE: Record<ChecksState, Tone> = { success: 'ok', failure: 'danger', pending: 'warn', mixed: 'danger' }
+
+/** The rollup dot: its tone, and whether it's split red and amber. */
+export function checksDot(checks: readonly Pick<Check, 'status'>[]): { tone: Tone; mixed: boolean } {
+  const state = checksState(checks)
+  return { tone: CHECKS_TONE[state], mixed: state === 'mixed' }
+}
 
 /** The tone of one check's dot in the Checks section. */
 export function checkStatusTone(status: string | null): Tone {
@@ -206,4 +212,33 @@ export function conversationEntries(data: PullDetail | null | undefined): Conver
     return { ...entry, key: count === 1 ? base : `${base}#${count}` } as ConversationEntry
   })
   return keyed.sort(byTime)
+}
+
+const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T[\d:.]+Z\s/
+
+export function stripTimestamps(text: string): string {
+  return text.replace(/\r\n/g, '\n').split('\n').map((line) => line.replace(TIMESTAMP, '')).join('\n')
+}
+
+/**
+ * A job's log cut into one slice per step. GitHub logs are one blob per job, each line timestamped,
+ * with every step a top-level `##[group]` section in order; when the sections and steps don't line
+ * up one to one, no step gets a slice and the whole log stands in.
+ */
+export function splitJobLog(text: string, steps: Array<{ number: number }>): { byStep: Map<number, string>; full: string } {
+  const full = stripTimestamps(text)
+  const byStep = new Map<number, string>()
+  const sections: string[] = []
+  let current: string[] | null = null
+  for (const line of full.split('\n')) {
+    if (line.startsWith('##[group]')) {
+      if (current) sections.push(current.join('\n'))
+      current = [line]
+    } else if (current) {
+      current.push(line)
+    }
+  }
+  if (current) sections.push(current.join('\n'))
+  if (sections.length === steps.length) steps.forEach((s, i) => byStep.set(s.number, sections[i]!))
+  return { byStep, full }
 }

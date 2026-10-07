@@ -6,7 +6,7 @@ import { GitHubClient, GitHubUnauthorized } from './client.ts'
 import { openGitHubDatabase } from './db.ts'
 import { PrMirror } from './mirror.ts'
 import { PullService } from './pulls.ts'
-import { pullRoutes } from './routes.ts'
+import { actionsRoutes, pullRoutes } from './routes.ts'
 import { discoveredPull, linkPulls, PrLinks } from './pr-sync.ts'
 
 const DEFAULT_CLIENT_ID = 'Ov23liRC5Y5yDF7BTSeg'
@@ -137,6 +137,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): ServerPlugin {
       })
       app.get('/v1/github/prs', (c) => c.json(links.all()))
       pullRoutes(ctx, pulls)
+      actionsRoutes(ctx, pulls)
     },
   }
 }

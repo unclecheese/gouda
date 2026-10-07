@@ -317,8 +317,12 @@ export function Facts(props: { items: Fact[] }) {
 }
 
 /** A titled section that folds closed. */
-export function Fold(props: ParentProps<{ title: string; count?: number; leading?: JSX.Element; actions?: JSX.Element; defaultOpen?: boolean }>) {
-  const [open, setOpen] = createSignal(props.defaultOpen ?? true)
+export function Fold(props: ParentProps<{ title: string; count?: number; leading?: JSX.Element; actions?: JSX.Element; defaultOpen?: boolean; onToggle?(open: boolean): void }>) {
+  const [open, setOpenSignal] = createSignal(props.defaultOpen ?? true)
+  const setOpen = (next: boolean) => {
+    setOpenSignal(next)
+    props.onToggle?.(next)
+  }
   return (
     <section class="g-fold" data-open={open() ? '' : undefined} aria-label={props.title}>
       <div class="g-fold-head">

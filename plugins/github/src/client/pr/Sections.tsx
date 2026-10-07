@@ -1,12 +1,14 @@
 import { Show } from 'solid-js'
-import { Fold, IconButton } from '@gouda/ui/kit.tsx'
-import { hasRenderableBody } from './model.ts'
+import { Fold, IconButton, StatusDot } from '@gouda/ui/kit.tsx'
+import { Checks } from './Checks.tsx'
+import { checksDot, checksSummary, hasRenderableBody } from './model.ts'
 import { HtmlBody, htmlText } from './HtmlBody.tsx'
 import type { Pull } from './state.ts'
 
 /** The folds under the overview, in acorn's order. A section with nothing to say is left out. */
 export function Sections(props: { pull: Pull; onOpen(url: string): void }) {
   const body = () => props.pull.pull()?.body ?? null
+  const checks = () => props.pull.detail()?.checks ?? []
   return (
     <>
       <Show when={hasRenderableBody(body())}>
@@ -15,6 +17,15 @@ export function Sections(props: { pull: Pull; onOpen(url: string): void }) {
           actions={<IconButton icon="copy" title="Copy description" size={13} onClick={() => void navigator.clipboard?.writeText(htmlText(body()!))} />}
         >
           <HtmlBody html={body()!} onOpen={props.onOpen} />
+        </Fold>
+      </Show>
+      <Show when={checks().length}>
+        <Fold
+          title="Checks"
+          count={checks().length}
+          leading={<StatusDot {...checksDot(checks())} title={checksSummary(checks())} />}
+        >
+          <Checks pull={props.pull} onOpen={props.onOpen} />
         </Fold>
       </Show>
     </>
