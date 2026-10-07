@@ -16,6 +16,11 @@ const STATEMENT_TIMEOUT_MS = 15_000
 // Any other statement may have changed the tables, so it drops the cached catalog.
 const DATA_COMMANDS = new Set(['SELECT', 'INSERT', 'UPDATE', 'DELETE'])
 
+// Comments, string literals and dollar-quoted bodies, which can't start a statement or hold its INTO.
+const NOT_CODE = /--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'|\$([A-Za-z_]\w*)?\$[\s\S]*?\$\1\$/g
+const DDL_START = /^\s*(CREATE|ALTER|DROP|TRUNCATE|COMMENT|GRANT|REVOKE|IMPORT)\b/i
+const SELECT_INTO = /(?<!\b(INSERT|MERGE)\s+)\bINTO\b/i
+
 // Postgres's error for several statements in an extended-protocol query, and for any other syntax error.
 const SYNTAX_ERROR = '42601'
 
@@ -38,6 +43,15 @@ export const cell = (value: unknown): DatabaseCell => {
   if (value instanceof Date) return value.toISOString()
   if (typeof value === 'object') return JSON.stringify(value)
   return String(value)
+}
+
+/**
+ * Whether `sql` may have made or dropped a table even though every statement reported a data command,
+ * as `CREATE TABLE … AS` and `SELECT … INTO` do. Errs towards yes.
+ */
+export const mayChangeSchema = (sql: string): boolean => {
+  const code = sql.replace(NOT_CODE, ' ')
+  return SELECT_INTO.test(code) || code.split(';').some((statement) => DDL_START.test(statement))
 }
 
 const capped = (read: Read): Read => (read.rows.length > MAX_ROWS ? { ...read, rows: read.rows.slice(0, MAX_ROWS), truncated: true } : read)
@@ -139,7 +153,7 @@ export class DatabaseEngine {
       if (params.length || (error as { code?: string }).code !== SYNTAX_ERROR) throw error
       results = await this.#transaction(connection, (client) => readScript(client, sql))
     }
-    if (results.some((r) => r.command && !DATA_COMMANDS.has(r.command))) {
+    if (results.some((r) => r.command && !DATA_COMMANDS.has(r.command)) || mayChangeSchema(sql)) {
       connection.catalog = undefined
       this.#onSchemaChange(worktreeId)
     }

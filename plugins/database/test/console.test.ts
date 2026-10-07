@@ -127,3 +127,19 @@ test('a statement other than SELECT, INSERT, UPDATE or DELETE refreshes the cata
   expect((await svc.get(`${base()}/tables`)).body).toHaveLength(4)
   events.close()
 })
+
+test('CREATE TABLE … AS and SELECT … INTO report SELECT, but still refresh the catalog and say the schema changed', async () => {
+  await pg.exec("CREATE TABLE users (id serial PRIMARY KEY, email text); INSERT INTO users (email) VALUES ('ada@example.com');")
+  await svc.post(`${base()}/connect`)
+  expect((await svc.get(`${base()}/tables`)).body).toHaveLength(1)
+  const events = await svc.events()
+
+  expect((await query('/* copy */ CREATE TABLE emails AS SELECT email FROM users')).command).toBe('SELECT')
+  expect((await events.next((m) => m.channel === 'database:schema-changed')).payload).toEqual({ worktreeId: worktree.id })
+  expect((await svc.get(`${base()}/tables`)).body).toHaveLength(2)
+
+  expect((await query("SELECT id, '-- not a comment' AS note\n-- INTO is in this comment only\nINTO ids FROM users")).command).toBe('SELECT')
+  expect((await events.next((m) => m.channel === 'database:schema-changed')).payload).toEqual({ worktreeId: worktree.id })
+  expect((await svc.get(`${base()}/tables`)).body).toHaveLength(3)
+  events.close()
+})
