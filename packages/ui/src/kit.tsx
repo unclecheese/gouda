@@ -415,9 +415,10 @@ export function Alert(props: ParentProps<{ tone?: 'warn' | 'danger'; title?: str
   )
 }
 
-/** A button that opens a filterable list; picking a row closes it. */
+/** A button that opens a filterable list; picking a row closes it. With `onRemove`, each row gets a remove button. */
 export function Picker<T>(props: {
   label: string
+  icon?: IconName
   placeholder: string
   emptyText: string
   results(query: string): T[]
@@ -425,6 +426,8 @@ export function Picker<T>(props: {
   leading?(item: T): JSX.Element
   onOpen?(): void
   onSelect(item: T): void
+  onRemove?(item: T): void
+  removeLabel?: string
 }) {
   const [open, setOpen] = createSignal(false)
   const [query, setQuery] = createSignal('')
@@ -440,18 +443,30 @@ export function Picker<T>(props: {
   onCleanup(() => window.removeEventListener('mousedown', onDown, true))
   return (
     <div class="g-picker" ref={ref}>
-      <Button variant="quiet" icon="plus" onClick={() => (open() ? close() : (setOpen(true), props.onOpen?.()))}>{props.label}</Button>
+      <Button variant="quiet" icon={props.icon ?? 'plus'} onClick={() => (open() ? close() : (setOpen(true), props.onOpen?.()))}>{props.label}</Button>
       <Show when={open()}>
         <div class="g-picker-pop" onKeyDown={(e) => e.key === 'Escape' && close()}>
           <TextInput autofocus placeholder={props.placeholder} aria-label={props.placeholder} value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
           <div class="g-picker-list" role="listbox">
             <For each={props.results(query())} fallback={<div class="g-picker-empty">{props.emptyText}</div>}>
-              {(item) => (
-                <button type="button" role="option" class="g-menu-item" onClick={() => { close(); props.onSelect(item) }}>
-                  {props.leading?.(item)}
-                  {props.rowLabel(item)}
-                </button>
-              )}
+              {(item) => {
+                const option = (
+                  <button type="button" role="option" class="g-menu-item" onClick={() => { close(); props.onSelect(item) }}>
+                    {props.leading?.(item)}
+                    {props.rowLabel(item)}
+                  </button>
+                )
+                return (
+                  <Show when={props.onRemove} fallback={option}>
+                    {(remove) => (
+                      <div class="g-picker-row">
+                        {option}
+                        <IconButton icon="trash" size={12} title={props.removeLabel ?? 'Remove'} onClick={() => remove()(item)} />
+                      </div>
+                    )}
+                  </Show>
+                )
+              }}
             </For>
           </div>
         </div>

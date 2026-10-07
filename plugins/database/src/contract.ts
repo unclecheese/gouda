@@ -44,9 +44,24 @@ export type DatabaseCompletion = { label: string; kind: DatabaseCompletionKind; 
 /** What `completions` returns: at most MAX_COMPLETIONS items, and none while the worktree isn't connected. */
 export type DatabaseCompletions = { items: DatabaseCompletion[] }
 
+/** A query kept for the project under a name, with notes on what it answers. */
+export type DatabaseSavedQuery = { id: string; name: string; notes: string; sql: string; createdAt: number; updatedAt: number }
+
+/** What saving a query sends. Saving under a name the project already has overwrites that query. */
+export type DatabaseSaveQuery = { name: string; notes: string; sql: string }
+
+/** Payload of `database:saved-queries-changed`: a query in the project was saved or deleted. */
+export type DatabaseSavedQueriesChanged = { projectId: string }
+
 export const MAX_ROWS = 500
 
 export const MAX_COMPLETIONS = 200
+
+export const MAX_QUERY_NAME = 80
+
+export const MAX_QUERY_NOTES = 2000
+
+export const MAX_QUERY_SQL = 20_000
 
 export const MAX_SCRATCH_BYTES = 2 * 1024 * 1024
 
