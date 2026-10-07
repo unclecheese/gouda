@@ -1,5 +1,5 @@
 import { onCleanup, onMount } from 'solid-js'
-import { Terminal as Xterm } from '@xterm/xterm'
+import { Terminal as Xterm, type ITerminalOptions } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import type { TerminalInput, TerminalNotice } from '../contract.ts'
@@ -8,42 +8,44 @@ const NERD_FONTS = "'Symbols Nerd Font Mono', 'JetBrainsMono Nerd Font', 'MesloL
 
 const token = (name: string, fallback: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback
 
+export const xtermOptions = (): ITerminalOptions => ({
+  fontFamily: `${token('--font-mono', 'monospace').replace(/,\s*monospace\s*$/, '')}, ${NERD_FONTS}, monospace`,
+  fontSize: 12.5,
+  lineHeight: 1.25,
+  cursorBlink: true,
+  allowProposedApi: false,
+  scrollback: 5000,
+  macOptionIsMeta: true,
+  theme: {
+    background: token('--surface', '#111318'),
+    foreground: token('--ink', '#e6e8ec'),
+    cursor: token('--accent', '#ff9357'),
+    cursorAccent: token('--surface', '#111318'),
+    selectionBackground: 'rgba(255, 147, 87, 0.25)',
+    black: '#22252c',
+    brightBlack: '#6b7482',
+    red: '#e5534b',
+    brightRed: '#f47067',
+    green: '#2ea043',
+    brightGreen: '#57ab5a',
+    yellow: '#d29922',
+    brightYellow: '#e3b341',
+    blue: '#539bf5',
+    brightBlue: '#6cb6ff',
+    magenta: '#b083f0',
+    brightMagenta: '#dcbdfb',
+    cyan: '#39c5cf',
+    brightCyan: '#56d4dd',
+    white: '#d5d9e0',
+    brightWhite: '#ffffff',
+  },
+})
+
 export function XtermPane(props: { url: string }) {
   let host!: HTMLDivElement
 
   onMount(() => {
-    const term = new Xterm({
-      fontFamily: `${token('--font-mono', 'monospace').replace(/,\s*monospace\s*$/, '')}, ${NERD_FONTS}, monospace`,
-      fontSize: 12.5,
-      lineHeight: 1.25,
-      cursorBlink: true,
-      allowProposedApi: false,
-      scrollback: 5000,
-      macOptionIsMeta: true,
-      theme: {
-        background: token('--surface', '#111318'),
-        foreground: token('--ink', '#e6e8ec'),
-        cursor: token('--accent', '#ff9357'),
-        cursorAccent: token('--surface', '#111318'),
-        selectionBackground: 'rgba(255, 147, 87, 0.25)',
-        black: '#22252c',
-        brightBlack: '#6b7482',
-        red: '#e5534b',
-        brightRed: '#f47067',
-        green: '#2ea043',
-        brightGreen: '#57ab5a',
-        yellow: '#d29922',
-        brightYellow: '#e3b341',
-        blue: '#539bf5',
-        brightBlue: '#6cb6ff',
-        magenta: '#b083f0',
-        brightMagenta: '#dcbdfb',
-        cyan: '#39c5cf',
-        brightCyan: '#56d4dd',
-        white: '#d5d9e0',
-        brightWhite: '#ffffff',
-      },
-    })
+    const term = new Xterm(xtermOptions())
     const fit = new FitAddon()
     term.loadAddon(fit)
     term.open(host)

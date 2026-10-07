@@ -3,7 +3,7 @@ import type { Settings } from '@gouda/protocol/domain.ts'
 import { Button, Dialog, Field, Label, TextInput } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
 
-export function SettingsDialog(props: { github: () => JSX.Element }) {
+export function SettingsDialog(props: { github: () => JSX.Element; docker: () => JSX.Element }) {
   const app = useApp()
   const [settings, { mutate }] = createResource(() => app.api.get<Settings>('/v1/settings'))
   const [error, setError] = createSignal<string | null>(null)
@@ -45,6 +45,18 @@ export function SettingsDialog(props: { github: () => JSX.Element }) {
               <input type="checkbox" checked={s().needsInputSound !== false} onChange={(e) => save('needsInputSound', e.currentTarget.checked)} />
               Chime when a session needs you
             </label>
+            <section style={{ display: 'flex', 'flex-direction': 'column', gap: '10px' }}>
+              <Label>Docker</Label>
+              {props.docker()}
+              <label class="g-check">
+                <input type="checkbox" checked={s().dockerConfirmDestructive !== false} onChange={(e) => save('dockerConfirmDestructive', e.currentTarget.checked)} />
+                Ask twice before destructive actions
+              </label>
+              <label class="g-check">
+                <input type="checkbox" checked={s().dockerShowStopped !== false} onChange={(e) => save('dockerShowStopped', e.currentTarget.checked)} />
+                Show stopped containers in the Docker list
+              </label>
+            </section>
           </>
         )}
       </Show>

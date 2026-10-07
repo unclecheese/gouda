@@ -13,6 +13,8 @@ export type MainSlots = {
   notes: () => JSX.Element
   terminal: () => JSX.Element
   archive: () => JSX.Element
+  docker: () => JSX.Element
+  dockerTool: () => JSX.Element
   usage: () => JSX.Element
   onResumeSession(worktree: Worktree): void
 }
@@ -36,6 +38,7 @@ export function MainPanel(props: MainSlots) {
     <main class="main">
       <Switch>
         <Match when={app.ui.section === 'archive'}>{props.archive()}</Match>
+        <Match when={app.ui.section === 'docker'}>{props.docker()}</Match>
         <Match when={app.ui.section}>
           {(section) => (
             <ComingSoon
@@ -106,6 +109,7 @@ export function MainPanel(props: MainSlots) {
                 <Match when={app.ui.tool === 'agent'}>{props.agent()}</Match>
                 <Match when={app.ui.tool === 'changes'}>{props.changes()}</Match>
                 <Match when={app.ui.tool === 'terminal'}>{props.terminal()}</Match>
+                <Match when={app.ui.tool === 'docker'}>{props.dockerTool()}</Match>
               </Switch>
             </>
           )}

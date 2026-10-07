@@ -5,7 +5,7 @@ import type { TerminalApi } from './api.ts'
 import { XtermPane } from './XtermPane.tsx'
 import './terminal.css'
 
-export function TerminalView(props: { api: TerminalApi; worktreeId: string; onError(error: unknown): void }) {
+export function TerminalView(props: { api: TerminalApi; worktreeId: string; onError(error: unknown): void; initialId?: string | null }) {
   const [terminals, setTerminals] = createSignal<Terminal[] | null>(null)
   const [activeId, setActiveId] = createSignal<string | null>(null)
   const active = () => terminals()?.find((t) => t.id === activeId()) ?? terminals()?.[0] ?? null
@@ -19,7 +19,7 @@ export function TerminalView(props: { api: TerminalApi; worktreeId: string; onEr
   }
   createEffect(on(() => props.worktreeId, () => {
     setTerminals(null)
-    setActiveId(null)
+    setActiveId(props.initialId ?? null)
     void load()
   }))
   onCleanup(props.api.on('terminals:changed', (payload: { worktreeId: string }) => {

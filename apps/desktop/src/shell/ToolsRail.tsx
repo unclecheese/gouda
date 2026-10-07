@@ -8,6 +8,7 @@ export const TOOLS: Array<{ id: ToolId; icon: IconName; label: string; ready: bo
   { id: 'pr', icon: 'pr', label: 'Pull request', ready: false },
   { id: 'changes', icon: 'changes', label: 'Changes', ready: true },
   { id: 'notes', icon: 'notes', label: 'Notes', ready: true },
+  { id: 'docker', icon: 'docker', label: 'Docker', ready: true },
   { id: 'context', icon: 'context', label: 'Context', ready: false },
   { id: 'editor', icon: 'editor', label: 'Editor', ready: false },
   { id: 'database', icon: 'database', label: 'Database', ready: false },
@@ -19,7 +20,7 @@ export function ToolsRail() {
   const app = useApp()
   return (
     <nav class="tools" aria-label="Tools">
-      <For each={TOOLS}>
+      <For each={TOOLS.filter((tool) => tool.id !== 'docker' || app.docker(app.worktree()?.id)?.total)}>
         {(tool) => (
           <button
             type="button"

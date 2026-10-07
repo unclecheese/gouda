@@ -5,6 +5,7 @@ export function fakeApi(given: Record<string, unknown>) {
   const routes: Record<string, unknown> = {
     '/v1/settings': { claudePath: null, createWorktreeCommand: null, removeWorktreeCommand: null, needsInputSound: null },
     '/v1/usage/limits': [],
+    '/v1/docker/summaries': [],
     ...given,
   }
   const handlers = new Map<string, Set<EventHandler>>()
@@ -21,7 +22,7 @@ export function fakeApi(given: Record<string, unknown>) {
     },
     async patch<T>(path: string, body: unknown) {
       calls.push({ method: 'PATCH', path, body })
-      return null as T
+      return (routes[`PATCH ${path}`] ?? null) as T
     },
     async del<T>(path: string) {
       calls.push({ method: 'DELETE', path })
@@ -37,8 +38,8 @@ export function fakeApi(given: Record<string, unknown>) {
   }
   return {
     api,
-    calls,
     routes,
+    calls,
     emit(channel: string, payload: unknown) {
       for (const handler of handlers.get(channel) ?? []) handler(payload, channel)
     },

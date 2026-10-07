@@ -8,12 +8,15 @@ import { NewWorktreeDialog } from '../views/NewWorktreeDialog.tsx'
 import { ProjectSettingsDialog } from '../views/ProjectSettingsDialog.tsx'
 import { ResumeSessionDialog } from '../views/ResumeSessionDialog.tsx'
 import { ArchiveView } from '../views/ArchiveView.tsx'
+import { ArchiveDialog } from '../views/ArchiveDialog.tsx'
 import { worktreeMenu } from '../state/worktrees.ts'
 import { Agent, createAgentTranscripts } from './Agent.tsx'
 import { Changes } from './Changes.tsx'
+import { Docker, DockerTool } from './Docker.tsx'
 import { Notes } from './Notes.tsx'
 import { Terminal } from './Terminal.tsx'
 import { GitHubSettings } from '@gouda/plugin-github/client/GitHubSettings.tsx'
+import { DockerStatus } from '@gouda/plugin-docker/client/DockerStatus.tsx'
 import { openExternal } from '../state/dialogs.ts'
 import { Footer } from './Footer.tsx'
 import { MainPanel } from './MainPanel.tsx'
@@ -56,6 +59,8 @@ export function Shell() {
           notes={() => <Notes />}
           terminal={() => <Terminal />}
           archive={() => <ArchiveView />}
+          docker={() => <Docker />}
+          dockerTool={() => <DockerTool />}
           usage={() => <UsageMeter limits={app.limits()} />}
           onResumeSession={setResuming}
         />
@@ -64,6 +69,7 @@ export function Shell() {
       <Footer />
       <Show when={menu()}>{(m) => <ContextMenu x={m().x} y={m().y} items={m().items} onClose={() => setMenu(null)} />}</Show>
       <ToastStack toasts={app.toasts()} onDismiss={app.dismiss} />
+      <ArchiveDialog />
       <Show when={creating() && app.project()}>
         {(project) => <NewWorktreeDialog project={project()} onClose={() => setCreating(false)} />}
       </Show>
@@ -72,7 +78,10 @@ export function Shell() {
       </Show>
       <Show when={resuming()}>{(worktree) => <ResumeSessionDialog worktree={worktree()} onClose={() => setResuming(null)} />}</Show>
       <Show when={app.ui.settingsOpen}>
-        <SettingsDialog github={() => <GitHubSettings api={app.api} onOpen={(url) => void openExternal(url).catch(app.fail)} onError={app.fail} />} />
+        <SettingsDialog
+          github={() => <GitHubSettings api={app.api} onOpen={(url) => void openExternal(url).catch(app.fail)} onError={app.fail} />}
+          docker={() => <DockerStatus api={app.api} />}
+        />
       </Show>
     </div>
   )

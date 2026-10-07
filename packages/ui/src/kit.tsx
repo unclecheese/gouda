@@ -268,3 +268,81 @@ export function ToastStack(props: { toasts: Toast[]; onDismiss(id: number): void
     </Portal>
   )
 }
+
+export function Tabs<T extends string>(props: { tabs: Array<{ id: T; label: string }>; active: T; onChange(id: T): void; label?: string }) {
+  return (
+    <div class="g-tabs" role="tablist" aria-label={props.label}>
+      <For each={props.tabs}>
+        {(tab) => (
+          <button
+            type="button"
+            role="tab"
+            class="g-tab"
+            aria-selected={props.active === tab.id}
+            data-active={props.active === tab.id ? '' : undefined}
+            onClick={() => props.onChange(tab.id)}
+          >
+            {tab.label}
+          </button>
+        )}
+      </For>
+    </div>
+  )
+}
+
+export type Tone = 'ok' | 'warn' | 'danger' | 'muted'
+
+export function StatusDot(props: { tone: Tone; title?: string }) {
+  return <span class="g-status-dot" data-tone={props.tone} title={props.title} />
+}
+
+export function Alert(props: ParentProps<{ tone?: 'danger' | 'warn'; action?: JSX.Element }>) {
+  return (
+    <div class="g-alert" data-tone={props.tone ?? 'danger'} role="alert">
+      <Icon name="alert" size={13} />
+      <span class="g-alert-body">{props.children}</span>
+      {props.action}
+    </div>
+  )
+}
+
+export function Badge(props: ParentProps<{ tone?: 'ok' | 'warn' | 'danger' | 'neutral'; title?: string }>) {
+  return <span class="g-badge" data-tone={props.tone ?? 'neutral'} title={props.title}>{props.children}</span>
+}
+
+export type Fact = { label: string; value: JSX.Element; mono?: boolean }
+
+export function Facts(props: { items: Fact[] }) {
+  return (
+    <dl class="g-facts">
+      <For each={props.items}>
+        {(fact) => (
+          <>
+            <dt>{fact.label}</dt>
+            <dd data-mono={fact.mono ? '' : undefined}>{fact.value}</dd>
+          </>
+        )}
+      </For>
+    </dl>
+  )
+}
+
+export function Chip(props: ButtonAttrs & { selected?: boolean; leading?: JSX.Element }) {
+  const [own, rest] = splitProps(props, ['selected', 'leading', 'children'])
+  return (
+    <button type="button" class="g-chip" aria-pressed={own.selected} data-selected={own.selected ? '' : undefined} {...rest}>
+      {own.leading}
+      {own.children}
+    </button>
+  )
+}
+
+/** A 0–1 fill that warns past 70% and turns red past 90%. */
+export function Meter(props: { value: number; label: string }) {
+  const value = () => Math.max(0, Math.min(1, props.value || 0))
+  return (
+    <span class="g-meter" role="meter" aria-label={props.label} aria-valuemin={0} aria-valuemax={1} aria-valuenow={value()} data-level={value() > 0.9 ? 'high' : value() > 0.7 ? 'warn' : undefined}>
+      <span class="g-meter-fill" style={{ width: `${value() * 100}%` }} />
+    </span>
+  )
+}

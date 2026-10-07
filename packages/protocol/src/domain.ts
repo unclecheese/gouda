@@ -76,4 +76,8 @@ export type Settings = {
   removeWorktreeCommand: string | null
   /** Chime when a session starts waiting on you. Null means the default, on. */
   needsInputSound: boolean | null
+  /** Destructive Docker actions arm before they act. Null means the default, on. */
+  dockerConfirmDestructive: boolean | null
+  /** The Docker section lists stopped containers. Null means the default, on. */
+  dockerShowStopped: boolean | null
 }

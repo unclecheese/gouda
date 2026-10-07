@@ -44,6 +44,9 @@ importers:
       '@gouda/plugin-changes':
         specifier: workspace:*
         version: link:../../plugins/changes
+      '@gouda/plugin-docker':
+        specifier: workspace:*
+        version: link:../../plugins/docker
       '@gouda/plugin-github':
         specifier: workspace:*
         version: link:../../plugins/github
@@ -105,6 +108,9 @@ importers:
       '@gouda/plugin-changes':
         specifier: workspace:*
         version: link:../../plugins/changes
+      '@gouda/plugin-docker':
+        specifier: workspace:*
+        version: link:../../plugins/docker
       '@gouda/plugin-github':
         specifier: workspace:*
         version: link:../../plugins/github
@@ -217,6 +223,40 @@ importers:
       solid-js:
         specifier: 'catalog:'
         version: 1.9.15
+
+  plugins/docker:
+    dependencies:
+      '@gouda/plugin-terminal':
+        specifier: workspace:*
+        version: link:../terminal
+      '@gouda/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+      '@gouda/server':
+        specifier: workspace:*
+        version: link:../../packages/server
+      '@gouda/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      '@xterm/addon-fit':
+        specifier: ^0.11.0
+        version: 0.11.0
+      '@xterm/xterm':
+        specifier: ^6.0.0
+        version: 6.0.0
+      node-pty:
+        specifier: ^1.1.0
+        version: 1.1.0
+      solid-js:
+        specifier: 'catalog:'
+        version: 1.9.15
+      ws:
+        specifier: ^8.22.0
+        version: 8.22.0
+    devDependencies:
+      '@types/ws':
+        specifier: ^8.18.2
+        version: 8.18.2
 
   plugins/github:
     dependencies:

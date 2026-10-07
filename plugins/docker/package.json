@@ -1,0 +1,27 @@
+{
+  "name": "@gouda/plugin-docker",
+  "private": true,
+  "type": "module",
+  "description": "Docker: the containers, images, volumes and networks the docker CLI sees, and the containers each worktree's stack runs.",
+  "exports": {
+    "./*": "./src/*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@gouda/plugin-terminal": "workspace:*",
+    "@gouda/protocol": "workspace:*",
+    "@gouda/server": "workspace:*",
+    "@gouda/ui": "workspace:*",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "node-pty": "^1.1.0",
+    "solid-js": "catalog:",
+    "ws": "^8.22.0"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.2"
+  }
+}

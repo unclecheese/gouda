@@ -121,3 +121,13 @@ test('removing a project kills the terminals in its worktrees', async () => {
   await waitFor(async () => term.exit() !== null)
   expect((await svc.get('/v1/terminals')).body).toEqual([])
 })
+
+test('a terminal can run a command under a title', async () => {
+  const { worktree } = await setup()
+  const res = await svc.post(`/v1/worktrees/${worktree.id}/terminals`, { command: 'echo ran-$((20+1)); exit 4', title: 'docker: web' })
+  expect(res.status).toBe(201)
+  expect(res.body).toMatchObject({ title: 'docker: web' })
+  const term = await open((res.body as Terminal).id)
+  await waitFor(async () => term.exit() === 4)
+  expect(term.output()).toContain('ran-21')
+})

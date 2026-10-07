@@ -64,6 +64,27 @@ test('archive hooks run before the worktree is removed', async () => {
   expect(seen).toEqual([{ id: worktree.id, existed: true }])
 })
 
+test('archive hooks see the archive request', async () => {
+  const { worktree } = await setup()
+  const seen: unknown[] = []
+  svc.service.ctx.onArchive((_, request) => {
+    seen.push(request)
+  })
+  await svc.post(`/v1/worktrees/${worktree.id}/archive`, { stopContainers: true })
+  expect(seen).toEqual([{ stopContainers: true }])
+})
+
+test('a failing archive hook stops the archive', async () => {
+  const { worktree } = await setup()
+  svc.service.ctx.onArchive(() => {
+    throw new Error('nope')
+  })
+  expect((await svc.post(`/v1/worktrees/${worktree.id}/archive`)).status).toBe(500)
+  expect(existsSync(worktree.path)).toBe(true)
+  const list = (await svc.get(`/v1/worktrees?projectId=${worktree.projectId}`)).body as Worktree[]
+  expect(list.find((w) => w.id === worktree.id)?.archivedAt).toBeNull()
+})
+
 test('restoring recreates the worktree from its branch', async () => {
   const { worktree } = await setup()
   await writeFile(join(worktree.path, 'kept.txt'), 'committed')

@@ -1,6 +1,6 @@
 import { createStore } from 'solid-js/store'
 
-export type ToolId = 'agent' | 'pr' | 'changes' | 'notes' | 'context' | 'editor' | 'database' | 'api' | 'terminal'
+export type ToolId = 'agent' | 'pr' | 'changes' | 'notes' | 'context' | 'editor' | 'database' | 'api' | 'terminal' | 'docker'
 export type SectionId = 'github' | 'docker' | 'workflows' | 'archive'
 export type SidebarMode = 'mine' | 'reviews'
 
@@ -35,7 +35,7 @@ function load(): UiState {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<UiState>
     return { ...DEFAULTS, ...saved, settingsOpen: false }
   } catch {
-    return DEFAULTS
+    return { ...DEFAULTS }
   }
 }
 
