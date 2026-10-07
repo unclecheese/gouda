@@ -100,7 +100,7 @@ async function projectWithRemote() {
 
 const prs = async () => (await svc.get('/v1/github/prs')).body as Record<string, PullRequest>
 
-test('worktrees are linked to pull requests by head branch', async () => {
+test('worktrees, and the project folder, are linked to pull requests by head branch', async () => {
   await boot()
   await connect()
   const project = await projectWithRemote()
@@ -122,9 +122,10 @@ test('worktrees are linked to pull requests by head branch', async () => {
   expect(linked[feature.id]).toMatchObject({ number: 7, state: 'open', title: 'Feature', url: 'https://github.com/acme/widgets/pull/7', headBranch: feature.branch })
   expect(linked[shipped.id]).toMatchObject({ number: 5, state: 'merged' })
   expect(linked[lonely.id]).toBeUndefined()
-  const primary = ((await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[]).find((w) => w.isPrimary)!
-  expect(linked[primary.id]).toBeUndefined()
   const rows = (await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[]
+  const primary = rows.find((w) => w.isPrimary)!
+  expect(linked[primary.id]).toMatchObject({ number: 9, state: 'draft' })
+  expect(primary.prNumber).toBe(9)
   expect(rows.find((w) => w.id === feature.id)!.prNumber).toBe(7)
   expect(gh!.state.requests.find((r) => r.path.startsWith('/repos/acme/widgets/pulls'))!.auth).toBe('Bearer gho_test')
 })
@@ -162,4 +163,25 @@ test('a repo that fails to sync keeps its last links', async () => {
   expect((await prs())[feature.id]?.number).toBe(7)
   const rows = (await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[]
   expect(rows.find((w) => w.id === feature.id)!.prNumber).toBe(7)
+})
+
+test('fork heads and branches with two open pull requests are never linked', async () => {
+  await boot()
+  await connect()
+  const project = await projectWithRemote()
+  const forked = await createWorktree(svc, project, { name: 'forked' })
+  const twice = await createWorktree(svc, project, { name: 'twice' })
+  const mixed = await createWorktree(svc, project, { name: 'mixed' })
+  gh!.state.pulls.set('acme/widgets', [
+    { number: 20, title: 'From a fork', state: 'open', head: forked.branch, headRepo: 'stranger/widgets' },
+    { number: 21, title: 'One', state: 'open', head: twice.branch },
+    { number: 22, title: 'Two', state: 'open', draft: true, head: twice.branch },
+    { number: 23, title: 'Open', state: 'open', head: mixed.branch },
+    { number: 24, title: 'Fork, same branch', state: 'open', head: mixed.branch, headRepo: 'stranger/widgets' },
+  ])
+  await svc.post('/v1/github/sync', {})
+  const linked = await prs()
+  expect(linked[forked.id]).toBeUndefined()
+  expect(linked[twice.id]).toBeUndefined()
+  expect(linked[mixed.id]?.number).toBe(23)
 })

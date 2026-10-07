@@ -8,6 +8,8 @@ export type StubPull = {
   draft?: boolean
   merged_at?: string | null
   head: string
+  /** The head's repository, when it isn't the base repo (a fork). */
+  headRepo?: string
   updated_at?: string
 }
 
@@ -38,7 +40,11 @@ export async function stubGitHub() {
     const pulls = /^\/repos\/([^/]+\/[^/]+)\/pulls$/.exec(url.pathname)
     if (pulls) {
       if (state.failingRepos.has(pulls[1]!)) return send(res, 502, { message: 'Bad gateway' })
-      const list = state.pulls.get(pulls[1]!) ?? []
+      const repo = pulls[1]!
+      const wantState = url.searchParams.get('state') ?? 'open'
+      const wantHead = url.searchParams.get('head')
+      const list = (state.pulls.get(repo) ?? []).filter((p) =>
+        (wantState === 'all' || p.state === wantState) && (!wantHead || wantHead === `${(p.headRepo ?? repo).split('/')[0]}:${p.head}`))
       return send(res, 200, list.map((p) => ({
         number: p.number,
         title: p.title,
@@ -47,7 +53,8 @@ export async function stubGitHub() {
         merged_at: p.merged_at ?? null,
         html_url: `https://github.com/${pulls[1]}/pull/${p.number}`,
         updated_at: p.updated_at ?? new Date().toISOString(),
-        head: { ref: p.head },
+        head: { ref: p.head, repo: { full_name: p.headRepo ?? repo } },
+        base: { repo: { full_name: repo } },
       })))
     }
     send(res, 404, { message: 'Not Found' })
