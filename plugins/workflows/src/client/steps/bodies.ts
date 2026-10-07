@@ -33,6 +33,7 @@ export type StepBodyProps = {
 
 const BODIES: Record<string, Component<StepBodyProps>> = {
   agent: AgentBody,
+  'ci-loop': AgentBody,
   'terminal:command': CommandBody,
   'database:query': QueryBody,
   'database:generate': QueryBody,
