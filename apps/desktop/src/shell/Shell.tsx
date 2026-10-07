@@ -13,6 +13,7 @@ import { worktreeMenu } from '../state/worktrees.ts'
 import { Agent, createAgentTranscripts } from './Agent.tsx'
 import { Changes } from './Changes.tsx'
 import { Docker, DockerTool } from './Docker.tsx'
+import { Editor } from './Editor.tsx'
 import { Notes } from './Notes.tsx'
 import { PullRequest } from './PullRequest.tsx'
 import { Terminal } from './Terminal.tsx'
@@ -57,6 +58,7 @@ export function Shell() {
         <MainPanel
           agent={() => <Agent transcripts={transcripts} />}
           changes={() => <Changes />}
+          editor={() => <Editor />}
           notes={() => <Notes />}
           pullRequest={() => <PullRequest />}
           terminal={() => <Terminal />}
