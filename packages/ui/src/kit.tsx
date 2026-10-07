@@ -1,4 +1,4 @@
-import { For, onCleanup, onMount, Show, splitProps, type JSX, type ParentProps } from 'solid-js'
+import { createSignal, For, onCleanup, onMount, Show, splitProps, type JSX, type ParentProps } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import type { SessionState } from '@gouda/protocol/domain.ts'
 import { Icon, type IconName } from './icons.tsx'
@@ -30,6 +30,47 @@ export function Button(props: ButtonAttrs & { variant?: 'filled' | 'outline' | '
     <button type="button" class="g-button" data-variant={own.variant ?? 'outline'} {...rest}>
       <Show when={own.icon}>{(name) => <Icon name={name()} size={12} stroke={own.variant === 'filled' ? 2.8 : 2.2} />}</Show>
       {own.children}
+    </button>
+  )
+}
+
+/** A destructive action that asks twice: the first press arms it, a second press within 3s confirms. Blur or Esc disarms. */
+export function ConfirmButton(props: ButtonAttrs & { confirmLabel: string; onConfirm(): void; skipConfirm?: boolean; variant?: 'filled' | 'outline' | 'quiet' | 'danger'; icon?: IconName }) {
+  const [own, rest] = splitProps(props, ['confirmLabel', 'onConfirm', 'skipConfirm', 'variant', 'icon', 'children', 'onClick', 'onBlur', 'onKeyDown'])
+  const [armed, setArmed] = createSignal(false)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const disarm = () => {
+    clearTimeout(timer)
+    setArmed(false)
+  }
+  onCleanup(() => clearTimeout(timer))
+  const press = () => {
+    if (own.skipConfirm || armed()) {
+      disarm()
+      own.onConfirm()
+      return
+    }
+    setArmed(true)
+    timer = setTimeout(disarm, 3_000)
+  }
+  return (
+    <button
+      type="button"
+      class="g-button"
+      data-variant={armed() ? 'danger' : own.variant ?? 'outline'}
+      data-armed={armed() ? '' : undefined}
+      {...rest}
+      onClick={press}
+      onBlur={disarm}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && armed()) {
+          e.stopPropagation()
+          disarm()
+        }
+      }}
+    >
+      <Show when={!armed() && own.icon}>{(name) => <Icon name={name()} size={12} stroke={2.2} />}</Show>
+      {armed() ? own.confirmLabel : own.children}
     </button>
   )
 }

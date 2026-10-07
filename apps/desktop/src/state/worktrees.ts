@@ -24,9 +24,10 @@ export async function restoreWorktree(app: App, worktree: Worktree): Promise<voi
   }
 }
 
-export async function deleteWorktree(app: App, worktree: Worktree): Promise<void> {
+/** `confirmed` skips the dialog, for callers that already asked (an arm-to-confirm button). */
+export async function deleteWorktree(app: App, worktree: Worktree, options: { confirmed?: boolean } = {}): Promise<void> {
   const kept = worktree.isPrimary ? 'The project folder is left as it is.' : `The ${worktree.branch} branch is kept.`
-  const ok = await confirmAction(`Forget ${worktree.name} and its session history? ${kept}`, { title: 'Delete worktree', okLabel: 'Delete', danger: true })
+  const ok = options.confirmed || (await confirmAction(`Forget ${worktree.name} and its session history? ${kept}`, { title: 'Delete worktree', okLabel: 'Delete', danger: true }))
   if (ok) await app.api.del(`/v1/worktrees/${worktree.id}`).catch(app.fail)
 }
 

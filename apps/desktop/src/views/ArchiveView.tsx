@@ -1,5 +1,5 @@
 import { For, Show } from 'solid-js'
-import { Button, EmptyState, Label } from '@gouda/ui/kit.tsx'
+import { Button, ConfirmButton, EmptyState, Label } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
 import { deleteWorktree, restoreWorktree } from '../state/worktrees.ts'
 import { relativeTime } from './time.ts'
@@ -34,7 +34,7 @@ export function ArchiveView() {
                   <span class="wt-meta">{worktree.branch} · archived {ago(worktree.archivedAt!)}</span>
                 </div>
                 <Button icon="undo" onClick={() => void restoreWorktree(app, worktree)}>restore</Button>
-                <Button icon="trash" onClick={() => void deleteWorktree(app, worktree)}>delete</Button>
+                <ConfirmButton icon="trash" confirmLabel="Delete worktree?" title="Forget this worktree and its session history" onConfirm={() => void deleteWorktree(app, worktree, { confirmed: true })}>delete</ConfirmButton>
               </div>
             )}
           </For>
