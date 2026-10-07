@@ -4,6 +4,15 @@ import { createEffect, on, onCleanup, onMount } from 'solid-js'
 import { hostExtensions, type CodeDocument } from './document.ts'
 import './code-editor.css'
 
+/** Where the reader was in a document: the selection and the scroll position. */
+export type CodeViewState = { anchor: number; head: number; scrollTop: number }
+
+/** Keeps view states by document key, e.g. a `Map`. */
+export type CodeViewStateStore = {
+  get(key: string): CodeViewState | undefined
+  set(key: string, state: CodeViewState): unknown
+}
+
 /**
  * A CodeMirror view onto one pooled document at a time. Switching `document` saves the one being
  * left and keeps its state for when it comes back; unmounting saves the one on screen.
@@ -14,28 +23,42 @@ export function CodeEditor(props: {
   extensions?: Extension
   /** The accessible name of the text area. */
   label: string
+  /** Gets each document's view state when the editor leaves it, and puts it back, clamped to the text, when it returns. */
+  viewState?: CodeViewStateStore
 }) {
   let parent!: HTMLDivElement
   let view: EditorView | undefined
-  const flush = (document: CodeDocument) => void document.flush().catch(() => {})
+  let shown: CodeDocument | undefined
   const own = (): Extension => [EditorView.contentAttributes.of({ 'aria-label': props.label }), props.extensions ?? []]
 
+  const leave = (view: EditorView, document: CodeDocument) => {
+    const { anchor, head } = view.state.selection.main
+    props.viewState?.set(document.key, { anchor, head, scrollTop: view.scrollDOM.scrollTop })
+    document.detach(view)
+    void document.flush().catch(() => {})
+  }
+  const restore = (view: EditorView, document: CodeDocument) => {
+    const state = props.viewState?.get(document.key)
+    if (!state) return
+    const end = view.state.doc.length
+    view.dispatch({ selection: { anchor: Math.min(state.anchor, end), head: Math.min(state.head, end) } })
+    view.scrollDOM.scrollTop = state.scrollTop
+  }
+
   onMount(() => {
-    view = new EditorView({ parent })
+    const mounted = (view = new EditorView({ parent }))
     createEffect(on(() => props.document, (document, previous) => {
-      if (previous) {
-        previous.detach(view!)
-        flush(previous)
-      }
-      view!.setState(document.attach(view!))
-      view!.dispatch({ effects: hostExtensions.reconfigure(own()) })
+      if (previous) leave(mounted, previous)
+      mounted.setState(document.attach(mounted))
+      mounted.dispatch({ effects: hostExtensions.reconfigure(own()) })
+      restore(mounted, document)
+      shown = document
     }))
-    createEffect(on(own, (extensions) => view!.dispatch({ effects: hostExtensions.reconfigure(extensions) }), { defer: true }))
+    createEffect(on(own, (extensions) => mounted.dispatch({ effects: hostExtensions.reconfigure(extensions) }), { defer: true }))
   })
   onCleanup(() => {
     if (!view) return
-    props.document.detach(view)
-    flush(props.document)
+    if (shown) leave(view, shown)
     view.destroy()
   })
 

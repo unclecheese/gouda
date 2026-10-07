@@ -8,21 +8,7 @@ import { AppProvider } from '../src/state/app.tsx'
 import { Shell } from '../src/shell/Shell.tsx'
 import { App } from '../src/App.tsx'
 import { fakeApi } from './fake-api.ts'
-
-// Node's own `localStorage` global shadows jsdom's and is unusable without a backing file, so the
-// tool's remembered choices get an in-memory one.
-if (!globalThis.localStorage?.setItem) {
-  const items = new Map<string, string>()
-  const storage: Storage = {
-    get length() { return items.size },
-    clear: () => items.clear(),
-    getItem: (key) => items.get(key) ?? null,
-    key: (index) => [...items.keys()][index] ?? null,
-    removeItem: (key) => void items.delete(key),
-    setItem: (key, value) => void items.set(key, String(value)),
-  }
-  Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true })
-}
+import './memory-storage.ts'
 
 export const PR_PATH = '/v1/github/repos/acme/widgets/pulls/7'
 

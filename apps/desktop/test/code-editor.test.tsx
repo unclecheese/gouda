@@ -1,7 +1,7 @@
 import { cleanup, render, waitFor } from '@solidjs/testing-library'
 import { createSignal, Show } from 'solid-js'
 import { afterEach, expect, test, vi } from 'vitest'
-import { CodeEditor } from '@gouda/ui/code-editor/CodeEditor.tsx'
+import { CodeEditor, type CodeViewState } from '@gouda/ui/code-editor/CodeEditor.tsx'
 import { AUTOSAVE_MS, createDocumentPool } from '@gouda/ui/code-editor/document.ts'
 import { codeEditor } from '@gouda/ui/code-editor/testing.ts'
 
@@ -172,4 +172,22 @@ test('a known file type gets its grammar, and a pool close saves then forgets', 
   await pool.close('a.ts')
   expect(saves).toEqual([{ key: 'a.ts', text: '// const a = 1\n' }])
   expect(pool.get('a.ts')).toBeUndefined()
+})
+
+test('a view state store keeps where the reader was in each document, clamped to the text on return', () => {
+  const pool = createDocumentPool()
+  const open = (key: string, text: string) => pool.open(key, { text, save: async () => {} })
+  const states = new Map<string, CodeViewState>()
+  const [current, setCurrent] = createSignal(open('a', 'abcdefgh'))
+  const [shown, setShown] = createSignal(true)
+  render(() => <Show when={shown()}><CodeEditor document={current()} label="Code" viewState={states} /></Show>)
+  codeEditor().select(2, 5)
+  setCurrent(open('b', 'b'))
+  expect(states.get('a')).toEqual({ anchor: 2, head: 5, scrollTop: 0 })
+  states.set('a', { anchor: 40, head: 7, scrollTop: 0 })
+  setCurrent(open('a', 'abcdefgh'))
+  expect(codeEditor().selection()).toEqual({ anchor: 8, head: 7 })
+  codeEditor().select(1)
+  setShown(false)
+  expect(states.get('a')).toEqual({ anchor: 1, head: 1, scrollTop: 0 })
 })
