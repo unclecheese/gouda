@@ -145,6 +145,19 @@ test('replace as saved reloads the text without making it dirty, even off screen
   expect(saves).toEqual([])
 })
 
+test('saved is the text as opened, then as last saved or reloaded', async () => {
+  const { current } = setup()
+  const doc = current()
+  expect(doc.saved().toString()).toBe('const a = 1\n')
+  codeEditor().type('x', 0)
+  expect(doc.saved().toString()).toBe('const a = 1\n')
+  await doc.flush()
+  expect(doc.saved().toString()).toBe('xconst a = 1\n')
+  doc.replace('reloaded\n', { saved: true })
+  expect(doc.saved().toString()).toBe('reloaded\n')
+  expect(doc.saved()).toBe(doc.state.doc)
+})
+
 test('CRLF line endings are kept on save', async () => {
   const { saves, current } = setup({ 'win.txt': 'one\r\ntwo\r\n' })
   codeEditor().type('0', 0)
