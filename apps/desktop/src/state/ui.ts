@@ -15,6 +15,7 @@ export type UiState = {
   railCollapsed: boolean
   mode: SidebarMode
   settingsOpen: boolean
+  goToFileOpen: boolean
 }
 
 const KEY = 'gouda.ui'
@@ -28,12 +29,13 @@ const DEFAULTS: UiState = {
   railCollapsed: false,
   mode: 'mine',
   settingsOpen: false,
+  goToFileOpen: false,
 }
 
 function load(): UiState {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<UiState>
-    return { ...DEFAULTS, ...saved, settingsOpen: false }
+    return { ...DEFAULTS, ...saved, settingsOpen: false, goToFileOpen: false }
   } catch {
     return { ...DEFAULTS }
   }

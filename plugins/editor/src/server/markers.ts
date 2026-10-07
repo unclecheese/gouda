@@ -49,6 +49,54 @@ export function changedLineRanges(patch: string): LineRange[] {
   return normalizeRanges(diffHunks(patch).flatMap((h) => (h.newLines > 0 ? [{ from: h.newStart, to: h.newStart + h.newLines - 1 }] : [])))
 }
 
+/** The new-side lines a patch adds, read from its hunk bodies so that context lines don't count. */
+export function addedLineRanges(patch: string): LineRange[] {
+  const added: LineRange[] = []
+  let line = 0
+  for (const row of patch.split('\n')) {
+    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(row)
+    if (hunk) line = Number(hunk[1])
+    else if (!line || row.startsWith('-') || row.startsWith('\\')) continue
+    else if (row.startsWith('+')) added.push({ from: line, to: line++ })
+    else line++
+  }
+  return normalizeRanges(added)
+}
+
+const within = (ranges: readonly LineRange[], from: number, to: number): LineRange[] =>
+  ranges.flatMap((r) => {
+    const start = Math.max(r.from, from)
+    const end = Math.min(r.to, to)
+    return start <= end ? [{ from: start, to: end }] : []
+  })
+
+/**
+ * Carries line ranges of a file's old side through a zero-context diff onto its new side. Unchanged
+ * lines keep their ranges, shifted. A changed block that touches a range is marked whole, since its
+ * lines can't be matched one to one; inserted lines are not marked, and deleted ones drop out.
+ */
+export function translateLineRanges(ranges: readonly LineRange[], patch: string): LineRange[] {
+  const source = normalizeRanges(ranges)
+  if (!source.length) return []
+  const out: LineRange[] = []
+  let oldLine = 1
+  let newLine = 1
+  const carry = (to: number) => {
+    for (const r of within(source, oldLine, to)) out.push({ from: newLine + r.from - oldLine, to: newLine + r.to - oldLine })
+  }
+  for (const hunk of diffHunks(patch)) {
+    // A hunk with no old lines inserts after oldStart, and one with no new lines deletes after newStart.
+    carry(hunk.oldLines === 0 ? hunk.oldStart : hunk.oldStart - 1)
+    if (hunk.oldLines > 0 && hunk.newLines > 0 && within(source, hunk.oldStart, hunk.oldStart + hunk.oldLines - 1).length) {
+      out.push({ from: hunk.newStart, to: hunk.newStart + hunk.newLines - 1 })
+    }
+    oldLine = hunk.oldLines === 0 ? hunk.oldStart + 1 : hunk.oldStart + hunk.oldLines
+    newLine = hunk.newLines === 0 ? hunk.newStart + 1 : hunk.newStart + hunk.newLines
+  }
+  carry(source.at(-1)!.to)
+  return normalizeRanges(out)
+}
+
 const wholeFile = async (abs: string): Promise<LineRange[]> => {
   const text = await readFile(abs, 'utf8')
   const lines = text.split('\n').length - (text.endsWith('\n') ? 1 : 0)
