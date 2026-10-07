@@ -12,8 +12,8 @@ export function testEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   return { ...env, ...extra }
 }
 
-export async function bootWithDatabase(env: Record<string, string> = {}): Promise<TestService> {
-  return bootService({ plugins: [databasePlugin()], env: testEnv(env) })
+export async function bootWithDatabase(env: Record<string, string> = {}, options: { dataDir?: string } = {}): Promise<TestService> {
+  return bootService({ plugins: [databasePlugin()], env: testEnv(env), ...options })
 }
 
 export async function primaryWorktree(svc: TestService): Promise<{ project: Project; worktree: Worktree }> {

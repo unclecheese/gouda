@@ -12,6 +12,9 @@ type CatalogRow = { table_schema: string; table_name: string; column_name: strin
 
 const STATEMENT_TIMEOUT_MS = 15_000
 
+// Any other statement may have changed the tables, so it drops the cached catalog.
+const DATA_COMMANDS = new Set(['SELECT', 'INSERT', 'UPDATE', 'DELETE'])
+
 // information_schema decides which tables and columns are visible; pg_index marks the primary key columns.
 const CATALOG_SQL = `SELECT t.table_schema, t.table_name, c.column_name, c.data_type, c.is_nullable,
   EXISTS (SELECT 1 FROM pg_catalog.pg_index i
@@ -51,6 +54,11 @@ export class DatabaseEngine {
   readonly #connections = new Map<string, Connection>()
   /** Bumped by every connect and disconnect, so a connect that loses a race closes its pool instead of installing it. */
   readonly #generations = new Map<string, number>()
+  readonly #onSchemaChange: (worktreeId: string) => void
+
+  constructor(options: { onSchemaChange?: (worktreeId: string) => void } = {}) {
+    this.#onSchemaChange = options.onSchemaChange ?? (() => {})
+  }
 
   async connect(worktreeId: string, url: string): Promise<{ database: string }> {
     const generation = this.#bump(worktreeId)
@@ -75,15 +83,24 @@ export class DatabaseEngine {
     await this.#retire(worktreeId)
   }
 
-  /** Runs `sql` in its own transaction under the statement timeout, and returns at most MAX_ROWS rows. */
+  /**
+   * Runs `sql` in its own transaction under the statement timeout, and returns its last statement's
+   * result with at most MAX_ROWS rows.
+   */
   async query(worktreeId: string, sql: string, params: unknown[] = []): Promise<QueryResult> {
-    const result = await this.#run(this.#connection(worktreeId), sql, params)
-    const columns = result.fields?.map((field) => field.name) ?? []
+    const connection = this.#connection(worktreeId)
+    const results = await this.#run(connection, sql, params)
+    if (results.some((r) => r.command && !DATA_COMMANDS.has(r.command))) {
+      connection.catalog = undefined
+      this.#onSchemaChange(worktreeId)
+    }
+    const result = results.at(-1)
+    const columns = result?.fields?.map((field) => field.name) ?? []
     return {
       columns,
-      rows: (result.rows ?? []).slice(0, MAX_ROWS).map((row) => columns.map((column) => cell((row as Record<string, unknown>)[column]))),
-      rowCount: result.rowCount ?? null,
-      command: result.command ?? '',
+      rows: (result?.rows ?? []).slice(0, MAX_ROWS).map((row) => columns.map((column) => cell((row as Record<string, unknown>)[column]))),
+      rowCount: result?.rowCount ?? null,
+      command: result?.command ?? '',
     }
   }
 
@@ -91,7 +108,7 @@ export class DatabaseEngine {
   catalog(worktreeId: string): Promise<CatalogTable[]> {
     const connection = this.#connection(worktreeId)
     if (connection.catalog) return connection.catalog
-    const loading = this.#run<CatalogRow>(connection, CATALOG_SQL).then((result) => catalogTables(result.rows))
+    const loading = this.#run<CatalogRow>(connection, CATALOG_SQL).then((results) => catalogTables(results[0]!.rows))
     connection.catalog = loading
     loading.catch(() => {
       if (connection.catalog === loading) connection.catalog = undefined
@@ -109,14 +126,15 @@ export class DatabaseEngine {
     return connection
   }
 
-  async #run<R extends pg.QueryResultRow>(connection: Connection, sql: string, params: unknown[] = []): Promise<pg.QueryResult<R>> {
+  /** Every statement's result, in order. */
+  async #run<R extends pg.QueryResultRow>(connection: Connection, sql: string, params: unknown[] = []): Promise<Array<pg.QueryResult<R>>> {
     const client = await connection.pool.connect()
     try {
       await client.query('BEGIN')
       await client.query(`SET LOCAL statement_timeout = ${STATEMENT_TIMEOUT_MS}`)
       const raw = (await client.query<R>(sql, params)) as pg.QueryResult<R> | Array<pg.QueryResult<R>>
       await client.query('COMMIT')
-      return Array.isArray(raw) ? raw.at(-1)! : raw
+      return Array.isArray(raw) ? raw : [raw]
     } catch (error) {
       await client.query('ROLLBACK').catch(() => {})
       throw error
