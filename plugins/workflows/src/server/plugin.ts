@@ -7,6 +7,7 @@ import { workflowRoutes } from './routes.ts'
 import { handoffNotes, type HandoffNotes } from './runs/handoffs.ts'
 import { WorkflowRunner } from './runs/runner.ts'
 import { agentStep } from './steps/agent.ts'
+import { decideStep } from './steps/decide.ts'
 import { humanGate } from './steps/gate.ts'
 import { policyStep, type ChecksSource } from './steps/policy.ts'
 import { WorkflowStore } from './store.ts'
@@ -31,7 +32,7 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
   const kinds = builtinStepKinds({
     'gate-human': humanGate,
     ...(options.github ? { 'gate-policy': policyStep(options.github) } : {}),
-    ...(options.agents ? { agent: agentStep(options.agents) } : {}),
+    ...(options.agents ? { agent: agentStep(options.agents), decide: decideStep(options.agents) } : {}),
   })
   return {
     id: 'workflows',
