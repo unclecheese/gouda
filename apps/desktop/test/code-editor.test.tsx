@@ -227,3 +227,46 @@ test('a view state store keeps where the reader was in each document, clamped to
   setShown(false)
   expect(states.get('a')).toEqual({ anchor: 1, head: 1, scrollTop: 0 })
 })
+
+test('a document opened with unsaved text is dirty but holds it until an edit or ⌘S', async () => {
+  const saves: string[] = []
+  const pool = createDocumentPool()
+  const doc = pool.open('a.ts', { text: 'mine\n', saved: 'disk\n', save: async (text) => void saves.push(text) })
+  render(() => <CodeEditor document={doc} label="Code" />)
+  expect(codeEditor().text()).toBe('mine\n')
+  expect(doc.saved().toString()).toBe('disk\n')
+  expect(doc.dirty()).toBe(true)
+  expect(doc.held()).toBe(true)
+  codeEditor().blur()
+  await doc.flush()
+  expect(saves).toEqual([])
+  codeEditor().save()
+  await waitFor(() => expect(doc.dirty()).toBe(false))
+  expect(saves).toEqual(['mine\n'])
+  expect(doc.held()).toBe(false)
+})
+
+test('an edit lets go of held text, and the edit saves itself as usual', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  const saves: string[] = []
+  const doc = createDocumentPool().open('a.ts', { text: 'mine\n', saved: 'disk\n', save: async (text) => void saves.push(text) })
+  render(() => <CodeEditor document={doc} label="Code" />)
+  vi.advanceTimersByTime(AUTOSAVE_MS * 2)
+  expect(saves).toEqual([])
+  codeEditor().type('!', 0)
+  expect(doc.held()).toBe(false)
+  vi.advanceTimersByTime(AUTOSAVE_MS)
+  await vi.waitFor(() => expect(saves).toEqual(['!mine\n']))
+})
+
+test('putting the saved text back lets go of held text without saving', async () => {
+  const saves: string[] = []
+  const doc = createDocumentPool().open('a.ts', { text: 'one\r\nmine\r\n', saved: 'one\r\ndisk\r\n', save: async (text) => void saves.push(text) })
+  render(() => <CodeEditor document={doc} label="Code" />)
+  doc.revert()
+  expect(codeEditor().text()).toBe('one\r\ndisk\r\n')
+  expect(doc.dirty()).toBe(false)
+  expect(doc.held()).toBe(false)
+  await doc.flush()
+  expect(saves).toEqual([])
+})

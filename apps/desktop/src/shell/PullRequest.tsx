@@ -3,6 +3,7 @@ import { EmptyState } from '@gouda/ui/kit.tsx'
 import { PullRequestView } from '@gouda/plugin-github/client/pr/PullRequestView.tsx'
 import { openExternal } from '../state/dialogs.ts'
 import { useApp } from '../state/app.tsx'
+import { openInEditor } from '../state/editor.ts'
 
 export function PullRequest() {
   const app = useApp()
@@ -21,6 +22,7 @@ export function PullRequest() {
           number={t.number}
           onOpen={(url) => void openExternal(url).catch(app.fail)}
           onReconnect={() => app.setUi('settingsOpen', true)}
+          onOpenInEditor={(path, line) => openInEditor(app, { path, line })}
         />
       )}
     </Show>

@@ -172,6 +172,10 @@
   color: var(--ink);
   font-weight: 600;
 }
+.diff-head .g-icon-button {
+  margin-left: auto;
+  align-self: center;
+}
 .diff-side {
   color: var(--faint);
   font-size: 10.5px;
@@ -202,6 +206,17 @@
   text-align: right;
   color: var(--faint);
   user-select: none;
+}
+.diff-open {
+  padding: 0 8px 0 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+.diff-open:hover {
+  color: var(--accent);
+  text-decoration: underline;
 }
 .diff-text {
   padding: 0 16px 0 8px;

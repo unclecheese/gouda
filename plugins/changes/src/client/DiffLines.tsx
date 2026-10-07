@@ -29,13 +29,14 @@ const gapLabel = (gap: DiffGap) =>
 /**
  * Numbered diff lines. Gap rows appear only with `onExpand`. `gutter` adds a control beside a line,
  * `below` draws under it, and `find` marks matching text; `current` is the row index to mark as the
- * find's current match.
+ * find's current match. With `onOpen`, each new-side line number is a button that opens that line.
  */
 export function DiffLines(props: {
   rows: DiffRow[]
   find?: string
   current?: number | null
   onExpand?(gap: DiffGap): void
+  onOpen?(line: number): void
   gutter?(line: DiffLine): JSX.Element
   below?(line: DiffLine): JSX.Element
 }) {
@@ -53,7 +54,13 @@ export function DiffLines(props: {
           <>
             <div class="diff-line" data-kind={row.kind} data-row={index()} data-current={props.current === index() ? '' : undefined}>
               <span class="diff-no">{'old' in row ? row.old : ''}</span>
-              <span class="diff-no">{'new' in row ? row.new : ''}</span>
+              {'new' in row && props.onOpen
+                ? (
+                  <button type="button" class="diff-no diff-open" title={`Open line ${row.new} in editor`} aria-label={`Open line ${row.new} in editor`} onClick={() => props.onOpen?.(row.new)}>
+                    {row.new}
+                  </button>
+                )
+                : <span class="diff-no">{'new' in row ? row.new : ''}</span>}
               <Show when={props.gutter}><span class="diff-gutter">{props.gutter?.(row)}</span></Show>
               <span class="diff-text">{SIGN[row.kind]}<Highlighted text={row.text} query={props.find} /></span>
             </div>
