@@ -81,6 +81,18 @@ export function withGaps(lines: DiffLine[]): DiffRow[] {
   return rows
 }
 
+/** The new-side line of a diff's first change: its first added line, or the line where its first deletion was. */
+export function firstChangedLine(rows: DiffRow[]): number | undefined {
+  let next = 1
+  for (const row of rows) {
+    if (row.kind === 'hunk') next = Math.max(1, Number(HUNK.exec(row.text)?.[1] ?? next))
+    else if (row.kind === 'context') next = row.new + 1
+    else if (row.kind === 'add') return row.new
+    else if (row.kind === 'del') return next
+  }
+  return undefined
+}
+
 /** A gap's lines as context, cut from the file's full new-side text. Empty when the gap runs past the end. */
 export function expandGap(gap: DiffGap, text: string): DiffLine[] {
   const all = text.split('\n')
