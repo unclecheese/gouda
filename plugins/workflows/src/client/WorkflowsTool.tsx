@@ -37,6 +37,7 @@ export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; se
   const [chosenStepId, setChosenStepId] = createSignal<string | null>(null)
   const [tails, setTails] = createSignal<Record<string, string>>({})
   const [labels, setLabels] = createSignal<Record<string, string>>({})
+  const [agentKinds, setAgentKinds] = createSignal<ReadonlySet<string>>(new Set())
   const [busy, setBusy] = createSignal(false)
   const [actionError, setActionError] = createSignal<string | null>(null)
   const [now, setNow] = createSignal(Date.now())
@@ -44,7 +45,10 @@ export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; se
   onCleanup(() => clearInterval(ticker))
 
   props.api.get<WorkflowCatalog>('/v1/workflows/catalog').then(
-    (catalog) => setLabels(Object.fromEntries(catalog.kinds.map((kind) => [kind.id, kind.describe.label]))),
+    (catalog) => {
+      setLabels(Object.fromEntries(catalog.kinds.map((kind) => [kind.id, kind.describe.label])))
+      setAgentKinds(new Set(catalog.kinds.filter((kind) => kind.describe.runsAgent).map((kind) => kind.id)))
+    },
     () => {},
   )
   const labelFor = (kind: string) => labels()[kind] ?? kindLabel(kind)
@@ -132,6 +136,20 @@ export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; se
     }
   }
 
+  /** Retry with an edited prompt. A refusal is the dialog's to show, so it throws. */
+  const retryWithPrompt = async (stepId: string, prompt: string) => {
+    const runId = selectedRunId()
+    if (!runId) return
+    setBusy(true)
+    setActionError(null)
+    try {
+      await props.api.post(`/v1/workflow-runs/${encodeURIComponent(runId)}/retry`, { stepId, prompt })
+      if (selectedRunId() === runId) void loadDetail(runId)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <div class="workflows-tool">
       <div class="workflows-tool-list">
@@ -208,10 +226,12 @@ export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; se
               tail={tails()[step()?.stepId ?? ''] ?? ''}
               now={now()}
               kindLabel={labelFor}
+              runsAgent={(kind) => agentKinds().has(kind)}
               busy={busy()}
               error={actionError()}
               onKill={(stepId) => void act('kill', stepId)}
               onRetry={(stepId) => void act('retry', stepId)}
+              onRetryWithPrompt={retryWithPrompt}
               sessions={props.sessions}
               onError={props.onError}
             />
