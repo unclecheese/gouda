@@ -1,16 +1,21 @@
-import type { Text } from '@codemirror/state'
-import { batch, createEffect, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js'
+import { EditorState, type Text } from '@codemirror/state'
+import { EditorView as CodeMirrorView } from '@codemirror/view'
+import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js'
 import { CodeEditor } from '@gouda/ui/code-editor/CodeEditor.tsx'
 import type { CodeDocument } from '@gouda/ui/code-editor/document.ts'
-import { EmptyState, Icon, Tabs } from '@gouda/ui/kit.tsx'
+import { Alert, Button, EmptyState, Icon, IconButton, Tabs } from '@gouda/ui/kit.tsx'
 import type { EditorFile, EditorListing, EditorSaved } from '../contract/editor.ts'
 import { imageType } from '../contract/image.ts'
 import type { LineMarkers } from '../contract/markers.ts'
 import type { EditorApi, EditorRequest } from './api.ts'
 import { EditorActions } from './EditorActions.tsx'
-import { FileTree, type RevealRequest } from './FileTree.tsx'
+import { EditorTerminal } from './EditorTerminal.tsx'
+import { FileTree, type FileTreeHandle, type RevealRequest } from './FileTree.tsx'
 import { ImagePreview } from './ImagePreview.tsx'
 import { lineMarkersEffect, lineMarkersExtension } from './line-markers.ts'
+import { readEditorMode, writeEditorMode } from './mode.ts'
+import { dropRecovery, flushRecovery, keepRecovery, recoveredText } from './recovery.ts'
+import { onTreeStale, reloadClean } from './reload.ts'
 import { SearchPanel } from './SearchPanel.tsx'
 import { editorSession, onCloseTab } from './session.ts'
 import { closeTab, openTab, pinTab, readTabs, writeTabs, type OpenTabs } from './tabs.ts'
@@ -18,6 +23,7 @@ import './editor.css'
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const basename = (path: string) => path.slice(path.lastIndexOf('/') + 1)
+const readOnly = [EditorState.readOnly.of(true), CodeMirrorView.editable.of(false)]
 
 const sha256 = async (text: string) => {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
@@ -49,12 +55,15 @@ export function EditorView(props: {
   )
   const [failure, setFailure] = createSignal<{ path: string; reason: string } | null>(null)
   const [reveal, setReveal] = createSignal<RevealRequest | null>(null)
+  // Why each open file couldn't be read from disk last time. It shows read-only until a read succeeds.
+  const [unreadable, setUnreadable] = createSignal<Record<string, string>>({})
   // Files read from disk since this mount opened their tab. Any other file is read before it shows.
   const loaded = new Set<string>()
   const [sidebar, setSidebar] = createSignal<SidebarTab>('files')
   const [lineToReveal, setLineToReveal] = createSignal<{ path: string; line: number } | null>(null)
   let root!: HTMLDivElement
   let searchPanel!: HTMLDivElement
+  let tree: FileTreeHandle | undefined
 
   const active = () => tabs().active
   const image = () => {
@@ -72,6 +81,9 @@ export function EditorView(props: {
       throw error
     })
   const save = (path: string) => (text: string) => props.api.put<EditorSaved>(`${base}/file`, { path, content: text })
+  const read = async (path: string) => (await props.api.get<EditorFile>(`${base}/read${query(path)}`)).text
+  const readable = (path: string, reason: string | null) =>
+    setUnreadable(({ [path]: _, ...rest }) => (reason === null ? rest : { ...rest, [path]: reason }))
 
   let markersAsked = 0
   const showMarkers = async (doc: CodeDocument, saved: Text) => {
@@ -109,16 +121,37 @@ export function EditorView(props: {
   const load = async (path: string) => {
     if (loaded.has(path)) return
     try {
-      const { text } = await props.api.get<EditorFile>(`${base}/read${query(path)}`)
+      const text = await read(path)
       if (!tabs().files.some((tab) => tab.path === path)) return
       let document = pool.get(path)
       if (document && !document.dirty() && !document.saving() && document.text() !== text) document.replace(text, { saved: true })
-      document ??= pool.open(path, { text, path, save: save(path) })
+      if (!document) {
+        const recovered = recoveredText(props.worktreeId, path)
+        document = recovered === null || recovered === text
+          ? pool.open(path, { text, path, save: save(path) })
+          : pool.open(path, { text: recovered, saved: text, path, save: save(path) })
+      }
       loaded.add(path)
+      readable(path, null)
       setDocuments((current) => ({ ...current, [path]: document }))
     } catch (error) {
-      setFailure({ path, reason: message(error) })
+      const document = pool.get(path)
+      if (!document) return setFailure({ path, reason: message(error) })
+      readable(path, message(error))
+      setDocuments((current) => ({ ...current, [path]: document }))
     }
+  }
+
+  // On focus, clean files take what's on disk and a file that couldn't be read is tried again.
+  const reload = () => {
+    for (const document of Object.values(documents())) {
+      reloadClean(document, () => read(document.key)).then(
+        () => readable(document.key, null),
+        (error: unknown) => readable(document.key, message(error)),
+      )
+    }
+    const path = active()
+    if (path && !image() && !documents()[path]) void load(path)
   }
 
   const close = async (path: string) => {
@@ -128,7 +161,7 @@ export function EditorView(props: {
     } catch {
       return setTabs((current) => ({ ...current, active: path }))
     }
-    if (document?.dirty()) return
+    if (document?.dirty() && !document.held()) return
     update(closeTab(tabs(), path))
   }
 
@@ -138,6 +171,33 @@ export function EditorView(props: {
   }
 
   createEffect(on(active, (path) => path && !image() && void load(path)))
+
+  const [mode, setMode] = createSignal(readEditorMode())
+  // The file whose `$EDITOR` last exited, and its status. It stays in the code editor until the reader asks again.
+  const [quit, setQuit] = createSignal<{ path: string; code: number } | null>(null)
+  const [editing, setEditing] = createSignal<string | null>(null)
+  const wantsTerminal = createMemo(() => (mode() === 'terminal' && !image() && active() !== quit()?.path ? active() : null))
+  const toggleMode = () => {
+    const next = mode() === 'terminal' ? 'graphical' : 'terminal'
+    writeEditorMode(next)
+    batch(() => {
+      setQuit(null)
+      setMode(next)
+    })
+  }
+  createEffect(on(active, () => setQuit(null), { defer: true }))
+  // `$EDITOR` works on the file on disk, so unsaved text is saved before it starts, and the file is read again once it stops.
+  createEffect(on(wantsTerminal, async (path) => {
+    setEditing(null)
+    const pending = path ? pool.get(path) : undefined
+    await pending?.flush().catch(() => {})
+    if (path && wantsTerminal() === path && !pending?.dirty()) setEditing(path)
+  }))
+  createEffect(on(editing, (_, previous) => {
+    if (!previous) return
+    loaded.delete(previous)
+    void load(previous)
+  }))
   createEffect(() => {
     const doc = document()
     const target = lineToReveal()
@@ -157,10 +217,27 @@ export function EditorView(props: {
     if (edited?.dirty()) setTabs((current) => pinTab(current, edited.key))
   })
   createEffect(() => writeTabs(props.worktreeId, tabs()))
-  onMount(() => onCleanup(onCloseTab(root, () => {
-    const path = active()
-    if (path) void close(path)
-  })))
+  createEffect(() => {
+    for (const document of Object.values(documents())) if (!document.dirty()) dropRecovery(props.worktreeId, document.key)
+  })
+  const recovery = CodeMirrorView.updateListener.of((update) => {
+    const shown = document()
+    if (update.docChanged && shown) keepRecovery(props.worktreeId, shown)
+  })
+  onMount(() => {
+    onCleanup(onCloseTab(root, () => {
+      const path = active()
+      if (path) void close(path)
+    }))
+    onCleanup(onTreeStale(props.api, props.worktreeId, () => void tree?.refresh()))
+    window.addEventListener('focus', reload)
+    window.addEventListener('beforeunload', flushRecovery)
+    onCleanup(() => {
+      window.removeEventListener('focus', reload)
+      window.removeEventListener('beforeunload', flushRecovery)
+      flushRecovery()
+    })
+  })
 
   return (
     <Show when={!missing()} fallback={<EmptyState icon="folder" title="Can't find this worktree's files" body="Its folder isn't where Gouda expects it." />}>
@@ -169,6 +246,7 @@ export function EditorView(props: {
           <Tabs label="Sidebar" tabs={[{ id: 'files', label: 'Files' }, { id: 'search', label: 'Search' }]} active={sidebar()} onChange={setSidebar} />
           <div class="editor-sidebar-panel" hidden={sidebar() !== 'files'}>
             <FileTree
+              ref={(handle) => (tree = handle)}
               list={list}
               selected={active()}
               reveal={reveal()}
@@ -225,36 +303,79 @@ export function EditorView(props: {
                     }}
                     onAddToMessage={props.onAddToMessage}
                     onNotify={props.onNotify}
-                  />
+                  >
+                    <IconButton
+                      icon="terminal"
+                      title={'Edit in your terminal editor\nUses $EDITOR'}
+                      aria-label="Edit in your terminal editor"
+                      aria-pressed={mode() === 'terminal'}
+                      active={mode() === 'terminal'}
+                      size={13}
+                      onClick={toggleMode}
+                    />
+                  </EditorActions>
                 )}
               </Show>
             </div>
+          </Show>
+          <Show when={quit()?.code}>
+            {(code) => <div class="editor-alert"><Alert>Your editor exited with status {code()}.</Alert></div>}
           </Show>
           <Show when={image()} keyed>
             {(path) => <ImagePreview api={props.api} worktreeId={props.worktreeId} path={path} />}
           </Show>
           <Show
-            when={document()}
+            when={editing()}
+            keyed
             fallback={
               <Show
-                when={failure()?.path === active() && failure()}
-                fallback={!image() && <EmptyState icon="editor" title="No file open" body="Pick a file from the tree to edit it." />}
+                when={document()}
+                fallback={
+                  <Show
+                    when={failure()?.path === active() && failure()}
+                    fallback={!image() && <EmptyState icon="editor" title="No file open" body="Pick a file from the tree to edit it." />}
+                  >
+                    {(failed) => <EmptyState icon="alert" title={`Can't open ${failed().path}`} body={failed().reason} />}
+                  </Show>
+                }
               >
-                {(failed) => <EmptyState icon="alert" title={`Can't open ${failed().path}`} body={failed().reason} />}
+                {(doc) => (
+                  <>
+                    <div class="editor-head">
+                      <span class="editor-path" title={doc().key}>{doc().key}</span>
+                      <Show when={doc().error()} fallback={
+                        <Show when={unreadable()[doc().key]} fallback={<span class="editor-state">{doc().saving() ? 'Saving…' : doc().dirty() ? 'Edited' : ''}</span>}>
+                          {(reason) => <span class="editor-state" data-error="" role="status">Read-only: {reason()}</span>}
+                        </Show>
+                      }>
+                        {(error) => <span class="editor-state" data-error="" role="alert">Couldn't save: {error()}</span>}
+                      </Show>
+                    </div>
+                    <Show when={doc().held()}>
+                      <div class="editor-recovered">
+                        <Alert
+                          tone="warn"
+                          actions={<>
+                            <Button onClick={() => void doc().save().catch(() => {})}>Save</Button>
+                            <Button variant="quiet" onClick={() => doc().revert()}>Discard</Button>
+                          </>}
+                        >
+                          Unsaved changes from before Gouda closed. They aren't on disk until you save them.
+                        </Alert>
+                      </div>
+                    </Show>
+                    <CodeEditor
+                      document={doc()}
+                      extensions={[lineMarkersExtension, recovery, unreadable()[doc().key] ? readOnly : []]}
+                      label={`Contents of ${doc().key}`}
+                      viewState={viewStates}
+                    />
+                  </>
+                )}
               </Show>
             }
           >
-            {(doc) => (
-              <>
-                <div class="editor-head">
-                  <span class="editor-path" title={doc().key}>{doc().key}</span>
-                  <Show when={doc().error()} fallback={<span class="editor-state">{doc().saving() ? 'Saving…' : doc().dirty() ? 'Edited' : ''}</span>}>
-                    {(error) => <span class="editor-state" data-error="" role="alert">Couldn't save: {error()}</span>}
-                  </Show>
-                </div>
-                <CodeEditor document={doc()} extensions={lineMarkersExtension} label={`Contents of ${doc().key}`} viewState={viewStates} />
-              </>
-            )}
+            {(path) => <EditorTerminal api={props.api} worktreeId={props.worktreeId} path={path} onExit={(code) => setQuit({ path, code })} />}
           </Show>
         </div>
       </div>

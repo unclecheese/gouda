@@ -41,7 +41,7 @@ export const xtermOptions = (): ITerminalOptions => ({
   },
 })
 
-export function XtermPane(props: { url: string }) {
+export function XtermPane(props: { url: string; onExit?(code: number): void }) {
   let host!: HTMLDivElement
 
   onMount(() => {
@@ -66,7 +66,10 @@ export function XtermPane(props: { url: string }) {
       if (event.data instanceof ArrayBuffer) term.write(new Uint8Array(event.data))
       else {
         const notice = JSON.parse(String(event.data)) as TerminalNotice
-        if (notice.type === 'exit') term.write(`\r\n\x1b[2m[process exited${notice.code >= 0 ? ` with code ${notice.code}` : ''}]\x1b[0m\r\n`)
+        if (notice.type === 'exit') {
+          term.write(`\r\n\x1b[2m[process exited${notice.code >= 0 ? ` with code ${notice.code}` : ''}]\x1b[0m\r\n`)
+          props.onExit?.(notice.code)
+        }
       }
     }
     const input = term.onData((data) => send({ type: 'input', data }))

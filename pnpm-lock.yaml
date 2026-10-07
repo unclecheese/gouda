@@ -363,6 +363,9 @@ importers:
       '@codemirror/view':
         specifier: 'catalog:'
         version: 6.43.13
+      '@gouda/plugin-terminal':
+        specifier: workspace:*
+        version: link:../terminal
       '@gouda/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
@@ -381,6 +384,13 @@ importers:
       solid-js:
         specifier: 'catalog:'
         version: 1.9.15
+    devDependencies:
+      '@types/ws':
+        specifier: ^8.18.2
+        version: 8.18.2
+      ws:
+        specifier: ^8.22.0
+        version: 8.22.0
 
   plugins/github:
     dependencies:

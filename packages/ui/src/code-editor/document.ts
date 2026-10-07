@@ -14,6 +14,11 @@ export type CodeDocumentSource = {
   text: string
   /** Picks the grammar by file name, e.g. `src/app.ts` or `scratch.sql`. Plain text when absent or unknown. */
   path?: string
+  /**
+   * What the source holds, when `text` is unsaved text from before (a recovery). The document opens
+   * dirty and holds that text, saving nothing until an edit, `save()` or `revert()`.
+   */
+  saved?: string
   /** Writes the text back. A rejection keeps the document dirty and shows up in `error`. */
   save(text: string): Promise<unknown>
 }
@@ -40,6 +45,8 @@ export class CodeDocument {
   readonly path: string | undefined
   readonly dirty: Accessor<boolean>
   readonly saving: Accessor<boolean>
+  /** Whether the document still holds the unsaved text it opened with, untouched. Nothing saves it meanwhile. */
+  readonly held: Accessor<boolean>
   /** Why the last save failed, until one succeeds. */
   readonly error: Accessor<string | null>
   /** The text the source holds, as far as the document knows: as opened, then as last saved or reloaded. */
@@ -47,6 +54,7 @@ export class CodeDocument {
   readonly #save: (text: string) => Promise<unknown>
   readonly #setDirty: (dirty: boolean) => void
   readonly #setSaving: (saving: boolean) => void
+  readonly #setHeld: (held: boolean) => void
   readonly #setError: (error: string | null) => void
   readonly #setSaved: (saved: Text) => void
   #state: EditorState
@@ -69,9 +77,13 @@ export class CodeDocument {
     this.#setSaving = setSaving
     this.#setError = setError
     this.#state = EditorState.create({ doc: source.text, extensions: this.#extensions(source.text) })
-    const [saved, setSaved] = createSignal(this.#state.doc)
+    const [saved, setSaved] = createSignal(source.saved === undefined ? this.#state.doc : this.#state.toText(source.saved))
     this.saved = saved
     this.#setSaved = setSaved
+    const [held, setHeld] = createSignal(this.#isDirty())
+    this.held = held
+    this.#setHeld = setHeld
+    setDirty(held())
     if (source.path) {
       void languageFor(source.path, source.text.length).then((grammar) => this.dispatch({ effects: language.reconfigure(grammar) }))
     }
@@ -116,11 +128,23 @@ export class CodeDocument {
     this.#view.focus()
   }
 
-  /** Saves now if dirty. Resolves once the text on screen at the call is saved; rejects if a save fails. */
+  /** Puts the saved text back, dropping unsaved changes. */
+  revert(): void {
+    const saved = this.saved()
+    this.replace(saved.sliceString(0, saved.length, this.#state.lineBreak), { saved: true })
+  }
+
+  /** `flush`, including held text. */
+  save(): Promise<void> {
+    this.#setHeld(false)
+    return this.flush()
+  }
+
+  /** Saves now if dirty and not held. Resolves once the text on screen at the call is saved; rejects if a save fails. */
   flush(): Promise<void> {
     clearTimeout(this.#timer)
     if (this.#pending) return this.#pending.then(() => this.flush())
-    if (!this.#isDirty()) return Promise.resolve()
+    if (!this.#isDirty() || this.held()) return Promise.resolve()
     const submitted = this.#state.doc
     this.#setSaving(true)
     this.#pending = this.#save(this.text()).then(
@@ -162,13 +186,14 @@ export class CodeDocument {
 
   #extensions(text: string): Extension {
     const flush = () => void this.flush().catch(() => {})
+    const save = () => void this.save().catch(() => {})
     return [
       basicSetup,
       codeTheme,
       text.includes('\r\n') ? EditorState.lineSeparator.of('\r\n') : [],
       language.of([]),
       host.of([]),
-      Prec.high(keymap.of([{ key: 'Mod-s', preventDefault: true, run: () => (flush(), true) }])),
+      Prec.high(keymap.of([{ key: 'Mod-s', preventDefault: true, run: () => (save(), true) }])),
       EditorView.domEventHandlers({ blur: flush }),
       EditorView.updateListener.of((update) => {
         if (update.view === this.#view) this.#apply(update.state, update.docChanged)
@@ -185,6 +210,7 @@ export class CodeDocument {
   #apply(state: EditorState, docChanged: boolean): void {
     this.#state = state
     if (!docChanged) return
+    this.#setHeld(false)
     const dirty = this.#isDirty()
     this.#setDirty(dirty)
     clearTimeout(this.#timer)

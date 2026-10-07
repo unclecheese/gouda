@@ -6,11 +6,19 @@ export type TerminalPluginOptions = {
   shell?: string
 }
 
-export function terminalPlugin(options: TerminalPluginOptions = {}): ServerPlugin {
+export type TerminalPlugin = ServerPlugin & {
+  /** The service's terminals, for other plugins to open their own in; null until init. */
+  terminals(): Terminals | null
+}
+
+export function terminalPlugin(options: TerminalPluginOptions = {}): TerminalPlugin {
+  let shared: Terminals | null = null
   return {
     id: 'terminal',
+    terminals: () => shared,
     init(ctx) {
       const terminals = new Terminals({ events: ctx.events, env: ctx.env, shell: options.shell })
+      shared = terminals
       ctx.onArchive((worktree) => terminals.closeWorktree(worktree.id))
       ctx.onDelete((worktree) => terminals.closeWorktree(worktree.id))
       ctx.onClose(() => terminals.shutdown())

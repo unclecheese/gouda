@@ -9,7 +9,7 @@ import { pty } from './pty.ts'
 const SCROLLBACK_BYTES = 512 * 1024
 const SECRET_ENV = /^(GOUDA_DATA_KEY|GOUDA_TOKEN)$/
 
-type Live = { terminal: Terminal; proc: IPty | null; scrollback: Buffer[]; size: number; clients: Set<WebSocket>; exitCode: number | null }
+type Live = { terminal: Terminal; listed: boolean; proc: IPty | null; scrollback: Buffer[]; size: number; clients: Set<WebSocket>; exitCode: number | null }
 
 export class Terminals {
   readonly #live = new Map<string, Live>()
@@ -24,24 +24,30 @@ export class Terminals {
   }
 
   list(worktreeId?: string): Terminal[] {
-    return [...this.#live.values()].map((l) => l.terminal).filter((t) => !worktreeId || t.worktreeId === worktreeId)
+    return [...this.#live.values()].filter((l) => l.listed).map((l) => l.terminal).filter((t) => !worktreeId || t.worktreeId === worktreeId)
   }
 
   has(id: string): boolean {
     return this.#live.has(id)
   }
 
-  /** A login shell, or with `command`, a login shell running just that command. */
-  create(worktreeId: string, cwd: string, options: { cols?: number; rows?: number; command?: string; title?: string }): Terminal {
-    const terminal: Terminal = { id: randomUUID(), worktreeId, title: options.title || basename(this.#shell), exited: false, createdAt: Date.now() }
-    const proc = pty().spawn(this.#shell, options.command ? ['-l', '-c', options.command] : ['-l'], {
+  /**
+   * A login shell, or with `command`, a login shell running just that command, with `args` as its
+   * positional parameters (`$1` onwards). An unlisted terminal is left out of `list`, for plugins that
+   * show it themselves.
+   */
+  create(worktreeId: string, cwd: string, options: { cols?: number; rows?: number; command?: string; args?: string[]; title?: string; unlisted?: boolean }): Terminal {
+    const name = basename(this.#shell)
+    const terminal: Terminal = { id: randomUUID(), worktreeId, title: options.title || name, exited: false, createdAt: Date.now() }
+    const args = options.command ? ['-l', '-c', options.command, ...(options.args?.length ? [name, ...options.args] : [])] : ['-l']
+    const proc = pty().spawn(this.#shell, args, {
       name: 'xterm-256color',
       cols: clamp(options.cols, 80),
       rows: clamp(options.rows, 24),
       cwd,
       env: { ...this.#env, TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'Gouda' },
     })
-    const live: Live = { terminal, proc, scrollback: [], size: 0, clients: new Set(), exitCode: null }
+    const live: Live = { terminal, listed: !options.unlisted, proc, scrollback: [], size: 0, clients: new Set(), exitCode: null }
     this.#live.set(terminal.id, live)
     proc.onData((data) => {
       const chunk = Buffer.from(data)
@@ -95,7 +101,7 @@ export class Terminals {
   }
 
   closeWorktree(worktreeId: string): void {
-    for (const terminal of this.list(worktreeId)) this.close(terminal.id)
+    for (const live of [...this.#live.values()]) if (live.terminal.worktreeId === worktreeId) this.close(live.terminal.id)
   }
 
   shutdown(): void {

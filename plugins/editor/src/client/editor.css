@@ -68,3 +68,6 @@
 .editor-search-line { min-width: 28px; flex-shrink: 0; text-align: right; color: var(--faint); }
 .editor-search-preview { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 .editor-search-match { background: var(--warn-soft); color: var(--ink-strong); border-radius: 2px; }
+.editor-tree-error { padding: 6px 8px 2px; }
+.editor-recovered { padding: 8px 14px; flex-shrink: 0; border-bottom: 1px solid var(--stroke-soft); }
+.editor-alert { padding: 8px 14px 0; flex-shrink: 0; }
