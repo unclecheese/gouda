@@ -29,3 +29,5 @@
 .editor-tabs .tab { flex-shrink: 0; cursor: default; }
 .editor-tabs .tab[data-preview] .tab-name { font-style: italic; }
 .editor-tabs .tab-dot[data-state='dirty'] { background: var(--ink-2); }
+.editor-tree-error { padding: 6px 8px 2px; }
+.editor-recovered { padding: 8px 14px; flex-shrink: 0; border-bottom: 1px solid var(--stroke-soft); }
