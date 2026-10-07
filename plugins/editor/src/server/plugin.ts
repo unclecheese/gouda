@@ -20,17 +20,17 @@ const HIDDEN = new Set(['.git', 'node_modules'])
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 const outside = () => new HttpError(403, 'path_outside', 'That path is outside the worktree.')
-const unsupported = () => new HttpError(422, 'unsupported_text', 'This file is not UTF-8 text.')
-const unreadable = () => new HttpError(422, 'unsupported_text', "This file is binary or not UTF-8 text, so the Editor won't open it.")
+const notTextToSave = () => new HttpError(422, 'unsupported_text', 'This file is not UTF-8 text.')
+const notTextToOpen = () => new HttpError(422, 'unsupported_text', "This file is binary or not UTF-8 text, so the Editor won't open it.")
 
 const decode = (bytes: Uint8Array): string => {
   let text: string
   try {
     text = decoder.decode(bytes)
   } catch {
-    throw unreadable()
+    throw notTextToOpen()
   }
-  if (text.includes('\0')) throw unreadable()
+  if (text.includes('\0')) throw notTextToOpen()
   return text
 }
 
@@ -129,7 +129,7 @@ export function editorPlugin(options: EditorPluginOptions = {}): ServerPlugin {
           throw badRequest('invalid_write', 'A write needs a path and its content.')
         }
         const { worktree, abs } = confine(c.req.param('id'), body.path)
-        if (body.content.includes('\0') || !body.content.isWellFormed()) throw unsupported()
+        if (body.content.includes('\0') || !body.content.isWellFormed()) throw notTextToSave()
         await writeFile(abs, body.content, 'utf8').catch((error) => {
           throw missing(error) ? notFound('File') : error
         })
