@@ -17,6 +17,8 @@ export type TurnRequest = {
   context?: TurnMaterial[]
   /** Continues this session rather than starting one, as a retry or the next round of a loop does. */
   sessionId?: string
+  /** The built-in tools Claude may use in the session, none for an empty list. Absent means Claude's usual set. */
+  tools?: string[]
   /** A new session's title. Claude's own titles don't replace it. */
   title: string
   origin: SessionOrigin

@@ -33,7 +33,7 @@ export async function bootWithAgents(options: {
   return { svc, agentState, agents }
 }
 
-export type SessionStart = { method: 'new' | 'load'; meta: { systemPrompt?: { append?: string } } | null }
+export type SessionStart = { method: 'new' | 'load'; meta: { systemPrompt?: { append?: string }; claudeCode?: { options?: { tools?: string[] } } } | null }
 
 /**
  * The sessions the fake agent was asked to start or load, with the metadata each one carried. A line

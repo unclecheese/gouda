@@ -21,16 +21,20 @@ export type AgentsPluginOptions = {
 export type AgentsPlugin = ServerPlugin & {
   /** Runs one Claude turn in a worktree and resolves when it ends. For other plugins, once the service has started. */
   executeTurn: ExecuteTurn
+  /** Stops the Claude process behind each session a workflow run started. The sessions stay, and a later turn starts Claude again. */
+  stopRunSessions(runId: string): Promise<void>
 }
 
 export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
   let started: AgentRuntime | null = null
+  const ready = (): AgentRuntime => {
+    if (!started) throw new Error('The agents plugin has not started.')
+    return started
+  }
   return {
     id: 'agents',
-    executeTurn: async (request) => {
-      if (!started) throw new Error('The agents plugin has not started.')
-      return started.executeTurn(request)
-    },
+    executeTurn: async (request) => ready().executeTurn(request),
+    stopRunSessions: async (runId) => ready().stopRunSessions(runId),
     init(ctx) {
       const sections = new ContextSections(options.sections ?? [])
       const store = new SessionStore(ctx.dataDir)
@@ -51,6 +55,7 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
       ctx.onArchive((worktree) => runtime.stopWorktree(worktree.id))
       ctx.onDelete((worktree) => runtime.deleteWorktree(worktree.id))
       ctx.onClose(async () => {
+        started = null
         await runtime.shutdown()
         store.close()
       })

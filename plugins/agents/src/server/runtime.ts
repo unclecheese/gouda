@@ -14,6 +14,10 @@ type Live = {
   driver: DriverSession | null
   starting: Promise<DriverSession> | null
   turn: boolean
+  /** The turn under way, settling once it has ended. */
+  ending: Promise<void> | null
+  /** The built-in tools the next driver starts the session with. */
+  toolset?: string[]
   /** Set when an interrupt arrives before the turn reached the agent. */
   cancelled: boolean
   pending: Map<string, number>
@@ -41,9 +45,12 @@ const REFUSED = "Claude declined this request. Rephrase the step's prompt."
 const NO_REPLY = 'Claude ended its turn without a reply.'
 const NO_RESULT = 'Claude ended its turn without a fenced `json` block matching the schema.'
 const BAD_SCHEMA = "The schema isn't one Claude's reply can be checked against."
+const CLAIMED = 'Another caller is already waiting on a turn in that session.'
 
 const ended = (sessionId: string, status: TurnStatus, fields: Partial<Omit<TurnResult, 'status' | 'sessionId'>> = {}): TurnResult =>
   ({ status, text: '', structured: null, sessionId, ...fields })
+
+const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
 const defined = <T extends object>(value: T): Partial<T> =>
   Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined && v !== '')) as Partial<T>
@@ -79,9 +86,14 @@ export class AgentRuntime {
 
   /** Starts a session, or picks up a Claude Code session started elsewhere and replays its history. */
   create(worktreeId: string, from?: NewSession): Session {
+    const session = this.#insert(worktreeId, from)
+    void this.#ensureDriver(session.id).catch(() => undefined)
+    return session
+  }
+
+  #insert(worktreeId: string, from?: NewSession): Session {
     const session = this.#deps.store.insert(worktreeId, from)
     this.#publishSession(session)
-    void this.#ensureDriver(session.id).catch(() => undefined)
     return session
   }
 
@@ -101,23 +113,27 @@ export class AgentRuntime {
   /**
    * Runs one turn and waits for it to end, in a new session tagged with where it came from or in the
    * one given. A turn that ends without the reply asked for is told to carry on, up to twice. Resolves
-   * with how the turn ended rather than throwing.
+   * with how the turn ended rather than throwing. Only one caller at a time waits on a session's turn.
    */
   async executeTurn(request: TurnRequest): Promise<TurnResult> {
     let sessionId = request.sessionId ?? ''
     if (request.schema && !validResultSchema(request.schema)) return ended(sessionId, 'error', { error: BAD_SCHEMA })
     let turn: Promise<void>
     let from: number
+    let claimed = false
     try {
       const block = await this.#deps.contextFor(request.worktreeId)
-      const session = request.sessionId ? this.#reopen(request.sessionId, request.worktreeId) : this.create(request.worktreeId, { title: request.title, origin: request.origin })
+      const session = request.sessionId ? this.#reopen(request.sessionId, request.worktreeId) : this.#insert(request.worktreeId, { title: request.title, origin: request.origin })
       sessionId = session.id
+      if (this.#observers.has(sessionId)) return ended(sessionId, 'error', { error: CLAIMED })
+      this.#observers.set(sessionId, request.onEvent ?? (() => undefined))
+      claimed = true
       from = this.#lastSeq(sessionId)
-      if (request.onEvent) this.#observers.set(sessionId, request.onEvent)
+      if (request.tools) this.#liveFor(sessionId).toolset = request.tools
       turn = this.#start(sessionId, turnText(request.prompt, request.schema, request.context ?? [], block))
     } catch (error) {
-      this.#observers.delete(sessionId)
-      return ended(sessionId, 'error', { error: error instanceof Error ? error.message : String(error) })
+      if (claimed) this.#observers.delete(sessionId)
+      return ended(sessionId, 'error', { error: errorText(error) })
     }
     const cancel = () => void this.cancel(sessionId).catch(() => undefined)
     request.signal.addEventListener('abort', cancel, { once: true })
@@ -135,6 +151,8 @@ export class AgentRuntime {
           return result
         }
       }
+    } catch (error) {
+      return ended(sessionId, 'error', { error: errorText(error) })
     } finally {
       request.signal.removeEventListener('abort', cancel)
       this.#observers.delete(sessionId)
@@ -184,7 +202,8 @@ export class AgentRuntime {
     live.message = null
     this.#write(sessionId, { type: 'user_message', text })
     this.#recompute(sessionId)
-    return this.#runTurn(sessionId, text)
+    live.ending = this.#runTurn(sessionId, text)
+    return live.ending
   }
 
   /** Prompts the session now, or after the current turn when Claude is busy. */
@@ -239,6 +258,24 @@ export class AgentRuntime {
     this.#deps.events.publish('agents:sessions-changed', { worktreeId })
   }
 
+  /**
+   * Stops the Claude process behind every session a workflow run started, once the turn it is on has
+   * been cancelled and has ended. The sessions stay open, and their next turn starts Claude again.
+   */
+  async stopRunSessions(runId: string): Promise<void> {
+    const sessions = this.#deps.store.list().filter((session) => session.origin?.runId === runId)
+    await Promise.all(sessions.map(async ({ id }) => {
+      const live = this.#live.get(id)
+      if (!live) return
+      if (live.turn) {
+        await this.cancel(id)
+        await live.ending?.catch(() => undefined)
+      }
+      await this.#stop(id)
+      this.#recompute(id)
+    }))
+  }
+
   async shutdown(): Promise<void> {
     await Promise.all([...this.#live.keys()].map((id) => this.#stop(id)))
   }
@@ -262,7 +299,7 @@ export class AgentRuntime {
   #liveFor(sessionId: string): Live {
     let live = this.#live.get(sessionId)
     if (!live) {
-      live = { driver: null, starting: null, turn: false, cancelled: false, pending: new Map(), queue: [], error: false, message: null, tools: new Map(), changes: new Map(), planSeq: null }
+      live = { driver: null, starting: null, turn: false, ending: null, cancelled: false, pending: new Map(), queue: [], error: false, message: null, tools: new Map(), changes: new Map(), planSeq: null }
       this.#live.set(sessionId, live)
     }
     return live
@@ -310,6 +347,7 @@ export class AgentRuntime {
         acpSessionId: session.acpSessionId,
         // A workflow's turns carry the worktree's context themselves, so its sessions don't repeat it here.
         systemPrompt: session.origin ? null : await this.#deps.contextFor(session.worktreeId),
+        tools: live.toolset,
         replay: session.acpSessionId != null && this.#deps.store.events(sessionId).length === 0,
         onEvent: (event) => this.#onEvent(sessionId, event),
         onClosed: (error) => {
@@ -350,8 +388,7 @@ export class AgentRuntime {
   #fail(sessionId: string, error: unknown): void {
     const live = this.#liveFor(sessionId)
     live.error = true
-    const message = error instanceof Error ? error.message : String(error)
-    this.#write(sessionId, { type: 'error', code: error instanceof HarnessUnavailable ? 'harness_unavailable' : 'agent_failed', message })
+    this.#write(sessionId, { type: 'error', code: error instanceof HarnessUnavailable ? 'harness_unavailable' : 'agent_failed', message: errorText(error) })
     this.#recompute(sessionId)
   }
 
