@@ -19,6 +19,7 @@ import { dropRecovery, flushRecovery, keepRecovery, recoveredText } from './reco
 import { onTreeStale, reloadClean } from './reload.ts'
 import { SearchPanel } from './SearchPanel.tsx'
 import { editorSession, onCloseTab } from './session.ts'
+import { readStored, writeStored } from './storage.ts'
 import { closeTab, openTab, pinTab, readTabs, writeTabs, type OpenTabs } from './tabs.ts'
 import './editor.css'
 
@@ -31,6 +32,8 @@ const sha256 = async (text: string) => {
 }
 
 type SidebarTab = 'files' | 'search'
+
+const COLLAPSED_KEY = 'gouda.editor.sidebarCollapsed'
 
 export function EditorView(props: {
   api: EditorApi
@@ -60,6 +63,16 @@ export function EditorView(props: {
   // Files read from disk since this mount opened their tab. Any other file is read before it shows.
   const loaded = new Set<string>()
   const [sidebar, setSidebar] = createSignal<SidebarTab>('files')
+  // Whether the sidebar is narrowed to a rail. A device preference, like the editor mode.
+  const [collapsed, setCollapsed] = createSignal(readStored(COLLAPSED_KEY) === true)
+  const collapse = (next: boolean) => {
+    writeStored(COLLAPSED_KEY, next)
+    setCollapsed(next)
+  }
+  const showSidebar = (tab: SidebarTab) => batch(() => {
+    setSidebar(tab)
+    collapse(false)
+  })
   const [lineToReveal, setLineToReveal] = createSignal<{ path: string; line: number } | null>(null)
   let root!: HTMLDivElement
   let searchPanel!: HTMLDivElement
@@ -209,7 +222,7 @@ export function EditorView(props: {
     if (!request) return
     props.onRequestTaken?.()
     if ('open' in request) return openAt(request.open.path, request.open.line)
-    setSidebar('search')
+    showSidebar('search')
     queueMicrotask(() => searchPanel.querySelector('input')?.focus())
   }))
   createEffect(() => {
@@ -242,9 +255,23 @@ export function EditorView(props: {
   return (
     <Show when={!missing()} fallback={<EmptyState icon="folder" title="Can't find this worktree's files" body="Its folder isn't where Gouda expects it." />}>
       <div class="editor" ref={root}>
-        <div class="editor-sidebar">
-          <Tabs label="Sidebar" tabs={[{ id: 'files', label: 'Files' }, { id: 'search', label: 'Search' }]} active={sidebar()} onChange={setSidebar} />
-          <div class="editor-sidebar-panel" hidden={sidebar() !== 'files'}>
+        <div class="editor-sidebar" data-collapsed={collapsed() ? '' : undefined}>
+          <Show
+            when={!collapsed()}
+            fallback={
+              <div class="editor-rail">
+                <IconButton icon="panel-left" size={14} title="Show sidebar" onClick={() => collapse(false)} />
+                <IconButton icon="folder" size={14} title="Files" onClick={() => showSidebar('files')} />
+                <IconButton icon="search" size={14} title="Search" onClick={() => showSidebar('search')} />
+              </div>
+            }
+          >
+            <div class="editor-sidebar-head">
+              <Tabs label="Sidebar" tabs={[{ id: 'files', label: 'Files' }, { id: 'search', label: 'Search' }]} active={sidebar()} onChange={setSidebar} />
+              <IconButton icon="panel-left" size={14} title="Hide sidebar" onClick={() => collapse(true)} />
+            </div>
+          </Show>
+          <div class="editor-sidebar-panel" hidden={collapsed() || sidebar() !== 'files'}>
             <FileTree
               ref={(handle) => (tree = handle)}
               list={list}
@@ -255,8 +282,8 @@ export function EditorView(props: {
               onPin={(path) => update(openTab(tabs(), path, false))}
             />
           </div>
-          <div class="editor-sidebar-panel" hidden={sidebar() !== 'search'} ref={searchPanel}>
-            <SearchPanel api={props.api} worktreeId={props.worktreeId} active={sidebar() === 'search'} onOpen={openAt} />
+          <div class="editor-sidebar-panel" hidden={collapsed() || sidebar() !== 'search'} ref={searchPanel}>
+            <SearchPanel api={props.api} worktreeId={props.worktreeId} active={!collapsed() && sidebar() === 'search'} onOpen={openAt} />
           </div>
         </div>
         <div class="editor-main">
@@ -299,7 +326,7 @@ export function EditorView(props: {
                     document={document()}
                     worktreePath={props.worktreePath}
                     onReveal={(path) => {
-                      setSidebar('files')
+                      showSidebar('files')
                       setReveal({ path })
                     }}
                     onAddToMessage={props.onAddToMessage}

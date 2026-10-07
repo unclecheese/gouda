@@ -453,3 +453,27 @@ test('open folders stay open across a tool switch', async () => {
   await waitFor(() => expect(row('a.ts')).toBeTruthy())
   expect(row('src').getAttribute('aria-expanded')).toBe('true')
 })
+
+test('the sidebar collapses to a rail, and stays collapsed on this device', async () => {
+  await mountEditor(files)
+  await waitFor(() => expect(row('README.md')).toBeTruthy())
+  fireEvent.click(screen.getByRole('button', { name: 'Hide sidebar' }))
+  expect(screen.queryByRole('region', { name: 'Files' })).toBeNull()
+  expect(screen.queryByRole('tablist', { name: 'Sidebar' })).toBeNull()
+  cleanup()
+
+  await mountEditor(files)
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Show sidebar' })).toBeTruthy())
+  expect(screen.queryByRole('region', { name: 'Files' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Show sidebar' }))
+  await waitFor(() => expect(row('README.md')).toBeTruthy())
+  expect(screen.getByRole('button', { name: 'Hide sidebar' })).toBeTruthy()
+})
+
+test("the rail's Search button shows the sidebar on the Search tab", async () => {
+  localStorage.setItem('gouda.editor.sidebarCollapsed', 'true')
+  await mountEditor(files)
+  fireEvent.click(await screen.findByRole('button', { name: 'Search' }))
+  expect(screen.getByRole('tab', { name: 'Search' }).getAttribute('aria-selected')).toBe('true')
+  expect(screen.getByRole('searchbox', { name: 'Search in files' })).toBeTruthy()
+})

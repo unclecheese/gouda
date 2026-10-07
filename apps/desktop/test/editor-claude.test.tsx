@@ -117,6 +117,18 @@ test('reveal shows the Files tab, opens the folders down to the active file and 
   expect(row('lib').getAttribute('aria-expanded')).toBe('true')
 })
 
+test('reveal shows the sidebar when it is collapsed', async () => {
+  localStorage.setItem('gouda.editor.sidebarCollapsed', 'true')
+  localStorage.setItem('gouda.editor.tabs.w1', JSON.stringify({ files: [{ path: 'src/a.txt', ephemeral: false }], active: 'src/a.txt' }))
+  mount()
+  await openTool('Editor')
+  await shown('src/a.txt')
+  expect(screen.queryByRole('region', { name: 'Files' })).toBeNull()
+  await command('Reveal in file tree')
+  await waitFor(() => expect(row('a.txt').hasAttribute('data-selected')).toBe(true))
+  expect(localStorage.getItem('gouda.editor.sidebarCollapsed')).toBe('false')
+})
+
 test('copy commands put the relative or absolute path on the clipboard and say so', async () => {
   mount()
   await openFile()
