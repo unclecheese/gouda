@@ -1,16 +1,35 @@
+import { createSignal } from 'solid-js'
 import type { Worktree } from '@gouda/protocol/domain.ts'
+import { dockerArchiveConcern, type ArchiveConcern } from '@gouda/plugin-docker/client/archive.ts'
+import { forgetWorktree } from '@gouda/plugin-docker/client/view-state.ts'
 import type { ContextMenuItem } from '@gouda/ui/kit.tsx'
 import { ApiError } from '../api/client.ts'
 import type { App } from './app.tsx'
 import { confirmAction } from './dialogs.ts'
 
+export type ArchivePrompt = { worktree: Worktree; concern: ArchiveConcern; resolve(choice: { stopContainers: boolean } | null): void }
+
+const [prompt, setPrompt] = createSignal<ArchivePrompt | null>(null)
+export const archivePrompt = prompt
+
+const ask = (worktree: Worktree, concern: ArchiveConcern) =>
+  new Promise<{ stopContainers: boolean } | null>((resolve) => setPrompt({ worktree, concern, resolve })).finally(() => setPrompt(null))
+
 export async function archiveWorktree(app: App, worktree: Worktree): Promise<void> {
+  const concern = await dockerArchiveConcern(app.api, worktree.id)
+  let request = {}
+  if (concern) {
+    const choice = await ask(worktree, concern)
+    if (!choice) return
+    request = choice
+  }
   try {
-    await app.api.post(`/v1/worktrees/${worktree.id}/archive`)
+    await app.api.post(`/v1/worktrees/${worktree.id}/archive`, request)
+    forgetWorktree(worktree.id)
   } catch (error) {
     if (!(error instanceof ApiError) || error.code !== 'worktree_dirty') return app.fail(error)
     const ok = await confirmAction(`${error.message} Archiving deletes them.`, { title: `Archive ${worktree.name}?`, okLabel: 'Archive anyway', danger: true })
-    if (ok) await app.api.post(`/v1/worktrees/${worktree.id}/archive`, { force: true }).catch(app.fail)
+    if (ok) await app.api.post(`/v1/worktrees/${worktree.id}/archive`, { ...request, force: true }).then(() => forgetWorktree(worktree.id), app.fail)
   }
 }
 
@@ -28,7 +47,7 @@ export async function restoreWorktree(app: App, worktree: Worktree): Promise<voi
 export async function deleteWorktree(app: App, worktree: Worktree, options: { confirmed?: boolean } = {}): Promise<void> {
   const kept = worktree.isPrimary ? 'The project folder is left as it is.' : `The ${worktree.branch} branch is kept.`
   const ok = options.confirmed || (await confirmAction(`Forget ${worktree.name} and its session history? ${kept}`, { title: 'Delete worktree', okLabel: 'Delete', danger: true }))
-  if (ok) await app.api.del(`/v1/worktrees/${worktree.id}`).catch(app.fail)
+  if (ok) await app.api.del(`/v1/worktrees/${worktree.id}`).then(() => forgetWorktree(worktree.id), app.fail)
 }
 
 export function worktreeMenu(app: App, worktree: Worktree): ContextMenuItem[] {

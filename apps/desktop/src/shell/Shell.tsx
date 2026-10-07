@@ -8,6 +8,7 @@ import { NewWorktreeDialog } from '../views/NewWorktreeDialog.tsx'
 import { ProjectSettingsDialog } from '../views/ProjectSettingsDialog.tsx'
 import { ResumeSessionDialog } from '../views/ResumeSessionDialog.tsx'
 import { ArchiveView } from '../views/ArchiveView.tsx'
+import { ArchiveDialog } from '../views/ArchiveDialog.tsx'
 import { worktreeMenu } from '../state/worktrees.ts'
 import { Agent, createAgentTranscripts } from './Agent.tsx'
 import { Changes } from './Changes.tsx'
@@ -66,6 +67,7 @@ export function Shell() {
       <Footer />
       <Show when={menu()}>{(m) => <ContextMenu x={m().x} y={m().y} items={m().items} onClose={() => setMenu(null)} />}</Show>
       <ToastStack toasts={app.toasts()} onDismiss={app.dismiss} />
+      <ArchiveDialog />
       <Show when={creating() && app.project()}>
         {(project) => <NewWorktreeDialog project={project()} onClose={() => setCreating(false)} />}
       </Show>

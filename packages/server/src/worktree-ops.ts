@@ -18,6 +18,8 @@ const MAX_LOG = 64 * 1024
 const LOG_FLUSH_MS = 300
 
 export type WorktreeHook = (worktree: Worktree) => void | Promise<void>
+/** `request` is the archive request's body, so a plugin can act on choices the user made when archiving. */
+export type ArchiveHook = (worktree: Worktree, request: Record<string, unknown>) => void | Promise<void>
 
 /**
  * `new` makes a branch and worktree, `branch` makes a worktree for a branch that has none,
@@ -45,7 +47,7 @@ function canonical(path: string): string {
 }
 
 export class WorktreeOps {
-  readonly #archiveHooks: WorktreeHook[] = []
+  readonly #archiveHooks: ArchiveHook[] = []
   readonly #deleteHooks: WorktreeHook[] = []
   readonly #git: Git
   readonly #projects: ProjectStore
@@ -179,7 +181,7 @@ export class WorktreeOps {
   }
 
   /** Runs before a worktree is archived, while its folder still exists: stop anything running in it. */
-  onArchive(hook: WorktreeHook): void {
+  onArchive(hook: ArchiveHook): void {
     this.#archiveHooks.push(hook)
   }
 
@@ -188,11 +190,12 @@ export class WorktreeOps {
     this.#deleteHooks.push(hook)
   }
 
-  async archive(id: string, options: { force?: boolean } = {}): Promise<Worktree> {
+  async archive(id: string, options: { force?: boolean; request?: Record<string, unknown> } = {}): Promise<Worktree> {
+    const request = options.request ?? {}
     const worktree = this.#worktrees.get(id)
     if (worktree.archivedAt != null) return worktree
     if (worktree.isPrimary) {
-      for (const hook of this.#archiveHooks) await hook(worktree)
+      for (const hook of this.#archiveHooks) await hook(worktree, request)
       return this.#worktrees.update(id, { archivedAt: Date.now() })
     }
     if (worktree.provisioning) throw conflict('worktree_provisioning', 'Wait for the worktree to finish creating.')
@@ -206,7 +209,7 @@ export class WorktreeOps {
       }
     }
 
-    for (const hook of this.#archiveHooks) await hook(worktree)
+    for (const hook of this.#archiveHooks) await hook(worktree, request)
 
     if (present) {
       const custom = this.#settings.get().removeWorktreeCommand

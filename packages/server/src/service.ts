@@ -16,7 +16,7 @@ import { findIcon, iconDataUrl } from './project-icons.ts'
 import { ProjectStore } from './projects.ts'
 import { WorktreeStore } from './worktrees.ts'
 import { GitStatusObserver } from './git-status.ts'
-import { WorktreeOps, type WorktreeHook } from './worktree-ops.ts'
+import { WorktreeOps, type ArchiveHook, type WorktreeHook } from './worktree-ops.ts'
 
 export type ServiceContext = {
   app: Hono
@@ -32,7 +32,7 @@ export type ServiceContext = {
   dataKey: string
   env: NodeJS.ProcessEnv
   onClose(fn: () => void | Promise<void>): void
-  onArchive(hook: WorktreeHook): void
+  onArchive(hook: ArchiveHook): void
   onDelete(hook: WorktreeHook): void
   /** Serves authenticated WebSocket connections whose path matches `pattern`. */
   onSocket(pattern: RegExp, handler: SocketHandler): void
@@ -126,7 +126,8 @@ export function createService(options: ServiceOptions) {
   app.post('/v1/projects/:id/worktrees', async (c) => c.json(await worktreeOps.create(c.req.param('id'), await c.req.json()), 201))
   app.post('/v1/worktrees/:id/archive', async (c) => {
     const body = await c.req.json().catch(() => ({}))
-    return c.json(await worktreeOps.archive(c.req.param('id'), { force: body?.force === true }))
+    const request = body && typeof body === 'object' ? (body as Record<string, unknown>) : {}
+    return c.json(await worktreeOps.archive(c.req.param('id'), { force: request.force === true, request }))
   })
   app.post('/v1/worktrees/:id/restore', async (c) => c.json(await worktreeOps.restore(c.req.param('id'))))
   app.delete('/v1/worktrees/:id', async (c) => {

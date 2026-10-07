@@ -1,12 +1,13 @@
 import { existsSync } from 'node:fs'
 import { badRequest, HttpError } from '@gouda/server/http.ts'
+import type { Worktree } from '@gouda/protocol/domain.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import { pty } from '@gouda/plugin-terminal/server/pty.ts'
 import { BUILTIN_NETWORKS, DOCKER_COMPOSE_ACTIONS, DOCKER_CONTAINER_ACTIONS, DOCKER_PRUNE_KINDS, EXEC_SHELL, isActive, isDockerRef, type DockerPruneKind, type DockerWorktreeSummary, type DockerChanged, type DockerComposeAction, type DockerContainerAction, type DockerContainerSummary } from '../contract.ts'
 import { DockerCli, DockerCliError } from './cli.ts'
 import { DockerService } from './docker-service.ts'
 import { containerBelongsToWorktree } from './matcher.ts'
-import { parseInspectOutput } from './parse.ts'
+import { parseInspectOutput, parsePsOutput } from './parse.ts'
 import { SharedStreams } from './shared-streams.ts'
 import { serveSocket } from './socket.ts'
 
@@ -84,6 +85,29 @@ export function dockerPlugin(options: DockerPluginOptions = {}): ServerPlugin {
         published = text
         ctx.events.publish('docker:summaries', next)
       }
+      /**
+       * Stops a worktree's stack: unpause paused containers, stop active ones, remove only compose
+       * containers. Never volumes or networks, and never a project-wide `compose down`, since a project
+       * name can be shared with stacks elsewhere. Ids are re-read in full, so a stale cache can't widen it.
+       */
+      const teardown = async (worktree: Worktree) => {
+        const linked = parsePsOutput(await run(() => cli.run(['ps', '-a', '--no-trunc', '--format', '{{json .}}'])))
+          .filter((c) => containerBelongsToWorktree(c, worktree.path))
+        if (linked.some((c) => !/^[a-f0-9]{64}$/.test(c.id))) throw new HttpError(422, 'docker_invalid_container_id', 'Docker reported a container id Gouda will not act on.')
+        try {
+          for (const c of linked) {
+            if (c.state === 'paused') await run(() => cli.run(['unpause', c.id], { timeout: 60_000 }))
+            if (isActive(c)) await run(() => cli.run(['stop', c.id], { timeout: 60_000 }))
+            if (c.composeProject) await run(() => cli.run(['rm', c.id], { timeout: 60_000 }))
+          }
+        } finally {
+          docker.invalidate('containers')
+        }
+      }
+      ctx.onArchive(async (worktree, request) => {
+        if (request.stopContainers === true) await teardown(worktree)
+      })
+
       const offWorktrees = ctx.events.subscribe((channel) => {
         if (channel === 'worktrees:changed') void publishSummaries()
       })
@@ -135,6 +159,10 @@ export function dockerPlugin(options: DockerPluginOptions = {}): ServerPlugin {
       app.get('/v1/worktrees/:id/containers', async (c) => {
         const worktree = ctx.worktrees.get(c.req.param('id'))
         return c.json((await run(() => docker.containers())).filter((container) => containerBelongsToWorktree(container, worktree.path)))
+      })
+      app.post('/v1/worktrees/:id/containers/teardown', async (c) => {
+        await teardown(ctx.worktrees.get(c.req.param('id')))
+        return c.json({ ok: true })
       })
       app.get('/v1/docker/images', async (c) => c.json(await run(() => docker.images())))
       app.post('/v1/docker/images/:ref/remove', async (c) => {
