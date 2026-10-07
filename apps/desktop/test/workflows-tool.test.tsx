@@ -231,6 +231,44 @@ test('an agent step shows its Claude session live, and opens it in the Agent too
   expect(selected.querySelector('.tab-name')!.textContent).toBe('Plan · Ship it')
 })
 
+test('a decision’s untaken branch reads Skipped, and the decision shows the session that chose', async () => {
+  const done = run('r2', 'Triage')
+  const def = {
+    formatVersion: 1 as const, name: 'Triage', steps: [
+      { id: 'route', name: 'Step route', kind: 'decide', after: [], branches: { ship: 'ship', fix: 'fix' } },
+      { id: 'ship', name: 'Step ship', after: ['route'] },
+      { id: 'fix', name: 'Step fix', after: ['route'] },
+    ],
+  }
+  mount({
+    '/v1/workflow-runs/worktrees': ['w1'],
+    '/v1/worktrees/w1/workflow-runs': [done],
+    '/v1/workflow-runs/r2': {
+      ...detail(done, [
+        step('route', { kind: 'decide', status: 'done', sessionId: 's1', structured: { verdict: 'fix' }, updatedAt: started + 9_000 }),
+        step('ship', { idx: 1, kind: 'agent', status: 'skipped' }),
+        step('fix', { idx: 2, kind: 'agent', status: 'done', updatedAt: started + 30_000 }),
+      ]),
+      def,
+    },
+    '/v1/sessions': [session('s1', { title: 'Step route · Triage', origin: { kind: 'workflow', runId: 'r2', stepId: 'route' } })],
+    '/v1/sessions/s1/events': [said('s1', 1, 'Fix it first.')],
+    '/v1/sessions/s1/commands': [],
+  })
+  await waitFor(() => expect(names('Workflow steps')).toEqual(['Step route', 'Step ship', 'Step fix']))
+  expect(metas('Workflow steps')).toEqual(['9s', 'Skipped', '30s'])
+  expect(list('Workflow steps')[0]!.title).toBe('Ask AI to decide')
+
+  fireEvent.click(list('Workflow steps')[0]!)
+  const body = await waitFor(() => {
+    const found = document.querySelector<HTMLElement>('.workflows-agent')
+    expect(found).toBeTruthy()
+    return found!
+  })
+  expect(within(body).getByText('Step route · Triage')).toBeTruthy()
+  await waitFor(() => expect(within(body).getByText('Fix it first.')).toBeTruthy())
+})
+
 test('a ci-loop step shows the Claude session its fixes run in', async () => {
   const live = run('r2', 'Ship it', { status: 'running' })
   mount({

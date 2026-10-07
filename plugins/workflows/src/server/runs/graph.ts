@@ -1,4 +1,4 @@
-import type { WorkflowDef } from '../../contract.ts'
+import type { WorkflowDef, WorkflowStep, WorkflowStepDef } from '../../contract.ts'
 import { workflowEdges } from '../definition.ts'
 
 /** The steps whose every path from a root crosses a blocked step. A live branch keeps a shared successor
@@ -19,4 +19,16 @@ export function unreachableSteps(def: WorkflowDef, blocked: ReadonlySet<string>,
     }
   }
   return new Set(def.steps.map((step) => step.id).filter((id) => !alive.has(id) && !blocked.has(id)))
+}
+
+/** What a decision that chose `taken` leaves behind: the other branch targets still pending, and
+ *  everything only they lead to. A shared successor stays reachable through the chosen branch. */
+export function untakenSteps(def: WorkflowDef, decision: WorkflowStepDef, taken: string, steps: readonly Pick<WorkflowStep, 'stepId' | 'status'>[]): Set<string> {
+  const status = new Map(steps.map((step) => [step.stepId, step.status]))
+  const skipped = new Set(steps.filter((step) => step.status === 'skipped').map((step) => step.stepId))
+  for (const target of Object.values(decision.branches ?? {})) {
+    if (target !== taken && status.get(target) === 'pending') skipped.add(target)
+  }
+  for (const id of unreachableSteps(def, skipped, new Set([taken]))) skipped.add(id)
+  return new Set([...skipped].filter((id) => status.get(id) === 'pending'))
 }

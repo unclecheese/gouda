@@ -2,7 +2,9 @@ import type { StepHandler, StepHandlerContext, StepHandlerOutcome, WorkflowStep,
 import { stepUnavailable, type StepKindEntry } from '../kinds.ts'
 import type { RunState } from '../runs/state.ts'
 import { runSummary, type RunRecord } from '../store.ts'
+import { untakenSteps } from '../runs/graph.ts'
 import { Semaphore } from '../runs/semaphore.ts'
+import { chosenBranch, unmatchedVerdict } from './decide.ts'
 import { prepareStep, type PreparedStep } from './prepare.ts'
 
 /** How many steps run at once across the service. A workflow's `max_concurrency` can only lower it. */
@@ -160,7 +162,20 @@ export class StepExecution {
       await this.#services.finishRun(run.id, outcome.status, `Step '${def.name}': ${outcome.error}`)
       return
     }
+    const taken = def.branches ? chosenBranch(def, outcome.structured) : undefined
+    if (def.branches && !taken) {
+      const error = unmatchedVerdict(def, outcome.structured)
+      state.setStep(step.id, { ...patch, status: 'failed', error })
+      await this.#services.finishRun(run.id, 'failed', error)
+      return
+    }
     state.setStep(step.id, { ...patch, status: 'done' })
+    // With no await since the done write, so no tick sees the decision settled and its branches all pending.
+    if (taken) {
+      const rows = state.steps(run.id)
+      const untaken = untakenSteps(current.def, def, taken, rows)
+      for (const row of rows) if (untaken.has(row.stepId)) state.setStep(row.id, { status: 'skipped' })
+    }
     if (outcome.handoff) await this.#services.handoff(run, def.name, outcome.handoff)
   }
 }
