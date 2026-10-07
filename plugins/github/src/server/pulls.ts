@@ -84,6 +84,7 @@ export class PullService {
         patchKey: f.patch != null ? this.#deps.blobs.put(f.patch) : null,
       }))
       this.#deps.mirror.writeFiles(repo, number, rows, completeness, filesResource(repo, number), this.#deps.now())
+      this.synced(repo, number)
     })
   }
 
@@ -92,7 +93,9 @@ export class PullService {
     const key = detailResource(repo, number)
     return this.#once(key, async () => {
       const composite = await fetchPullComposite(this.#deps.client, await this.token(), repo, number)
+      const before = this.#deps.mirror.ref(repo, number)?.headSha
       const { checksChanged } = this.#deps.mirror.write(repo, number, composite, key, this.#deps.now())
+      if (before !== undefined && before !== composite.headRefOid) this.#deps.mirror.invalidate(filesResource(repo, number))
       this.synced(repo, number)
       if (checksChanged) this.#deps.events.publish('github:checks-changed', { repo, number })
     })

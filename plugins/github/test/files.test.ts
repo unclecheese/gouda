@@ -3,8 +3,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import type { PullFiles } from '../src/contract.ts'
+import { waitFor } from '@gouda/server/test/helpers.ts'
 import { bootGitHub, PR } from './support.ts'
-import type { StubFile } from './stub-github.ts'
+import { stubDetail, type StubFile } from './stub-github.ts'
 
 let env: Awaited<ReturnType<typeof bootGitHub>>
 afterEach(async () => env?.close())
@@ -74,4 +75,20 @@ test('viewed files are kept locally and survive a restart', async () => {
   expect((await files()).files.map((f) => [f.path, f.viewed])).toEqual([['src/f1.ts', false], ['src/f2.ts', true]])
   await env.svc.post(`${PR}/7/viewed`, { path: 'src/f2.ts', viewed: false })
   expect((await files()).files.every((f) => !f.viewed)).toBe(true)
+})
+
+test('a new head commit makes the file list stale, and its refresh is announced', async () => {
+  env = await bootGitHub()
+  env.gh.state.details.set('acme/widgets#7', stubDetail(7, { headRefOid: 'one' }))
+  env.gh.state.files.set('acme/widgets#7', [file(1)])
+  await env.svc.get(`${PR}/7`)
+  await files()
+  env.gh.state.details.get('acme/widgets#7')!.headRefOid = 'two'
+  env.gh.state.files.set('acme/widgets#7', [file(1), file(2)])
+  await env.svc.get(`${PR}/7?force=1`)
+  const events = await env.svc.events()
+  expect((await files()).files).toHaveLength(1)
+  await events.next((m) => m.channel === 'github:pr-synced')
+  events.close()
+  await waitFor(async () => (await files()).files.length === 2)
 })

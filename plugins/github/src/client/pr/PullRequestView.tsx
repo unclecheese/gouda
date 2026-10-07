@@ -10,6 +10,9 @@ import './pr.css'
 
 const COLLAPSED_KEY = 'gouda.pr.sectionsCollapsed'
 
+/** Where each pull's sections column was scrolled to, for as long as the app is open. */
+const scrollMemory = new Map<string, number>()
+
 const readCollapsed = () => {
   try {
     return localStorage.getItem(COLLAPSED_KEY) === '1'
@@ -31,6 +34,7 @@ export type PullRequestViewProps = {
 export function PullRequestView(props: PullRequestViewProps) {
   const pull = createPull({ api: props.api, repo: props.repo, number: props.number })
   const extras = createThreadExtras(pull, props.onOpen)
+  const memory = `${props.repo.toLowerCase()}#${props.number}`
   const [collapsed, setCollapsed] = createSignal(readCollapsed())
   const toggle = () => {
     setCollapsed(!collapsed())
@@ -65,7 +69,11 @@ export function PullRequestView(props: PullRequestViewProps) {
             <IconButton icon="panel-left" title={collapsed() ? 'Show details' : 'Hide details'} size={13} onClick={toggle} />
           </div>
           <Show when={!collapsed()}>
-            <div class="pr-nav-scroll">
+            <div
+              class="pr-nav-scroll"
+              ref={(el) => requestAnimationFrame(() => (el.scrollTop = scrollMemory.get(memory) ?? 0))}
+              onScroll={(e) => scrollMemory.set(memory, e.currentTarget.scrollTop)}
+            >
               <Overview pull={pull} onReconnect={props.onReconnect} />
               <Sections pull={pull} onOpen={props.onOpen} />
             </div>
