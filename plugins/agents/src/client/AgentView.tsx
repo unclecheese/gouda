@@ -1,7 +1,7 @@
-import { createMemo, onCleanup, onMount, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js'
 import type { Session } from '@gouda/protocol/domain.ts'
 import { Button, EmptyState } from '@gouda/ui/kit.tsx'
-import type { RequestResolution } from '../contract/events.ts'
+import type { AgentCommand, RequestResolution } from '../contract/events.ts'
 import type { AgentsApi } from './api.ts'
 import { Composer } from './Composer.tsx'
 import { SessionTabs } from './SessionTabs.tsx'
@@ -22,6 +22,18 @@ export function AgentView(props: {
   onError(error: unknown): void
 }) {
   const active = createMemo(() => props.sessions.find((s) => s.id === props.activeId) ?? props.sessions[0] ?? null)
+
+  const [commands, setCommands] = createSignal<Record<string, AgentCommand[]>>({})
+  createEffect(() => {
+    const id = active()?.id
+    if (!id || commands()[id]) return
+    props.api.get<AgentCommand[]>(`/v1/sessions/${id}/commands`)
+      .then((list) => setCommands((all) => (all[id] ? all : { ...all, [id]: list })))
+      .catch(() => undefined)
+  })
+  onCleanup(props.api.on('agents:commands', (payload: { sessionId: string; commands: AgentCommand[] }) => {
+    setCommands((all) => ({ ...all, [payload.sessionId]: payload.commands }))
+  }))
 
   const send = async (text: string) => {
     const session = active()
@@ -75,6 +87,7 @@ export function AgentView(props: {
             <Composer
               placeholder={`Tell Claude what to do in ${props.worktreeName}`}
               running={session.state === 'running'}
+              commands={commands()[session.id]}
               disabled={session.closedAt != null}
               onSend={send}
               onInterrupt={interrupt}

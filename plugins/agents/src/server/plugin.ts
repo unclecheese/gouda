@@ -60,6 +60,7 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): ServerPlugin {
         if (open.has(resume)) throw conflict('session_open', 'That session is already open in Gouda.')
         return c.json(runtime.create(worktree.id, { acpSessionId: external.id, title: external.title }), 201)
       })
+      app.get('/v1/sessions/:id/commands', (c) => c.json(runtime.commands(c.req.param('id'))))
       app.get('/v1/sessions/:id/events', (c) => c.json(runtime.transcript(c.req.param('id'))))
       app.post('/v1/sessions/:id/prompt', async (c) => {
         const { text } = await c.req.json()

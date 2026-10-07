@@ -46,6 +46,7 @@ class FakeAgent implements acp.Agent {
     this.#sessions[sessionId] = 0
     save(this.#sessions)
     await this.#say(sessionId, `cwd=${params.cwd}`, 'boot')
+    this.#announceCommands(sessionId)
     return { sessionId }
   }
 
@@ -154,6 +155,16 @@ class FakeAgent implements acp.Agent {
     } finally {
       this.#turns.delete(sessionId)
     }
+  }
+
+  #announceCommands(sessionId: string): void {
+    setTimeout(() => void this.#update(sessionId, {
+      sessionUpdate: 'available_commands_update',
+      availableCommands: [
+        { name: 'review', description: 'Review the current branch', input: { hint: '[base]' } },
+        { name: 'tdd', description: 'Test-driven development', input: null },
+      ],
+    }), 0)
   }
 
   #update(sessionId: string, update: acp.SessionNotification['update']): Promise<void> {

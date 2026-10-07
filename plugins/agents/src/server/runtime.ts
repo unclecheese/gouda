@@ -2,7 +2,7 @@ import type { Session, SessionState } from '@gouda/protocol/domain.ts'
 import type { EventBus } from '@gouda/server/events.ts'
 import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
 import type { PlanLimit } from '../contract/limits.ts'
-import type { AgentEvent, AgentEventRecord, AgentToolCall } from '../contract/events.ts'
+import type { AgentCommand, AgentEvent, AgentEventRecord, AgentToolCall } from '../contract/events.ts'
 import { startAcpSession, type DriverSession } from './acp-session.ts'
 import type { AcpLaunch } from './harness.ts'
 import { HarnessUnavailable } from './harness.ts'
@@ -45,6 +45,11 @@ export class AgentRuntime {
 
   list(worktreeId?: string): Session[] {
     return this.#deps.store.list(worktreeId)
+  }
+
+  commands(sessionId: string): AgentCommand[] {
+    this.#session(sessionId)
+    return this.#deps.store.commands(sessionId)
   }
 
   limits(): PlanLimit[] {
@@ -227,6 +232,10 @@ export class AgentRuntime {
       }
       case 'usage':
         this.#deps.events.publish('agents:usage', { sessionId, usage: event.usage })
+        return
+      case 'commands':
+        this.#deps.store.setCommands(sessionId, event.commands)
+        this.#deps.events.publish('agents:commands', { sessionId, commands: event.commands })
         return
       case 'plan_limit':
         this.#deps.events.publish('agents:limits', this.#deps.store.recordLimit(event.limit))

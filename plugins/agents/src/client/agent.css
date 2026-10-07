@@ -113,3 +113,15 @@
 .g-markdown blockquote { margin: 0 0 10px; padding-left: 12px; border-left: 2px solid var(--stroke); color: var(--muted); }
 .g-markdown table { border-collapse: collapse; font-size: 12.5px; margin-bottom: 10px; }
 .g-markdown th, .g-markdown td { border: 1px solid var(--stroke-soft); padding: 4px 8px; }
+
+.composer-wrap { position: relative; }
+.command-list {
+  position: absolute; left: 16px; right: 16px; bottom: calc(100% - 6px); z-index: 20;
+  max-height: 264px; overflow-y: auto; padding: 4px;
+  background: var(--surface-low); border: 1px solid var(--stroke); border-radius: 10px; box-shadow: var(--menu-shadow);
+}
+.command-row { display: flex; align-items: baseline; gap: 8px; padding: 6px 8px; border-radius: 6px; font-size: 12.5px; cursor: pointer; min-width: 0; }
+.command-row[aria-selected="true"] { background: var(--surface-high); }
+.command-name { font-family: var(--font-mono); color: var(--ink); flex: none; }
+.command-hint { font-family: var(--font-mono); font-size: 11px; color: var(--faint); flex: none; }
+.command-description { color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }

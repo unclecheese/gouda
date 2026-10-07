@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Session, SessionState } from '@gouda/protocol/domain.ts'
 import { openDatabase, type Database, type Row } from '@gouda/server/db.ts'
-import type { AgentEvent, AgentEventRecord } from '../contract/events.ts'
+import type { AgentCommand, AgentEvent, AgentEventRecord } from '../contract/events.ts'
 import type { PlanLimit } from '../contract/limits.ts'
 
 const MIGRATIONS = [
@@ -26,6 +26,7 @@ const MIGRATIONS = [
   );`,
   `ALTER TABLE sessions ADD COLUMN title_locked INTEGER NOT NULL DEFAULT 0;`,
   `CREATE TABLE plan_limits (window TEXT PRIMARY KEY, payload TEXT NOT NULL);`,
+  `ALTER TABLE sessions ADD COLUMN commands TEXT;`,
 ]
 
 const toSession = (row: Row): Session => ({
@@ -45,6 +46,15 @@ export class SessionStore {
 
   constructor(dataDir: string) {
     this.db = openDatabase(dataDir, 'agents.sqlite', MIGRATIONS)
+  }
+
+  commands(sessionId: string): AgentCommand[] {
+    const row = this.db.get<{ commands: string | null }>('SELECT commands FROM sessions WHERE id = ?', sessionId)
+    return row?.commands ? JSON.parse(row.commands) : []
+  }
+
+  setCommands(sessionId: string, commands: AgentCommand[]): void {
+    this.db.run('UPDATE sessions SET commands = ? WHERE id = ?', JSON.stringify(commands), sessionId)
   }
 
   limits(): PlanLimit[] {

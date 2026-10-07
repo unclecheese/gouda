@@ -34,6 +34,9 @@ export type AgentPlanEntry = { id: string; text: string; status: 'pending' | 'in
 
 export type AgentUsage = { contextUsed?: number; contextSize?: number; cost?: { amount: number; currency: string } }
 
+/** A slash command or skill Claude offers in this session. */
+export type AgentCommand = { name: string; description: string; hint?: string }
+
 export type AgentRequestKind = 'permission' | 'question' | 'elicitation'
 
 export type AgentEvent =
@@ -44,6 +47,7 @@ export type AgentEvent =
   | { type: 'plan'; entries: AgentPlanEntry[] }
   | { type: 'usage'; usage: AgentUsage }
   | { type: 'plan_limit'; limit: Omit<PlanLimit, 'at'> }
+  | { type: 'commands'; commands: AgentCommand[] }
   | { type: 'request'; requestId: string; kind: AgentRequestKind; title: string; detail?: string; options?: AgentPermissionOption[]; questions?: AgentQuestion[]; resolution?: unknown }
   | { type: 'request_resolved'; requestId: string; resolution: unknown }
   | { type: 'file_change'; path: string; patch: string; changeId: string; snippet?: boolean }

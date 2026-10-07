@@ -174,6 +174,11 @@ export function normalizeAcpUpdate(update: SessionUpdate): AgentEvent[] {
         ...(limit ? [{ type: 'plan_limit', limit } as const] : []),
       ]
     }
+    case 'available_commands_update':
+      return [{
+        type: 'commands',
+        commands: update.availableCommands.map((c) => ({ name: c.name, description: c.description, ...(c.input && 'hint' in c.input && c.input.hint ? { hint: c.input.hint } : {}) })),
+      }]
     case 'session_info_update':
       return update.title ? [{ type: 'session_title', title: update.title }] : []
     default:

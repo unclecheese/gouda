@@ -1,5 +1,6 @@
-import { createSignal } from 'solid-js'
+import { createMemo, createSignal, For, Show } from 'solid-js'
 import { Icon } from '@gouda/ui/kit.tsx'
+import type { AgentCommand } from '../contract/events.ts'
 
 export type ComposerHandle = { focus(): void }
 
@@ -7,11 +8,14 @@ export function Composer(props: {
   placeholder: string
   disabled?: boolean
   running: boolean
+  commands?: AgentCommand[]
   onSend(text: string): Promise<boolean> | boolean
   onInterrupt(): void
   ref?: (handle: ComposerHandle) => void
 }) {
   const [draft, setDraft] = createSignal('')
+  const [active, setActive] = createSignal(0)
+  const [dismissed, setDismissed] = createSignal(false)
   let textarea: HTMLTextAreaElement | undefined
   props.ref?.({ focus: () => textarea?.focus() })
 
@@ -19,6 +23,34 @@ export function Composer(props: {
     if (!textarea) return
     textarea.style.height = 'auto'
     textarea.style.height = `${Math.min(textarea.scrollHeight, 240)}px`
+  }
+
+  const matches = createMemo(() => {
+    const typed = /^\/(\S*)$/.exec(draft())?.[1]
+    if (typed == null || dismissed()) return []
+    const query = typed.toLowerCase()
+    const all = props.commands ?? []
+    return [
+      ...all.filter((c) => c.name.toLowerCase().startsWith(query)),
+      ...all.filter((c) => !c.name.toLowerCase().startsWith(query) && c.name.toLowerCase().includes(query)),
+    ]
+  })
+
+  const complete = (command: AgentCommand | undefined) => {
+    if (!command || !textarea) return
+    const text = `/${command.name} `
+    setDraft(text)
+    textarea.value = text
+    textarea.setSelectionRange(text.length, text.length)
+    textarea.focus()
+    resize()
+  }
+
+  const edit = (value: string) => {
+    setDraft(value)
+    setActive(0)
+    setDismissed(false)
+    resize()
   }
 
   const send = async () => {
@@ -31,7 +63,20 @@ export function Composer(props: {
   }
 
   const onKey = (event: KeyboardEvent) => {
-    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    const open = matches().length > 0
+    if (open && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+      event.preventDefault()
+      const step = event.key === 'ArrowDown' ? 1 : -1
+      setActive((i) => (i + step + matches().length) % matches().length)
+      document.querySelectorAll('.command-row')[active()]?.scrollIntoView?.({ block: 'nearest' })
+    } else if (open && (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey && !event.isComposing))) {
+      event.preventDefault()
+      complete(matches()[active()])
+    } else if (open && event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      setDismissed(true)
+    } else if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault()
       void send()
     } else if (event.key === 'Escape' && props.running) {
@@ -44,6 +89,25 @@ export function Composer(props: {
 
   return (
     <div class="composer-wrap">
+      <Show when={matches().length}>
+        <div class="command-list" role="listbox" aria-label="Commands">
+          <For each={matches()}>
+            {(command, i) => (
+              <div
+                role="option"
+                class="command-row"
+                aria-selected={i() === active()}
+                onMouseEnter={() => setActive(i())}
+                onMouseDown={(e) => { e.preventDefault(); complete(command) }}
+              >
+                <span class="command-name">/{command.name}</span>
+                <Show when={command.hint}><span class="command-hint">{command.hint}</span></Show>
+                <span class="command-description">{command.description}</span>
+              </div>
+            )}
+          </For>
+        </div>
+      </Show>
       <div class="composer">
         <div class="composer-input">
           <span class="glyph">›</span>
@@ -55,7 +119,7 @@ export function Composer(props: {
             disabled={props.disabled}
             spellcheck={false}
             aria-label="Prompt"
-            onInput={(e) => { setDraft(e.currentTarget.value); resize() }}
+            onInput={(e) => edit(e.currentTarget.value)}
             onKeyDown={onKey}
           />
         </div>

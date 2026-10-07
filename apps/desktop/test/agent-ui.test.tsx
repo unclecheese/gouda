@@ -177,3 +177,57 @@ test('double-clicking a tab renames the session; Escape leaves it alone', async 
   expect(onRename).toHaveBeenCalledTimes(1)
   expect(onRename).toHaveBeenCalledWith('s1', 'Checkout')
 })
+
+const COMMANDS = [
+  { name: 'review', description: 'Review the current branch', hint: '[base]' },
+  { name: 'tdd', description: 'Test-driven development' },
+  { name: 'triage', description: 'Triage issues' },
+]
+
+function composer(onSend = vi.fn().mockResolvedValue(true)) {
+  render(() => <Composer placeholder="Tell Claude" running={false} commands={COMMANDS} onSend={onSend} onInterrupt={() => {}} />)
+  const input = screen.getByLabelText('Prompt') as HTMLTextAreaElement
+  const type = (value: string) => fireEvent.input(input, { target: { value, selectionStart: value.length } })
+  const shown = () => [...document.querySelectorAll('.command-row .command-name')].map((e) => e.textContent)
+  return { input, type, shown, onSend }
+}
+
+test('a slash at the start offers matching commands and skills', () => {
+  const { type, shown } = composer()
+  type('/')
+  expect(shown()).toEqual(['/review', '/tdd', '/triage'])
+  type('/t')
+  expect(shown()).toEqual(['/tdd', '/triage'])
+  type('/tdd now')
+  expect(shown()).toEqual([])
+  type('see /t')
+  expect(shown()).toEqual([])
+})
+
+test('enter or tab completes the highlighted command instead of sending', () => {
+  const { input, type, onSend } = composer()
+  type('/t')
+  fireEvent.keyDown(input, { key: 'ArrowDown' })
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(input.value).toBe('/triage ')
+  expect(onSend).not.toHaveBeenCalled()
+  type('/rev')
+  fireEvent.keyDown(input, { key: 'Tab' })
+  expect(input.value).toBe('/review ')
+})
+
+test('escape closes the list and enter then sends as typed', () => {
+  const { input, type, shown, onSend } = composer()
+  type('/tdd')
+  fireEvent.keyDown(input, { key: 'Escape' })
+  expect(shown()).toEqual([])
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(onSend).toHaveBeenCalledWith('/tdd')
+})
+
+test('clicking a command completes it', () => {
+  const { input, type } = composer()
+  type('/')
+  fireEvent.mouseDown(screen.getByText('/tdd'))
+  expect(input.value).toBe('/tdd ')
+})
