@@ -65,10 +65,17 @@ export function EditorView(props: { api: EditorApi; worktreeId: string }) {
     doc.dispatch({ effects: lineMarkersEffect(answer.revision === revision ? answer.markers : []) })
   }
 
+  // A commit moves the uncommitted and pull request lines without touching the file.
+  const [gitMoved, setGitMoved] = createSignal(0)
+  onCleanup(props.api.on('git:status', (payload: { worktreeId: string }) => {
+    if (payload.worktreeId === props.worktreeId) setGitMoved((n) => n + 1)
+  }))
+
   // Markers belong to the text on disk, so they're asked for whenever the document is clean against a new saved text.
   createEffect(() => {
     const doc = document()
     if (!doc) return
+    gitMoved()
     const saved = doc.saved()
     if (!doc.dirty() && !doc.saving()) void showMarkers(doc, saved)
   })

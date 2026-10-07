@@ -1,13 +1,50 @@
+import { Prec } from '@codemirror/state'
+import { keymap } from '@codemirror/view'
 import { batch, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
+import { CodeEditor } from '@gouda/ui/code-editor/CodeEditor.tsx'
+import { CodeDocument } from '@gouda/ui/code-editor/document.ts'
 import { Alert, Badge, Button, EmptyState, IconButton } from '@gouda/ui/kit.tsx'
-import { tableLabel, type DatabaseCell, type DatabaseColumn, type DatabaseConnection, type DatabaseKey, type DatabaseRows, type DatabaseTable } from '../contract.ts'
+import {
+  MAX_ROWS,
+  tableLabel,
+  type DatabaseCell,
+  type DatabaseColumn,
+  type DatabaseConnection,
+  type DatabaseKey,
+  type DatabaseQueryResult,
+  type DatabaseRows,
+  type DatabaseSchemaChanged,
+  type DatabaseScratch,
+  type DatabaseTable,
+} from '../contract.ts'
 import { errorText, type DatabaseApi } from './api.ts'
 import { RowDetail } from './RowDetail.tsx'
 import './database.css'
 
+/** What the grid shows: a table's first rows or a query's result, and the line that sums it up. */
+type Result = { columns: string[]; rows: DatabaseCell[][]; footer: string }
+
 const count = (n: number): string => new Intl.NumberFormat().format(n)
 
-/** A worktree's Database tool: connects on open, lists the tables, and shows the chosen table's first rows to edit. */
+const qid = (identifier: string): string => `"${identifier.replace(/"/g, '""')}"`
+
+const tableResult = (page: DatabaseRows): Result => ({ columns: page.columns, rows: page.rows, footer: `${count(page.rows.length)} of ${count(page.total)} rows` })
+
+/** "SELECT · 12 rows · 34ms" for a statement that returns rows, "UPDATE · 3 affected · 5ms" for one that doesn't. */
+const queryResult = (result: DatabaseQueryResult): Result => {
+  const shown = result.rows.length
+  const outcome = !result.columns.length
+    ? `${count(result.rowCount ?? 0)} affected`
+    : result.rowCount !== null && result.rowCount > shown
+      ? `${count(shown)} of ${count(result.rowCount)} rows`
+      : `${count(shown)} rows`
+  return { columns: result.columns, rows: result.rows, footer: `${result.command || 'OK'} · ${outcome} · ${count(result.ms)}ms` }
+}
+
+/**
+ * A worktree's Database tool: connects on open, keeps the worktree's scratch query in a SQL editor
+ * that runs on ⌘↵, lists the tables, and shows the chosen table's first rows to edit or the query's result.
+ */
 export function DatabaseView(props: { api: DatabaseApi; worktreeId: string }) {
   const base = `/v1/worktrees/${props.worktreeId}/database`
   const [status, setStatus] = createSignal<'connecting' | 'connected' | 'failed'>('connecting')
@@ -16,15 +53,24 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string }) {
   const [tables, setTables] = createSignal<DatabaseTable[]>([])
   const [filter, setFilter] = createSignal('')
   const [selected, setSelected] = createSignal<DatabaseTable | null>(null)
-  const [rows, setRows] = createSignal<DatabaseRows | null>(null)
+  const [result, setResult] = createSignal<Result | null>(null)
   /** The table the grid's rows belong to, and its columns. Null for a query's results, which can't be edited. */
   const [source, setSource] = createSignal<{ table: DatabaseTable; columns: DatabaseColumn[] } | null>(null)
   const [active, setActive] = createSignal<number | null>(null)
   const [inserting, setInserting] = createSignal(false)
   const [busy, setBusy] = createSignal(false)
+  const [scratch, setScratch] = createSignal<CodeDocument | null>(null)
+  const [scratchError, setScratchError] = createSignal<string | null>(null)
+  const [running, setRunning] = createSignal(false)
 
   let connection = 0
   let selection = 0
+  const loadTables = async () => {
+    const mine = connection
+    const list = await props.api.get<DatabaseTable[]>(`${base}/tables`)
+    if (mine === connection) setTables(list)
+  }
+
   const connect = async () => {
     const mine = ++connection
     selection++
@@ -33,7 +79,7 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string }) {
       setError(null)
       setTables([])
       setSelected(null)
-      setRows(null)
+      setResult(null)
       setSource(null)
       setActive(null)
       setInserting(false)
@@ -45,8 +91,7 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string }) {
         setDatabase(result.database)
         setStatus('connected')
       })
-      const list = await props.api.get<DatabaseTable[]>(`${base}/tables`)
-      if (mine === connection) setTables(list)
+      await loadTables()
     } catch (e) {
       if (mine !== connection) return
       setError(errorText(e))
@@ -54,10 +99,21 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string }) {
     }
   }
 
+  const loadScratch = async () => {
+    try {
+      const { sql } = await props.api.get<DatabaseScratch>(`${base}/scratch`)
+      setScratch(new CodeDocument('scratch', { text: sql, path: 'scratch.sql', save: (text) => props.api.put(`${base}/scratch`, { sql: text }) }))
+    } catch (e) {
+      setScratchError(errorText(e))
+    }
+  }
+
   const query = (table: DatabaseTable) => new URLSearchParams({ schema: table.schema, name: table.name })
 
   const openTable = async (table: DatabaseTable) => {
     const mine = ++selection
+    const editor = scratch()
+    const expectedText = editor?.text()
     batch(() => {
       setSelected(table)
       setError(null)
@@ -71,16 +127,17 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string }) {
       ])
       if (mine !== selection) return
       batch(() => {
-        setRows(page)
+        setResult(tableResult(page))
         setSource({ table, columns })
       })
+      editor?.replace(`SELECT * FROM ${qid(table.schema)}.${qid(table.name)} LIMIT ${MAX_ROWS};`, { expectedText })
     } catch (e) {
       if (mine === selection) setError(errorText(e))
     }
   }
 
   const keyOf = (row: DatabaseCell[]): DatabaseKey => {
-    const page = rows()!
+    const page = result()!
     return Object.fromEntries(source()!.columns.filter((c) => c.primaryKey).map((c) => [c.name, row[page.columns.indexOf(c.name)] ?? '']))
   }
   const sameKey = (a: DatabaseKey, b: DatabaseKey) => Object.keys(a).every((name) => a[name] === b[name])
@@ -98,7 +155,7 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string }) {
       batch(() => {
         setError(null)
         setInserting(false)
-        setRows(page)
+        setResult(tableResult(page))
         const index = reopen ? page.rows.findIndex((row) => sameKey(keyOf(row), reopen)) : -1
         setActive(index < 0 ? null : index)
       })
@@ -129,7 +186,39 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string }) {
       return null
     })
 
-  onMount(() => void connect())
+  const run = async () => {
+    const editor = scratch()
+    const sql = editor?.text().trim()
+    if (!editor || !sql || running() || status() !== 'connected') return
+    const mine = ++selection
+    setRunning(true)
+    try {
+      await editor.flush().catch(() => {})
+      const outcome = await props.api.post<DatabaseQueryResult>(`${base}/query`, { sql })
+      if (mine !== selection) return
+      batch(() => {
+        setResult(queryResult(outcome))
+        setSource(null)
+        setSelected(null)
+        setActive(null)
+        setInserting(false)
+        setError(null)
+      })
+    } catch (e) {
+      if (mine === selection) setError(errorText(e))
+    } finally {
+      setRunning(false)
+    }
+  }
+  const runKeys = Prec.highest(keymap.of([{ key: 'Mod-Enter', preventDefault: true, run: () => (void run(), true) }]))
+
+  onMount(() => {
+    void connect()
+    void loadScratch()
+  })
+  onCleanup(props.api.on('database:schema-changed', (payload: DatabaseSchemaChanged) => {
+    if (payload.worktreeId === props.worktreeId && status() === 'connected') void loadTables().catch((e: unknown) => setError(errorText(e)))
+  }))
   onCleanup(() => {
     connection++
     selection++
@@ -144,7 +233,7 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string }) {
   const hasKey = () => !!source()?.columns.some((c) => c.primaryKey)
   const activeRow = () => {
     const index = active()
-    return index === null ? undefined : rows()?.rows[index]
+    return index === null ? undefined : result()?.rows[index]
   }
 
   return (
@@ -155,7 +244,20 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string }) {
           {status() === 'connected' ? database() : status() === 'connecting' ? 'Connecting…' : 'Not connected'}
         </Badge>
         <span class="spacer" />
+        <Button variant="filled" icon="play" title="Run query ⌘↵" disabled={!scratch() || running() || status() !== 'connected'} onClick={() => void run()}>
+          Run
+        </Button>
         <IconButton icon="refresh" title="Reconnect" onClick={() => void connect()} />
+      </div>
+      <div class="database-console">
+        <Show when={scratch()} fallback={<Show when={scratchError()}>{(message) => <div class="database-alert"><Alert>{message()}</Alert></div>}</Show>}>
+          {(editor) => (
+            <>
+              <CodeEditor document={editor()} label="SQL query" extensions={runKeys} />
+              <Show when={editor().error()}>{(message) => <div class="database-console-error" role="alert">{`Couldn't save the query: ${message()}`}</div>}</Show>
+            </>
+          )}
+        </Show>
       </div>
       <div class="database-body">
         <div class="database-list">
@@ -180,11 +282,11 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string }) {
         </div>
         <div class="database-detail">
           <Show when={error()}>{(message) => <div class="database-alert"><Alert>{message()}</Alert></div>}</Show>
-          <Show when={rows()} fallback={<Show when={!error()}><EmptyState icon="database" title="Choose a table" /></Show>}>
+          <Show when={result()} fallback={<Show when={!error()}><EmptyState icon="database" title="Choose a table, or run a query" /></Show>}>
             {(page) => (
               <>
                 <div class="database-footer">
-                  <span>{`${count(page().rows.length)} of ${count(page().total)} rows`}</span>
+                  <span>{page().footer}</span>
                   <span class="spacer" />
                   <Show when={hasKey()}>
                     <Button variant="quiet" icon="plus" disabled={busy()} onClick={() => batch(() => { setActive(null); setInserting(true) })}>Add row</Button>

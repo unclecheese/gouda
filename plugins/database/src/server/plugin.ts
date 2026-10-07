@@ -2,11 +2,24 @@ import type { Context } from 'hono'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import { badRequest, conflict, HttpError } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
-import { MAX_ROWS, type DatabaseAvailability, type DatabaseColumn, type DatabaseConnection, type DatabaseRows, type DatabaseSettings, type DatabaseTable, type DatabaseWrite } from '../contract.ts'
+import {
+  MAX_ROWS,
+  MAX_SCRATCH_BYTES,
+  type DatabaseAvailability,
+  type DatabaseColumn,
+  type DatabaseConnection,
+  type DatabaseQueryResult,
+  type DatabaseRows,
+  type DatabaseSchemaChanged,
+  type DatabaseScratch,
+  type DatabaseSettings,
+  type DatabaseTable,
+  type DatabaseWrite,
+} from '../contract.ts'
 import { connectionUrl, hasConnectionSource } from './connection-url.ts'
 import { cellOf, column, deleteStatement, insertStatement, keyOf, primaryKey, qid, updateStatement, valuesOf, type Statement } from './edits.ts'
 import { DatabaseEngine, type CatalogTable } from './engine.ts'
-import { forgetSettings, openDatabaseStore, patchSettings, readSettings, writeSettings } from './store.ts'
+import { forgetScratch, forgetSettings, openDatabaseStore, patchSettings, readScratch, readSettings, writeScratch, writeSettings } from './store.ts'
 
 const bodyOf = async (c: Context): Promise<Record<string, unknown>> => {
   const body = await c.req.json().catch(() => null)
@@ -21,6 +34,8 @@ function toHttpError(error: unknown): never {
   throw new HttpError(422, 'database_error', message || 'The database refused the request.')
 }
 
+const tooLarge = (sql: string): boolean => Buffer.byteLength(sql) > MAX_SCRATCH_BYTES
+
 const run = <T>(work: () => Promise<T>): Promise<T> => work().catch(toHttpError)
 
 export function databasePlugin(): ServerPlugin {
@@ -28,13 +43,18 @@ export function databasePlugin(): ServerPlugin {
     id: 'database',
     init(ctx) {
       const store = openDatabaseStore(ctx.dataDir)
-      const engine = new DatabaseEngine()
+      const engine = new DatabaseEngine({
+        onSchemaChange: (worktreeId) => ctx.events.publish('database:schema-changed', { worktreeId } satisfies DatabaseSchemaChanged),
+      })
       ctx.onClose(async () => {
         await engine.close()
         store.close()
       })
       ctx.onArchive((worktree) => engine.disconnect(worktree.id))
-      ctx.onDelete((worktree) => engine.disconnect(worktree.id))
+      ctx.onDelete(async (worktree) => {
+        await engine.disconnect(worktree.id)
+        forgetScratch(store, worktree.id)
+      })
       ctx.onRemoveProject((project) => forgetSettings(store, project.id))
 
       const urlCommand = (worktree: Worktree) => readSettings(store, worktree.projectId).urlCommand
@@ -106,6 +126,27 @@ export function databasePlugin(): ServerPlugin {
       })
       app.post('/v1/worktrees/:id/database/disconnect', async (c) => {
         await engine.disconnect(ctx.worktrees.get(c.req.param('id')).id)
+        return c.json({ ok: true })
+      })
+      app.post('/v1/worktrees/:id/database/query', async (c) => {
+        const { id } = ctx.worktrees.get(c.req.param('id'))
+        const { sql } = await bodyOf(c)
+        if (typeof sql !== 'string' || !sql.trim()) throw badRequest('invalid_query', 'Write some SQL to run.')
+        if (tooLarge(sql)) throw new HttpError(413, 'query_too_large', 'The query is over 2 MiB.')
+        const started = performance.now()
+        const result = await run(() => engine.query(id, sql))
+        return c.json({ ...result, ms: Math.round(performance.now() - started) } satisfies DatabaseQueryResult)
+      })
+      app.get('/v1/worktrees/:id/database/scratch', (c) => {
+        const { id } = ctx.worktrees.get(c.req.param('id'))
+        return c.json({ sql: readScratch(store, id) } satisfies DatabaseScratch)
+      })
+      app.put('/v1/worktrees/:id/database/scratch', async (c) => {
+        const { id } = ctx.worktrees.get(c.req.param('id'))
+        const { sql } = await bodyOf(c)
+        if (typeof sql !== 'string') throw badRequest('invalid_scratch', 'The scratch query is text.')
+        if (tooLarge(sql)) throw new HttpError(413, 'scratch_too_large', 'The query is over 2 MiB, so it was not saved.')
+        writeScratch(store, id, sql)
         return c.json({ ok: true })
       })
       app.get('/v1/worktrees/:id/database/tables', async (c) => {
