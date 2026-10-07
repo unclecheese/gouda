@@ -38,22 +38,75 @@ test('number keys are ignored while typing, or when the card is not live', () =>
   expect(onAnswer).not.toHaveBeenCalled()
 })
 
-test('a question offers its options plus "type something else"', () => {
+const single = {
+  type: 'request' as const,
+  requestId: 'q1',
+  kind: 'question' as const,
+  title: 'Validate when?',
+  options: [{ id: 'decline', label: 'Skip', kind: 'reject_once' as const }],
+  questions: [{ id: 'when', prompt: 'Validate on blur or submit?', options: [{ id: 'blur', label: 'On blur' }, { id: 'submit', label: 'On submit' }] }],
+}
+
+const multi = {
+  type: 'request' as const,
+  requestId: 'q2',
+  kind: 'question' as const,
+  title: 'Which comments should I address?',
+  options: [{ id: 'decline', label: 'Skip', kind: 'reject_once' as const }],
+  questions: [
+    { id: 'question_0', prompt: 'Comments', multiple: true, options: [{ id: 'a', label: 'Direct-insert NOW' }, { id: 'b', label: 'Random refDate' }, { id: 'c', label: 'Rename helper' }] },
+    { id: 'question_0_custom', header: 'Other', prompt: 'Type your own answer instead of choosing an option above (optional).' },
+  ],
+}
+
+test('a question answers with the option picked, by click or number key', () => {
   const onAnswer = vi.fn()
-  const onTypeInstead = vi.fn()
-  const question = {
-    type: 'request' as const,
-    requestId: 'q1',
-    kind: 'question' as const,
-    title: 'Validate when?',
-    questions: [{ id: 'when', prompt: 'Validate on blur or submit?', options: [{ id: 'blur', label: 'On blur' }, { id: 'submit', label: 'On submit' }] }],
-  }
-  render(() => <RequestCard request={question} live onAnswer={onAnswer} onTypeInstead={onTypeInstead} />)
+  render(() => <RequestCard request={single} live onAnswer={onAnswer} />)
   expect(screen.getByText('Validate on blur or submit?')).toBeTruthy()
-  fireEvent.click(screen.getByText('On submit'))
+  fireEvent.keyDown(window, { key: '2' })
   expect(onAnswer).toHaveBeenCalledWith({ answers: { when: 'On submit' } })
+})
+
+test('"type something else" answers a question in your own words', () => {
+  const onAnswer = vi.fn()
+  render(() => <RequestCard request={single} live onAnswer={onAnswer} />)
+  fireEvent.click(screen.getByText('Type something else…'))
+  const input = screen.getByLabelText('Your answer')
+  fireEvent.input(input, { target: { value: 'On change' } })
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(onAnswer).toHaveBeenCalledWith({ answers: { when: 'On change' } })
+})
+
+test('a multi-select question takes several options, then moves on to an optional text question', () => {
+  const onAnswer = vi.fn()
+  render(() => <RequestCard request={multi} live onAnswer={onAnswer} />)
+  fireEvent.click(screen.getByText('Direct-insert NOW'))
   fireEvent.keyDown(window, { key: '3' })
-  expect(onTypeInstead).toHaveBeenCalled()
+  expect(onAnswer).not.toHaveBeenCalled()
+  expect(screen.getByText('Direct-insert NOW').closest('button')!.getAttribute('aria-pressed')).toBe('true')
+  fireEvent.click(screen.getByText('Continue'))
+
+  expect(screen.getByText(/Type your own answer/)).toBeTruthy()
+  const input = screen.getByLabelText('Your answer')
+  fireEvent.input(input, { target: { value: 'and tidy the tests' } })
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(onAnswer).toHaveBeenCalledWith({ answers: { question_0: ['Direct-insert NOW', 'Rename helper'], question_0_custom: 'and tidy the tests' } })
+})
+
+test('an optional text question can be left blank', () => {
+  const onAnswer = vi.fn()
+  render(() => <RequestCard request={multi} live onAnswer={onAnswer} />)
+  fireEvent.click(screen.getByText('Random refDate'))
+  fireEvent.click(screen.getByText('Continue'))
+  fireEvent.click(screen.getByText('Continue'))
+  expect(onAnswer).toHaveBeenCalledWith({ answers: { question_0: ['Random refDate'] } })
+})
+
+test('the whole form can be skipped', () => {
+  const onAnswer = vi.fn()
+  render(() => <RequestCard request={multi} live onAnswer={onAnswer} />)
+  fireEvent.click(screen.getByText('Skip'))
+  expect(onAnswer).toHaveBeenCalledWith({ optionId: 'decline' })
 })
 
 test('enter sends, shift-enter does not, and the send button reflects the draft', async () => {

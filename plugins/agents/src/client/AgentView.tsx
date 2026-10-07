@@ -3,7 +3,7 @@ import type { Session } from '@gouda/protocol/domain.ts'
 import { Button, EmptyState } from '@gouda/ui/kit.tsx'
 import type { RequestResolution } from '../contract/events.ts'
 import type { AgentsApi } from './api.ts'
-import { Composer, type ComposerHandle } from './Composer.tsx'
+import { Composer } from './Composer.tsx'
 import { SessionTabs } from './SessionTabs.tsx'
 import { Transcript } from './Transcript.tsx'
 import type { Transcripts } from './transcripts.ts'
@@ -21,7 +21,6 @@ export function AgentView(props: {
   onClose(id: string): void
   onError(error: unknown): void
 }) {
-  let composer: ComposerHandle | undefined
   const active = createMemo(() => props.sessions.find((s) => s.id === props.activeId) ?? props.sessions[0] ?? null)
 
   const send = async (text: string) => {
@@ -72,7 +71,6 @@ export function AgentView(props: {
               root={props.worktreePath}
               records={props.transcripts.records(session.id)}
               onAnswer={answer}
-              onTypeInstead={() => composer?.focus()}
             />
             <Composer
               placeholder={`Tell Claude what to do in ${props.worktreeName}`}
@@ -80,7 +78,6 @@ export function AgentView(props: {
               disabled={session.closedAt != null}
               onSend={send}
               onInterrupt={interrupt}
-              ref={(handle) => (composer = handle)}
             />
           </>
         )}

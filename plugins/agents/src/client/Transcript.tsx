@@ -16,7 +16,6 @@ export function Transcript(props: {
   root: string
   records: AgentEventRecord[]
   onAnswer(requestId: string, resolution: RequestResolution): void
-  onTypeInstead(): void
 }) {
   let scroller: HTMLDivElement | undefined
   let pinned = true
@@ -63,7 +62,7 @@ export function Transcript(props: {
                     <>
                       <span class="speaker" data-agent>claude</span>
                       <For each={agent().items}>
-                        {(item) => <Item item={item} root={props.root} live={live()?.requestId} onAnswer={props.onAnswer} onTypeInstead={props.onTypeInstead} />}
+                        {(item) => <Item item={item} root={props.root} live={live()?.requestId} onAnswer={props.onAnswer} />}
                       </For>
                     </>
                   )}
@@ -99,7 +98,7 @@ export function Transcript(props: {
   )
 }
 
-function Item(props: { item: AgentItem; root: string; live: string | undefined; onAnswer(requestId: string, resolution: RequestResolution): void; onTypeInstead(): void }) {
+function Item(props: { item: AgentItem; root: string; live: string | undefined; onAnswer(requestId: string, resolution: RequestResolution): void }) {
   return (
     <Switch>
       <Match when={props.item.kind === 'text' && props.item}>{(item) => <Markdown class="agent-text" text={item().text} />}</Match>
@@ -153,7 +152,6 @@ function Item(props: { item: AgentItem; root: string; live: string | undefined; 
                 request={item().request}
                 live={props.live === item().request.requestId}
                 onAnswer={(resolution) => props.onAnswer(item().request.requestId, resolution)}
-                onTypeInstead={props.onTypeInstead}
               />
             </div>
           </Show>
