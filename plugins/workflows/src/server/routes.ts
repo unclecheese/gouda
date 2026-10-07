@@ -1,6 +1,7 @@
 import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
-import type { StartWorkflowRun, WorkflowListing, WorkflowValue } from '../contract.ts'
+import type { StartWorkflowRun, WorkflowListing } from '../contract.ts'
+import { resolveWorkflowInputs, WorkflowValidationError } from './definition.ts'
 import { loadWorkflowFiles } from './files.ts'
 import { validationCatalog, workflowCatalog, type StepKindEntry } from './kinds.ts'
 import type { WorkflowRunner } from './runs/runner.ts'
@@ -34,7 +35,14 @@ export function workflowRoutes(ctx: ServiceContext, { kinds, runner, home }: Wor
       if (unreadable) throw badRequest('workflow_unreadable', unreadable.message)
       throw notFound('Workflow')
     }
-    const inputs = (body.inputs && typeof body.inputs === 'object' ? body.inputs : {}) as Record<string, WorkflowValue>
+    if (body.inputs != null && (typeof body.inputs !== 'object' || Array.isArray(body.inputs))) throw badRequest('invalid_body', 'Inputs must be an object.')
+    let inputs
+    try {
+      inputs = resolveWorkflowInputs(workflow, body.inputs ?? undefined)
+    } catch (error) {
+      if (error instanceof WorkflowValidationError) throw badRequest('invalid_inputs', error.message)
+      throw error
+    }
     const runId = runner.start(worktree.id, workflow, inputs)
     return c.json(runner.detail(runId), 201)
   })
