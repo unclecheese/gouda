@@ -102,6 +102,20 @@ test('a run that fails still sets its handoff note aside, and a failed step adds
   expect((await handoffs(runId))!.body).toBe('## Plan\nplanned\n')
 })
 
+test('a step with a schema adds its value to the handoff note', async () => {
+  const { write, start, handoffs } = await boot()
+  write('judge', [
+    'format_version = 1', 'name = "Judge"',
+    '[[steps]]', 'id = "judge"', 'name = "Judge"', `prompt = 'json {"verdict":"ship"}'`,
+    `schema_json = '{"type":"object","properties":{"verdict":{"type":"string"}},"required":["verdict"]}'`,
+  ].join('\n'))
+  const runId = await start('repo:judge')
+
+  expect((await settled(runId)).status).toBe('done')
+  await waitFor(async () => (await handoffs(runId))?.included === false)
+  expect((await handoffs(runId))!.body).toBe('## Judge\n{\n  "verdict": "ship"\n}\n')
+})
+
 test('a run with no agent step leaves no handoff note', async () => {
   const { write, start, handoffs, release } = await boot()
   write('quiet', 'format_version = 1\nname = "Quiet"\n[[steps]]\nid = "hold"\nname = "Hold"\nkind = "test:hold"\n')
