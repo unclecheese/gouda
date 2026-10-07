@@ -4,9 +4,11 @@ import { CodeEditor } from '@gouda/ui/code-editor/CodeEditor.tsx'
 import type { CodeDocument } from '@gouda/ui/code-editor/document.ts'
 import { EmptyState, Icon, Label } from '@gouda/ui/kit.tsx'
 import type { EditorFile, EditorListing, EditorSaved } from '../contract/editor.ts'
+import { imageType } from '../contract/image.ts'
 import type { LineMarkers } from '../contract/markers.ts'
 import type { EditorApi } from './api.ts'
 import { FileTree } from './FileTree.tsx'
+import { ImagePreview } from './ImagePreview.tsx'
 import { lineMarkersEffect, lineMarkersExtension } from './line-markers.ts'
 import { editorSession, onCloseTab } from './session.ts'
 import { closeTab, openTab, pinTab, readTabs, writeTabs, type OpenTabs } from './tabs.ts'
@@ -38,6 +40,10 @@ export function EditorView(props: { api: EditorApi; worktreeId: string }) {
   let root!: HTMLDivElement
 
   const active = () => tabs().active
+  const image = () => {
+    const path = active()
+    return path && imageType(path) ? path : null
+  }
   const document = () => {
     const path = active()
     return path ? documents()[path] : undefined
@@ -102,7 +108,7 @@ export function EditorView(props: { api: EditorApi; worktreeId: string }) {
     update(closeTab(tabs(), path))
   }
 
-  createEffect(on(active, (path) => path && void load(path)))
+  createEffect(on(active, (path) => path && !image() && void load(path)))
   createEffect(() => {
     const edited = document()
     if (edited?.dirty()) setTabs((current) => pinTab(current, edited.key))
@@ -160,12 +166,15 @@ export function EditorView(props: { api: EditorApi; worktreeId: string }) {
               </For>
             </div>
           </Show>
+          <Show when={image()} keyed>
+            {(path) => <ImagePreview api={props.api} worktreeId={props.worktreeId} path={path} />}
+          </Show>
           <Show
             when={document()}
             fallback={
               <Show
                 when={failure()?.path === active() && failure()}
-                fallback={<EmptyState icon="editor" title="No file open" body="Pick a file from the tree to edit it." />}
+                fallback={!image() && <EmptyState icon="editor" title="No file open" body="Pick a file from the tree to edit it." />}
               >
                 {(failed) => <EmptyState icon="alert" title={`Can't open ${failed().path}`} body={failed().reason} />}
               </Show>
