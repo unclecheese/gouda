@@ -1,46 +1,12 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { afterEach, expect, test } from 'vitest'
-import { bootWithAgents, primaryWorktree, promptsReceived } from '@gouda/plugin-agents/test/support.ts'
-import { waitFor } from '@gouda/server/test/helpers.ts'
-import type { TestService } from '@gouda/server/testkit'
-import type { WorkflowListing, WorkflowRunDetail } from '../src/contract.ts'
-import { workflowsPlugin } from '../src/server/plugin.ts'
-
-let svc: TestService | undefined
-const homes: string[] = []
-afterEach(async () => {
-  await svc?.close()
-  svc = undefined
-  for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true })
-})
+import { expect, test } from 'vitest'
+import { promptsReceived } from '@gouda/plugin-agents/test/support.ts'
+import type { WorkflowListing } from '../src/contract.ts'
+import { boot as bootService, statuses } from './support.ts'
 
 async function boot() {
-  const home = mkdtempSync(join(tmpdir(), 'gouda-home-'))
-  homes.push(home)
-  const booted = await bootWithAgents({ plugins: (agents) => [workflowsPlugin({ home, agents })] })
-  svc = booted.svc
-  const worktree = await primaryWorktree(booted.svc)
-  const write = (file: string, lines: string[]) => {
-    mkdirSync(join(worktree.path, '.gouda', 'workflows'), { recursive: true })
-    writeFileSync(join(worktree.path, '.gouda', 'workflows', `${file}.toml`), lines.join('\n'))
-  }
-  const start = async (workflowId: string) => {
-    const res = await booted.svc.post(`/v1/worktrees/${worktree.id}/workflow-runs`, { workflowId })
-    expect(res.status).toBe(201)
-    return (res.body as WorkflowRunDetail).id
-  }
-  return { ...booted, worktree, write, start }
+  const booted = await bootService({ agents: true })
+  return { ...booted, write: (file: string, lines: string[]) => booted.write(file, lines.join('\n')) }
 }
-
-const TERMINAL = new Set(['done', 'failed', 'cancelled', 'safety-rail', 'completed-with-failures'])
-const settled = (runId: string) =>
-  waitFor(async () => {
-    const run = (await svc!.get(`/v1/workflow-runs/${runId}`)).body as WorkflowRunDetail
-    return TERMINAL.has(run.status) ? run : null
-  })
-const statuses = (run: WorkflowRunDetail) => Object.fromEntries(run.steps.map((step) => [step.stepId, step.status]))
 
 const step = (id: string, after: string[] | null, prompt = `echo ${id}`) =>
   ['[[steps]]', `id = "${id}"`, `name = "${id}"`, `prompt = '${prompt}'`, ...(after ? [`after = [${after.map((a) => `"${a}"`).join(', ')}]`] : [])]
@@ -52,7 +18,7 @@ const route = (verdict: string, branches: Record<string, string>, after: string[
 ]
 
 test('a decision runs its branch and skips the other, with everything only the other led to', async () => {
-  const { agentState, write, start } = await boot()
+  const { agentState, write, start, settled } = await boot()
   write('tree', [
     'format_version = 1', 'name = "Tree"',
     ...route('fix', { ship: 'ship', fix: 'fix' }),
@@ -65,13 +31,13 @@ test('a decision runs its branch and skips the other, with everything only the o
   const run = await settled(await start('repo:tree'))
 
   expect(run.status).toBe('done')
-  expect(statuses(run)).toEqual({ route: 'done', ship: 'skipped', 'ship-only': 'skipped', fix: 'done', either: 'done' })
+  expect(statuses(run)).toEqual([['route', 'done'], ['ship', 'skipped'], ['ship-only', 'skipped'], ['fix', 'done'], ['either', 'done']])
   expect(run.steps[0]).toMatchObject({ structured: { verdict: 'fix' }, sessionId: expect.any(String) })
   expect(promptsReceived(agentState).map((p) => p.text.split('\n')[0])).toEqual(['json {"verdict":"fix"}', 'echo fix', 'echo either'])
 })
 
 test('a decision asks for a verdict and reads the output it decides on', async () => {
-  const { agentState, write, start } = await boot()
+  const { agentState, write, start, settled } = await boot()
   write('plan', ['format_version = 1', 'name = "Plan"', ...step('plan', []), ...route('yes', { yes: 'apply' }, ['plan']), ...step('apply', ['route'])])
 
   const run = await settled(await start('repo:plan'))
@@ -84,20 +50,20 @@ test('a decision asks for a verdict and reads the output it decides on', async (
 })
 
 test('an unmatched verdict fails the decision and the run, and no branch runs', async () => {
-  const { agentState, write, start } = await boot()
+  const { agentState, write, start, settled } = await boot()
   write('unmatched', ['format_version = 1', 'name = "Unmatched"', ...route('maybe', { yes: 'yes' }), ...step('yes', ['route'])])
 
   const run = await settled(await start('repo:unmatched'))
 
   expect(run.status).toBe('failed')
   expect(run.error).toBe("Decision 'Route' produced unmatched verdict 'maybe' and has no default branch.")
-  expect(statuses(run)).toEqual({ route: 'failed', yes: 'pending' })
+  expect(statuses(run)).toEqual([['route', 'failed'], ['yes', 'pending']])
   expect(run.steps[0]).toMatchObject({ structured: { verdict: 'maybe' } })
   expect(promptsReceived(agentState)).toHaveLength(1)
 })
 
 test('an unmatched verdict takes the default branch when there is one', async () => {
-  const { write, start } = await boot()
+  const { write, start, settled } = await boot()
   write('fallback', [
     'format_version = 1', 'name = "Fallback"',
     ...route('maybe', { yes: 'yes', default: 'no' }),
@@ -108,11 +74,11 @@ test('an unmatched verdict takes the default branch when there is one', async ()
   const run = await settled(await start('repo:fallback'))
 
   expect(run.status).toBe('done')
-  expect(statuses(run)).toEqual({ route: 'done', yes: 'skipped', no: 'done' })
+  expect(statuses(run)).toEqual([['route', 'done'], ['yes', 'skipped'], ['no', 'done']])
 })
 
 test('a reply with no verdict fails the decision', async () => {
-  const { write, start } = await boot()
+  const { write, start, settled } = await boot()
   write('loose', [
     'format_version = 1', 'name = "Loose"',
     '[[steps]]', 'id = "route"', 'name = "Route"', 'kind = "decide"', `prompt = 'json {"answer":1}'`, `schema_json = '{"type":"object"}'`,
@@ -124,16 +90,16 @@ test('a reply with no verdict fails the decision', async () => {
 
   expect(run.status).toBe('failed')
   expect(run.steps[0]).toMatchObject({ status: 'failed', error: "Decision 'Route' returned no verdict." })
-  expect(statuses(run).yes).toBe('pending')
+  expect(statuses(run)).toEqual([['route', 'failed'], ['yes', 'pending']])
 })
 
 test('a decision whose branch names a missing step, or one beside it, is a file that can’t be read', async () => {
-  const { worktree, write } = await boot()
+  const { svc, worktree, write } = await boot()
   write('missing', ['format_version = 1', 'name = "Missing"', ...route('yes', { yes: 'nowhere' }), ...step('yes', ['route'])])
   write('beside', ['format_version = 1', 'name = "Beside"', ...step('beside', []), ...route('yes', { yes: 'beside' })])
   write('bare', ['format_version = 1', 'name = "Bare"', '[[steps]]', 'id = "route"', 'name = "Route"', 'kind = "decide"', 'prompt = "Which?"'])
 
-  const { workflows, errors } = (await svc!.get(`/v1/worktrees/${worktree.id}/workflows`)).body as WorkflowListing
+  const { workflows, errors } = (await svc.get(`/v1/worktrees/${worktree.id}/workflows`)).body as WorkflowListing
 
   expect(workflows).toEqual([])
   expect(Object.fromEntries(errors.map((error) => [error.id, error.message]))).toEqual({

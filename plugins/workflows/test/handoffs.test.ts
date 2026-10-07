@@ -1,32 +1,17 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { afterEach, expect, test } from 'vitest'
-import { bootWithAgents, primaryWorktree } from '@gouda/plugin-agents/test/support.ts'
+import { expect, test } from 'vitest'
 import type { Note } from '@gouda/plugin-notes/contract/notes.ts'
 import { notesPlugin } from '@gouda/plugin-notes/server/plugin.ts'
 import { waitFor } from '@gouda/server/test/helpers.ts'
-import type { TestService } from '@gouda/server/testkit'
-import type { WorkflowRunDetail } from '../src/contract.ts'
-import { workflowsPlugin } from '../src/server/plugin.ts'
-
-let svc: TestService | undefined
-const homes: string[] = []
-afterEach(async () => {
-  await svc?.close()
-  svc = undefined
-  for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true })
-})
+import { boot as bootService } from './support.ts'
 
 async function boot() {
-  const home = mkdtempSync(join(tmpdir(), 'gouda-home-'))
-  homes.push(home)
   let release!: () => void
   const released = new Promise<void>((resolve) => (release = resolve))
-  const booted = await bootWithAgents({
-    plugins: (agents) => {
-      const notes = notesPlugin()
-      const workflows = workflowsPlugin({ home, agents, notes })
+  const notes = notesPlugin()
+  const booted = await bootService({
+    agents: true,
+    options: { notes },
+    plugins: (workflows) => {
       workflows.register('test:hold', {
         describe: { label: 'Hold', description: 'Waits until the test lets it go.', icon: 'pause', fields: [], output: { description: 'Nothing.' } },
         handler: async () => {
@@ -34,36 +19,18 @@ async function boot() {
           return { status: 'done' }
         },
       })
-      return [notes, workflows]
+      return [notes]
     },
   })
-  svc = booted.svc
-  const worktree = await primaryWorktree(booted.svc)
-  const write = (file: string, text: string) => {
-    mkdirSync(join(worktree.path, '.gouda', 'workflows'), { recursive: true })
-    writeFileSync(join(worktree.path, '.gouda', 'workflows', `${file}.toml`), text)
-  }
-  const start = async (workflowId: string) => {
-    const res = await booted.svc.post(`/v1/worktrees/${worktree.id}/workflow-runs`, { workflowId })
-    expect(res.status).toBe(201)
-    return (res.body as WorkflowRunDetail).id
-  }
   const handoffs = async (runId: string) => {
-    const res = await booted.svc.get(`/v1/worktrees/${worktree.id}/notes/workflow-handoffs-${runId}`)
+    const res = await booted.svc.get(`/v1/worktrees/${booted.worktree.id}/notes/workflow-handoffs-${runId}`)
     return res.status === 200 ? (res.body as Note) : null
   }
-  return { worktree, write, start, handoffs, release }
+  return { ...booted, handoffs, release }
 }
 
-const TERMINAL = new Set(['done', 'failed', 'cancelled', 'safety-rail', 'completed-with-failures'])
-const settled = (runId: string) =>
-  waitFor(async () => {
-    const run = (await svc!.get(`/v1/workflow-runs/${runId}`)).body as WorkflowRunDetail
-    return TERMINAL.has(run.status) ? run : null
-  })
-
 test('each agent step adds its output to the run’s handoff note, which Claude stops being given once the run ends', async () => {
-  const { worktree, write, start, handoffs, release } = await boot()
+  const { worktree, write, start, handoffs, release, settled } = await boot()
   write('ship', [
     'format_version = 1', 'name = "Ship it"',
     '[[steps]]', 'id = "plan"', 'name = "Plan"', 'prompt = "echo the plan is ready"',
@@ -89,7 +56,7 @@ test('each agent step adds its output to the run’s handoff note, which Claude 
 })
 
 test('a run that fails still sets its handoff note aside, and a failed step adds nothing to it', async () => {
-  const { write, start, handoffs } = await boot()
+  const { write, start, handoffs, settled } = await boot()
   write('broken', [
     'format_version = 1', 'name = "Broken"',
     '[[steps]]', 'id = "plan"', 'name = "Plan"', 'prompt = "echo planned"',
@@ -103,7 +70,7 @@ test('a run that fails still sets its handoff note aside, and a failed step adds
 })
 
 test('a step with a schema adds its value to the handoff note', async () => {
-  const { write, start, handoffs } = await boot()
+  const { write, start, handoffs, settled } = await boot()
   write('judge', [
     'format_version = 1', 'name = "Judge"',
     '[[steps]]', 'id = "judge"', 'name = "Judge"', `prompt = 'json {"verdict":"ship"}'`,
@@ -117,7 +84,7 @@ test('a step with a schema adds its value to the handoff note', async () => {
 })
 
 test('a run with no agent step leaves no handoff note', async () => {
-  const { write, start, handoffs, release } = await boot()
+  const { write, start, handoffs, release, settled } = await boot()
   write('quiet', 'format_version = 1\nname = "Quiet"\n[[steps]]\nid = "hold"\nname = "Hold"\nkind = "test:hold"\n')
   release()
 

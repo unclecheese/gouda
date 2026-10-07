@@ -1,35 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, expect, test } from 'vitest'
+import { expect, test } from 'vitest'
 import type { Worktree } from '@gouda/protocol/domain.ts'
-import { addProject } from '@gouda/server/test/helpers.ts'
-import { initRepo } from '@gouda/server/test/repos.ts'
-import { bootService, type TestService } from '@gouda/server/testkit'
+import type { TestService } from '@gouda/server/testkit'
 import type { WorkflowListing } from '../src/contract.ts'
-import { workflowsPlugin } from '../src/server/plugin.ts'
-
-const running: TestService[] = []
-const homes: string[] = []
-afterEach(async () => {
-  await Promise.all(running.splice(0).map((svc) => svc.close()))
-  for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true })
-})
-
-async function boot() {
-  const home = mkdtempSync(join(tmpdir(), 'gouda-home-'))
-  homes.push(home)
-  const svc = await bootService({ plugins: [workflowsPlugin({ home })] })
-  running.push(svc)
-  const project = await addProject(svc, await initRepo())
-  const worktree = ((await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[])[0]!
-  return { svc, home, worktree }
-}
-
-const write = (base: string, file: string, text: string) => {
-  mkdirSync(join(base, '.gouda', 'workflows'), { recursive: true })
-  writeFileSync(join(base, '.gouda', 'workflows', `${file}.toml`), text)
-}
+import { boot } from './support.ts'
 
 const listing = async (svc: TestService, worktree: Worktree) => {
   const res = await svc.get(`/v1/worktrees/${worktree.id}/workflows`)
@@ -60,9 +35,9 @@ after = ["read"]
 `
 
 test('lists the checkout’s workflows and the home folder’s, each with its layer and id', async () => {
-  const { svc, home, worktree } = await boot()
-  write(worktree.path, 'review', REVIEW)
-  write(home, 'tidy', 'format_version = 1\nname = "Tidy"\n[[steps]]\nid = "tidy"\nprompt = "Tidy up"\n')
+  const { svc, home, worktree, write } = await boot()
+  write('review', REVIEW)
+  write('tidy', 'format_version = 1\nname = "Tidy"\n[[steps]]\nid = "tidy"\nprompt = "Tidy up"\n', home)
 
   const { workflows, errors } = await listing(svc, worktree)
   expect(errors).toEqual([])
@@ -79,9 +54,9 @@ test('lists the checkout’s workflows and the home folder’s, each with its la
 })
 
 test('a repo workflow wins over a personal one with the same file name', async () => {
-  const { svc, home, worktree } = await boot()
-  write(worktree.path, 'flow', 'format_version = 1\nname = "Team flow"\n[[steps]]\nid = "repo"\n')
-  write(home, 'flow', 'format_version = 1\nname = "My flow"\n[[steps]]\nid = "mine"\n')
+  const { svc, home, worktree, write } = await boot()
+  write('flow', 'format_version = 1\nname = "Team flow"\n[[steps]]\nid = "repo"\n')
+  write('flow', 'format_version = 1\nname = "My flow"\n[[steps]]\nid = "mine"\n', home)
 
   const { workflows, errors } = await listing(svc, worktree)
   expect(errors).toEqual([])
@@ -89,9 +64,9 @@ test('a repo workflow wins over a personal one with the same file name', async (
 })
 
 test('a personal workflow fills the gap when the repo’s copy can’t be read, and both show', async () => {
-  const { svc, home, worktree } = await boot()
-  write(worktree.path, 'flow', '[[steps]]\nid = "old"\n')
-  write(home, 'flow', 'format_version = 1\nname = "My flow"\n[[steps]]\nid = "mine"\n')
+  const { svc, home, worktree, write } = await boot()
+  write('flow', '[[steps]]\nid = "old"\n')
+  write('flow', 'format_version = 1\nname = "My flow"\n[[steps]]\nid = "mine"\n', home)
 
   const { workflows, errors } = await listing(svc, worktree)
   expect(workflows.map((w) => w.id)).toEqual(['user:flow'])
@@ -99,9 +74,9 @@ test('a personal workflow fills the gap when the repo’s copy can’t be read, 
 })
 
 test('a shadowed personal file that can’t be read still shows as an error row', async () => {
-  const { svc, home, worktree } = await boot()
-  write(worktree.path, 'flow', 'format_version = 1\n[[steps]]\nid = "repo"\n')
-  write(home, 'flow', '[[steps]]\nname = "Old user copy"\n')
+  const { svc, home, worktree, write } = await boot()
+  write('flow', 'format_version = 1\n[[steps]]\nid = "repo"\n')
+  write('flow', '[[steps]]\nname = "Old user copy"\n', home)
 
   const { workflows, errors } = await listing(svc, worktree)
   expect(workflows.map((w) => w.id)).toEqual(['repo:flow'])
@@ -109,12 +84,12 @@ test('a shadowed personal file that can’t be read still shows as an error row'
 })
 
 test('malformed, unversioned and invalid files are error rows with the reason', async () => {
-  const { svc, home, worktree } = await boot()
-  write(worktree.path, 'broken', 'format_version = = 1')
-  write(worktree.path, 'loop', 'format_version = 1\n[[steps]]\nid = "a"\nafter = ["b"]\n[[steps]]\nid = "b"\nafter = ["a"]\n')
-  write(worktree.path, 'ok', REVIEW)
-  write(home, 'unversioned', '[[steps]]\nid = "a"\n')
-  write(home, 'odd', 'format_version = 1\nname = "Odd"\n[[steps]]\nid = "a"\nkind = "fan-out"\n[[steps]]\nid = "b"\nprompt = "${steps.c.output}"\n[[steps]]\nid = "c"\n')
+  const { svc, home, worktree, write } = await boot()
+  write('broken', 'format_version = = 1')
+  write('loop', 'format_version = 1\n[[steps]]\nid = "a"\nafter = ["b"]\n[[steps]]\nid = "b"\nafter = ["a"]\n')
+  write('ok', REVIEW)
+  write('unversioned', '[[steps]]\nid = "a"\n', home)
+  write('odd', 'format_version = 1\nname = "Odd"\n[[steps]]\nid = "a"\nkind = "fan-out"\n[[steps]]\nid = "b"\nprompt = "${steps.c.output}"\n[[steps]]\nid = "c"\n', home)
 
   const { workflows, errors } = await listing(svc, worktree)
   expect(workflows.map((w) => w.id)).toEqual(['repo:ok'])
@@ -127,9 +102,9 @@ test('malformed, unversioned and invalid files are error rows with the reason', 
 })
 
 test('only .toml files in the folder count, and a worktree with no folder lists nothing', async () => {
-  const { svc, worktree } = await boot()
+  const { svc, worktree, write } = await boot()
   expect(await listing(svc, worktree)).toEqual({ workflows: [], errors: [] })
-  write(worktree.path, 'ok', REVIEW)
+  write('ok', REVIEW)
   writeFileSync(join(worktree.path, '.gouda', 'workflows', 'README.md'), '# Workflows')
   expect((await listing(svc, worktree)).workflows.map((w) => w.id)).toEqual(['repo:ok'])
 })
