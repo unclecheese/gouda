@@ -68,7 +68,16 @@ test("the project folder's branch follows what is checked out there", async () =
   const { project, folder } = await setup()
   git(project.repoPath, 'checkout', '-q', '-b', 'spike')
   expect((await svc.get(`/v1/worktrees/${folder.id}/status`)).body.branch).toBe('spike')
-  expect((await list(project)).find((w) => w.id === folder.id)?.branch).toBe('spike')
+  expect((await list(project)).find((w) => w.id === folder.id)).toMatchObject({ branch: 'spike', name: 'spike' })
+})
+
+test("a project folder you named keeps its name when the branch changes", async () => {
+  const { project, folder } = await setup()
+  await svc.post(`/v1/worktrees/${folder.id}/archive`)
+  const named = (await svc.post(`/v1/projects/${project.id}/worktrees`, { kind: 'folder', name: 'Hotfixes' })).body as Worktree
+  git(project.repoPath, 'checkout', '-q', '-b', 'spike')
+  expect((await svc.get(`/v1/worktrees/${named.id}/status`)).body.branch).toBe('spike')
+  expect((await list(project)).find((w) => w.id === named.id)).toMatchObject({ branch: 'spike', name: 'Hotfixes' })
 })
 
 test('worktrees git already has can be adopted', async () => {

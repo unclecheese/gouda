@@ -94,16 +94,16 @@ export class WorktreeOps {
       throw conflict('project_folder_in_use', 'This project already has a worktree in the project folder. Archive it first.')
     }
     const branch = (await this.#git.currentBranch(project.repoPath)) ?? project.defaultBranch
-    const name = typeof input.name === 'string' && input.name.trim() ? input.name.trim() : branch
-    return this.#worktrees.insert({ projectId: project.id, name, branch, path: project.repoPath, isPrimary: true, provisioning: null })
+    const typed = typeof input.name === 'string' ? input.name.trim() : ''
+    return this.#worktrees.insert({ projectId: project.id, name: typed || branch, nameCustom: !!typed, branch, path: project.repoPath, isPrimary: true, provisioning: null })
   }
 
   async #adopt(project: Project, input: CreateInput): Promise<Worktree> {
     const wanted = typeof input.path === 'string' ? canonical(input.path) : ''
     const free = (await this.#freeWorktrees(project)).find((w) => canonical(w.path) === wanted)
     if (!free) throw conflict('worktree_not_free', "That isn't a worktree of this repo that Gouda can adopt.")
-    const name = typeof input.name === 'string' && input.name.trim() ? input.name.trim() : free.branch
-    return this.#worktrees.insert({ projectId: project.id, name, branch: free.branch, path: free.path, isPrimary: false, provisioning: null })
+    const typed = typeof input.name === 'string' ? input.name.trim() : ''
+    return this.#worktrees.insert({ projectId: project.id, name: typed || free.branch, nameCustom: !!typed, branch: free.branch, path: free.path, isPrimary: false, provisioning: null })
   }
 
   async #freeWorktrees(project: Project): Promise<Array<{ path: string; branch: string }>> {
@@ -133,10 +133,11 @@ export class WorktreeOps {
     const wanted = typeof input.branch === 'string' ? input.branch.trim() : ''
     const free = (await this.#freeBranches(project)).find((b) => b.branch === wanted)
     if (!free) throw conflict('branch_not_free', `${wanted || 'That branch'} already has a worktree, or doesn't exist.`)
-    const name = typeof input.name === 'string' && input.name.trim() ? input.name.trim() : free.branch
+    const typed = typeof input.name === 'string' ? input.name.trim() : ''
     const worktree = this.#worktrees.insert({
       projectId: project.id,
-      name,
+      name: typed || free.branch,
+      nameCustom: !!typed,
       branch: free.branch,
       path: worktreePath(project.repoPath, free.branch),
       isPrimary: false,
@@ -167,6 +168,7 @@ export class WorktreeOps {
     const worktree = this.#worktrees.insert({
       projectId,
       name,
+      nameCustom: true,
       branch,
       path: worktreePath(project.repoPath, branch),
       isPrimary: false,
@@ -233,7 +235,8 @@ export class WorktreeOps {
         throw conflict('project_folder_in_use', 'Another worktree is using the project folder. Archive it first.')
       }
       const branch = (await this.#git.currentBranch(project.repoPath)) ?? worktree.branch
-      return this.#worktrees.update(id, { archivedAt: null, branch })
+      this.#worktrees.update(id, { archivedAt: null })
+      return this.#worktrees.followBranch(id, branch)
     }
     if (!(await this.#git.branchExists(project.repoPath, worktree.branch))) {
       throw conflict('branch_missing', `The ${worktree.branch} branch no longer exists.`)

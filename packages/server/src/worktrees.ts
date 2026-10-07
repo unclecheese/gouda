@@ -44,17 +44,30 @@ export class WorktreeStore {
     return this.insert({ projectId: project.id, name: branch, branch, path: project.repoPath, isPrimary: true, provisioning: null })
   }
 
-  insert(input: Pick<Worktree, 'projectId' | 'name' | 'branch' | 'path' | 'isPrimary' | 'provisioning'>): Worktree {
+  /** `nameCustom` marks a name the user typed; otherwise the name is the branch's and follows it. */
+  insert(input: Pick<Worktree, 'projectId' | 'name' | 'branch' | 'path' | 'isPrimary' | 'provisioning'> & { nameCustom?: boolean }): Worktree {
     const id = randomUUID()
     const order = this.#db.get<{ n: number }>('SELECT COALESCE(MAX(sort), -1) + 1 AS n FROM worktrees WHERE project_id = ?', input.projectId)?.n ?? 0
     this.#db.run(
-      `INSERT INTO worktrees (id, project_id, name, branch, path, is_primary, archived_at, pr_number, provisioning, sort, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?)`,
+      `INSERT INTO worktrees (id, project_id, name, branch, path, is_primary, archived_at, pr_number, provisioning, sort, created_at, name_custom)
+       VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?)`,
       id, input.projectId, input.name, input.branch, input.path, input.isPrimary ? 1 : 0,
-      input.provisioning ? JSON.stringify(input.provisioning) : null, order, Date.now(),
+      input.provisioning ? JSON.stringify(input.provisioning) : null, order, Date.now(), input.nameCustom ? 1 : 0,
     )
     this.changed(input.projectId)
     return this.get(id)
+  }
+
+  /** Moves a worktree to the branch now checked out in it, renaming it too unless the user named it. */
+  followBranch(id: string, branch: string): Worktree {
+    const row = this.#db.get<{ name: string; branch: string; name_custom: number }>('SELECT name, branch, name_custom FROM worktrees WHERE id = ?', id)
+    if (!row) throw notFound('Worktree')
+    const name = row.name_custom ? row.name : branch
+    if (row.branch === branch && row.name === name) return this.get(id)
+    this.#db.run('UPDATE worktrees SET branch = ?, name = ? WHERE id = ?', branch, name, id)
+    const worktree = this.get(id)
+    this.changed(worktree.projectId)
+    return worktree
   }
 
   update(id: string, patch: Partial<Pick<Worktree, 'provisioning' | 'archivedAt' | 'prNumber' | 'branch' | 'path'>>): Worktree {

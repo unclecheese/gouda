@@ -83,7 +83,7 @@ export class Git {
   }
 
   async status(cwd: string): Promise<GitStatus> {
-    const out = await this.run(cwd, ['status', '--porcelain=v2', '--branch', '--untracked-files=all'])
+    const out = await this.run(cwd, ['--no-optional-locks', 'status', '--porcelain=v2', '--branch', '--untracked-files=all'])
     const status: GitStatus = { branch: null, dirty: false, modified: 0, untracked: 0, ahead: 0, behind: 0, upstream: null }
     for (const line of out.split('\n')) {
       if (line.startsWith('# branch.head ')) {

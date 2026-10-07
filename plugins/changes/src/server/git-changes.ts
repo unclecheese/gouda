@@ -16,7 +16,7 @@ export class GitChanges {
   }
 
   async list(root: string): Promise<ChangedFile[]> {
-    const status = await this.#git(root, ['status', '--porcelain=v2', '-z', '--untracked-files=all'])
+    const status = await this.#git(root, ['--no-optional-locks', 'status', '--porcelain=v2', '-z', '--untracked-files=all'])
     const files = parseStatus(status.stdout)
     const counts = await this.#numstat(root)
     for (const file of files) {
