@@ -93,6 +93,15 @@ test('a non-zero exit says so, until the reader moves on', async () => {
   expect(screen.queryByRole('alert')).toBeNull()
 })
 
+test('an editor stopped by a signal says it was stopped', async () => {
+  await mountEditor(files)
+  await openFile('a.ts')
+  fireEvent.click(toggle())
+  await screen.findByTestId('xterm')
+  xterm.exit!(-1)
+  expect((await screen.findByRole('alert')).textContent).toBe('Your editor was stopped.')
+})
+
 test('switching back to the code editor closes the terminal and reads the file again', async () => {
   const fake = await mountEditor(files)
   await openFile('a.ts')

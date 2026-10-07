@@ -187,7 +187,7 @@ export function EditorView(props: {
   createEffect(on(active, (path) => path && !image() && void load(path)))
 
   const [mode, setMode] = createSignal(readEditorMode())
-  // The file whose `$EDITOR` last exited, and its status. It stays in the code editor until the reader asks again.
+  // The file whose `$EDITOR` last exited, and its status, negative when a signal stopped it. It stays in the code editor until the reader asks again.
   const [quit, setQuit] = createSignal<{ path: string; code: number } | null>(null)
   const [editing, setEditing] = createSignal<string | null>(null)
   const wantsTerminal = createMemo(() => (mode() === 'terminal' && !image() && active() !== quit()?.path ? active() : null))
@@ -348,7 +348,7 @@ export function EditorView(props: {
             </div>
           </Show>
           <Show when={quit()?.code}>
-            {(code) => <div class="editor-alert"><Alert>Your editor exited with status {code()}.</Alert></div>}
+            {(code) => <div class="editor-alert"><Alert>{code() < 0 ? 'Your editor was stopped.' : `Your editor exited with status ${code()}.`}</Alert></div>}
           </Show>
           <Show when={image()} keyed>
             {(path) => <ImagePreview api={props.api} worktreeId={props.worktreeId} path={path} />}
