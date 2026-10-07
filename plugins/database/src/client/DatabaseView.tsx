@@ -1,13 +1,12 @@
 import { Prec } from '@codemirror/state'
 import { keymap } from '@codemirror/view'
-import { batch, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
+import { batch, createSignal, onCleanup, onMount, Show } from 'solid-js'
 import { CodeEditor } from '@gouda/ui/code-editor/CodeEditor.tsx'
 import { CodeDocument } from '@gouda/ui/code-editor/document.ts'
-import { Alert, Badge, Button, EmptyState, IconButton, Picker } from '@gouda/ui/kit.tsx'
+import { Alert, Button, EmptyState } from '@gouda/ui/kit.tsx'
 import { messageOf } from '@gouda/ui/errors.ts'
 import {
   MAX_ROWS,
-  tableLabel,
   type DatabaseCell,
   type DatabaseColumn,
   type DatabaseCompletions,
@@ -28,11 +27,14 @@ import {
   type DatabaseUpdate,
 } from '../contract.ts'
 import { relation } from '../sql.ts'
-import { matchingQueries, savedQueryLabel, type DatabaseApi } from './api.ts'
+import type { DatabaseApi } from './api.ts'
 import { sqlCompletions } from './completions.ts'
+import { DatabaseToolbar, type ConnectionStatus } from './DatabaseToolbar.tsx'
 import { GenerateSqlDialog } from './GenerateSqlDialog.tsx'
+import { ResultGrid } from './ResultGrid.tsx'
 import { RowDetail } from './RowDetail.tsx'
 import { SaveQueryDialog } from './SaveQueryDialog.tsx'
+import { TableList } from './TableList.tsx'
 import './database.css'
 
 /** What the grid shows: a table's first rows or a query's result, and the line that sums it up. */
@@ -66,11 +68,10 @@ const queryResult = (result: DatabaseQueryResult): Result => {
  */
 export function DatabaseView(props: { api: DatabaseApi; worktreeId: string; projectId: string }) {
   const base = `/v1/worktrees/${props.worktreeId}/database`
-  const [status, setStatus] = createSignal<'connecting' | 'connected' | 'failed'>('connecting')
+  const [status, setStatus] = createSignal<ConnectionStatus>('connecting')
   const [database, setDatabase] = createSignal('')
   const [error, setError] = createSignal<string | null>(null)
   const [tables, setTables] = createSignal<DatabaseTable[]>([])
-  const [filter, setFilter] = createSignal('')
   const [selected, setSelected] = createSignal<DatabaseTable | null>(null)
   const [result, setResult] = createSignal<Result | null>(null)
   /** The table the grid's rows belong to, and its columns. Null for a query's results, which can't be edited. */
@@ -302,11 +303,6 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string; proj
     void props.api.post(`${base}/disconnect`).catch(() => {})
   })
 
-  const filtered = () => {
-    const query = filter().trim().toLowerCase()
-    return query ? tables().filter((t) => `${t.schema}.${t.name}`.toLowerCase().includes(query)) : tables()
-  }
-  const isSelected = (table: DatabaseTable) => selected()?.schema === table.schema && selected()?.name === table.name
   const hasKey = () => !!source()?.columns.some((c) => c.primaryKey)
   const activeRow = () => {
     const index = active()
@@ -315,40 +311,22 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string; proj
 
   return (
     <div class="database">
-      <div class="database-toolbar">
-        <span class="database-heading">Database</span>
-        <Badge tone={status() === 'connected' ? 'ok' : status() === 'failed' ? 'danger' : 'neutral'}>
-          {status() === 'connected' ? database() : status() === 'connecting' ? 'Connecting…' : 'Not connected'}
-        </Badge>
-        <span class="spacer" />
-        <Picker<DatabaseSavedQuery>
-          label="Saved queries"
-          icon="history"
-          placeholder="Filter saved queries…"
-          emptyText="No saved queries. Use Save to keep the one in the editor."
-          results={(filter) => matchingQueries(savedQueries(), filter)}
-          rowLabel={savedQueryLabel}
-          onSelect={loadQuery}
-          onRemove={(query) => void deleteQuery(query)}
-          removeLabel="Delete saved query"
-        />
-        <Button
-          disabled={!scratch()}
-          onClick={() => {
-            const sql = scratch()?.text().trim()
-            if (sql) setSaving(sql)
-          }}
-        >
-          Save
-        </Button>
-        <Button disabled={!scratch()} onClick={() => setGenerating(true)}>
-          Generate
-        </Button>
-        <Button variant="filled" icon="play" title="Run query ⌘↵" disabled={!scratch() || running() || status() !== 'connected'} onClick={() => void run()}>
-          Run
-        </Button>
-        <IconButton icon="refresh" title="Reconnect" onClick={() => void connect()} />
-      </div>
+      <DatabaseToolbar
+        status={status()}
+        database={database()}
+        savedQueries={savedQueries()}
+        editorReady={!!scratch()}
+        running={running()}
+        onLoadQuery={loadQuery}
+        onDeleteQuery={(query) => void deleteQuery(query)}
+        onSave={() => {
+          const sql = scratch()?.text().trim()
+          if (sql) setSaving(sql)
+        }}
+        onGenerate={() => setGenerating(true)}
+        onRun={() => void run()}
+        onReconnect={() => void connect()}
+      />
       <Show when={saving()}>
         {(sql) => <SaveQueryDialog sql={sql()} name={loadedName()} existing={savedQueries()} save={saveQuery} onClose={() => setSaving(null)} />}
       </Show>
@@ -368,22 +346,7 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string; proj
       <div class="database-body">
         <div class="database-list">
           <Show when={status() === 'connected'}>
-            <input class="g-input database-filter" placeholder="Filter tables…" aria-label="Filter tables" value={filter()} onInput={(e) => setFilter(e.currentTarget.value)} />
-            <div class="database-tables">
-              <For each={filtered()} fallback={<p class="database-empty">No tables</p>}>
-                {(table) => (
-                  <button
-                    type="button"
-                    class="database-table"
-                    title={`${table.schema}.${table.name}`}
-                    data-selected={isSelected(table) ? '' : undefined}
-                    onClick={() => void openTable(table)}
-                  >
-                    {tableLabel(table)}
-                  </button>
-                )}
-              </For>
-            </div>
+            <TableList tables={tables()} selected={selected()} onOpen={(table) => void openTable(table)} />
           </Show>
         </div>
         <div class="database-detail">
@@ -399,22 +362,7 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string; proj
                   </Show>
                 </div>
                 <div class="database-result">
-                  <div class="database-grid-wrap">
-                    <table class="database-grid">
-                      <thead>
-                        <tr><For each={page().columns}>{(column) => <th>{column}</th>}</For></tr>
-                      </thead>
-                      <tbody>
-                        <For each={page().rows}>
-                          {(row, index) => (
-                            <tr data-selected={active() === index() ? '' : undefined} onClick={() => batch(() => { setInserting(false); setActive(index()) })}>
-                              <For each={row}>{(value) => <td data-null={value === null ? '' : undefined} title={value ?? undefined}>{value ?? 'NULL'}</td>}</For>
-                            </tr>
-                          )}
-                        </For>
-                      </tbody>
-                    </table>
-                  </div>
+                  <ResultGrid columns={page().columns} rows={page().rows} active={active()} onSelect={(index) => batch(() => { setInserting(false); setActive(index) })} />
                   <Show when={inserting() && source()}>
                     {(from) => (
                       <RowDetail insert table={from().table} columns={page().columns} meta={from().columns} row={[]} busy={busy()} onClose={() => setInserting(false)} onInsert={(values) => void insert(values)} />
