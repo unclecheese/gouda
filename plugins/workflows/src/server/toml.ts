@@ -108,6 +108,7 @@ export function parseWorkflowToml(text: string, file: string): WorkflowDef {
 const MARKER = (at: number) => `@@gouda-multiline-${at}@@`
 // Anything a literal block cannot hold: its own delimiter, a trailing quote that would run into the
 // closing one, or a control character other than tab and the two newline bytes.
+// oxlint-disable-next-line no-control-regex
 const literalSafe = (value: string) => !value.includes("'''") && !value.endsWith("'") && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value)
 
 // Only `undefined` goes. An empty array is not the same as an absent one: `after = []` is how a step
