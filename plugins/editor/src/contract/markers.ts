@@ -1,0 +1,13 @@
+/** What a gutter marker says about a line. */
+export type LineMarkerKind = 'uncommitted'
+
+/** Inclusive, 1-based line numbers in the file as it is on disk. */
+export type LineRange = { from: number; to: number }
+
+export type LineMarkerSet = { kind: LineMarkerKind; ranges: LineRange[] }
+
+/**
+ * The answer to `GET …/editor/line-markers?path=&revision=`. `revision` echoes the sha256 of the
+ * text the markers belong to; it is null, with no markers, when the file on disk isn't that text.
+ */
+export type LineMarkers = { revision: string | null; markers: LineMarkerSet[] }

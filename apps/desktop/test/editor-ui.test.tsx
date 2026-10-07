@@ -1,7 +1,10 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { Project, Worktree } from '@gouda/protocol/domain.ts'
+import { createHash } from 'node:crypto'
 import type { EditorListing } from '@gouda/plugin-editor/contract/editor.ts'
+import type { LineMarkers } from '@gouda/plugin-editor/contract/markers.ts'
+import { markedLines } from '@gouda/plugin-editor/client/line-markers.ts'
 import { codeEditor } from '@gouda/ui/code-editor/testing.ts'
 import { ApiError } from '../src/api/client.ts'
 import { StaticServiceProvider } from '../src/api/service.tsx'
@@ -9,6 +12,7 @@ import { App } from '../src/App.tsx'
 import { AppProvider } from '../src/state/app.tsx'
 import { Shell } from '../src/shell/Shell.tsx'
 import { fakeApi } from './fake-api.ts'
+import './memory-storage.ts'
 
 const menu = vi.hoisted(() => ({ handler: null as ((event: { payload: string }) => void) | null }))
 vi.mock('@tauri-apps/api/event', () => ({
@@ -31,6 +35,12 @@ afterEach(() => {
 const E = '/v1/worktrees/w1/editor'
 const list = (path: string) => `${E}/list?path=${encodeURIComponent(path)}`
 const read = (path: string) => `${E}/read?path=${encodeURIComponent(path)}`
+const sha = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex')
+const markers = (path: string, text: string) => `${E}/line-markers?path=${encodeURIComponent(path)}&revision=${sha(text)}`
+const uncommitted = (text: string, ...ranges: Array<[number, number]>): LineMarkers => ({
+  revision: sha(text),
+  markers: [{ kind: 'uncommitted', ranges: ranges.map(([from, to]) => ({ from, to })) }],
+})
 const listing = (...entries: Array<[string, boolean?]>): EditorListing => ({ entries: entries.map(([name, dir]) => ({ name, dir: dir ?? false })) })
 
 const project: Project = {
@@ -42,9 +52,10 @@ const worktree: Worktree = {
 
 const files = {
   [list('')]: listing(['src', true], ['README.md']),
-  [list('src')]: listing(['a.ts']),
+  [list('src')]: listing(['a.ts'], ['b.ts']),
   [read('README.md')]: { text: '# Alpha\n' },
   [read('src/a.ts')]: { text: 'export const a = 1\n' },
+  [read('src/b.ts')]: { text: 'export const b = 2\n' },
 }
 
 function mount(routes: Record<string, unknown> = files, options: { app?: boolean } = {}) {
@@ -178,4 +189,263 @@ test('⌘⇧E opens the Editor in a plain browser', async () => {
   await waitFor(() => expect(document.querySelector('.main-title')).toBeTruthy())
   fireEvent.keyDown(window, { key: 'E', metaKey: true, shiftKey: true })
   await waitFor(() => expect(row('README.md')).toBeTruthy())
+})
+
+const openFiles = () => screen.queryByRole('tablist', { name: 'Open files' })
+const tab = (name: string) => within(openFiles()!).getByRole('tab', { name })
+const tabNames = () => [...(openFiles()?.querySelectorAll('[role=tab]') ?? [])].map((t) => t.getAttribute('aria-label'))
+const isPreview = (name: string) => tab(name).hasAttribute('data-preview')
+const dirtyDot = (name: string) => within(tab(name)).queryByRole('img', { name: 'Unsaved changes' })
+const closeButton = (name: string) => screen.getByRole('button', { name: `Close ${name}` })
+
+test('a click previews a file in an italic tab, and the next preview takes its place', async () => {
+  await mountEditor()
+  await openFile('README.md')
+  expect(tabNames()).toEqual(['README.md'])
+  expect(isPreview('README.md')).toBe(true)
+  fireEvent.click(row('src'))
+  await openFile('src/a.ts')
+  expect(tabNames()).toEqual(['a.ts'])
+  expect(tab('a.ts').getAttribute('aria-selected')).toBe('true')
+})
+
+test('a double click in the tree or on the tab pins a preview, and so does an edit', async () => {
+  await mountEditor()
+  await openFile('README.md')
+  fireEvent.dblClick(row('README.md'))
+  expect(isPreview('README.md')).toBe(false)
+  fireEvent.click(row('src'))
+  await openFile('src/a.ts')
+  expect(tabNames()).toEqual(['README.md', 'a.ts'])
+  fireEvent.dblClick(tab('a.ts'))
+  expect(isPreview('a.ts')).toBe(false)
+  await openFile('src/b.ts')
+  codeEditor().type('// ', 0)
+  expect(isPreview('b.ts')).toBe(false)
+  fireEvent.click(tab('README.md'))
+  await waitFor(() => expect(codeEditor().text()).toBe('# Alpha\n'))
+  expect(tabNames()).toEqual(['README.md', 'a.ts', 'b.ts'])
+})
+
+test('the dirty dot shows an unsaved edit and clears when undo gets back to the saved text', async () => {
+  await mountEditor()
+  await openFile('README.md')
+  expect(dirtyDot('README.md')).toBeNull()
+  codeEditor().type('x', 0)
+  expect(dirtyDot('README.md')).toBeTruthy()
+  codeEditor().press('z')
+  expect(codeEditor().text()).toBe('# Alpha\n')
+  expect(dirtyDot('README.md')).toBeNull()
+})
+
+test('closing a tab waits for its save', async () => {
+  let finish!: (saved: unknown) => void
+  const fake = await mountEditor({ ...files, [`PUT ${E}/file`]: new Promise((resolve) => (finish = resolve)) })
+  await openFile('README.md')
+  codeEditor().type('x', 0)
+  fireEvent.click(closeButton('README.md'))
+  await waitFor(() => expect(writes(fake.calls).map((c) => c.body)).toEqual([{ path: 'README.md', content: 'x# Alpha\n' }]))
+  expect(tabNames()).toEqual(['README.md'])
+  finish({ revision: 'r1' })
+  await waitFor(() => expect(tabNames()).toEqual([]))
+  expect(screen.getByText('No file open')).toBeTruthy()
+})
+
+test('a tab whose save fails stays open, comes to the front and says why', async () => {
+  await mountEditor({ ...files, [`PUT ${E}/file`]: new ApiError(500, 'internal', 'Disk full.') })
+  await openFile('README.md')
+  codeEditor().type('x', 0)
+  fireEvent.click(row('src'))
+  await openFile('src/a.ts')
+  fireEvent.click(closeButton('README.md'))
+  await waitFor(() => expect(tab('README.md').getAttribute('aria-selected')).toBe('true'))
+  expect(tabNames()).toEqual(['README.md', 'a.ts'])
+  expect(await screen.findByText("Couldn't save: Disk full.")).toBeTruthy()
+  expect(codeEditor().text()).toBe('x# Alpha\n')
+})
+
+test('the open tabs and the active one come back after a remount, and after a reload', async () => {
+  await mountEditor()
+  await openFile('README.md')
+  fireEvent.dblClick(row('README.md'))
+  fireEvent.click(row('src'))
+  await openFile('src/a.ts')
+  fireEvent.click(screen.getByTitle('Agent'))
+  await waitFor(() => expect(tabNames()).toEqual([]))
+  fireEvent.click(screen.getByTitle('Editor'))
+  await waitFor(() => expect(tabNames()).toEqual(['README.md', 'a.ts']))
+  expect(isPreview('a.ts')).toBe(true)
+  expect(tab('a.ts').getAttribute('aria-selected')).toBe('true')
+  expect(codeEditor().text()).toBe('export const a = 1\n')
+
+  cleanup()
+  const fake = await mountEditor()
+  await waitFor(() => expect(tabNames()).toEqual(['README.md', 'a.ts']))
+  await waitFor(() => expect(codeEditor().text()).toBe('export const a = 1\n'))
+  expect(reads(fake.calls, read('README.md'))).toEqual([])
+})
+
+test('closing and reopening a file keeps its undo history', async () => {
+  const fake = await mountEditor()
+  await openFile('README.md')
+  codeEditor().type('x', 0)
+  codeEditor().save()
+  await waitFor(() => expect(writes(fake.calls)).toHaveLength(1))
+  fake.routes[read('README.md')] = { text: 'x# Alpha\n' }
+  fireEvent.click(closeButton('README.md'))
+  await waitFor(() => expect(tabNames()).toEqual([]))
+  await openFile('README.md')
+  expect(codeEditor().text()).toBe('x# Alpha\n')
+  codeEditor().press('z')
+  expect(codeEditor().text()).toBe('# Alpha\n')
+})
+
+test('a reopened file puts the selection back where it was, clamped to the text on disk', async () => {
+  const fake = await mountEditor()
+  await openFile('README.md')
+  codeEditor().select(3, 5)
+  fireEvent.click(closeButton('README.md'))
+  await waitFor(() => expect(tabNames()).toEqual([]))
+  await openFile('README.md')
+  expect(codeEditor().selection()).toEqual({ anchor: 3, head: 5 })
+  codeEditor().select(8)
+  fireEvent.click(closeButton('README.md'))
+  await waitFor(() => expect(tabNames()).toEqual([]))
+  fake.routes[read('README.md')] = { text: 'x\n' }
+  await openFile('README.md')
+  expect(codeEditor().text()).toBe('x\n')
+  expect(codeEditor().selection()).toEqual({ anchor: 2, head: 2 })
+})
+
+test('saved tabs are capped at 32 KiB, dropping the oldest and keeping the active one', async () => {
+  const deep = (i: number) => `${'deep/'.repeat(40)}file-${i}.ts`
+  const many = Array.from({ length: 200 }, (_, i) => ({ path: deep(i), ephemeral: false }))
+  localStorage.setItem('gouda.editor.tabs.w1', JSON.stringify({ files: many, active: deep(0) }))
+  await mountEditor({ ...files, [read(deep(0))]: { text: '' } })
+  await openFile('README.md')
+  const saved = localStorage.getItem('gouda.editor.tabs.w1')!
+  expect(new TextEncoder().encode(saved).length).toBeLessThanOrEqual(32 * 1024)
+  const { files: kept, active } = JSON.parse(saved) as { files: Array<{ path: string }>; active: string }
+  expect(active).toBe('README.md')
+  expect(kept.at(-1)).toEqual({ path: 'README.md', ephemeral: true })
+  expect(kept[0]!.path).not.toBe(deep(0))
+})
+
+test('⌘W closes the active tab only while the Editor has focus', async () => {
+  mount(files, { app: true })
+  await waitFor(() => expect(screen.getByTitle('Editor').hasAttribute('disabled')).toBe(false))
+  fireEvent.click(screen.getByTitle('Editor'))
+  await openFile('README.md')
+  fireEvent.click(row('src'))
+  await openFile('src/a.ts')
+  fireEvent.dblClick(tab('a.ts'))
+  ;(document.activeElement as HTMLElement | null)?.blur()
+  fireEvent.keyDown(window, { key: 'w', metaKey: true })
+  expect(tabNames()).toEqual(['a.ts'])
+  row('a.ts').focus()
+  fireEvent.keyDown(window, { key: 'w', metaKey: true })
+  await waitFor(() => expect(tabNames()).toEqual([]))
+})
+
+test('⌘W from the native menu closes the focused Editor tab', async () => {
+  Object.assign(window, { __TAURI_INTERNALS__: {} })
+  mount(files, { app: true })
+  await waitFor(() => expect(menu.handler).not.toBeNull())
+  menu.handler!({ payload: 'editor' })
+  await openFile('README.md')
+  codeEditor().view.contentDOM.focus()
+  menu.handler!({ payload: 'close-session' })
+  await waitFor(() => expect(tabNames()).toEqual([]))
+})
+
+const marked = () => markedLines(codeEditor().view.state).map(({ line }) => line)
+const bars = () => [...document.querySelectorAll<HTMLElement>('.cm-line-markers .cm-gutterElement:not([style*="hidden"]) .cm-line-marker-bar')]
+
+const text3 = 'one\ntwo\nthree\n'
+
+test('uncommitted lines are marked in the gutter for the text on screen', async () => {
+  const fake = await mountEditor({ ...files, [read('README.md')]: { text: text3 }, [markers('README.md', text3)]: uncommitted(text3, [2, 3]) })
+  await openFile('README.md')
+  await waitFor(() => expect(marked()).toEqual([2, 3]))
+  expect(bars().map((bar) => bar.dataset.kind)).toEqual(['uncommitted', 'uncommitted'])
+  expect(reads(fake.calls, markers('README.md', text3))).toHaveLength(1)
+})
+
+test('an edit clears the markers, and the save asks again for the saved text', async () => {
+  const saved = 'one\ntwo!\nthree\n'
+  const fake = await mountEditor({
+    ...files,
+    [read('README.md')]: { text: text3 },
+    [markers('README.md', text3)]: uncommitted(text3, [3, 3]),
+    [markers('README.md', saved)]: uncommitted(saved, [2, 3]),
+  })
+  await openFile('README.md')
+  await waitFor(() => expect(marked()).toEqual([3]))
+  codeEditor().type('!', 7)
+  expect(marked()).toEqual([])
+  codeEditor().save()
+  await waitFor(() => expect(marked()).toEqual([2, 3]))
+  expect(writes(fake.calls)).toHaveLength(1)
+})
+
+test('undoing back to the saved text asks for its markers again', async () => {
+  const fake = await mountEditor({ ...files, [read('README.md')]: { text: text3 }, [markers('README.md', text3)]: uncommitted(text3, [1, 1]) })
+  await openFile('README.md')
+  await waitFor(() => expect(marked()).toEqual([1]))
+  codeEditor().type('x', 0)
+  expect(marked()).toEqual([])
+  codeEditor().setText(text3)
+  await waitFor(() => expect(marked()).toEqual([1]))
+  expect(reads(fake.calls, markers('README.md', text3))).toHaveLength(2)
+  expect(writes(fake.calls)).toEqual([])
+})
+
+test('markers for a revision the file no longer has are not shown', async () => {
+  await mountEditor({ ...files, [read('README.md')]: { text: text3 }, [markers('README.md', text3)]: { revision: null, markers: [] } satisfies LineMarkers })
+  await openFile('README.md')
+  await waitFor(() => expect(codeEditor().text()).toBe(text3))
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(marked()).toEqual([])
+})
+
+test('a markers answer that arrives after an edit is dropped', async () => {
+  const fake = await mountEditor({ ...files, [read('README.md')]: { text: text3 }, [markers('README.md', text3)]: uncommitted(text3, [1, 3]) })
+  let release!: () => void
+  const held = new Promise<void>((resolve) => (release = resolve))
+  const get = fake.api.get.bind(fake.api)
+  fake.api.get = async <T,>(path: string) => {
+    const answer = await get<T>(path)
+    if (path.includes('/line-markers')) await held
+    return answer
+  }
+  await openFile('README.md')
+  await waitFor(() => expect(reads(fake.calls, markers('README.md', text3))).toHaveLength(1))
+  codeEditor().type('x', 0)
+  release()
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(marked()).toEqual([])
+})
+
+test('coming back to an open file asks for its markers again', async () => {
+  const fake = await mountEditor({
+    ...files,
+    [markers('README.md', '# Alpha\n')]: uncommitted('# Alpha\n', [1, 1]),
+    [markers('src/a.ts', 'export const a = 1\n')]: uncommitted('export const a = 1\n'),
+  })
+  await openFile('README.md')
+  await waitFor(() => expect(marked()).toEqual([1]))
+  fireEvent.click(row('src'))
+  await openFile('src/a.ts')
+  await waitFor(() => expect(reads(fake.calls, markers('src/a.ts', 'export const a = 1\n'))).toHaveLength(1))
+  expect(marked()).toEqual([])
+  await openFile('README.md')
+  await waitFor(() => expect(reads(fake.calls, markers('README.md', '# Alpha\n'))).toHaveLength(2))
+  expect(marked()).toEqual([1])
+})
+
+test('a CRLF file is hashed with its own line endings', async () => {
+  const crlf = 'one\r\ntwo\r\n'
+  await mountEditor({ ...files, [read('README.md')]: { text: crlf }, [markers('README.md', crlf)]: uncommitted(crlf, [2, 2]) })
+  await openFile('README.md')
+  await waitFor(() => expect(marked()).toEqual([2]))
 })

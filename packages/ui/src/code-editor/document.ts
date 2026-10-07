@@ -42,12 +42,14 @@ export class CodeDocument {
   readonly saving: Accessor<boolean>
   /** Why the last save failed, until one succeeds. */
   readonly error: Accessor<string | null>
+  /** The text the source holds, as far as the document knows: as opened, then as last saved or reloaded. */
+  readonly saved: Accessor<Text>
   readonly #save: (text: string) => Promise<unknown>
   readonly #setDirty: (dirty: boolean) => void
   readonly #setSaving: (saving: boolean) => void
   readonly #setError: (error: string | null) => void
+  readonly #setSaved: (saved: Text) => void
   #state: EditorState
-  #saved: Text
   #view: EditorView | null = null
   #timer: ReturnType<typeof setTimeout> | undefined
   #pending: Promise<void> | null = null
@@ -66,9 +68,11 @@ export class CodeDocument {
     this.#setSaving = setSaving
     this.#setError = setError
     this.#state = EditorState.create({ doc: source.text, extensions: this.#extensions(source.text) })
-    this.#saved = this.#state.doc
+    const [saved, setSaved] = createSignal(this.#state.doc)
+    this.saved = saved
+    this.#setSaved = setSaved
     if (source.path) {
-      void languageFor(source.path, source.text.length).then((grammar) => this.#dispatch({ effects: language.reconfigure(grammar) }))
+      void languageFor(source.path, source.text.length).then((grammar) => this.dispatch({ effects: language.reconfigure(grammar) }))
     }
   }
 
@@ -88,7 +92,7 @@ export class CodeDocument {
   replace(text: string, options: ReplaceOptions = {}): boolean {
     if (options.expectedText !== undefined && this.text() !== options.expectedText) return false
     const transaction = this.#state.update({ changes: { from: 0, to: this.#state.doc.length, insert: text } })
-    if (options.saved) this.#saved = transaction.state.doc
+    if (options.saved) this.#setSaved(transaction.state.doc)
     if (this.#view) this.#view.dispatch(transaction)
     else this.#apply(transaction.state, transaction.docChanged)
     if (options.saved) this.#setDirty(this.#isDirty())
@@ -104,7 +108,7 @@ export class CodeDocument {
     this.#setSaving(true)
     this.#pending = this.#save(this.text()).then(
       () => {
-        this.#saved = submitted
+        this.#setSaved(submitted)
         this.#setError(null)
       },
       (error: unknown) => {
@@ -145,7 +149,8 @@ export class CodeDocument {
     ]
   }
 
-  #dispatch(spec: TransactionSpec): void {
+  /** Applies a transaction, through the editor while one shows the document. */
+  dispatch(spec: TransactionSpec): void {
     if (this.#view) this.#view.dispatch(spec)
     else this.#state = this.#state.update(spec).state
   }
@@ -160,7 +165,7 @@ export class CodeDocument {
   }
 
   #isDirty(): boolean {
-    return !this.#state.doc.eq(this.#saved)
+    return !this.#state.doc.eq(this.saved())
   }
 }
 
