@@ -6,6 +6,7 @@ import { badRequest, HttpError, notFound } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { EditorEntry, EditorFile, EditorListing, EditorSaved, EditorWrite } from '../contract/editor.ts'
 import { resolveInRoot } from './confine.ts'
+import { previewType, readImage } from './image.ts'
 import { lineMarkers, uncommittedMarkers, type LineMarkerProvider } from './markers.ts'
 
 export type { LineMarkerProvider } from './markers.ts'
@@ -69,6 +70,16 @@ export function editorPlugin(options: EditorPluginOptions = {}): ServerPlugin {
           throw missing(error) ? notFound('File') : error
         })
         return c.json({ text: decode(bytes) } satisfies EditorFile)
+      })
+
+      app.get('/v1/worktrees/:id/editor/image', async (c) => {
+        const type = previewType(c.req.query('path') ?? '')
+        const { abs } = confine(c.req.param('id'), c.req.query('path'))
+        return c.body(await readImage(abs), 200, {
+          'content-type': type,
+          'x-content-type-options': 'nosniff',
+          'cache-control': 'private, no-store',
+        })
       })
 
       app.get('/v1/worktrees/:id/editor/line-markers', async (c) => {
