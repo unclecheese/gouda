@@ -11,7 +11,7 @@ import { ArchiveView } from '../views/ArchiveView.tsx'
 import { worktreeMenu } from '../state/worktrees.ts'
 import { Agent, createAgentTranscripts } from './Agent.tsx'
 import { Changes } from './Changes.tsx'
-import { Docker } from './Docker.tsx'
+import { Docker, DockerTool } from './Docker.tsx'
 import { Terminal } from './Terminal.tsx'
 import { GitHubSettings } from '@gouda/plugin-github/client/GitHubSettings.tsx'
 import { DockerStatus } from '@gouda/plugin-docker/client/DockerStatus.tsx'
@@ -57,6 +57,7 @@ export function Shell() {
           terminal={() => <Terminal />}
           archive={() => <ArchiveView />}
           docker={() => <Docker />}
+          dockerTool={() => <DockerTool />}
           usage={() => <UsageMeter limits={app.limits()} />}
           onResumeSession={setResuming}
         />

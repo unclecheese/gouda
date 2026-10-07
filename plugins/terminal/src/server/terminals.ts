@@ -31,12 +31,13 @@ export class Terminals {
     return this.#live.has(id)
   }
 
-  create(worktreeId: string, cwd: string, size: { cols?: number; rows?: number }): Terminal {
-    const terminal: Terminal = { id: randomUUID(), worktreeId, title: basename(this.#shell), exited: false, createdAt: Date.now() }
-    const proc = pty().spawn(this.#shell, ['-l'], {
+  /** A login shell, or with `command`, a login shell running just that command. */
+  create(worktreeId: string, cwd: string, options: { cols?: number; rows?: number; command?: string; title?: string }): Terminal {
+    const terminal: Terminal = { id: randomUUID(), worktreeId, title: options.title || basename(this.#shell), exited: false, createdAt: Date.now() }
+    const proc = pty().spawn(this.#shell, options.command ? ['-l', '-c', options.command] : ['-l'], {
       name: 'xterm-256color',
-      cols: clamp(size.cols, 80),
-      rows: clamp(size.rows, 24),
+      cols: clamp(options.cols, 80),
+      rows: clamp(options.rows, 24),
       cwd,
       env: { ...this.#env, TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'Gouda' },
     })

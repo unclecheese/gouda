@@ -23,8 +23,9 @@ export function terminalPlugin(options: TerminalPluginOptions = {}): ServerPlugi
         if (worktree.archivedAt != null || worktree.provisioning) {
           return c.json({ error: 'worktree_unavailable', message: 'That worktree is archived or still being created.' }, 409)
         }
-        const body = (await c.req.json().catch(() => ({}))) as { cols?: number; rows?: number }
-        return c.json(terminals.create(worktree.id, worktree.path, body), 201)
+        const body = (await c.req.json().catch(() => ({}))) as { cols?: number; rows?: number; command?: unknown; title?: unknown }
+        const text = (value: unknown, max: number) => (typeof value === 'string' ? value.slice(0, max) : undefined)
+        return c.json(terminals.create(worktree.id, worktree.path, { cols: body.cols, rows: body.rows, command: text(body.command, 4096), title: text(body.title, 120) }), 201)
       })
       app.delete('/v1/terminals/:id', (c) => (terminals.close(c.req.param('id')) ? c.body(null, 204) : c.json({ error: 'not_found', message: 'Terminal not found.' }, 404)))
     },

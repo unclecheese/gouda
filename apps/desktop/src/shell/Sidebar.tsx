@@ -124,6 +124,13 @@ function WorktreeRow(props: { worktree: Worktree; group: SidebarGroup; onContext
           <span class="wt-meta" data-error={provisioning()?.status === 'failed' ? '' : undefined}>{meta()}</span>
         </span>
       </span>
+      <Show when={app.docker(props.worktree.id)?.running}>
+        {(running) => (
+          <span class="wt-docker" title={`${running()} running container${running() === 1 ? '' : 's'}`}>
+            <Icon name="docker" size={12} />
+          </span>
+        )}
+      </Show>
       <span class="wt-indicator">
         <Show when={provisioning()?.status !== 'running'} fallback={<Icon name="loader" size={10} class="g-spinner" />}>
           <StateDot state={state()} />

@@ -5,6 +5,7 @@ export function fakeApi(given: Record<string, unknown>) {
   const routes: Record<string, unknown> = {
     '/v1/settings': { claudePath: null, createWorktreeCommand: null, removeWorktreeCommand: null, needsInputSound: null },
     '/v1/usage/limits': [],
+    '/v1/docker/summaries': [],
     ...given,
   }
   const handlers = new Map<string, Set<EventHandler>>()

@@ -31,6 +31,13 @@ export function Footer() {
             <Show when={git()}>
               {(g) => <span title={g().upstream ?? 'No upstream'}>↑{g().ahead} ↓{g().behind}</span>}
             </Show>
+            <Show when={app.docker(w().id)}>
+              {(d) => (
+                <span class="docker-footer" data-idle={d().running ? undefined : ''}>
+                  <Icon name="docker" size={12} />{d().running}/{d().total} container{d().total === 1 ? '' : 's'}
+                </span>
+              )}
+            </Show>
           </>
         )}
       </Show>

@@ -2,9 +2,10 @@ import { existsSync } from 'node:fs'
 import { badRequest, HttpError } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import { pty } from '@gouda/plugin-terminal/server/pty.ts'
-import { BUILTIN_NETWORKS, DOCKER_COMPOSE_ACTIONS, DOCKER_CONTAINER_ACTIONS, DOCKER_PRUNE_KINDS, EXEC_SHELL, isDockerRef, type DockerPruneKind, type DockerChanged, type DockerComposeAction, type DockerContainerAction, type DockerContainerSummary } from '../contract.ts'
+import { BUILTIN_NETWORKS, DOCKER_COMPOSE_ACTIONS, DOCKER_CONTAINER_ACTIONS, DOCKER_PRUNE_KINDS, EXEC_SHELL, isActive, isDockerRef, type DockerPruneKind, type DockerWorktreeSummary, type DockerChanged, type DockerComposeAction, type DockerContainerAction, type DockerContainerSummary } from '../contract.ts'
 import { DockerCli, DockerCliError } from './cli.ts'
 import { DockerService } from './docker-service.ts'
+import { containerBelongsToWorktree } from './matcher.ts'
 import { parseInspectOutput } from './parse.ts'
 import { SharedStreams } from './shared-streams.ts'
 import { serveSocket } from './socket.ts'
@@ -58,8 +59,35 @@ export function dockerPlugin(options: DockerPluginOptions = {}): ServerPlugin {
     id: 'docker',
     init(ctx) {
       const cli = new DockerCli({ binary: options.docker, env: ctx.env })
-      const docker = new DockerService(cli, (scopes) => ctx.events.publish('docker:changed', { scopes } satisfies DockerChanged))
+      const docker = new DockerService(cli, (scopes) => {
+        ctx.events.publish('docker:changed', { scopes } satisfies DockerChanged)
+        if (scopes.includes('containers')) void publishSummaries()
+      })
       ctx.onClose(() => docker.dispose())
+
+      const liveWorktrees = () => ctx.worktrees.list().filter((w) => w.archivedAt == null)
+      const summaries = async (): Promise<DockerWorktreeSummary[]> => {
+        const containers = await docker.containers().catch(() => null)
+        if (!containers?.length) return []
+        return liveWorktrees().flatMap((w) => {
+          const linked = containers.filter((c) => containerBelongsToWorktree(c, w.path))
+          return linked.length ? [{ worktreeId: w.id, running: linked.filter(isActive).length, total: linked.length }] : []
+        })
+      }
+      // Null until the renderer first asks, so Docker is never polled for a renderer that hasn't shown it.
+      let published: string | null = null
+      const publishSummaries = async () => {
+        if (published === null) return
+        const next = await summaries()
+        const text = JSON.stringify(next)
+        if (text === published) return
+        published = text
+        ctx.events.publish('docker:summaries', next)
+      }
+      const offWorktrees = ctx.events.subscribe((channel) => {
+        if (channel === 'worktrees:changed') void publishSummaries()
+      })
+      ctx.onClose(offWorktrees)
       const streams = new SharedStreams(docker)
       const exec = (target: string, cols: number, rows: number) => {
         const file = cli.file()
@@ -98,6 +126,15 @@ export function dockerPlugin(options: DockerPluginOptions = {}): ServerPlugin {
         await run(() => cli.run(['compose', '-p', project, action], { timeout: 180_000 }))
         docker.invalidate('containers')
         return c.json({ ok: true })
+      })
+      app.get('/v1/docker/summaries', async (c) => {
+        const list = await summaries()
+        published = JSON.stringify(list)
+        return c.json(list)
+      })
+      app.get('/v1/worktrees/:id/containers', async (c) => {
+        const worktree = ctx.worktrees.get(c.req.param('id'))
+        return c.json((await run(() => docker.containers())).filter((container) => containerBelongsToWorktree(container, worktree.path)))
       })
       app.get('/v1/docker/images', async (c) => c.json(await run(() => docker.images())))
       app.post('/v1/docker/images/:ref/remove', async (c) => {
