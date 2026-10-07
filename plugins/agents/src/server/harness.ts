@@ -1,20 +1,9 @@
-import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { delimiter, join } from 'node:path'
+import { findOnPath } from '@gouda/server/child-env.ts'
 
 export type AcpLaunch = { file: string; args: string[]; env: Record<string, string> }
 
 const nodeRequire = createRequire(import.meta.url)
-
-export function findOnPath(command: string, env: NodeJS.ProcessEnv): string | null {
-  if (command.includes('/')) return existsSync(command) ? command : null
-  for (const dir of (env.PATH ?? '').split(delimiter)) {
-    if (!dir) continue
-    const candidate = join(dir, command)
-    if (existsSync(candidate)) return candidate
-  }
-  return null
-}
 
 export class HarnessUnavailable extends Error {}
 

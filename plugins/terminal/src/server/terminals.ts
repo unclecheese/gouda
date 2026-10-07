@@ -2,12 +2,12 @@ import { randomUUID } from 'node:crypto'
 import { basename } from 'node:path'
 import type { IPty } from 'node-pty'
 import type { WebSocket } from 'ws'
+import { scrubbedEnv } from '@gouda/server/child-env.ts'
 import type { EventBus } from '@gouda/server/events.ts'
 import type { Terminal, TerminalInput, TerminalNotice } from '../contract.ts'
 import { pty } from './pty.ts'
 
 const SCROLLBACK_BYTES = 512 * 1024
-const SECRET_ENV = /^(GOUDA_DATA_KEY|GOUDA_TOKEN)$/
 
 type Live = { terminal: Terminal; listed: boolean; proc: IPty | null; scrollback: Buffer[]; size: number; clients: Set<WebSocket>; exitCode: number | null }
 
@@ -19,7 +19,7 @@ export class Terminals {
 
   constructor(deps: { events: EventBus; env: NodeJS.ProcessEnv; shell?: string }) {
     this.#events = deps.events
-    this.#env = Object.fromEntries(Object.entries(deps.env).filter(([key]) => !SECRET_ENV.test(key)))
+    this.#env = scrubbedEnv(deps.env)
     this.#shell = deps.shell ?? deps.env.SHELL ?? '/bin/zsh'
   }
 

@@ -1,5 +1,4 @@
-import { findOnPath } from '@gouda/plugin-agents/server/harness.ts'
-import { SECRET_ENV } from '@gouda/plugin-agents/server/acp-session.ts'
+import { findOnPath, scrubbedEnv } from '@gouda/server/child-env.ts'
 import { badRequest } from '@gouda/server/http.ts'
 import { MAX_GENERATE_EXAMPLES, MAX_GENERATE_PROMPT, type DatabaseGenerate, type DatabaseSavedQuery } from '../contract.ts'
 
@@ -76,7 +75,7 @@ export function claudeSqlGenerator(env: NodeJS.ProcessEnv, claudePath: () => str
           settingSources: [],
           persistSession: false,
           cwd,
-          env: Object.fromEntries(Object.entries(env).filter(([key]) => !SECRET_ENV.test(key))),
+          env: scrubbedEnv(env),
           abortController,
           ...(executable ? { pathToClaudeCodeExecutable: executable } : {}),
         },
