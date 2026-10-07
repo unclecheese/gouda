@@ -122,10 +122,7 @@ test('malformed, unversioned and invalid files are error rows with the reason', 
   const message = (id: string) => errors.find((e) => e.id === id)!.message
   expect(message('repo:broken')).toMatch(/./)
   expect(message('repo:loop')).toBe("workflow 'loop' has a cycle: a → b → a")
-  expect(message('user:odd').split('\n')).toEqual([
-    "step 'a' has unknown kind 'fan-out'",
-    "step 'b' references 'c', which is not one of its predecessors",
-  ])
+  expect(message('user:odd').split('\n')).toEqual(["step 'b' references 'c', which is not one of its predecessors"])
   expect(message('user:unversioned')).toContain('format_version = 1')
 })
 

@@ -1,4 +1,4 @@
-import type { StepHandler, StepKindContribution, StepKindDescription, StepValidator, WorkflowCatalog } from '../contract.ts'
+import type { StepHandler, StepKindContribution, StepKindDescription, StepValidator, WorkflowCatalog, WorkflowStepDef } from '../contract.ts'
 import { BUILTIN_STEP_DESCRIPTIONS } from '../step-fields.ts'
 import { stepKindPluginId, type WorkflowValidationCatalog } from './definition.ts'
 
@@ -74,6 +74,16 @@ export function registerStepKind(kinds: Map<string, StepKindEntry>, id: string, 
   kinds.set(id, { describe: contribution.describe, validate: contribution.validate, handler: contribution.handler })
 }
 
+/** Why a step can't run on this service, naming its kind, or null when the kind has a handler. */
+export function stepUnavailable(def: WorkflowStepDef, lookup: (kind: string) => StepKindEntry | undefined): string | null {
+  const kind = def.kind ?? 'agent'
+  const entry = lookup(kind)
+  if (entry?.handler) return null
+  const pluginId = stepKindPluginId(kind)
+  if (pluginId) return `Step '${def.name}' cannot run. Plugin '${pluginId}' does not provide workflow step '${kind}'.`
+  return entry ? `Step '${def.name}' cannot run. Workflow step '${kind}' is not available.` : `Step '${def.name}' has unknown kind '${kind}'.`
+}
+
 export const workflowCatalog = (kinds: ReadonlyMap<string, StepKindEntry>): WorkflowCatalog => ({
   kinds: [...kinds].map(([id, entry]) => ({ id, pluginId: stepKindPluginId(id) ?? null, describe: entry.describe })),
 })
@@ -81,7 +91,6 @@ export const workflowCatalog = (kinds: ReadonlyMap<string, StepKindEntry>): Work
 /** The catalog a definition is checked against: every kind the service knows, and its policies. */
 export function validationCatalog(kinds: ReadonlyMap<string, StepKindEntry>): WorkflowValidationCatalog {
   return {
-    stepKinds: new Set(kinds.keys()),
     policies: new Set<string>(BUILTIN_POLICIES),
     describeStepKind: (kind) => kinds.get(kind)?.describe,
     validateStepKind: (kind, step, context) => kinds.get(kind)?.validate?.(step, context) ?? [],

@@ -1,6 +1,5 @@
 import type { StepHandlerContext, StepHandlerOutcome, WorkflowStep, WorkflowStepDef } from '../../contract.ts'
-import { stepKindPluginId } from '../definition.ts'
-import type { StepKindEntry } from '../kinds.ts'
+import { stepUnavailable, type StepKindEntry } from '../kinds.ts'
 import type { RunState } from '../runs/state.ts'
 import { runSummary, type RunRecord } from '../store.ts'
 import { prepareStep } from './prepare.ts'
@@ -11,13 +10,6 @@ type ExecutionServices = {
   state: RunState
   kind(kind: string): StepKindEntry | undefined
   finishRun(runId: string, status: FinishStatus, error?: string): Promise<void>
-}
-
-const unavailable = (def: WorkflowStepDef, kind: string): string => {
-  const pluginId = stepKindPluginId(kind)
-  return pluginId
-    ? `Step '${def.name}' cannot run. Plugin '${pluginId}' does not provide workflow step '${kind}'.`
-    : `Step '${def.name}' has unknown kind '${kind}'.`
 }
 
 /** Runs one step and records its outcome. The runner keeps the graph and the run's lifecycle. */
@@ -58,10 +50,10 @@ export class StepExecution {
 
   async execute(run: RunRecord, step: WorkflowStep, def: WorkflowStepDef, rows: readonly WorkflowStep[], edges: ReadonlyMap<string, string[]>): Promise<void> {
     const { state } = this.#services
-    const kind = def.kind ?? 'agent'
-    const handler = this.#services.kind(kind)?.handler
+    // Starting a run refuses a kind the service lacks, so this is a run picked back up without the plugin it needs.
+    const handler = this.#services.kind(def.kind ?? 'agent')?.handler
     if (!handler) {
-      const error = unavailable(def, kind)
+      const error = stepUnavailable(def, this.#services.kind) ?? 'The step could not start.'
       state.setStep(step.id, { status: 'failed', error })
       await this.#services.finishRun(run.id, 'failed', error)
       return

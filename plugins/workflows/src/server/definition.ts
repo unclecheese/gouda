@@ -70,10 +70,10 @@ function findCycle(edges: ReadonlyMap<string, string[]>): string[] | null {
   return null
 }
 
+// A kind the service lacks isn't checked here: the workflow still lists, and starting it is refused.
 export type WorkflowValidationCatalog = {
-  stepKinds: ReadonlySet<string>
   policies: ReadonlySet<string>
-  /** A kind's description, for the host-applied field checks below. Absent for a kind that has none. */
+  /** A kind's description, for the host-applied field checks below. Absent for a kind the service lacks. */
   describeStepKind?: (kind: string) => StepKindDescription | undefined
   validateStepKind?: (kind: string, step: WorkflowStepDef, context: StepValidationContext) => string[]
 }
@@ -220,12 +220,6 @@ export function validateWorkflow(def: WorkflowDef, catalog: WorkflowValidationCa
     const kind = step.kind ?? 'agent'
     const label = `step '${step.name || index + 1}'`
     const described = catalog.describeStepKind?.(kind)
-    if (!catalog.stepKinds.has(kind)) {
-      const pluginId = stepKindPluginId(kind)
-      errors.push(pluginId
-        ? `${label} cannot run. Plugin '${pluginId}' does not provide workflow step '${kind}'.`
-        : `${label} has unknown kind '${kind}'`)
-    }
     if (step.timeoutMs != null && !positiveInteger(step.timeoutMs)) errors.push(`${label} timeout_ms must be a positive integer`)
     // The description's own checks first, and the kind's validator only when they pass: the
     // contract a validator relies on is "the shape is already right".
@@ -234,7 +228,7 @@ export function validateWorkflow(def: WorkflowDef, catalog: WorkflowValidationCa
     if (!fieldErrors.length) {
       errors.push(...(catalog.validateStepKind?.(kind, step, { label, index, indexes, stepAt, policies: catalog.policies, after, precedes }) ?? []))
     }
-    if (step.inputs != null && !described?.runsAgent) errors.push(`${label} is a '${kind}' step, which cannot take inputs`)
+    if (step.inputs != null && described && !described.runsAgent) errors.push(`${label} is a '${kind}' step, which cannot take inputs`)
     const strings = templatedStrings(step)
     for (const expression of strings.flatMap(invalidTemplateExpressions)) {
       errors.push(`${label} has invalid template expression '${expression}'`)
