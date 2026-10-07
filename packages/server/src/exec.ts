@@ -52,25 +52,28 @@ export function runShell(command: string, options: ShellOptions): Promise<ShellR
     let output = ''
     const kept = { stdout: [] as Buffer[], stderr: [] as Buffer[] }
     const sizes = { stdout: 0, stderr: 0 }
-    let truncated = false
+    const cut = { stdout: false, stderr: false }
     let timedOut = false
     let aborted = false
     const capture = (stream: 'stdout' | 'stderr', chunk: Buffer) => {
       const room = max - sizes[stream]
-      if (chunk.length > room) truncated = true
+      if (chunk.length > room) cut[stream] = true
       if (room <= 0) return
       const piece = chunk.length > room ? chunk.subarray(0, room) : chunk
       kept[stream].push(piece)
       sizes[stream] += piece.length
     }
+    const emit = (text: string, callback?: (chunk: string) => void) => {
+      if (!text) return
+      output += text
+      options.onOutput?.(text)
+      callback?.(text)
+    }
+    const decoders = { stdout: new TextDecoder(), stderr: new TextDecoder() }
     const listen = (stream: 'stdout' | 'stderr', callback?: (chunk: string) => void) => {
-      const decoder = new TextDecoder()
       child[stream].on('data', (chunk: Buffer) => {
         capture(stream, chunk)
-        const text = decoder.decode(chunk, { stream: true })
-        output += text
-        options.onOutput?.(text)
-        callback?.(text)
+        emit(decoders[stream].decode(chunk, { stream: true }), callback)
       })
     }
     listen('stdout', options.onStdout)
@@ -98,8 +101,14 @@ export function runShell(command: string, options: ShellOptions): Promise<ShellR
       if (timer) clearTimeout(timer)
       if (escalation) clearTimeout(escalation)
       options.signal?.removeEventListener('abort', onAbort)
-      const text = (stream: 'stdout' | 'stderr') => Buffer.concat(kept[stream]).toString()
-      resolve({ code, output: output + extra, stdout: text('stdout'), stderr: text('stderr') + extra, truncated, timedOut, aborted })
+      emit(decoders.stdout.decode(), options.onStdout)
+      emit(decoders.stderr.decode(), options.onStderr)
+      // A streaming decode holds back a character the cap cut in half, rather than writing a replacement for it.
+      const text = (stream: 'stdout' | 'stderr') => {
+        const bytes = Buffer.concat(kept[stream])
+        return cut[stream] ? new TextDecoder().decode(bytes, { stream: true }) : bytes.toString()
+      }
+      resolve({ code, output: output + extra, stdout: text('stdout'), stderr: text('stderr') + extra, truncated: cut.stdout || cut.stderr, timedOut, aborted })
     }
     child.on('error', (error) => finish(127, error.message))
     child.on('close', (code) => finish(code ?? 1))

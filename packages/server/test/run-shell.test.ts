@@ -48,3 +48,16 @@ test('output past the cap is cut short per stream', async () => {
   expect(result.stderr).toBe('ok')
   expect(result.truncated).toBe(true)
 })
+
+test('the cap never cuts a character in half', async () => {
+  const result = await runShell("printf 'aé'", { cwd, env, maxOutputBytes: 2 })
+  expect(result.stdout).toBe('a')
+  expect(result.truncated).toBe(true)
+})
+
+test('a stream that ends mid-character still reaches the callbacks and the output', async () => {
+  const out: string[] = []
+  const result = await runShell("printf 'ok\\303'", { cwd, env, onStdout: (text) => out.push(text) })
+  expect(out.join('')).toBe('ok�')
+  expect(result.output).toBe('ok�')
+})
