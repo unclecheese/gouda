@@ -11,9 +11,9 @@ import { ArchiveView } from '../views/ArchiveView.tsx'
 import { worktreeMenu } from '../state/worktrees.ts'
 import { Agent, createAgentTranscripts } from './Agent.tsx'
 import { Changes } from './Changes.tsx'
+import { Docker } from './Docker.tsx'
 import { Terminal } from './Terminal.tsx'
 import { GitHubSettings } from '@gouda/plugin-github/client/GitHubSettings.tsx'
-import { DockerSection } from '@gouda/plugin-docker/client/DockerSection.tsx'
 import { DockerStatus } from '@gouda/plugin-docker/client/DockerStatus.tsx'
 import { openExternal } from '../state/dialogs.ts'
 import { Footer } from './Footer.tsx'
@@ -56,7 +56,7 @@ export function Shell() {
           changes={() => <Changes />}
           terminal={() => <Terminal />}
           archive={() => <ArchiveView />}
-          docker={() => <DockerSection api={app.api} prefs={{ get confirmDestructive() { return app.settings()?.dockerConfirmDestructive !== false }, get showStopped() { return app.settings()?.dockerShowStopped !== false } }} />}
+          docker={() => <Docker />}
           usage={() => <UsageMeter limits={app.limits()} />}
           onResumeSession={setResuming}
         />

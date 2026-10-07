@@ -210,3 +210,17 @@ test('Settings has the Docker switches and the engine status', async () => {
   await waitFor(() => expect(fake.calls).toContainEqual({ method: 'PATCH', path: '/v1/settings', body: { dockerShowStopped: false } }))
   expect(fake.calls).toContainEqual({ method: 'PATCH', path: '/v1/settings', body: { dockerConfirmDestructive: false } })
 })
+
+test('selecting a container shows its detail beside the list', async () => {
+  mount({
+    '/v1/docker/info': INFO,
+    '/v1/docker/containers': [box('web')],
+    '/v1/docker/containers/web-id/inspect': { ...box('web'), command: 'serve', startedAt: null, finishedAt: null, exitCode: null, restartCount: 0, health: null, env: [], mounts: [], networks: [], imageId: '' },
+  })
+  await openDocker()
+  expect(await screen.findByText('Choose a container')).toBeTruthy()
+  await waitFor(() => expect(rowFor('web')).toBeTruthy())
+  fireEvent.click(rowFor('web'))
+  expect(await screen.findByText('web:latest · Up 6 hours (healthy)')).toBeTruthy()
+  expect(rowFor('web').hasAttribute('data-selected')).toBe(true)
+})

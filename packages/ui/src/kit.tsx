@@ -309,3 +309,30 @@ export function Alert(props: ParentProps<{ tone?: 'danger' | 'warn'; action?: JS
 export function Badge(props: ParentProps<{ tone?: 'ok' | 'warn' | 'danger' | 'neutral'; title?: string }>) {
   return <span class="g-badge" data-tone={props.tone ?? 'neutral'} title={props.title}>{props.children}</span>
 }
+
+export type Fact = { label: string; value: JSX.Element; mono?: boolean }
+
+export function Facts(props: { items: Fact[] }) {
+  return (
+    <dl class="g-facts">
+      <For each={props.items}>
+        {(fact) => (
+          <>
+            <dt>{fact.label}</dt>
+            <dd data-mono={fact.mono ? '' : undefined}>{fact.value}</dd>
+          </>
+        )}
+      </For>
+    </dl>
+  )
+}
+
+export function Chip(props: ButtonAttrs & { selected?: boolean; leading?: JSX.Element }) {
+  const [own, rest] = splitProps(props, ['selected', 'leading', 'children'])
+  return (
+    <button type="button" class="g-chip" aria-pressed={own.selected} data-selected={own.selected ? '' : undefined} {...rest}>
+      {own.leading}
+      {own.children}
+    </button>
+  )
+}

@@ -3,6 +3,7 @@ import { Alert, Badge, Button, ConfirmButton, EmptyState, Icon, IconButton, Labe
 import { isActive, type DockerComposeAction, type DockerContainerSummary } from '../contract.ts'
 import { errorText, type DockerApi } from './api.ts'
 import { containerTone, filterContainers, groupContainers, shortStatus, type Group } from './model.ts'
+import { ContainerDetail } from './ContainerDetail.tsx'
 import { createDockerList } from './store.ts'
 import './docker.css'
 
@@ -17,12 +18,13 @@ const TABS: Array<{ id: Tab; label: string }> = [
 export type DockerPrefs = { confirmDestructive: boolean; showStopped: boolean }
 
 /** The Docker section: every container the daemon knows, grouped by compose project. */
-export function DockerSection(props: { api: DockerApi; prefs: DockerPrefs }) {
+export function DockerSection(props: { api: DockerApi; prefs: DockerPrefs; onNotify(message: string): void }) {
   const docker = createDockerList(props.api)
   const [tab, setTab] = createSignal<Tab>('containers')
   const [filter, setFilter] = createSignal('')
   const [collapsed, setCollapsed] = createSignal<ReadonlySet<string>>(new Set())
   const [busy, setBusy] = createSignal<string | null>(null)
+  const [selected, setSelected] = createSignal<string | null>(null)
   const [actionError, setActionError] = createSignal('')
   const skipConfirm = () => !props.prefs.confirmDestructive
 
@@ -41,7 +43,10 @@ export function DockerSection(props: { api: DockerApi; prefs: DockerPrefs }) {
   const toggleContainer = (c: DockerContainerSummary) =>
     act(c.id, () => props.api.post(`/v1/docker/containers/${encodeURIComponent(c.id)}/action`, { action: isActive(c) ? 'stop' : 'start' }))
   const removeContainer = (c: DockerContainerSummary) =>
-    act(c.id, () => props.api.post(`/v1/docker/containers/${encodeURIComponent(c.id)}/remove`, { force: isActive(c) }))
+    act(c.id, async () => {
+      await props.api.post(`/v1/docker/containers/${encodeURIComponent(c.id)}/remove`, { force: isActive(c) })
+      if (selected() === c.id) setSelected(null)
+    })
   const compose = (project: string, action: DockerComposeAction) => props.api.post('/v1/docker/compose/action', { project, action })
   const composeAction = (project: string, action: DockerComposeAction) => act(`project:${project}`, () => compose(project, action))
   const staleProjects = createMemo(() => [...new Set(docker.containers().flatMap((c) => (c.workingDirMissing && c.composeProject ? [c.composeProject] : [])))])
@@ -66,6 +71,8 @@ export function DockerSection(props: { api: DockerApi; prefs: DockerPrefs }) {
   const row = (c: DockerContainerSummary, inGroup: boolean) => (
     <Row
       depth={inGroup ? 1 : 0}
+      selected={selected() === c.id}
+      onClick={() => setSelected(c.id)}
       title={`${c.name} · ${c.status}`}
       leading={<StatusDot tone={containerTone(c.state)} />}
       meta={shortStatus(c.status)}
@@ -179,6 +186,13 @@ export function DockerSection(props: { api: DockerApi; prefs: DockerPrefs }) {
                 </div>
               </Match>
             </Switch>
+          </div>
+          <div class="docker-detail">
+            <Show when={tab() === 'containers'}>
+              <Show when={selected()} keyed fallback={<EmptyState icon="docker" title="Choose a container" />}>
+                {(id) => <ContainerDetail api={props.api} target={id} onRemoved={() => setSelected(null)} onNotify={props.onNotify} />}
+              </Show>
+            </Show>
           </div>
         </div>
       </Show>

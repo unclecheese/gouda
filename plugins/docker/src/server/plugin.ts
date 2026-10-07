@@ -4,6 +4,9 @@ import type { ServerPlugin } from '@gouda/server/service.ts'
 import { DOCKER_COMPOSE_ACTIONS, DOCKER_CONTAINER_ACTIONS, isDockerRef, type DockerChanged, type DockerComposeAction, type DockerContainerAction, type DockerContainerSummary } from '../contract.ts'
 import { DockerCli, DockerCliError } from './cli.ts'
 import { DockerService } from './docker-service.ts'
+import { parseInspectOutput } from './parse.ts'
+import { SharedStreams } from './shared-streams.ts'
+import { serveSocket } from './socket.ts'
 
 export type DockerPluginOptions = {
   /** The docker executable, for tests. By default it's found on the login shell's PATH. */
@@ -56,10 +59,18 @@ export function dockerPlugin(options: DockerPluginOptions = {}): ServerPlugin {
       const cli = new DockerCli({ binary: options.docker, env: ctx.env })
       const docker = new DockerService(cli, (scopes) => ctx.events.publish('docker:changed', { scopes } satisfies DockerChanged))
       ctx.onClose(() => docker.dispose())
+      const streams = new SharedStreams(docker)
+      ctx.onSocket(/^\/v1\/docker\/socket$/, (ws) => serveSocket(ws, { streams }))
 
       const { app } = ctx
       app.get('/v1/docker/info', async (c) => c.json(await docker.info()))
       app.get('/v1/docker/containers', async (c) => c.json(await run(async () => withMissingDirs(await docker.containers()))))
+      app.get('/v1/docker/containers/:ref/inspect', async (c) => {
+        const target = ref(c.req.param('ref'))
+        const detail = parseInspectOutput(await run(() => cli.run(['inspect', target])))
+        if (!detail) throw new HttpError(404, 'docker_not_found', `No such container: ${target}`)
+        return c.json(detail)
+      })
       app.post('/v1/docker/containers/:ref/action', async (c) => {
         const target = ref(c.req.param('ref'))
         const action = oneOf<DockerContainerAction>(DOCKER_CONTAINER_ACTIONS, (await body(c.req)).action)

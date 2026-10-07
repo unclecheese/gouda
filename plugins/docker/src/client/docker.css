@@ -30,3 +30,27 @@
 .docker-row-actions .g-button { height: 22px; padding: 0 6px; font-size: 11px; }
 .docker-row-actions .g-button[data-variant='quiet'] { background: transparent; }
 .docker-banner .g-button { height: 24px; }
+
+.docker-container { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.docker-container-head { flex: none; padding: 4px 4px 8px; }
+.docker-container-name { font-size: 13.5px; font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.docker-subline { padding: 0 12px; font-size: 11px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.docker-container-head .docker-alert { padding: 8px 12px 0; }
+.docker-info { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px; }
+.docker-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.docker-mono { font-family: var(--font-mono); font-size: 11.5px; }
+.docker-findbar { flex: none; display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--stroke-soft); font-size: 11px; }
+.docker-findbar .g-input { height: 26px; width: 200px; font-size: 11.5px; }
+.docker-findbar .spacer { flex: 1; }
+.docker-findbar .g-check { font-size: 11px; }
+.docker-findbar .g-button { height: 24px; }
+.docker-match-count { color: var(--faint); font-variant-numeric: tabular-nums; }
+.docker-log-status { color: var(--good); }
+.docker-log-status[data-ended] { color: var(--faint); }
+.docker-log {
+  flex: 1; min-height: 0; overflow: auto; padding: 8px 12px; font-family: var(--font-mono); font-size: 11.5px; line-height: 1.5;
+  color: var(--ink-2); user-select: text; background: var(--surface-lowest);
+}
+.docker-log-line { white-space: pre-wrap; overflow-wrap: anywhere; }
+.docker-log-line[data-match] { background: var(--warn-soft); }
+.docker-log-line[data-current] { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }

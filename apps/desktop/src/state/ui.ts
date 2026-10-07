@@ -35,7 +35,7 @@ function load(): UiState {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<UiState>
     return { ...DEFAULTS, ...saved, settingsOpen: false }
   } catch {
-    return DEFAULTS
+    return { ...DEFAULTS }
   }
 }
 

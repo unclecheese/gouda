@@ -8,6 +8,8 @@ const INFO_TTL_MS = 10_000
 const LIST_TTL_MS = 5_000
 const CHANGED_DEBOUNCE_MS = 300
 const EVENTS_BACKOFF_MAX_MS = 60_000
+/** Bounds concurrent log and stats readers, to protect the local daemon. */
+const MAX_STREAMS = 32
 
 type VersionJson = { Client?: { Context?: string }; Server?: { Version?: string } }
 
@@ -28,6 +30,7 @@ export class DockerService {
   readonly #dirty = new Set<DockerScope>()
   #changedTimer: ReturnType<typeof setTimeout> | null = null
   #disposed = false
+  readonly #streams = new Set<() => void>()
 
   constructor(cli: DockerCli, changed: (scopes: DockerScope[]) => void) {
     this.#cli = cli
@@ -145,6 +148,49 @@ export class DockerService {
     }, CHANGED_DEBOUNCE_MS)
   }
 
+  /** One child per stream, killed on stop(). `onEnd` fires once when the child ends by itself. */
+  openStream(kind: 'logs' | 'stats', ref: string, onLine: (line: string) => void, onEnd: () => void): { stop(): void } {
+    if (this.#disposed || this.#streams.size >= MAX_STREAMS) return rejected(onEnd)
+    const args = kind === 'logs' ? ['logs', '--tail', '300', '--follow', '--timestamps', ref] : ['stats', '--format', '{{json .}}', ref]
+    let child: ChildProcessWithoutNullStreams
+    try {
+      child = this.#cli.spawn(args)
+    } catch {
+      return rejected(onEnd)
+    }
+    let stopped = false
+    let settled = false
+    const settle = () => {
+      if (settled) return
+      settled = true
+      this.#streams.delete(stop)
+      if (!stopped) onEnd()
+    }
+    const stop = () => {
+      if (settled) return
+      stopped = true
+      settle()
+      try {
+        child.kill('SIGKILL')
+      } catch {}
+    }
+    this.#streams.add(stop)
+    let buffer = ''
+    const emit = (chunk: Buffer) => {
+      if (settled) return
+      if (kind === 'logs') return onLine(chunk.toString('utf8'))
+      buffer += chunk.toString('utf8')
+      const lines = buffer.split('\n')
+      buffer = lines.pop() ?? ''
+      for (const line of lines) if (line.trim()) onLine(line)
+    }
+    child.stdout.on('data', emit)
+    child.stderr.on('data', emit)
+    child.on('error', settle)
+    child.on('close', settle)
+    return { stop }
+  }
+
   dispose(): void {
     if (this.#disposed) return
     this.#disposed = true
@@ -155,7 +201,16 @@ export class DockerService {
     try {
       events?.kill('SIGKILL')
     } catch {}
+    for (const stop of this.#streams) stop()
     this.#lists.clear()
     this.#pending.clear()
   }
+}
+
+function rejected(onEnd: () => void): { stop(): void } {
+  let stopped = false
+  queueMicrotask(() => {
+    if (!stopped) onEnd()
+  })
+  return { stop: () => void (stopped = true) }
 }
