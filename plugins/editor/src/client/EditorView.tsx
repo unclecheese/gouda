@@ -7,7 +7,8 @@ import type { EditorFile, EditorListing, EditorSaved } from '../contract/editor.
 import { imageType } from '../contract/image.ts'
 import type { LineMarkers } from '../contract/markers.ts'
 import type { EditorApi } from './api.ts'
-import { FileTree } from './FileTree.tsx'
+import { EditorActions } from './EditorActions.tsx'
+import { FileTree, type RevealRequest } from './FileTree.tsx'
 import { ImagePreview } from './ImagePreview.tsx'
 import { lineMarkersEffect, lineMarkersExtension } from './line-markers.ts'
 import { editorSession, onCloseTab } from './session.ts'
@@ -22,7 +23,13 @@ const sha256 = async (text: string) => {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
-export function EditorView(props: { api: EditorApi; worktreeId: string }) {
+export function EditorView(props: {
+  api: EditorApi
+  worktreeId: string
+  worktreePath: string
+  onAddToMessage(reference: string): void
+  onNotify(message: string): void
+}) {
   const base = `/v1/worktrees/${props.worktreeId}/editor`
   const query = (path: string) => `?path=${encodeURIComponent(path)}`
   const { pool, viewStates } = editorSession(props.api, props.worktreeId)
@@ -35,6 +42,7 @@ export function EditorView(props: { api: EditorApi; worktreeId: string }) {
     })),
   )
   const [failure, setFailure] = createSignal<{ path: string; reason: string } | null>(null)
+  const [reveal, setReveal] = createSignal<RevealRequest | null>(null)
   // Files read from disk since this mount opened their tab. Any other file is read before it shows.
   const loaded = new Set<string>()
   let root!: HTMLDivElement
@@ -134,6 +142,7 @@ export function EditorView(props: { api: EditorApi; worktreeId: string }) {
           <FileTree
             list={list}
             selected={active()}
+            reveal={reveal()}
             onOpen={(path) => update(openTab(tabs(), path, true))}
             onPin={(path) => update(openTab(tabs(), path, false))}
           />
@@ -171,6 +180,18 @@ export function EditorView(props: { api: EditorApi; worktreeId: string }) {
                   </div>
                 )}
               </For>
+              <Show when={active()}>
+                {(path) => (
+                  <EditorActions
+                    path={path()}
+                    document={document()}
+                    worktreePath={props.worktreePath}
+                    onReveal={(path) => setReveal({ path })}
+                    onAddToMessage={props.onAddToMessage}
+                    onNotify={props.onNotify}
+                  />
+                )}
+              </Show>
             </div>
           </Show>
           <Show when={image()} keyed>

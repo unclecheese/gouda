@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { Icon } from '@gouda/ui/kit.tsx'
 import type { AgentCommand } from '../contract/events.ts'
 
@@ -9,11 +9,16 @@ export function Composer(props: {
   disabled?: boolean
   running: boolean
   commands?: AgentCommand[]
+  /** The text being written, when the caller keeps it, e.g. so it outlives the composer. */
+  draft?: string
+  onDraft?(text: string): void
   onSend(text: string): Promise<boolean> | boolean
   onInterrupt(): void
   ref?: (handle: ComposerHandle) => void
 }) {
-  const [draft, setDraft] = createSignal('')
+  const [local, setLocal] = createSignal('')
+  const draft = () => props.draft ?? local()
+  const setDraft = (text: string) => (props.onDraft ? props.onDraft(text) : setLocal(text))
   const [active, setActive] = createSignal(0)
   const [dismissed, setDismissed] = createSignal(false)
   let textarea: HTMLTextAreaElement | undefined
@@ -24,6 +29,10 @@ export function Composer(props: {
     textarea.style.height = 'auto'
     textarea.style.height = `${Math.min(textarea.scrollHeight, 240)}px`
   }
+  createEffect(() => {
+    draft()
+    resize()
+  })
 
   const matches = createMemo(() => {
     const typed = /^\/(\S*)$/.exec(draft())?.[1]
@@ -43,23 +52,18 @@ export function Composer(props: {
     textarea.value = text
     textarea.setSelectionRange(text.length, text.length)
     textarea.focus()
-    resize()
   }
 
   const edit = (value: string) => {
     setDraft(value)
     setActive(0)
     setDismissed(false)
-    resize()
   }
 
   const send = async () => {
     const text = draft().trim()
     if (!text || props.disabled || props.running) return
-    if (await props.onSend(text)) {
-      setDraft('')
-      queueMicrotask(resize)
-    }
+    if (await props.onSend(text)) setDraft('')
   }
 
   const onKey = (event: KeyboardEvent) => {

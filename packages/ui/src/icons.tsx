@@ -43,6 +43,8 @@ const ICONS = {
   square: [{ tag: 'rect', width: 14, height: 14, x: 5, y: 5, rx: 2 }],
   'git-commit': [{ tag: 'circle', cx: 12, cy: 12, r: 3 }, { tag: 'line', x1: 3, x2: 9, y1: 12, y2: 12 }, { tag: 'line', x1: 15, x2: 21, y1: 12, y2: 12 }],
   copy: [{ tag: 'rect', width: 14, height: 14, x: 8, y: 8, rx: 2 }, 'M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2'],
+  send: ['M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z', 'm21.854 2.147-10.94 10.939'],
+  ellipsis: [{ tag: 'circle', cx: 12, cy: 12, r: 1 }, { tag: 'circle', cx: 19, cy: 12, r: 1 }, { tag: 'circle', cx: 5, cy: 12, r: 1 }],
 } satisfies Record<string, Shape[]>
 
 export type IconName = keyof typeof ICONS
