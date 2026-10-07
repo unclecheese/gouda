@@ -8,6 +8,7 @@ import { AgentBody } from './AgentBody.tsx'
 import { CommandBody } from './CommandBody.tsx'
 import { GateBody } from './GateBody.tsx'
 import { OutputBody } from './OutputBody.tsx'
+import { QueryBody } from './QueryBody.tsx'
 
 /** How the host shows the Claude sessions agent steps run in. */
 export type StepSessions = {
@@ -33,6 +34,8 @@ export type StepBodyProps = {
 const BODIES: Record<string, Component<StepBodyProps>> = {
   agent: AgentBody,
   'terminal:command': CommandBody,
+  'database:query': QueryBody,
+  'database:generate': QueryBody,
   'gate-human': GateBody,
 }
 

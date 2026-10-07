@@ -15,5 +15,5 @@ export const plugins = (): ServerPlugin[] => {
   const agents = agentsPlugin({ sections: [github.contextSection, notes.contextSection] })
   const workflows = workflowsPlugin({ github, agents })
   const terminal = terminalPlugin({ workflows })
-  return [agents, changesPlugin(), terminal, github, notes, dockerPlugin(), editorPlugin({ markers: [github.lineMarkers], terminals: terminal.terminals }), databasePlugin(), workflows]
+  return [agents, changesPlugin(), terminal, github, notes, dockerPlugin(), editorPlugin({ markers: [github.lineMarkers], terminals: terminal.terminals }), databasePlugin({ workflows }), workflows]
 }

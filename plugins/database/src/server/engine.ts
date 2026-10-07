@@ -134,6 +134,10 @@ export class DatabaseEngine {
     }
   }
 
+  connected(worktreeId: string): boolean {
+    return this.#connections.has(worktreeId)
+  }
+
   async disconnect(worktreeId: string): Promise<void> {
     this.#bump(worktreeId)
     await this.#retire(worktreeId)
@@ -143,14 +147,18 @@ export class DatabaseEngine {
    * Runs `sql` in its own transaction under the statement timeout, and returns its last statement's
    * result with at most MAX_ROWS rows. A single statement goes through a cursor; Postgres refuses
    * several that way, so a script runs again as a simple query.
+   *
+   * `readOnly` runs one statement in a read-only transaction and never falls back to a script, because
+   * a script could end that transaction and write after it.
    */
-  async query(worktreeId: string, sql: string, params: unknown[] = []): Promise<QueryResult> {
+  async query(worktreeId: string, sql: string, params: unknown[] = [], options: { readOnly?: boolean } = {}): Promise<QueryResult> {
     const connection = this.#connection(worktreeId)
+    const readOnly = options.readOnly ?? false
     let results: Read[]
     try {
-      results = [await this.#transaction(connection, (client) => readCursor(client, sql, params))]
+      results = [await this.#transaction(connection, (client) => readCursor(client, sql, params), readOnly)]
     } catch (error) {
-      if (params.length || (error as { code?: string }).code !== SYNTAX_ERROR) throw error
+      if (readOnly || params.length || (error as { code?: string }).code !== SYNTAX_ERROR) throw error
       results = await this.#transaction(connection, (client) => readScript(client, sql))
     }
     if (results.some((r) => r.command && !DATA_COMMANDS.has(r.command)) || mayChangeSchema(sql)) {
@@ -190,10 +198,10 @@ export class DatabaseEngine {
   }
 
   /** `work` in its own transaction under the statement timeout. */
-  async #transaction<T>(connection: Connection, work: (client: pg.PoolClient) => Promise<T>): Promise<T> {
+  async #transaction<T>(connection: Connection, work: (client: pg.PoolClient) => Promise<T>, readOnly = false): Promise<T> {
     const client = await connection.pool.connect()
     try {
-      await client.query('BEGIN')
+      await client.query(readOnly ? 'BEGIN READ ONLY' : 'BEGIN')
       await client.query(`SET LOCAL statement_timeout = ${STATEMENT_TIMEOUT_MS}`)
       const result = await work(client)
       await client.query('COMMIT')

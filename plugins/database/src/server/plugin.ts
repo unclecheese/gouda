@@ -1,4 +1,5 @@
 import type { Context } from 'hono'
+import type { WorkflowsPlugin } from '@gouda/plugin-workflows/server/plugin.ts'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import { badRequest, conflict, HttpError, notFound } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
@@ -29,6 +30,7 @@ import { DatabaseEngine, type CatalogTable } from './engine.ts'
 import { claudeSqlGenerator, generateInput, stripSqlFences, systemPrompt, type SqlGenerator } from './generate.ts'
 import { readSchema } from './schema.ts'
 import { DatabaseStore, patchSettings, saveQueryInput } from './store.ts'
+import { generateStep, queryStep, type DatabaseStepServices } from './workflow-steps.ts'
 
 const bodyOf = async (c: Context): Promise<Record<string, unknown>> => {
   const body = await c.req.json().catch(() => null)
@@ -55,9 +57,14 @@ const run = <T>(work: () => Promise<T>): Promise<T> => work().catch(toHttpError)
 export type DatabasePluginOptions = {
   /** Replaces the Claude call behind Generate SQL, for tests. */
   generate?: SqlGenerator
+  /** Where `database:query` and `database:generate` are offered as workflow steps. */
+  workflows?: Pick<WorkflowsPlugin, 'register'>
 }
 
 export function databasePlugin(options: DatabasePluginOptions = {}): ServerPlugin {
+  let stepServices: DatabaseStepServices | null = null
+  options.workflows?.register('database:query', queryStep(() => stepServices))
+  options.workflows?.register('database:generate', generateStep(() => stepServices))
   return {
     id: 'database',
     init(ctx) {
@@ -66,6 +73,7 @@ export function databasePlugin(options: DatabasePluginOptions = {}): ServerPlugi
       const engine = new DatabaseEngine({
         onSchemaChange: (worktreeId) => ctx.events.publish('database:schema-changed', { worktreeId } satisfies DatabaseSchemaChanged),
       })
+      stepServices = { worktrees: ctx.worktrees, engine, store, env: ctx.env, generate }
       ctx.onClose(async () => {
         await engine.close()
         store.close()
