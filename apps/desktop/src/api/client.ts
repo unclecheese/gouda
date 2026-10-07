@@ -8,7 +8,7 @@ export type ApiClient = {
   put<T>(path: string, body: unknown): Promise<T>
   patch<T>(path: string, body: unknown): Promise<T>
   del<T>(path: string): Promise<T>
-  /** `channel` may end in `*` to match a prefix. */
+  /** `channel` may end in `*` to match a prefix. `socket:reconnected` fires here, not from the service, when the events socket comes back after a drop. */
   on(channel: string, handler: EventHandler): () => void
   /** An authenticated WebSocket URL for a service path. */
   socketUrl(path: string): string
@@ -30,16 +30,25 @@ export function createApiClient(endpoint: Endpoint): ApiClient & { close(): void
   const handlers = new Map<string, Set<EventHandler>>()
   let socket: WebSocket | null = null
   let closed = false
+  let opened = false
+
+  const dispatch = (channel: string, payload: unknown) => {
+    for (const [pattern, set] of handlers) {
+      const matches = pattern.endsWith('*') ? channel.startsWith(pattern.slice(0, -1)) : pattern === channel
+      if (matches) for (const handler of set) handler(payload, channel)
+    }
+  }
 
   const connect = () => {
     if (closed) return
     socket = new WebSocket(`ws://127.0.0.1:${endpoint.port}/v1/events?token=${endpoint.token}`)
+    socket.onopen = () => {
+      if (opened) dispatch('socket:reconnected', null)
+      opened = true
+    }
     socket.onmessage = (message) => {
       const { channel, payload } = JSON.parse(message.data as string) as { channel: string; payload: unknown }
-      for (const [pattern, set] of handlers) {
-        const matches = pattern.endsWith('*') ? channel.startsWith(pattern.slice(0, -1)) : pattern === channel
-        if (matches) for (const handler of set) handler(payload, channel)
-      }
+      dispatch(channel, payload)
     }
     socket.onclose = () => {
       if (!closed) setTimeout(connect, 500)
