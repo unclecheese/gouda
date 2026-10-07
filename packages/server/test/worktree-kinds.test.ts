@@ -66,8 +66,8 @@ test('an archived project folder restores without touching git, and can be delet
 test("the project folder's branch follows what is checked out there", async () => {
   const { project, folder } = await setup()
   git(project.repoPath, 'checkout', '-q', '-b', 'spike')
-  await writeFile(join(project.repoPath, 'touch.txt'), 'x\n')
-  await waitFor(async () => (await list(project)).find((w) => w.id === folder.id)?.branch === 'spike')
+  expect((await svc.get(`/v1/worktrees/${folder.id}/status`)).body.branch).toBe('spike')
+  expect((await list(project)).find((w) => w.id === folder.id)?.branch).toBe('spike')
 })
 
 test('worktrees git already has can be adopted', async () => {

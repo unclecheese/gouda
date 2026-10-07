@@ -18,6 +18,7 @@ export class GitStatusObserver {
   readonly #timers = new Map<string, ReturnType<typeof setTimeout>>()
   readonly #poll: ReturnType<typeof setInterval>
   #closed = false
+  readonly #seq = new Map<string, number>()
 
   constructor(deps: { git: Git; events: EventBus; worktrees: WorktreeStore }) {
     this.#git = deps.git
@@ -31,8 +32,9 @@ export class GitStatusObserver {
     this.sync()
   }
 
+  /** Reads status fresh, so an explicit request never waits on the watcher or the poll. */
   async status(worktreeId: string): Promise<GitStatus> {
-    return this.#statuses.get(worktreeId) ?? (await this.refresh(this.#worktrees.get(worktreeId)))!
+    return (await this.refresh(this.#worktrees.get(worktreeId))) ?? this.#statuses.get(worktreeId)!
   }
 
   async all(): Promise<Record<string, GitStatus>> {
@@ -66,6 +68,8 @@ export class GitStatusObserver {
   }
 
   async refresh(worktree: Worktree): Promise<GitStatus | null> {
+    const seq = (this.#seq.get(worktree.id) ?? 0) + 1
+    this.#seq.set(worktree.id, seq)
     let status: GitStatus
     try {
       status = await this.#git.status(worktree.path)
@@ -73,6 +77,8 @@ export class GitStatusObserver {
       return null
     }
     if (this.#closed) return null
+    // A refresh that started later has a newer reading; applying this one would roll it back.
+    if (this.#seq.get(worktree.id) !== seq) return status
     const current = worktree.isPrimary ? this.#worktrees.list(worktree.projectId).find((w) => w.id === worktree.id) : undefined
     if (current && status.branch && status.branch !== current.branch) this.#worktrees.update(worktree.id, { branch: status.branch })
     const previous = this.#statuses.get(worktree.id)
