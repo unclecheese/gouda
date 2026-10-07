@@ -50,11 +50,11 @@ function applyBudget(items: ContextItem[], budget: ContextBudget): { items: Cont
   const trim = (text: string) => (budget.maxBytesPerItem ? truncateBytes(text, budget.maxBytesPerItem) : text)
   return {
     omitted: items.length - kept.length,
-    items: kept.map(({ body, details, ...item }) => ({
-      ...item,
-      ...(body != null && budget.overflow !== 'index-only' ? { body: trim(body) } : {}),
-      ...(details ? { details: details.map(trim) } : {}),
-    })),
+    items: kept.map(({ body, details, ...item }) =>
+      budget.overflow === 'index-only'
+        ? item
+        : { ...item, ...(body != null ? { body: trim(body) } : {}), ...(details ? { details: details.map(trim) } : {}) },
+    ),
   }
 }
 

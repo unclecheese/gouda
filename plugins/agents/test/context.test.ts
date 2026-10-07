@@ -148,7 +148,7 @@ test('include picks the sections in the block, and a section reads the same eith
   expect((await contextOf(svc, worktree, '?include=')).block).toBe(`${heading(worktree)}\n\n## a\n- a one`)
 })
 
-test('budgets cap the items and trim each body and detail to its bytes', async () => {
+test('budgets cap the items, trim each body and detail to its bytes, or keep only the labels', async () => {
   const many = (n: number, body: string): ContextItem[] =>
     Array.from({ length: n }, (_, i) => ({ id: `${i}`, kind: 'k', label: `item ${i}`, body, details: [body] }))
   const { svc } = await boot([
@@ -162,7 +162,7 @@ test('budgets cap the items and trim each body and detail to its bytes', async (
   expect(tail!.compact).toBe('## tail\n- item 0: ééé…\n- item 1: ééé…')
   expect(marker!.omitted).toBe(3)
   expect(marker!.compact).toBe('## marker\n- item 0: kept whole\n- … 3 more omitted')
-  expect(index!.items.map((item) => item.body)).toEqual([undefined, undefined])
+  expect(index!.items.map((item) => [item.body, item.details])).toEqual([[undefined, undefined], [undefined, undefined]])
   expect(index!.compact).toBe('## index\n- item 0\n- item 1')
 })
 
@@ -285,12 +285,12 @@ const sendContext = async (svc: TestService, sessionId: string) => svc.post(`/v1
 const contextReplies = (events: AgentEvent[]) =>
   events.filter((e): e is Extract<AgentEvent, { type: 'assistant_message' }> => e.type === 'assistant_message' && e.text.startsWith('unknown: # Worktree:'))
 
-test('sending context to an idle session prompts it with the block and a trailer', async () => {
-  const { svc } = await boot([section('notes'), section('pr', { defaultIncluded: false })])
+test('sending context to an idle session prompts it with the block and a trailer, and says which sections went', async () => {
+  const { svc } = await boot([section('notes'), section('pr', { defaultIncluded: false }), section('empty', { items: () => [] })])
   const worktree = await primaryWorktree(svc)
   const session = await newSession(svc, worktree)
   const res = await sendContext(svc, session.id)
-  expect(res).toEqual({ status: 200, body: { queued: false } })
+  expect(res).toEqual({ status: 200, body: { queued: false, sections: { notes: '## notes\n- notes one' } } })
   await waitFor(async () => contextReplies(await transcript(svc, session.id)).length === 1)
   const text = `${heading(worktree)}\n\n## notes\n- notes one\n\n${TRAILER}`
   const events = await transcript(svc, session.id)
@@ -304,7 +304,7 @@ test('context sent while Claude is mid-turn is queued and delivered when the tur
   const session = await newSession(svc, worktree)
   await prompt(svc, session.id, 'permission')
   await waitForState(svc, session.id, 'needs_input')
-  expect(await sendContext(svc, session.id)).toEqual({ status: 200, body: { queued: true } })
+  expect(await sendContext(svc, session.id)).toEqual({ status: 200, body: { queued: true, sections: { notes: '## notes\n- notes one' } } })
   expect((await transcript(svc, session.id)).filter((e) => e.type === 'user_message')).toHaveLength(1)
 
   const request = (await transcript(svc, session.id)).find((e): e is Extract<AgentEvent, { type: 'request' }> => e.type === 'request')!
@@ -323,12 +323,25 @@ test('interrupting a turn drops the context queued behind it', async () => {
   const session = await newSession(svc, await primaryWorktree(svc))
   await prompt(svc, session.id, 'wait')
   await waitForState(svc, session.id, 'running')
-  expect((await sendContext(svc, session.id)).body).toEqual({ queued: true })
+  expect((await sendContext(svc, session.id)).body).toMatchObject({ queued: true })
   await svc.post(`/v1/sessions/${session.id}/cancel`)
   await waitFor(async () => (await transcript(svc, session.id)).some((e) => e.type === 'turn_completed'))
   await waitForState(svc, session.id, 'idle')
   await turn(svc, session.id, 'echo after')
   expect((await transcript(svc, session.id)).filter((e) => e.type === 'user_message').map((e) => (e as { text: string }).text)).toEqual(['wait', 'echo after'])
+})
+
+test('a turn that fails drops the context queued behind it', async () => {
+  const { svc } = await boot([section('notes')])
+  const session = await newSession(svc, await primaryWorktree(svc))
+  await prompt(svc, session.id, 'doomed')
+  await waitForState(svc, session.id, 'needs_input')
+  expect((await sendContext(svc, session.id)).body).toMatchObject({ queued: true })
+  const request = (await transcript(svc, session.id)).find((e): e is Extract<AgentEvent, { type: 'request' }> => e.type === 'request')!
+  await svc.post(`/v1/sessions/${session.id}/requests/${request.requestId}`, { optionId: 'allow' })
+  await waitForState(svc, session.id, 'error')
+  await turn(svc, session.id, 'echo after')
+  expect((await transcript(svc, session.id)).filter((e) => e.type === 'user_message').map((e) => (e as { text: string }).text)).toEqual(['doomed', 'echo after'])
 })
 
 test('sending with nothing selected, to a closed session or to no session is refused', async () => {

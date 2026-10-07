@@ -4,7 +4,7 @@ export const MAX_CONTEXT_BYTES = 512 * 1024
 /**
  * How a section trims what its provider returns. Every rule keeps at most `maxItems` items.
  * `truncate-tail` cuts each body and detail to `maxBytesPerItem`; `omit-with-marker` does the same and
- * also tells Claude how many items were left out; `index-only` keeps labels and drops bodies.
+ * also tells Claude how many items were left out; `index-only` keeps only labels, dropping bodies and details.
  */
 export type ContextOverflow = 'truncate-tail' | 'index-only' | 'omit-with-marker'
 
@@ -48,7 +48,18 @@ export type WorktreeContext = {
   block: string
 }
 
+/** The payload of `POST /v1/sessions/:id/context`: whether it waits for the turn, and what it sent. */
+export type ContextSent = {
+  queued: boolean
+  /** Each sent section's compact text, by section id. */
+  sections: Record<string, string>
+}
+
 export const bytesOf = (text: string): number => new TextEncoder().encode(text).byteLength
+
+/** The sections a send delivers, as each one's compact text: the included ones with something to say. */
+export const sentSections = (context: WorktreeContext): Record<string, string> =>
+  Object.fromEntries(context.sections.filter((s) => s.included && s.compact.trim()).map((s) => [s.id, s.compact]))
 
 /** The included sections' compact text under the worktree heading, or empty when none of them has any. */
 export function contextBlock(worktree: ContextWorktree, sections: Pick<ContextSectionState, 'compact' | 'included'>[]): string {

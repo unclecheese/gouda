@@ -7,10 +7,12 @@ import { initials, ProjectBadge } from '../shell/ProjectBadge.tsx'
 
 type Mode = 'icon' | 'colour'
 
-/** A plugin's own section of the dialog. Its save resolves false to keep the dialog open, having shown why. */
-export type ProjectSettingsSave = () => Promise<boolean>
-
-export function ProjectSettingsDialog(props: { project: Project; onClose(): void; database?: (register: (save: ProjectSettingsSave) => void) => JSX.Element }) {
+export function ProjectSettingsDialog(props: {
+  project: Project
+  onClose(): void
+  /** The Database tool's section. Its save resolves false to keep the dialog open, having shown why. */
+  database?: (register: (save: () => Promise<boolean>) => void) => JSX.Element
+}) {
   const app = useApp()
   const [name, setName] = createSignal(props.project.name)
   const [mode, setMode] = createSignal<Mode>(props.project.iconPath ? 'icon' : 'colour')
@@ -21,7 +23,7 @@ export function ProjectSettingsDialog(props: { project: Project; onClose(): void
   const [postCreate, setPostCreate] = createSignal(props.project.postCreateCommand ?? '')
   const [error, setError] = createSignal<string | null>(null)
   const [busy, setBusy] = createSignal(false)
-  const sections: ProjectSettingsSave[] = []
+  const saves: (() => Promise<boolean>)[] = []
   const [suggestion] = createResource(() =>
     app.api.get<{ path: string | null }>(`/v1/projects/${props.project.id}/icon-suggestion`).then((r) => r.path, () => null),
   )
@@ -48,7 +50,7 @@ export function ProjectSettingsDialog(props: { project: Project; onClose(): void
         iconPath: mode() === 'icon' ? iconPath() : null,
         iconBackground: mode() === 'icon' ? background() : props.project.iconBackground,
       })
-      const saved = await Promise.all(sections.map((section) => section()))
+      const saved = await Promise.all(saves.map((save) => save()))
       if (saved.every(Boolean)) props.onClose()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -117,7 +119,7 @@ export function ProjectSettingsDialog(props: { project: Project; onClose(): void
         <Field label="Post-create command" hint="Runs in each new worktree after it's created.">
           <TextInput placeholder="pnpm install" value={postCreate()} onInput={(e) => setPostCreate(e.currentTarget.value)} />
         </Field>
-        {props.database?.((save) => sections.push(save))}
+        {props.database?.((save) => saves.push(save))}
         <button type="submit" hidden />
       </form>
     </Dialog>

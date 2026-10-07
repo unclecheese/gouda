@@ -1,12 +1,9 @@
 import { badRequest, conflict } from '@gouda/server/http.ts'
 import type { DatabaseCell, DatabaseKey } from '../contract.ts'
+import { qid, relation } from '../sql.ts'
 import type { CatalogTable } from './engine.ts'
 
 export type Statement = { sql: string; params: DatabaseCell[] }
-
-export const qid = (identifier: string): string => `"${identifier.replace(/"/g, '""')}"`
-
-const relation = (table: CatalogTable): string => `${qid(table.schema)}.${qid(table.name)}`
 
 const isCell = (value: unknown): value is DatabaseCell => value === null || typeof value === 'string'
 

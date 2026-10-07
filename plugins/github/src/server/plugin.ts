@@ -54,10 +54,15 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       const mirror = new PrMirror(db)
       const pulls = new PullService({ client, accounts, mirror, blobs: new BlobStore(join(ctx.dataDir, 'github-blobs')), events: ctx.events, now: options.now ?? Date.now })
       const links = new PrLinks(ctx)
-      pullFor = (worktree) => {
+      const linked = (worktree: Worktree) => {
         const link = links.all()[worktree.id]
         const repo = ctx.projects.get(worktree.projectId).githubRepo?.toLowerCase()
-        if (!link || !repo) return null
+        return link && repo ? { link, repo } : null
+      }
+      pullFor = (worktree) => {
+        const found = linked(worktree)
+        if (!found) return null
+        const { link, repo } = found
         const pull = mirror.read(repo, link.number)?.pull
         return {
           number: link.number,
@@ -69,9 +74,9 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         }
       }
       const patchFor = async (worktree: Worktree, path: string): Promise<PullPatch | null> => {
-        const link = links.all()[worktree.id]
-        const repo = ctx.projects.get(worktree.projectId).githubRepo?.toLowerCase()
-        if (!link || !repo) return null
+        const found = linked(worktree)
+        if (!found) return null
+        const { link, repo } = found
         const [detail, files] = await Promise.all([pulls.detail(repo, link.number), pulls.files(repo, link.number)])
         return { headSha: detail.pull?.headSha ?? null, patch: files.files.find((file) => file.path === path)?.patch ?? null }
       }

@@ -1,6 +1,7 @@
-import { createEffect, createSignal, For, on, Show } from 'solid-js'
+import { createEffect, For, on, Show, type Signal } from 'solid-js'
 import { createStore } from 'solid-js/store'
 import { Alert, Button, Icon, Spinner } from '@gouda/ui/kit.tsx'
+import { messageOf } from '@gouda/ui/errors.ts'
 import type { EditorEntry, EditorListing } from '../contract/editor.ts'
 
 type Listing = { entries: EditorEntry[] | null; error: string | null }
@@ -19,9 +20,11 @@ export type RevealRequest = { path: string }
 /**
  * A worktree's files, each folder listed the first time it's opened. A click previews a file and a
  * double click pins it. A folder that fails to list keeps its last good listing and offers Retry.
+ * `expanded` holds the open folders, so they outlive the tree.
  */
 export function FileTree(props: {
   list(dir: string): Promise<EditorListing>
+  expanded: Signal<ReadonlySet<string>>
   selected: string | null
   reveal?: RevealRequest | null
   onOpen(path: string): void
@@ -29,7 +32,7 @@ export function FileTree(props: {
   ref?(tree: FileTreeHandle): void
 }) {
   const [listings, setListings] = createStore<Record<string, Listing | undefined>>({})
-  const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set())
+  const [expanded, setExpanded] = props.expanded
   const asked = new Map<string, number>()
   let refreshes = 0
 
@@ -41,7 +44,7 @@ export function FileTree(props: {
       const { entries } = await props.list(dir)
       if (asked.get(dir) === ask) setListings(dir, { entries, error: null })
     } catch (error) {
-      if (asked.get(dir) === ask) setListings(dir, 'error', error instanceof Error ? error.message : String(error))
+      if (asked.get(dir) === ask) setListings(dir, 'error', messageOf(error))
     }
   }
   const toggle = (dir: string) => {
@@ -67,7 +70,16 @@ export function FileTree(props: {
     }
   }
   props.ref?.({ refresh })
-  void load('')
+
+  /** Lists the root, then each folder left open whose parent still has it, parents first. */
+  const restore = async () => {
+    await load('')
+    for (const dir of [...expanded()].sort((a, b) => depth(a) - depth(b))) {
+      const parent = parentOf(dir)
+      if (listings[parent]?.entries?.some((entry) => entry.dir && join(parent, entry.name) === dir)) await load(dir)
+    }
+  }
+  void restore()
 
   let section!: HTMLElement
   const reveal = async (path: string) => {

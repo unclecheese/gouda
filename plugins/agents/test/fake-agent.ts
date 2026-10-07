@@ -8,8 +8,9 @@
 //   question         asks a form question, then says the answer
 //   wait             runs until cancelled
 //   fail             the turn fails with an error
+//   doomed           asks for permission, then the turn fails whatever the answer
 //   title <text>     sets the session title
-//   crash            the process exits mid-turn
+//   crash            the process closes its output mid-turn, then exits a moment later, the way a dying agent does
 //   history          says how many prompts this session has seen (survives a restart via FAKE_AGENT_STATE)
 //
 // Session ids starting `ext-` stand for sessions started outside Gouda: loading one replays a short
@@ -139,11 +140,19 @@ class FakeAgent implements acp.Agent {
           return { stopReason: 'cancelled' }
         case 'fail':
           throw new Error('fake failure')
+        case 'doomed':
+          await this.#conn.requestPermission({
+            sessionId,
+            toolCall: { toolCallId: 'd1', title: 'Run make', kind: 'execute' },
+            options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }],
+          })
+          throw new Error('fake failure')
         case 'title':
           await this.#update(sessionId, { sessionUpdate: 'session_info_update', title: arg })
           break
         case 'crash':
-          process.exit(3)
+          process.stdout.end(() => setTimeout(() => process.exit(3), 300))
+          await new Promise(() => undefined)
           break
         case 'limit': {
           const [status, utilization] = rest

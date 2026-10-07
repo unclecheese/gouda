@@ -1,11 +1,11 @@
 import { createMemo, createResource, createSignal, For, Show } from 'solid-js'
 import { Portal } from 'solid-js/web'
+import { messageOf } from '@gouda/ui/errors.ts'
 import type { EditorFiles } from '../contract/editor.ts'
 import type { EditorApi } from './api.ts'
 import { rankFiles } from './go-to-file.ts'
 import './go-to-file.css'
 
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 /** ⌘P: fuzzy-find a file in the worktree. The listing is read once per opening. */
 export function GoToFile(props: { api: Pick<EditorApi, 'get'>; worktreeId: string; onOpen(path: string): void; onClose(): void }) {
@@ -79,7 +79,7 @@ export function GoToFile(props: { api: Pick<EditorApi, 'get'>; worktreeId: strin
             </For>
           </div>
           <Show when={files.error}>
-            {(error) => <div class="goto-note" role="alert">Couldn't list the files: {message(error())}</div>}
+            {(error) => <div class="goto-note" role="alert">Couldn't list the files: {messageOf(error())}</div>}
           </Show>
           <Show when={files.loading}><div class="goto-note">Listing files…</div></Show>
           <Show when={files.state === 'ready' && !rows().length}>

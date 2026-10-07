@@ -21,27 +21,14 @@ import {
   type DatabaseTable,
   type DatabaseWrite,
 } from '../contract.ts'
+import { qid, relation } from '../sql.ts'
 import { completeSql } from './completions.ts'
 import { connectionUrl, hasConnectionSource } from './connection-url.ts'
-import { cellOf, column, deleteStatement, insertStatement, keyOf, primaryKey, qid, updateStatement, valuesOf, type Statement } from './edits.ts'
+import { cellOf, column, deleteStatement, insertStatement, keyOf, primaryKey, updateStatement, valuesOf, type Statement } from './edits.ts'
 import { DatabaseEngine, type CatalogTable } from './engine.ts'
 import { claudeSqlGenerator, generateInput, stripSqlFences, systemPrompt, type SqlGenerator } from './generate.ts'
 import { readSchema } from './schema.ts'
-import {
-  deleteSavedQuery,
-  forgetSavedQueries,
-  forgetScratch,
-  forgetSettings,
-  listSavedQueries,
-  openDatabaseStore,
-  patchSettings,
-  readScratch,
-  readSettings,
-  saveQuery,
-  saveQueryInput,
-  writeScratch,
-  writeSettings,
-} from './store.ts'
+import { DatabaseStore, patchSettings, saveQueryInput } from './store.ts'
 
 const bodyOf = async (c: Context): Promise<Record<string, unknown>> => {
   const body = await c.req.json().catch(() => null)
@@ -75,7 +62,7 @@ export function databasePlugin(options: DatabasePluginOptions = {}): ServerPlugi
     id: 'database',
     init(ctx) {
       const generate = options.generate ?? claudeSqlGenerator(ctx.env, () => ctx.settings.get().claudePath)
-      const store = openDatabaseStore(ctx.dataDir)
+      const store = new DatabaseStore(ctx.dataDir)
       const engine = new DatabaseEngine({
         onSchemaChange: (worktreeId) => ctx.events.publish('database:schema-changed', { worktreeId } satisfies DatabaseSchemaChanged),
       })
@@ -86,14 +73,11 @@ export function databasePlugin(options: DatabasePluginOptions = {}): ServerPlugi
       ctx.onArchive((worktree) => engine.disconnect(worktree.id))
       ctx.onDelete(async (worktree) => {
         await engine.disconnect(worktree.id)
-        forgetScratch(store, worktree.id)
+        store.forgetWorktree(worktree.id)
       })
-      ctx.onRemoveProject((project) => {
-        forgetSettings(store, project.id)
-        forgetSavedQueries(store, project.id)
-      })
+      ctx.onRemoveProject((project) => store.forgetProject(project.id))
 
-      const urlCommand = (worktree: Worktree) => readSettings(store, worktree.projectId).urlCommand
+      const urlCommand = (worktree: Worktree) => store.settings(worktree.projectId).urlCommand
 
       const availability = async (): Promise<DatabaseAvailability> => {
         const live = ctx.worktrees.list().filter((w) => w.archivedAt == null)
@@ -145,12 +129,12 @@ export function databasePlugin(options: DatabasePluginOptions = {}): ServerPlugi
       })
       app.get('/v1/projects/:id/database/settings', (c) => {
         const { id } = ctx.projects.get(c.req.param('id'))
-        return c.json(readSettings(store, id) satisfies DatabaseSettings)
+        return c.json(store.settings(id) satisfies DatabaseSettings)
       })
       app.patch('/v1/projects/:id/database/settings', async (c) => {
         const { id } = ctx.projects.get(c.req.param('id'))
-        const next = patchSettings(readSettings(store, id), await c.req.json())
-        writeSettings(store, id, next)
+        const next = patchSettings(store.settings(id), await c.req.json())
+        store.writeSettings(id, next)
         void publishAvailability()
         return c.json(next satisfies DatabaseSettings)
       })
@@ -175,14 +159,14 @@ export function databasePlugin(options: DatabasePluginOptions = {}): ServerPlugi
       })
       app.get('/v1/worktrees/:id/database/scratch', (c) => {
         const { id } = ctx.worktrees.get(c.req.param('id'))
-        return c.json({ sql: readScratch(store, id) } satisfies DatabaseScratch)
+        return c.json({ sql: store.scratch(id) } satisfies DatabaseScratch)
       })
       app.put('/v1/worktrees/:id/database/scratch', async (c) => {
         const { id } = ctx.worktrees.get(c.req.param('id'))
         const { sql } = await bodyOf(c)
         if (typeof sql !== 'string') throw badRequest('invalid_scratch', 'The scratch query is text.')
         if (tooLarge(sql)) throw new HttpError(413, 'scratch_too_large', 'The query is over 2 MiB, so it was not saved.')
-        writeScratch(store, id, sql)
+        store.writeScratch(id, sql)
         return c.json({ ok: true })
       })
       app.post('/v1/worktrees/:id/database/completions', async (c) => {
@@ -203,26 +187,26 @@ export function databasePlugin(options: DatabasePluginOptions = {}): ServerPlugi
         ctx.events.publish('database:saved-queries-changed', { projectId } satisfies DatabaseSavedQueriesChanged)
       app.get('/v1/worktrees/:id/database/queries', (c) => {
         const { projectId } = ctx.worktrees.get(c.req.param('id'))
-        return c.json(listSavedQueries(store, projectId) satisfies DatabaseSavedQuery[])
+        return c.json(store.savedQueries(projectId) satisfies DatabaseSavedQuery[])
       })
       app.post('/v1/worktrees/:id/database/queries', async (c) => {
         const { projectId } = ctx.worktrees.get(c.req.param('id'))
-        const saved = saveQuery(store, projectId, saveQueryInput(await bodyOf(c)))
+        const saved = store.saveQuery(projectId, saveQueryInput(await bodyOf(c)))
         savedQueriesChanged(projectId)
         return c.json(saved satisfies DatabaseSavedQuery)
       })
       app.delete('/v1/worktrees/:id/database/queries/:queryId', (c) => {
         const { projectId } = ctx.worktrees.get(c.req.param('id'))
-        if (!deleteSavedQuery(store, projectId, c.req.param('queryId'))) throw notFound('Saved query')
+        if (!store.deleteSavedQuery(projectId, c.req.param('queryId'))) throw notFound('Saved query')
         savedQueriesChanged(projectId)
         return c.body(null, 204)
       })
       app.post('/v1/worktrees/:id/database/generate', async (c) => {
         const worktree = ctx.worktrees.get(c.req.param('id'))
         const { prompt, queryIds } = generateInput(await bodyOf(c))
-        const settings = readSettings(store, worktree.projectId)
+        const settings = store.settings(worktree.projectId)
         const schema = await readSchema(settings, worktree, ctx.env, () => engine.catalog(worktree.id))
-        const examples = listSavedQueries(store, worktree.projectId).filter((q) => queryIds.includes(q.id))
+        const examples = store.savedQueries(worktree.projectId).filter((q) => queryIds.includes(q.id))
         let reply: string
         try {
           reply = await generate({ system: systemPrompt(schema, settings.schemaNotes, examples), prompt, cwd: worktree.path })
@@ -247,11 +231,10 @@ export function databasePlugin(options: DatabasePluginOptions = {}): ServerPlugi
         const offset = Math.max(0, Math.floor(Number(c.req.query('offset') ?? 0)) || 0)
         return c.json(await run(async (): Promise<DatabaseRows> => {
           const table = await tableOf(c, id)
-          const relation = `${qid(table.schema)}.${qid(table.name)}`
           const keys = table.columns.filter((column) => column.primaryKey).map((column) => qid(column.name))
           const order = keys.length ? ` ORDER BY ${keys.join(', ')}` : ''
-          const page = await engine.query(id, `SELECT * FROM ${relation}${order} LIMIT $1 OFFSET $2`, [MAX_ROWS, offset])
-          const count = await engine.query(id, `SELECT count(*) FROM ${relation}`)
+          const page = await engine.query(id, `SELECT * FROM ${relation(table)}${order} LIMIT $1 OFFSET $2`, [MAX_ROWS, offset])
+          const count = await engine.query(id, `SELECT count(*) FROM ${relation(table)}`)
           return { columns: page.columns, rows: page.rows, total: Number(count.rows[0]?.[0] ?? 0) }
         }))
       })

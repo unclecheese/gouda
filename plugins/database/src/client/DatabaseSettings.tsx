@@ -1,7 +1,8 @@
 import { createSignal, Match, Show, Switch } from 'solid-js'
 import { Field, Label, SegmentedControl, TextInput } from '@gouda/ui/kit.tsx'
+import { messageOf } from '@gouda/ui/errors.ts'
 import type { DatabaseSchemaSource, DatabaseSettings as Settings } from '../contract.ts'
-import { errorText, type DatabaseSettingsApi } from './api.ts'
+import type { DatabaseSettingsApi } from './api.ts'
 import './database.css'
 
 /**
@@ -13,7 +14,7 @@ export function DatabaseSettings(props: { api: DatabaseSettingsApi; projectId: s
   const [stored, setStored] = createSignal<Settings | null>(null)
   const [edits, setEdits] = createSignal<Partial<Settings>>({})
   const [error, setError] = createSignal<string | null>(null)
-  props.api.get<Settings>(path).then(setStored, (e) => setError(errorText(e)))
+  props.api.get<Settings>(path).then(setStored, (e) => setError(messageOf(e)))
 
   const value = <K extends keyof Settings>(key: K): Settings[K] => (edits()[key] ?? stored()![key]) as Settings[K]
   const edit = <K extends keyof Settings>(key: K, next: Settings[K]) => {
@@ -31,7 +32,7 @@ export function DatabaseSettings(props: { api: DatabaseSettingsApi; projectId: s
       setEdits({})
       return true
     } catch (e) {
-      setError(errorText(e))
+      setError(messageOf(e))
       return false
     }
   })

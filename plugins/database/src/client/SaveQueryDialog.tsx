@@ -1,7 +1,7 @@
 import { createSignal, Show } from 'solid-js'
 import { Alert, Button, Dialog, Field, TextInput } from '@gouda/ui/kit.tsx'
+import { messageOf } from '@gouda/ui/errors.ts'
 import { MAX_QUERY_NAME, MAX_QUERY_NOTES, type DatabaseSavedQuery, type DatabaseSaveQuery } from '../contract.ts'
-import { errorText } from './api.ts'
 
 /** Saves the editor's SQL under a name for the project. A name the project already has is overwritten, so the button says so. */
 export function SaveQueryDialog(props: {
@@ -26,7 +26,7 @@ export function SaveQueryDialog(props: {
       await props.save({ name: name().trim(), notes: notes(), sql: props.sql })
       props.onClose()
     } catch (e) {
-      setError(errorText(e))
+      setError(messageOf(e))
     } finally {
       setBusy(false)
     }

@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { rgPath } from '@vscode/ripgrep'
-import type { FileHits, SearchErrorCode, SearchOptions, SearchResult } from '../contract/search.ts'
+import type { FileHits, SearchErrorCode, SearchMatch, SearchOptions, SearchResult } from '../contract/search.ts'
 
 export const MAX_MATCHES = 2000
 export const MAX_PREVIEW = 300
@@ -42,7 +42,7 @@ const utf16At = (text: string, byteOffset: number) => {
   return units
 }
 
-/** Collects `rg --json` records into hits, up to `MAX_MATCHES`. One more match than that marks the result truncated. */
+/** Collects `rg --json` records into one hit per line, up to `MAX_MATCHES` matches. One more match than that marks the result truncated. */
 export class RipgrepResults {
   readonly #files: FileHits[] = []
   #current: FileHits | null = null
@@ -67,16 +67,18 @@ export class RipgrepResults {
       const text = record.data?.lines?.text
       if (number == null || text == null) return
       const content = text.replace(/\r?\n$/, '')
-      const preview = content.slice(0, MAX_PREVIEW)
+      const matches: SearchMatch[] = []
       for (const { start, end } of record.data?.submatches ?? []) {
         if (this.#total >= MAX_MATCHES) {
           this.truncated = true
-          return
+          break
         }
-        if (!this.#current.hits.length) this.#files.push(this.#current)
-        this.#current.hits.push({ line: number, col: utf16At(content, start) + 1, endCol: utf16At(content, end) + 1, preview })
+        matches.push({ col: utf16At(content, start) + 1, endCol: utf16At(content, end) + 1 })
         this.#total++
       }
+      if (!matches.length) return
+      if (!this.#current.hits.length) this.#files.push(this.#current)
+      this.#current.hits.push({ line: number, matches, preview: content.slice(0, MAX_PREVIEW) })
     }
   }
 

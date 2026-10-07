@@ -6,31 +6,33 @@ import { badRequest, HttpError, notFound } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { Terminals } from '@gouda/plugin-terminal/server/terminals.ts'
 import type { EditorEntry, EditorFile, EditorFiles, EditorListing, EditorSaved, EditorWrite } from '../contract/editor.ts'
+import type { WorkingLine } from '../contract/markers.ts'
 import type { SearchQuery, SearchResult } from '../contract/search.ts'
 import { resolveInRoot } from './confine.ts'
 import { previewType, readImage } from './image.ts'
-import { lineMarkers, uncommittedMarkers, type LineMarkerProvider } from './markers.ts'
+import { lineMarkers, uncommittedMarkers, workingLine, type LineMarkerProvider } from './markers.ts'
 import { ripgrepArgs, runRipgrep, SearchFailure } from './search.ts'
 
 export type { LineMarkerProvider } from './markers.ts'
 
 /** `$1` is the file, so its path never passes through the shell's parser. */
 const EDITOR_COMMAND = 'exec ${EDITOR:-${VISUAL:-vi}} "$1"'
+const SHA = /^[0-9a-f]{40}$/i
 const HIDDEN = new Set(['.git', 'node_modules'])
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 const outside = () => new HttpError(403, 'path_outside', 'That path is outside the worktree.')
-const unsupported = () => new HttpError(422, 'unsupported_text', 'This file is not UTF-8 text.')
-const unreadable = () => new HttpError(422, 'unsupported_text', "This file is binary or not UTF-8 text, so the Editor won't open it.")
+const notTextToSave = () => new HttpError(422, 'unsupported_text', 'This file is not UTF-8 text.')
+const notTextToOpen = () => new HttpError(422, 'unsupported_text', "This file is binary or not UTF-8 text, so the Editor won't open it.")
 
 const decode = (bytes: Uint8Array): string => {
   let text: string
   try {
     text = decoder.decode(bytes)
   } catch {
-    throw unreadable()
+    throw notTextToOpen()
   }
-  if (text.includes('\0')) throw unreadable()
+  if (text.includes('\0')) throw notTextToOpen()
   return text
 }
 
@@ -113,6 +115,15 @@ export function editorPlugin(options: EditorPluginOptions = {}): ServerPlugin {
         return c.json(await lineMarkers(providers, resolve, revision))
       })
 
+      app.get('/v1/worktrees/:id/editor/working-line', async (c) => {
+        const line = Number(c.req.query('line'))
+        const from = c.req.query('from') ?? ''
+        if (!Number.isInteger(line) || line < 1) throw badRequest('invalid_line', 'Say which line, counting from 1.')
+        if (from !== 'index' && !SHA.test(from)) throw badRequest('invalid_from', 'Say which commit the line is numbered at, or the index.')
+        const { worktree, abs } = confine(c.req.param('id'), c.req.query('path'))
+        return c.json({ line: await workingLine(ctx.git, worktree, relative(worktree.path, abs), line, from) } satisfies WorkingLine)
+      })
+
       app.post('/v1/worktrees/:id/editor/terminal', async (c) => {
         const body = (await c.req.json().catch(() => null)) as { path?: unknown } | null
         if (typeof body?.path !== 'string' || !body.path) throw badRequest('invalid_path', 'Say which file to edit.')
@@ -129,7 +140,7 @@ export function editorPlugin(options: EditorPluginOptions = {}): ServerPlugin {
           throw badRequest('invalid_write', 'A write needs a path and its content.')
         }
         const { worktree, abs } = confine(c.req.param('id'), body.path)
-        if (body.content.includes('\0') || !body.content.isWellFormed()) throw unsupported()
+        if (body.content.includes('\0') || !body.content.isWellFormed()) throw notTextToSave()
         await writeFile(abs, body.content, 'utf8').catch((error) => {
           throw missing(error) ? notFound('File') : error
         })

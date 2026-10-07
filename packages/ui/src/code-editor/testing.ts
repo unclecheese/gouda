@@ -1,4 +1,4 @@
-import { language } from '@codemirror/language'
+import { language, StreamLanguage } from '@codemirror/language'
 import { EditorView } from '@codemirror/view'
 
 // jsdom has no layout, and CodeMirror measures ranges while it draws. Importing this module gives
@@ -62,3 +62,12 @@ export function codeEditor(within: ParentNode = document, label?: string): CodeE
     },
   }
 }
+
+/** A grammar that throws as soon as it parses anything, for checking a document survives one. */
+export const throwingGrammar = () =>
+  StreamLanguage.define({
+    name: 'throwing',
+    token() {
+      throw new Error('This grammar always fails.')
+    },
+  })

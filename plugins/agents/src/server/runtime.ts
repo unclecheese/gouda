@@ -15,7 +15,7 @@ type Live = {
   /** Set when an interrupt arrives before the turn reached the agent. */
   cancelled: boolean
   pending: Map<string, number>
-  /** Prompts waiting for the turn to end, delivered in order unless the turn is interrupted. */
+  /** Prompts waiting for the turn to end, delivered in order unless the turn is interrupted or fails. */
   queue: string[]
   error: boolean
   message: { type: string; messageId: string; seq: number } | null
@@ -183,6 +183,7 @@ export class AgentRuntime {
       if (!live.error) this.#fail(sessionId, error)
     } finally {
       live.turn = false
+      if (live.error) live.queue = []
       const next = this.#live.get(sessionId) === live ? live.queue.shift() : undefined
       if (next != null) this.#deliver(sessionId, next)
       else this.#recompute(sessionId)

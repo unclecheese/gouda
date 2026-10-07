@@ -1,5 +1,6 @@
 import { createSignal } from 'solid-js'
 import type { EditorOpenRequest, EditorRequest } from '@gouda/plugin-editor/client/api.ts'
+import type { WorkingLine } from '@gouda/plugin-editor/contract/markers.ts'
 import type { App } from './app.tsx'
 
 type Pending = { worktreeId: string; request: EditorRequest }
@@ -24,8 +25,23 @@ const ask = (app: App, request: EditorRequest) => {
   app.setUi({ tool: 'editor', section: null })
 }
 
-/** Switches to the Editor and opens `path` in the selected worktree, revealing `line` when given. */
-export const openInEditor = (app: App, request: EditorOpenRequest) => ask(app, { open: request })
+/**
+ * Switches to the Editor and opens `path` in the selected worktree, revealing `line` when given. A line
+ * numbered at `from`, a commit sha or `index`, is first carried onto the file on disk; if that fails,
+ * it opens at the line as given.
+ */
+export function openInEditor(app: App, request: EditorOpenRequest, from?: string) {
+  const worktree = app.worktree()
+  if (!worktree) return
+  if (!from || request.line === undefined) return ask(app, { open: request })
+  const query = new URLSearchParams({ path: request.path, line: String(request.line), from })
+  void app.api
+    .get<WorkingLine>(`/v1/worktrees/${worktree.id}/editor/working-line?${query}`)
+    .then((found) => found.line, () => request.line)
+    .then((line) => {
+      if (app.worktree()?.id === worktree.id) ask(app, { open: { ...request, line } })
+    })
+}
 
 /** Switches to the Editor with its Search tab showing. */
 export const findInFiles = (app: App) => ask(app, { find: true })

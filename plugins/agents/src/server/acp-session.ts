@@ -4,6 +4,7 @@ import type { Agent, Client, CreateElicitationRequest, CreateElicitationResponse
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { Readable, Writable } from 'node:stream'
+import { scrubbedEnv } from '@gouda/server/child-env.ts'
 import type { AgentEvent } from '../contract/events.ts'
 import type { AcpLaunch } from './harness.ts'
 import { acpElicitationResponse, normalizeAcpElicitation, normalizeAcpPermission, normalizeAcpUpdate } from './normalizer.ts'
@@ -12,6 +13,7 @@ import { acpElicitationResponse, normalizeAcpElicitation, normalizeAcpPermission
 // from an agent that never stored it. Either one falls back to a fresh session.
 const ACP_RESOURCE_NOT_FOUND = -32002
 const ACP_INVALID_PARAMS = -32602
+const EXIT_GRACE_MS = 5000
 
 type PendingRequest = { resolve(resolution: unknown): void; drain(): void }
 
@@ -38,12 +40,9 @@ export type DriverSession = {
   stop(): Promise<void>
 }
 
-// Variables that must never reach an agent process.
-export const SECRET_ENV = /^(GOUDA_DATA_KEY|GITHUB_TOKEN|GH_TOKEN)$/
-
 export async function startAcpSession(launch: AcpLaunch, options: DriverOptions): Promise<DriverSession> {
   const { ClientSideConnection, ndJsonStream, RequestError } = await import('@agentclientprotocol/sdk')
-  const env = Object.fromEntries(Object.entries({ ...options.env, ...launch.env }).filter(([key]) => !SECRET_ENV.test(key)))
+  const env = scrubbedEnv({ ...options.env, ...launch.env })
   const child = spawn(launch.file, launch.args, { cwd: options.cwd, env, stdio: ['pipe', 'pipe', 'pipe'] })
   let stderr = ''
   child.stderr.on('data', (chunk: Buffer) => {
@@ -189,6 +188,15 @@ export async function startAcpSession(launch: AcpLaunch, options: DriverOptions)
       try {
         const response = await agent.prompt({ sessionId: acpSessionId!, prompt: [{ type: 'text', text }] })
         return { stopReason: response.stopReason }
+      } catch (error) {
+        // The stream closes a moment before a dying agent exits. Waiting for the exit lets the session
+        // report why it died, once, rather than a bare closed connection first.
+        if (connection.signal.aborted && !stopped) {
+          let grace: NodeJS.Timeout | undefined
+          await Promise.race([exited, new Promise<void>((resolve) => (grace = setTimeout(resolve, EXIT_GRACE_MS)))])
+          clearTimeout(grace)
+        }
+        throw error
       } finally {
         active = false
         // A question the agent gave up on never hears a cancellation otherwise.

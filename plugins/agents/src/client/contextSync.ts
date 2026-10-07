@@ -1,6 +1,5 @@
 import { createSignal } from 'solid-js'
 import type { Session } from '@gouda/protocol/domain.ts'
-import type { WorktreeContext } from '../contract/context.ts'
 
 /** What was last sent to each session, as each section's compact text, for as long as the app runs. */
 const sent = new Map<string, { at: number; sections: Record<string, string> }>()
@@ -9,10 +8,6 @@ const [version, setVersion] = createSignal(0)
 const bump = () => setVersion((n) => n + 1)
 
 export type SyncStatus = { kind: 'never' } | { kind: 'synced'; at: number } | { kind: 'stale'; at: number; changes: number }
-
-/** The sections a send delivers: the included ones with something to say. */
-export const sentSections = (context: WorktreeContext): Record<string, string> =>
-  Object.fromEntries(context.sections.filter((s) => s.included && s.compact.trim()).map((s) => [s.id, s.compact]))
 
 export function recordSent(sessionId: string, sections: Record<string, string>, at = Date.now()): void {
   sent.set(sessionId, { at, sections })
@@ -29,9 +24,11 @@ export function syncStatus(sessionId: string, current: Record<string, string>): 
   return changes ? { kind: 'stale', at: record.at, changes } : { kind: 'synced', at: record.at }
 }
 
+export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+
 export function pillText(status: SyncStatus, now = Date.now()): string {
   if (status.kind === 'never') return 'Not sent yet'
-  if (status.kind === 'stale') return `${status.changes} change${status.changes === 1 ? '' : 's'} since you sent it`
+  if (status.kind === 'stale') return `${plural(status.changes, 'change')} since you sent it`
   const minutes = Math.round((now - status.at) / 60_000)
   return minutes < 1 ? 'Sent just now' : `Sent ${minutes}m ago`
 }

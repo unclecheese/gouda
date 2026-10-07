@@ -220,11 +220,13 @@ const session = (id: string, extra: Partial<Session> = {}): Session => ({
 
 const sessions = [session('s1', { title: 'Older', order: 0, createdAt: 1 }), session('s2', { title: 'Newer', order: 1, createdAt: 2 }), session('s0', { title: 'Closed', createdAt: 3, closedAt: 4 })]
 
+const sent = (queued: boolean, sections: Record<string, string> = { notes: notes().compact }) => ({ queued, sections })
+
 const sendButton = () => screen.findByRole('button', { name: 'Send context' })
 const pill = () => document.querySelector('.context-send .g-badge')?.textContent
 
 test('Send context sends to the most recent running session and says so', async () => {
-  const fake = mount({ [CONTEXT]: context([notes()]), '/v1/sessions': sessions, 'POST /v1/sessions/s2/context': { queued: false } })
+  const fake = mount({ [CONTEXT]: context([notes()]), '/v1/sessions': sessions, 'POST /v1/sessions/s2/context': sent(false) })
   const picker = (await screen.findByRole('combobox', { name: 'Session' })) as HTMLSelectElement
   expect(picker.value).toBe('s2')
   expect([...picker.options].map((o) => o.textContent)).toEqual(['Older', 'Newer'])
@@ -236,13 +238,13 @@ test('Send context sends to the most recent running session and says so', async 
 })
 
 test('a send to a busy session is queued', async () => {
-  mount({ [CONTEXT]: context([notes()]), '/v1/sessions': sessions, 'POST /v1/sessions/s2/context': { queued: true } })
+  mount({ [CONTEXT]: context([notes()]), '/v1/sessions': sessions, 'POST /v1/sessions/s2/context': sent(true) })
   fireEvent.click(await sendButton())
   expect(await screen.findByText('Queued. It goes to Claude when it is free.')).toBeTruthy()
 })
 
 test('a picked session is the one that gets the context', async () => {
-  const fake = mount({ [CONTEXT]: context([notes()]), '/v1/sessions': sessions, 'POST /v1/sessions/s1/context': { queued: false } })
+  const fake = mount({ [CONTEXT]: context([notes()]), '/v1/sessions': sessions, 'POST /v1/sessions/s1/context': sent(false) })
   fireEvent.change(await screen.findByRole('combobox', { name: 'Session' }), { target: { value: 's1' } })
   fireEvent.click(await sendButton())
   await screen.findByText('Sent.')
@@ -256,22 +258,33 @@ test('a failed send shows the reason in the banner', async () => {
   expect(pill()).toBe('Not sent yet')
 })
 
-test('a send with nothing selected, or with no session, says why and sends nothing', async () => {
+test('a send with nothing selected says why and sends nothing', async () => {
   const fake = mount({ [CONTEXT]: context([notes({ included: false })], ''), '/v1/sessions': sessions })
   fireEvent.click(await sendButton())
   expect((await screen.findByRole('alert')).textContent).toContain('Nothing selected.')
-  cleanup()
+  expect(fake.calls.filter((c) => c.method === 'POST')).toEqual([])
+})
 
-  const none = mount({ [CONTEXT]: context([notes()]), '/v1/sessions': [sessions[2]] })
+test('with no session in the worktree, the footer says so before anything is sent', async () => {
+  mount({ [CONTEXT]: context([notes()]), '/v1/sessions': [sessions[2]] })
+  expect(await screen.findByText('No session is running in this worktree.')).toBeTruthy()
   expect(screen.queryByRole('combobox', { name: 'Session' })).toBeNull()
+  expect(((await sendButton()) as HTMLButtonElement).disabled).toBe(true)
+})
+
+test('the pill compares against what the service says it sent', async () => {
+  const fake = mount({ [CONTEXT]: context([notes()]), '/v1/sessions': sessions, 'POST /v1/sessions/s2/context': sent(false, { notes: '## Notes\nnewer' }) })
   fireEvent.click(await sendButton())
-  expect((await screen.findByRole('alert')).textContent).toContain('No session is running in this worktree.')
-  expect([...fake.calls, ...none.calls].filter((c) => c.method === 'POST')).toEqual([])
+  await screen.findByText('Sent.')
+  await waitFor(() => expect(pill()).toBe('1 change since you sent it'))
+  fake.routes[CONTEXT] = context([notes({ compact: '## Notes\nnewer' })])
+  fake.emit('notes:changed', { scope: 'global' })
+  await waitFor(() => expect(pill()).toBe('Sent just now'))
 })
 
 test('the pill counts the sections that changed since the send, per session', async () => {
   const docs = (compact: string): ContextSectionState => ({ ...notes(), id: 'docs', label: 'Docs', compact })
-  const fake = mount({ [CONTEXT]: context([pr(), notes(), docs('## Docs\nv1')]), '/v1/sessions': sessions, 'POST /v1/sessions/s2/context': { queued: false } })
+  const fake = mount({ [CONTEXT]: context([pr(), notes(), docs('## Docs\nv1')]), '/v1/sessions': sessions, 'POST /v1/sessions/s2/context': sent(false, { notes: notes().compact, docs: '## Docs\nv1' }) })
   fireEvent.click(await sendButton())
   await waitFor(() => expect(pill()).toBe('Sent just now'))
 
