@@ -21,9 +21,10 @@ import {
   type DatabaseTable,
   type DatabaseWrite,
 } from '../contract.ts'
+import { qid, relation } from '../sql.ts'
 import { completeSql } from './completions.ts'
 import { connectionUrl, hasConnectionSource } from './connection-url.ts'
-import { cellOf, column, deleteStatement, insertStatement, keyOf, primaryKey, qid, updateStatement, valuesOf, type Statement } from './edits.ts'
+import { cellOf, column, deleteStatement, insertStatement, keyOf, primaryKey, updateStatement, valuesOf, type Statement } from './edits.ts'
 import { DatabaseEngine, type CatalogTable } from './engine.ts'
 import { claudeSqlGenerator, generateInput, stripSqlFences, systemPrompt, type SqlGenerator } from './generate.ts'
 import { readSchema } from './schema.ts'
@@ -247,11 +248,10 @@ export function databasePlugin(options: DatabasePluginOptions = {}): ServerPlugi
         const offset = Math.max(0, Math.floor(Number(c.req.query('offset') ?? 0)) || 0)
         return c.json(await run(async (): Promise<DatabaseRows> => {
           const table = await tableOf(c, id)
-          const relation = `${qid(table.schema)}.${qid(table.name)}`
           const keys = table.columns.filter((column) => column.primaryKey).map((column) => qid(column.name))
           const order = keys.length ? ` ORDER BY ${keys.join(', ')}` : ''
-          const page = await engine.query(id, `SELECT * FROM ${relation}${order} LIMIT $1 OFFSET $2`, [MAX_ROWS, offset])
-          const count = await engine.query(id, `SELECT count(*) FROM ${relation}`)
+          const page = await engine.query(id, `SELECT * FROM ${relation(table)}${order} LIMIT $1 OFFSET $2`, [MAX_ROWS, offset])
+          const count = await engine.query(id, `SELECT count(*) FROM ${relation(table)}`)
           return { columns: page.columns, rows: page.rows, total: Number(count.rows[0]?.[0] ?? 0) }
         }))
       })

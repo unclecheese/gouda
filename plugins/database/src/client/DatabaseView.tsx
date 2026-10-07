@@ -24,6 +24,7 @@ import {
   type DatabaseScratch,
   type DatabaseTable,
 } from '../contract.ts'
+import { relation } from '../sql.ts'
 import { savedQueryLabel, type DatabaseApi } from './api.ts'
 import { sqlCompletions } from './completions.ts'
 import { GenerateSqlDialog } from './GenerateSqlDialog.tsx'
@@ -35,8 +36,6 @@ import './database.css'
 type Result = { columns: string[]; rows: DatabaseCell[][]; footer: string }
 
 const count = (n: number): string => new Intl.NumberFormat().format(n)
-
-const qid = (identifier: string): string => `"${identifier.replace(/"/g, '""')}"`
 
 const tableResult = (page: DatabaseRows): Result => ({ columns: page.columns, rows: page.rows, footer: `${count(page.rows.length)} of ${count(page.total)} rows` })
 
@@ -153,7 +152,7 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string; proj
         setResult(tableResult(page))
         setSource({ table, columns })
       })
-      editor?.replace(`SELECT * FROM ${qid(table.schema)}.${qid(table.name)} LIMIT ${MAX_ROWS};`, { expectedText })
+      editor?.replace(`SELECT * FROM ${relation(table)} LIMIT ${MAX_ROWS};`, { expectedText })
     } catch (e) {
       if (mine === selection) setError(messageOf(e))
     }
