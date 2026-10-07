@@ -28,6 +28,7 @@ export type PullRequestViewProps = {
   number: number
   onOpen(url: string): void
   onReconnect(): void
+  onOpenInEditor?(path: string, line?: number): void
 }
 
 /** The Pull request tool: the overview and sections in a column beside the diff. */
@@ -80,7 +81,7 @@ export function PullRequestView(props: PullRequestViewProps) {
           </Show>
         </aside>
         <div class="pr-main">
-          <PrDiff pull={pull} extras={extras} />
+          <PrDiff pull={pull} extras={extras} onOpenInEditor={props.onOpenInEditor} />
         </div>
       </div>
     </Show>

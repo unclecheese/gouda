@@ -1,14 +1,20 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from 'solid-js'
 import { Button, EmptyState, IconButton, Kbd, Label, Spinner } from '@gouda/ui/kit.tsx'
-import type { ChangedFile } from '../contract/changes.ts'
+import type { ChangedFile, FileStatus } from '../contract/changes.ts'
 import type { ChangesApi } from './api.ts'
 import { DiffLines } from './DiffLines.tsx'
-import { diffLines, sections, splitPath, statusLetter, type Entry, type Side } from './model.ts'
+import { diffLines, firstChangedLine, sections, splitPath, statusLetter, type Entry, type Side } from './model.ts'
 import './changes.css'
 
 type Selection = { path: string; side: Side }
 
-export function ChangesView(props: { api: ChangesApi; worktreeId: string; onError(error: unknown): void; onCommitted?(sha: string): void }) {
+export function ChangesView(props: {
+  api: ChangesApi
+  worktreeId: string
+  onError(error: unknown): void
+  onCommitted?(sha: string): void
+  onOpenInEditor?(path: string, line?: number): void
+}) {
   const [files, setFiles] = createSignal<ChangedFile[] | null>(null)
   const [selected, setSelected] = createSignal<Selection | null>(null)
   const [diff, setDiff] = createSignal<string | null>(null)
@@ -148,7 +154,15 @@ export function ChangesView(props: { api: ChangesApi; worktreeId: string; onErro
             </div>
             <div class="changes-diff">
               <Show when={selected()} fallback={<EmptyState icon="changes" title="Select a file" body="Pick a file to see its diff." />}>
-                {(sel) => <DiffView path={sel().path} side={sel().side} diff={diff()} />}
+                {(sel) => (
+                  <DiffView
+                    path={sel().path}
+                    side={sel().side}
+                    status={grouped()[sel().side].find((e) => e.file.path === sel().path)?.status}
+                    diff={diff()}
+                    onOpen={props.onOpenInEditor && ((line) => props.onOpenInEditor?.(sel().path, line))}
+                  />
+                )}
               </Show>
             </div>
             </>
@@ -188,18 +202,22 @@ function FileRow(props: { entry: Entry; side: Side; selected: boolean; busy: boo
   )
 }
 
-function DiffView(props: { path: string; side: Side; diff: string | null }) {
+function DiffView(props: { path: string; side: Side; status?: FileStatus; diff: string | null; onOpen?(line?: number): void }) {
   const lines = createMemo(() => diffLines(props.diff ?? ''))
+  const deleted = () => props.status === 'deleted'
   return (
     <div class="diff">
       <div class="diff-head">
         <span class="diff-path">{props.path}</span>
         <span class="diff-side">{props.side === 'staged' ? 'staged' : 'working tree'}</span>
+        <Show when={props.onOpen}>
+          {(open) => <IconButton icon="editor" title="Open in editor" size={13} disabled={deleted()} onClick={() => open()(firstChangedLine(lines()))} />}
+        </Show>
       </div>
       <Show when={props.diff != null} fallback={<div class="changes-loading"><Spinner /></div>}>
         <Show when={lines().length} fallback={<div class="diff-empty">No textual changes.</div>}>
           <div class="diff-body">
-            <DiffLines rows={lines()} />
+            <DiffLines rows={lines()} onOpen={deleted() ? undefined : props.onOpen} />
           </div>
         </Show>
       </Show>
