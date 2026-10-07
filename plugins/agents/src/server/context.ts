@@ -1,7 +1,86 @@
 import type { Worktree } from '@gouda/protocol/domain.ts'
+import {
+  contextBlock,
+  MAX_CONTEXT_BYTES,
+  type ContextBudget,
+  type ContextItem,
+  type ContextSectionState,
+  type ContextWorktree,
+  type WorktreeContext,
+} from '../contract/context.ts'
 
 /**
- * Text another plugin hands Claude when a session in a worktree starts or resumes, appended to its
- * system prompt. Null or empty adds nothing.
+ * Something Claude is told about a worktree, contributed by the plugin that owns it. When the section
+ * is included, its text is appended to Claude's system prompt as a session starts or resumes.
  */
-export type ContextProvider = (worktree: Worktree) => string | null | Promise<string | null>
+export type ContextSection = {
+  id: string
+  label: string
+  /** Where the section sits in the block, lowest first. */
+  order: number
+  defaultIncluded: boolean
+  budget: ContextBudget
+  items(worktree: Worktree): ContextItem[] | Promise<ContextItem[]>
+  /** The section's text for Claude, from its budgeted items. Empty adds nothing. */
+  format(items: ContextItem[]): string
+}
+
+/** Cuts the text to `max` UTF-8 bytes without splitting a character, ending in an ellipsis. */
+export const truncateBytes = (text: string, max: number): string => {
+  if (Buffer.byteLength(text) <= max) return text
+  return `${Buffer.from(text).subarray(0, Math.max(0, max - Buffer.byteLength('…'))).toString().replace(/�+$/, '')}…`
+}
+
+function applyBudget(items: ContextItem[], budget: ContextBudget): { items: ContextItem[]; omitted: number } {
+  const kept = items.slice(0, budget.maxItems ?? items.length)
+  const trim = (text: string) => (budget.maxBytesPerItem ? truncateBytes(text, budget.maxBytesPerItem) : text)
+  return {
+    omitted: items.length - kept.length,
+    items: kept.map(({ body, details, ...item }) => ({
+      ...item,
+      ...(body != null && budget.overflow !== 'index-only' ? { body: trim(body) } : {}),
+      ...(details ? { details: details.map(trim) } : {}),
+    })),
+  }
+}
+
+export class ContextSections {
+  readonly #sections: ContextSection[]
+
+  constructor(sections: ContextSection[]) {
+    const ids = new Set<string>()
+    for (const { id } of sections) {
+      if (ids.has(id)) throw new Error(`Two context sections share the id '${id}'.`)
+      ids.add(id)
+    }
+    this.#sections = [...sections].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))
+  }
+
+  /** Which sections a `?include=` asks for: `*` for all, ids separated by commas, or nothing for the defaults. */
+  include(raw?: string): Set<string> {
+    if (raw === '*') return new Set(this.#sections.map((s) => s.id))
+    if (!raw?.trim()) return new Set(this.#sections.filter((s) => s.defaultIncluded).map((s) => s.id))
+    return new Set(raw.split(',').map((id) => id.trim()))
+  }
+
+  /** Every section for the worktree, each read and trimmed on its own, and the block of the included ones. */
+  async assemble(worktree: Worktree, repo: string, include: Set<string>): Promise<WorktreeContext> {
+    const sections = await Promise.all(this.#sections.map((section) => this.#read(section, worktree, include.has(section.id))))
+    const frame: ContextWorktree = { id: worktree.id, name: worktree.name, repo, branch: worktree.branch }
+    return { worktree: frame, sections, block: truncateBytes(contextBlock(frame, sections), MAX_CONTEXT_BYTES) }
+  }
+
+  async #read(section: ContextSection, worktree: Worktree, included: boolean): Promise<ContextSectionState> {
+    const state = { id: section.id, label: section.label, defaultIncluded: section.defaultIncluded, included, budget: section.budget }
+    let raw: ContextItem[]
+    try {
+      raw = await section.items(worktree)
+    } catch (error) {
+      return { ...state, items: [], compact: '', omitted: 0, absent: { reason: error instanceof Error ? error.message : String(error) } }
+    }
+    const { items, omitted } = applyBudget(raw, section.budget)
+    const text = section.format(items)
+    const marker = section.budget.overflow === 'omit-with-marker' && omitted ? `\n- … ${omitted} more omitted` : ''
+    return { ...state, items, compact: text ? truncateBytes(text + marker, MAX_CONTEXT_BYTES) : '', omitted }
+  }
+}

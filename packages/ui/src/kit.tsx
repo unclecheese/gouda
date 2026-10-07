@@ -368,10 +368,12 @@ export function Facts(props: { items: Fact[]; grouping?: 'rows' }) {
 }
 
 /** A 0–1 fill that warns past 70% and turns red past 90%. */
-export function Meter(props: { value: number; label: string }) {
+/** A bar from 0 to 1 that turns amber from `warnAt` (0.7 unless given) and red above 0.9. */
+export function Meter(props: { value: number; label: string; warnAt?: number }) {
   const value = () => Math.max(0, Math.min(1, props.value || 0))
+  const level = () => (value() > 0.9 ? 'high' : value() >= (props.warnAt ?? 0.7) ? 'warn' : undefined)
   return (
-    <span class="g-meter" role="meter" aria-label={props.label} aria-valuemin={0} aria-valuemax={1} aria-valuenow={value()} data-level={value() > 0.9 ? 'high' : value() > 0.7 ? 'warn' : undefined}>
+    <span class="g-meter" role="meter" aria-label={props.label} aria-valuemin={0} aria-valuemax={1} aria-valuenow={value()} data-level={level()}>
       <span class="g-meter-fill" style={{ width: `${value() * 100}%` }} />
     </span>
   )

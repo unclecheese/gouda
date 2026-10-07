@@ -34,7 +34,8 @@ const rememberedSelection = (worktreeId: string): Selected | null => {
   }
 }
 
-const rememberSelection = (worktreeId: string, selection: Selected) => {
+/** Points the worktree's Notes tool at a note, for the next time it opens. */
+export const rememberSelection = (worktreeId: string, selection: Selected) => {
   try {
     const all = JSON.parse(sessionStorage.getItem(SELECTION_KEY) ?? '{}') as Record<string, Selected>
     sessionStorage.setItem(SELECTION_KEY, JSON.stringify({ ...all, [worktreeId]: selection }))
