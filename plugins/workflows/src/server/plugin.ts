@@ -6,6 +6,7 @@ import { builtinStepKinds, registerStepKind } from './kinds.ts'
 import { workflowRoutes } from './routes.ts'
 import { WorkflowRunner } from './runs/runner.ts'
 import { agentStep } from './steps/agent.ts'
+import { ciLoopStep } from './steps/ci-loop.ts'
 import { humanGate } from './steps/gate.ts'
 import { policyStep, type ChecksSource } from './steps/policy.ts'
 import { WorkflowStore } from './store.ts'
@@ -13,7 +14,7 @@ import { WorkflowStore } from './store.ts'
 export type WorkflowsPluginOptions = {
   /** The folder whose `.gouda/workflows` holds personal workflows. Defaults to the home folder. */
   home?: string
-  /** The github plugin's checks, which `gate-policy` reads. Without it, that kind can't run. */
+  /** The github plugin's checks, which `gate-policy` and `ci-loop` read. Without it, those kinds can't run. */
   github?: ChecksSource
   /** Runs the steps that ask Claude. Without it, a workflow with one can be listed but not run. */
   agents?: Pick<AgentsPlugin, 'executeTurn'>
@@ -29,6 +30,7 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
     'gate-human': humanGate,
     ...(options.github ? { 'gate-policy': policyStep(options.github) } : {}),
     ...(options.agents ? { agent: agentStep(options.agents) } : {}),
+    ...(options.github && options.agents ? { 'ci-loop': ciLoopStep(options.github, options.agents) } : {}),
   })
   return {
     id: 'workflows',

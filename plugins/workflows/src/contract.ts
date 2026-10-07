@@ -191,6 +191,9 @@ export type StepHandlerContext = {
    *  Only steps that finished done appear. */
   upstream: readonly { id: string; name: string; output: string }[]
   emit(event: WorkflowStepEvent): void
+  /** Saves progress on the step's row while it runs, so a step picked back up after a restart resumes
+   *  where it was rather than starting over. */
+  checkpoint(progress: { iteration?: number; sessionId?: string }): void
 }
 
 type StepHandlerData = {
