@@ -221,3 +221,25 @@ test('a run whose deadline passes while it waits for a slot stops at a limit bef
   await held.releaseAll(4)
   expect((await settled(svc, hog)).status).toBe('done')
 })
+
+test('a gate takes no slot, and a run past its deadline while it waits on one stops at a limit', async () => {
+  const { svc, worktree, held } = await boot()
+  write(worktree, 'hog', '', [1, 2, 3, 4].map((n) => step(`h${n}`, 'after = []')).join(''))
+  write(worktree, 'ask', 'max_wall_time_ms = 1000', '[[steps]]\nid = "ok"\nname = "Ok?"\nkind = "gate-human"\n')
+
+  const hog = (await start(svc, worktree, 'repo:hog')).id
+  await waitFor(async () => held.inFlight().length === 4)
+  const ask = (await start(svc, worktree, 'repo:ask')).id
+  const gated = await waitFor(async () => {
+    const run = await read(svc, ask)
+    return run.status === 'gated' ? run : null
+  })
+  expect(statuses(gated)).toEqual({ ok: 'waiting-gate' })
+
+  const run = await settled(svc, ask)
+  expect(run.status).toBe('safety-rail')
+  expect(run.steps.map((s) => [s.status, s.error])).toEqual([['cancelled', 'Safety rail: workflow deadline exhausted.']])
+
+  await held.releaseAll(4)
+  expect((await settled(svc, hog)).status).toBe('done')
+})
