@@ -4,7 +4,7 @@ import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { relative } from 'node:path'
 import { badRequest, HttpError, notFound } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
-import type { EditorEntry, EditorFile, EditorListing, EditorSaved, EditorWrite } from '../contract/editor.ts'
+import type { EditorEntry, EditorFile, EditorFiles, EditorListing, EditorSaved, EditorWrite } from '../contract/editor.ts'
 import { resolveInRoot } from './confine.ts'
 import { lineMarkers, uncommittedMarkers, type LineMarkerProvider } from './markers.ts'
 
@@ -61,6 +61,14 @@ export function editorPlugin(options: EditorPluginOptions = {}): ServerPlugin {
           .map((d): EditorEntry => ({ name: d.name, dir: d.isDirectory() }))
           .sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name) : a.dir ? -1 : 1))
         return c.json({ entries } satisfies EditorListing)
+      })
+
+      app.get('/v1/worktrees/:id/editor/files', async (c) => {
+        const { worktree } = confine(c.req.param('id'), '')
+        const out = await ctx.git.run(worktree.path, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { timeoutMs: 10_000 }).catch(() => {
+          throw new HttpError(500, 'files_failed', "Couldn't list this worktree's files.")
+        })
+        return c.json({ files: [...new Set(out.split('\0').filter(Boolean))] } satisfies EditorFiles)
       })
 
       app.get('/v1/worktrees/:id/editor/read', async (c) => {

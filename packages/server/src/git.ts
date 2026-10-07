@@ -18,8 +18,8 @@ export class Git {
     this.#env = { ...env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' }
   }
 
-  async run(cwd: string, args: string[]): Promise<string> {
-    const result = await exec('git', args, { cwd, env: this.#env })
+  async run(cwd: string, args: string[], options: { timeoutMs?: number } = {}): Promise<string> {
+    const result = await exec('git', args, { cwd, env: this.#env, timeoutMs: options.timeoutMs })
     if (result.code !== 0) throw new GitError(args, result.stderr)
     return result.stdout
   }
