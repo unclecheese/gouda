@@ -19,6 +19,7 @@ export class GitStatusObserver {
   readonly #poll: ReturnType<typeof setInterval>
   #closed = false
   readonly #seq = new Map<string, number>()
+  readonly #forced = new Set<string>()
 
   constructor(deps: { git: Git; events: EventBus; worktrees: WorktreeStore }) {
     this.#git = deps.git
@@ -67,7 +68,9 @@ export class GitStatusObserver {
     for (const timer of this.#timers.values()) clearTimeout(timer)
   }
 
-  async refresh(worktree: Worktree): Promise<GitStatus | null> {
+  /** With `force`, publishes even when the status reads the same, for a change the counts can't show. */
+  async refresh(worktree: Worktree, options: { force?: boolean } = {}): Promise<GitStatus | null> {
+    if (options.force) this.#forced.add(worktree.id)
     const seq = (this.#seq.get(worktree.id) ?? 0) + 1
     this.#seq.set(worktree.id, seq)
     let status: GitStatus
@@ -83,7 +86,7 @@ export class GitStatusObserver {
     if (current && status.branch) this.#worktrees.followBranch(worktree.id, status.branch)
     const previous = this.#statuses.get(worktree.id)
     this.#statuses.set(worktree.id, status)
-    if (JSON.stringify(previous) !== JSON.stringify(status)) {
+    if (this.#forced.delete(worktree.id) || JSON.stringify(previous) !== JSON.stringify(status)) {
       this.#events.publish('git:status', { worktreeId: worktree.id, status })
     }
     return status
