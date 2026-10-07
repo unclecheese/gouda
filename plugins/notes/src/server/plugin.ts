@@ -1,10 +1,10 @@
 import { join } from 'node:path'
 import type { Context } from 'hono'
-import type { Worktree } from '@gouda/protocol/domain.ts'
+import type { ContextSection } from '@gouda/plugin-agents/server/context.ts'
 import { badRequest } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { NoteLocation } from '../contract/notes.ts'
-import { notesContext } from './context.ts'
+import { notesSection } from './context.ts'
 import { NotesStore } from './store.ts'
 
 const bodyOf = async (c: Context): Promise<Record<string, unknown>> => {
@@ -13,15 +13,15 @@ const bodyOf = async (c: Context): Promise<Record<string, unknown>> => {
 }
 
 export type NotesPlugin = ServerPlugin & {
-  /** The included notes for a worktree, for Claude's system prompt. */
-  context(worktree: Worktree): Promise<string | null>
+  /** The worktree's included notes, as a section of what Claude is told. */
+  contextSection: ContextSection
 }
 
 export function notesPlugin(): NotesPlugin {
   let store: NotesStore | null = null
   return {
     id: 'notes',
-    context: async (worktree) => (store ? notesContext(store, worktree) : null),
+    contextSection: notesSection(() => store),
     init(ctx) {
       const notes = new NotesStore(join(ctx.dataDir, 'notes'), (location) => ctx.events.publish('notes:changed', location))
       store = notes

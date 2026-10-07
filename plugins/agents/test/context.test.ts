@@ -5,7 +5,8 @@ import { afterEach, expect, test } from 'vitest'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import { waitFor } from '@gouda/server/test/helpers.ts'
 import type { TestService } from '@gouda/server/testkit'
-import type { ContextProvider } from '../src/server/context.ts'
+import type { ContextItem, WorktreeContext } from '../src/contract/context.ts'
+import type { ContextSection } from '../src/server/context.ts'
 import { bootWithAgents, newSession, primaryWorktree, sessionStarts, turn } from './support.ts'
 
 const running: TestService[] = []
@@ -13,51 +14,175 @@ afterEach(async () => {
   for (const svc of running.splice(0)) await svc.close()
 })
 
-async function boot(context: ContextProvider[], options: { dataDir?: string; agentState?: string } = {}) {
-  const { svc, agentState } = await bootWithAgents({ ...options, context })
+async function boot(sections: ContextSection[], options: { dataDir?: string; agentState?: string } = {}) {
+  const { svc, agentState } = await bootWithAgents({ ...options, sections })
   running.push(svc)
   return { svc, agentState }
 }
 
-test('context providers reach Claude as a system prompt append when a session starts', async () => {
-  const seen: Worktree[] = []
+const lines = (heading: string) => (items: ContextItem[]) =>
+  items.length ? [`## ${heading}`, ...items.map((item) => `- ${item.label}${item.body ? `: ${item.body}` : ''}`)].join('\n') : ''
+
+const section = (id: string, extra: Partial<ContextSection> = {}): ContextSection => ({
+  id,
+  label: id[0]!.toUpperCase() + id.slice(1),
+  order: 10,
+  defaultIncluded: true,
+  budget: { maxItems: 10, maxBytesPerItem: 2000, overflow: 'truncate-tail' },
+  items: () => [{ id: `${id}-1`, kind: 'thing', label: `${id} one` }],
+  format: lines(id),
+  ...extra,
+})
+
+const contextOf = async (svc: TestService, worktree: Worktree, query = '') => {
+  const res = await svc.get(`/v1/worktrees/${worktree.id}/context${query}`)
+  expect(res.status).toBe(200)
+  return res.body as WorktreeContext
+}
+
+const heading = (worktree: Worktree) => `# Worktree: ${worktree.name} (repo · ${worktree.branch})`
+
+test('the default sections reach Claude as a system prompt append when a session starts', async () => {
+  const seen: string[] = []
   const { svc, agentState } = await boot([
-    (worktree) => {
-      seen.push(worktree)
-      return 'first part'
-    },
-    async () => 'second part',
+    section('notes', {
+      order: 30,
+      items: (worktree) => {
+        seen.push(worktree.id)
+        return [{ id: 'n', kind: 'plan', label: 'Plan', body: 'Read it' }]
+      },
+    }),
+    section('pr', { order: 10, defaultIncluded: false }),
+    section('docs', { order: 20 }),
   ])
   const worktree = await primaryWorktree(svc)
   await turn(svc, (await newSession(svc, worktree)).id, 'echo hi')
-  expect(sessionStarts(agentState)).toEqual([{ method: 'new', meta: { systemPrompt: { append: 'first part\n\nsecond part' } } }])
-  expect(seen.map((w) => w.id)).toEqual([worktree.id])
+  expect(sessionStarts(agentState)).toEqual([
+    { method: 'new', meta: { systemPrompt: { append: `${heading(worktree)}\n\n## docs\n- docs one\n\n## notes\n- Plan: Read it` } } },
+  ])
+  expect(seen).toEqual([worktree.id])
 })
 
-test('a resumed session asks the providers again', async () => {
+test('a resumed session gets the sections again', async () => {
   const dataDir = await mkdtemp(join(tmpdir(), 'gouda-context-'))
   const agentState = await mkdtemp(join(tmpdir(), 'gouda-agent-'))
-  let text = 'before'
-  const first = await boot([() => text], { dataDir, agentState })
-  const session = await newSession(first.svc, await primaryWorktree(first.svc))
+  let label = 'before'
+  const notes = () => section('notes', { items: () => [{ id: 'n', kind: 'plan', label }] })
+  const first = await boot([notes()], { dataDir, agentState })
+  const worktree = await primaryWorktree(first.svc)
+  const session = await newSession(first.svc, worktree)
   await turn(first.svc, session.id, 'echo hi')
   await first.svc.service.close()
 
-  text = 'after'
-  const second = await boot([() => text], { dataDir, agentState })
+  label = 'after'
+  const second = await boot([notes()], { dataDir, agentState })
   await turn(second.svc, session.id, 'echo again')
-  expect(sessionStarts(agentState)).toEqual([
-    { method: 'new', meta: { systemPrompt: { append: 'before' } } },
-    { method: 'load', meta: { systemPrompt: { append: 'after' } } },
+  expect(sessionStarts(agentState).map((start) => [start.method, start.meta?.systemPrompt?.append])).toEqual([
+    ['new', `${heading(worktree)}\n\n## notes\n- before`],
+    ['load', `${heading(worktree)}\n\n## notes\n- after`],
   ])
 })
 
 test('with nothing to say, a session starts without an append', async () => {
-  const { svc, agentState } = await boot([() => null, () => '', () => {
-    throw new Error('provider broke')
-  }])
+  const { svc, agentState } = await boot([
+    section('empty', { items: () => [] }),
+    section('broken', {
+      items: () => {
+        throw new Error('provider broke')
+      },
+    }),
+    section('off', { defaultIncluded: false }),
+  ])
   const session = await newSession(svc, await primaryWorktree(svc))
   await waitFor(async () => sessionStarts(agentState).length === 1)
   await turn(svc, session.id, 'echo hi')
   expect(sessionStarts(agentState)).toEqual([{ method: 'new', meta: null }])
+})
+
+test('the context route reports every section, what it would add, and the block of the included ones', async () => {
+  const note: ContextItem = {
+    id: 'n', kind: 'plan', label: 'Plan', body: 'Read it', details: ['Worktree'], jump: { tool: 'notes', label: 'Edit in Notes', scope: 'worktree', id: 'plan' },
+  }
+  const { svc } = await boot([
+    section('notes', { label: 'Notes', order: 30, items: async () => [note] }),
+    section('pr', { label: 'Pull request', order: 10, defaultIncluded: false }),
+  ])
+  const worktree = await primaryWorktree(svc)
+  expect(await contextOf(svc, worktree)).toEqual({
+    worktree: { id: worktree.id, name: worktree.name, repo: 'repo', branch: worktree.branch },
+    sections: [
+      {
+        id: 'pr', label: 'Pull request', defaultIncluded: false, included: false,
+        budget: { maxItems: 10, maxBytesPerItem: 2000, overflow: 'truncate-tail' },
+        items: [{ id: 'pr-1', kind: 'thing', label: 'pr one' }], compact: '## pr\n- pr one', omitted: 0,
+      },
+      {
+        id: 'notes', label: 'Notes', defaultIncluded: true, included: true,
+        budget: { maxItems: 10, maxBytesPerItem: 2000, overflow: 'truncate-tail' },
+        items: [note], compact: '## notes\n- Plan: Read it', omitted: 0,
+      },
+    ],
+    block: `${heading(worktree)}\n\n## notes\n- Plan: Read it`,
+  })
+})
+
+test('include picks the sections in the block, and a section reads the same either way', async () => {
+  const { svc } = await boot([section('a', { order: 1 }), section('b', { order: 2, defaultIncluded: false })])
+  const worktree = await primaryWorktree(svc)
+  const all = await contextOf(svc, worktree, '?include=*')
+  const onlyB = await contextOf(svc, worktree, '?include=b')
+  expect(all.sections.map((s) => s.included)).toEqual([true, true])
+  expect(all.block).toBe(`${heading(worktree)}\n\n## a\n- a one\n\n## b\n- b one`)
+  expect(onlyB.sections.map((s) => s.included)).toEqual([false, true])
+  expect(onlyB.block).toBe(`${heading(worktree)}\n\n## b\n- b one`)
+  expect(onlyB.sections.map((s) => s.compact)).toEqual(all.sections.map((s) => s.compact))
+  expect((await contextOf(svc, worktree, '?include=')).block).toBe(`${heading(worktree)}\n\n## a\n- a one`)
+})
+
+test('budgets cap the items and trim each body and detail to its bytes', async () => {
+  const many = (n: number, body: string): ContextItem[] =>
+    Array.from({ length: n }, (_, i) => ({ id: `${i}`, kind: 'k', label: `item ${i}`, body, details: [body] }))
+  const { svc } = await boot([
+    section('tail', { order: 1, budget: { maxItems: 2, maxBytesPerItem: 10, overflow: 'truncate-tail' }, items: () => many(3, 'é'.repeat(10)) }),
+    section('marker', { order: 2, budget: { maxItems: 1, overflow: 'omit-with-marker' }, items: () => many(4, 'kept whole') }),
+    section('index', { order: 3, budget: { maxItems: 5, overflow: 'index-only' }, items: () => many(2, 'dropped') }),
+  ])
+  const [tail, marker, index] = (await contextOf(svc, await primaryWorktree(svc), '?include=*')).sections
+  expect(tail!.omitted).toBe(1)
+  expect(tail!.items.map((item) => [item.body, item.details])).toEqual([['ééé…', ['ééé…']], ['ééé…', ['ééé…']]])
+  expect(tail!.compact).toBe('## tail\n- item 0: ééé…\n- item 1: ééé…')
+  expect(marker!.omitted).toBe(3)
+  expect(marker!.compact).toBe('## marker\n- item 0: kept whole\n- … 3 more omitted')
+  expect(index!.items.map((item) => item.body)).toEqual([undefined, undefined])
+  expect(index!.compact).toBe('## index\n- item 0\n- item 1')
+})
+
+test('a section that throws is absent with its reason, and the others still render', async () => {
+  const { svc } = await boot([
+    section('broken', {
+      order: 1,
+      items: async () => {
+        throw new Error('The mirror is offline.')
+      },
+    }),
+    section('fine', { order: 2 }),
+  ])
+  const worktree = await primaryWorktree(svc)
+  const context = await contextOf(svc, worktree)
+  expect(context.sections[0]).toMatchObject({ id: 'broken', items: [], compact: '', omitted: 0, absent: { reason: 'The mirror is offline.' } })
+  expect(context.block).toBe(`${heading(worktree)}\n\n## fine\n- fine one`)
+})
+
+test('the block is capped at 512 KiB', async () => {
+  const big = (id: string, order: number) =>
+    section(id, { order, budget: { overflow: 'truncate-tail' }, items: () => [{ id, kind: 'k', label: id, body: 'x'.repeat(300 * 1024) }] })
+  const { svc } = await boot([big('a', 1), big('b', 2)])
+  const context = await contextOf(svc, await primaryWorktree(svc))
+  expect(new TextEncoder().encode(context.block).byteLength).toBe(512 * 1024)
+  expect(context.block.endsWith('x…')).toBe(true)
+  expect(context.sections.map((s) => s.compact.length)).toEqual([300 * 1024 + 10, 300 * 1024 + 10])
+})
+
+test('two sections with one id are refused', async () => {
+  await expect(boot([section('a'), section('a')])).rejects.toThrow(/'a'/)
 })
