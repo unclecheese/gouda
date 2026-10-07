@@ -12,6 +12,7 @@ import { ArchiveDialog } from '../views/ArchiveDialog.tsx'
 import { worktreeMenu } from '../state/worktrees.ts'
 import { Agent, createAgentTranscripts } from './Agent.tsx'
 import { Changes } from './Changes.tsx'
+import { Database } from './Database.tsx'
 import { Docker, DockerTool } from './Docker.tsx'
 import { Notes } from './Notes.tsx'
 import { PullRequest } from './PullRequest.tsx'
@@ -63,6 +64,7 @@ export function Shell() {
           archive={() => <ArchiveView />}
           docker={() => <Docker />}
           dockerTool={() => <DockerTool />}
+          database={() => <Database />}
           usage={() => <UsageMeter limits={app.limits()} />}
           onResumeSession={setResuming}
         />

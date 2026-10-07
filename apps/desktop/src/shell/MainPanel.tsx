@@ -16,6 +16,7 @@ export type MainSlots = {
   archive: () => JSX.Element
   docker: () => JSX.Element
   dockerTool: () => JSX.Element
+  database: () => JSX.Element
   usage: () => JSX.Element
   onResumeSession(worktree: Worktree): void
 }
@@ -112,6 +113,7 @@ export function MainPanel(props: MainSlots) {
                 <Match when={tool().id === 'changes'}>{props.changes()}</Match>
                 <Match when={tool().id === 'terminal'}>{props.terminal()}</Match>
                 <Match when={tool().id === 'docker'}>{props.dockerTool()}</Match>
+                <Match when={tool().id === 'database'}>{props.database()}</Match>
               </Switch>
             </>
           )}

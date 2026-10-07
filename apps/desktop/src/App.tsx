@@ -36,9 +36,9 @@ export function App() {
   )
 }
 
-type Command = 'settings' | 'new-session' | 'close-session' | 'notes' | 'pull-request'
+type Command = 'settings' | 'new-session' | 'close-session' | 'notes' | 'pull-request' | 'database'
 
-const KEYS: Record<string, Command> = { ',': 'settings', t: 'new-session', w: 'close-session', '⇧d': 'notes', '⇧r': 'pull-request' }
+const KEYS: Record<string, Command> = { ',': 'settings', t: 'new-session', w: 'close-session', '⇧d': 'notes', '⇧r': 'pull-request', '⇧j': 'database' }
 
 /** ⌘ shortcuts. In the app they arrive from the native menu; in a plain browser, from keydown. */
 function Shortcuts() {
@@ -51,6 +51,9 @@ function Shortcuts() {
     else if (command === 'pull-request') {
       const worktree = app.worktree()
       if (worktree && app.data.prs[worktree.id]) app.setUi({ tool: 'pr', section: null })
+    }
+    else if (command === 'database') {
+      if (app.database(app.worktree()?.id)) app.setUi({ tool: 'database', section: null })
     }
     else {
       const session = app.session()
