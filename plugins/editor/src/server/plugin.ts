@@ -4,12 +4,15 @@ import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { relative } from 'node:path'
 import { badRequest, HttpError, notFound } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
+import type { Terminals } from '@gouda/plugin-terminal/server/terminals.ts'
 import type { EditorEntry, EditorFile, EditorListing, EditorSaved, EditorWrite } from '../contract/editor.ts'
 import { resolveInRoot } from './confine.ts'
 import { lineMarkers, uncommittedMarkers, type LineMarkerProvider } from './markers.ts'
 
 export type { LineMarkerProvider } from './markers.ts'
 
+/** `$1` is the file, so its path never passes through the shell's parser. */
+const EDITOR_COMMAND = 'exec ${EDITOR:-${VISUAL:-vi}} "$1"'
 const HIDDEN = new Set(['.git', 'node_modules'])
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
@@ -35,6 +38,8 @@ const missing = (error: unknown) => {
 export type EditorPluginOptions = {
   /** Gutter marker sources beyond the built-in uncommitted lines. */
   markers?: LineMarkerProvider[]
+  /** Where `$EDITOR` runs, from the terminal plugin. */
+  terminals?: () => Pick<Terminals, 'create'> | null
 }
 
 export function editorPlugin(options: EditorPluginOptions = {}): ServerPlugin {
@@ -79,6 +84,16 @@ export function editorPlugin(options: EditorPluginOptions = {}): ServerPlugin {
           return { worktree, abs, path: relative(worktree.path, abs) }
         }
         return c.json(await lineMarkers(providers, resolve, revision))
+      })
+
+      app.post('/v1/worktrees/:id/editor/terminal', async (c) => {
+        const body = (await c.req.json().catch(() => null)) as { path?: unknown } | null
+        if (typeof body?.path !== 'string' || !body.path) throw badRequest('invalid_path', 'Say which file to edit.')
+        const { worktree, abs } = confine(c.req.param('id'), body.path)
+        const terminals = options.terminals?.()
+        if (!terminals) throw new HttpError(503, 'terminals_unavailable', "Terminals aren't available.")
+        const title = `Editing ${relative(worktree.path, abs)}`
+        return c.json(terminals.create(worktree.id, worktree.path, { command: EDITOR_COMMAND, args: [abs], title, unlisted: true }), 201)
       })
 
       app.put('/v1/worktrees/:id/editor/file', async (c) => {
