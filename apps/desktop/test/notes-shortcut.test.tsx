@@ -47,9 +47,9 @@ test('⌘⇧D in the native menu opens Notes', async () => {
   expect(await screen.findByLabelText('Note title')).toBeTruthy()
 })
 
-test('⌘⇧D opens Notes in a plain browser', async () => {
+test('⌘⇧D opens Notes in a plain browser, whichever case the browser reports', async () => {
   mount()
   await waitFor(() => expect(document.querySelector('.main-title')).toBeTruthy())
-  fireEvent.keyDown(window, { key: 'D', metaKey: true, shiftKey: true })
+  fireEvent.keyDown(window, { key: 'd', metaKey: true, shiftKey: true })
   expect(await screen.findByLabelText('Note title')).toBeTruthy()
 })
