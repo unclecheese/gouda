@@ -2,11 +2,13 @@ export type Endpoint = { port: number; token: string }
 
 export type EventHandler = (payload: any, channel: string) => void
 
+export type RequestOptions = { signal?: AbortSignal }
+
 export type ApiClient = {
   get<T>(path: string): Promise<T>
   /** A GET for raw bytes, such as an image to show through `URL.createObjectURL`. */
   blob(path: string): Promise<Blob>
-  post<T>(path: string, body?: unknown): Promise<T>
+  post<T>(path: string, body?: unknown, options?: RequestOptions): Promise<T>
   put<T>(path: string, body: unknown): Promise<T>
   patch<T>(path: string, body: unknown): Promise<T>
   del<T>(path: string): Promise<T>
@@ -49,9 +51,10 @@ export function createApiClient(endpoint: Endpoint): ApiClient & { close(): void
   }
   connect()
 
-  async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  async function request<T>(method: string, path: string, body?: unknown, options: RequestOptions = {}): Promise<T> {
     const res = await fetch(base + path, {
       method,
+      signal: options.signal,
       headers: {
         authorization: `Bearer ${endpoint.token}`,
         ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
@@ -74,7 +77,7 @@ export function createApiClient(endpoint: Endpoint): ApiClient & { close(): void
       }
       return res.blob()
     },
-    post: (path, body) => request('POST', path, body ?? {}),
+    post: (path, body, options) => request('POST', path, body ?? {}, options),
     put: (path, body) => request('PUT', path, body),
     patch: (path, body) => request('PATCH', path, body),
     del: (path) => request('DELETE', path),

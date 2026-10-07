@@ -9,6 +9,7 @@ import type { DockerWorktreeSummary } from '@gouda/plugin-docker/contract.ts'
 import type { Toast } from '@gouda/ui/kit.tsx'
 import type { ApiClient } from '../api/client.ts'
 import { playNeedsInputChime } from './chime.ts'
+import { createEditorRequests } from './editor.ts'
 import { createUiStore } from './ui.ts'
 
 export type AppData = {
@@ -109,6 +110,7 @@ function createApp(api: ApiClient) {
   window.addEventListener('focus', onFocus)
   unsubscribers.push(() => window.removeEventListener('focus', onFocus))
   onCleanup(() => unsubscribers.forEach((off) => off()))
+  const editorRequests = createEditorRequests()
 
   return {
     api,
@@ -121,6 +123,7 @@ function createApp(api: ApiClient) {
     limits,
     docker,
     database,
+    editorRequests,
     sessionsFor,
     session,
     drafts,

@@ -2,15 +2,16 @@ import type { Text } from '@codemirror/state'
 import { batch, createEffect, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js'
 import { CodeEditor } from '@gouda/ui/code-editor/CodeEditor.tsx'
 import type { CodeDocument } from '@gouda/ui/code-editor/document.ts'
-import { EmptyState, Icon, Label } from '@gouda/ui/kit.tsx'
+import { EmptyState, Icon, Tabs } from '@gouda/ui/kit.tsx'
 import type { EditorFile, EditorListing, EditorSaved } from '../contract/editor.ts'
 import { imageType } from '../contract/image.ts'
 import type { LineMarkers } from '../contract/markers.ts'
-import type { EditorApi } from './api.ts'
+import type { EditorApi, EditorRequest } from './api.ts'
 import { EditorActions } from './EditorActions.tsx'
 import { FileTree, type RevealRequest } from './FileTree.tsx'
 import { ImagePreview } from './ImagePreview.tsx'
 import { lineMarkersEffect, lineMarkersExtension } from './line-markers.ts'
+import { SearchPanel } from './SearchPanel.tsx'
 import { editorSession, onCloseTab } from './session.ts'
 import { closeTab, openTab, pinTab, readTabs, writeTabs, type OpenTabs } from './tabs.ts'
 import './editor.css'
@@ -23,12 +24,17 @@ const sha256 = async (text: string) => {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
+type SidebarTab = 'files' | 'search'
+
 export function EditorView(props: {
   api: EditorApi
   worktreeId: string
   worktreePath: string
   onAddToMessage(reference: string): void
   onNotify(message: string): void
+  /** A request from elsewhere in the app, handled once; `onRequestTaken` lets the caller drop it. */
+  request?: EditorRequest | null
+  onRequestTaken?(): void
 }) {
   const base = `/v1/worktrees/${props.worktreeId}/editor`
   const query = (path: string) => `?path=${encodeURIComponent(path)}`
@@ -45,7 +51,10 @@ export function EditorView(props: {
   const [reveal, setReveal] = createSignal<RevealRequest | null>(null)
   // Files read from disk since this mount opened their tab. Any other file is read before it shows.
   const loaded = new Set<string>()
+  const [sidebar, setSidebar] = createSignal<SidebarTab>('files')
+  const [lineToReveal, setLineToReveal] = createSignal<{ path: string; line: number } | null>(null)
   let root!: HTMLDivElement
+  let searchPanel!: HTMLDivElement
 
   const active = () => tabs().active
   const image = () => {
@@ -123,7 +132,26 @@ export function EditorView(props: {
     update(closeTab(tabs(), path))
   }
 
+  const openAt = (path: string, line?: number) => {
+    setLineToReveal(line === undefined ? null : { path, line })
+    update(openTab(tabs(), path, true))
+  }
+
   createEffect(on(active, (path) => path && !image() && void load(path)))
+  createEffect(() => {
+    const doc = document()
+    const target = lineToReveal()
+    if (!doc || doc.key !== target?.path) return
+    setLineToReveal(null)
+    doc.revealLine(target.line)
+  })
+  createEffect(on(() => props.request, (request) => {
+    if (!request) return
+    props.onRequestTaken?.()
+    if ('open' in request) return openAt(request.open.path, request.open.line)
+    setSidebar('search')
+    queueMicrotask(() => searchPanel.querySelector('input')?.focus())
+  }))
   createEffect(() => {
     const edited = document()
     if (edited?.dirty()) setTabs((current) => pinTab(current, edited.key))
@@ -138,14 +166,19 @@ export function EditorView(props: {
     <Show when={!missing()} fallback={<EmptyState icon="folder" title="Can't find this worktree's files" body="Its folder isn't where Gouda expects it." />}>
       <div class="editor" ref={root}>
         <div class="editor-sidebar">
-          <div class="editor-sidebar-head"><Label>Files</Label></div>
-          <FileTree
-            list={list}
-            selected={active()}
-            reveal={reveal()}
-            onOpen={(path) => update(openTab(tabs(), path, true))}
-            onPin={(path) => update(openTab(tabs(), path, false))}
-          />
+          <Tabs label="Sidebar" tabs={[{ id: 'files', label: 'Files' }, { id: 'search', label: 'Search' }]} active={sidebar()} onChange={setSidebar} />
+          <div class="editor-sidebar-panel" hidden={sidebar() !== 'files'}>
+            <FileTree
+              list={list}
+              selected={active()}
+              reveal={reveal()}
+              onOpen={(path) => update(openTab(tabs(), path, true))}
+              onPin={(path) => update(openTab(tabs(), path, false))}
+            />
+          </div>
+          <div class="editor-sidebar-panel" hidden={sidebar() !== 'search'} ref={searchPanel}>
+            <SearchPanel api={props.api} worktreeId={props.worktreeId} active={sidebar() === 'search'} onOpen={openAt} />
+          </div>
         </div>
         <div class="editor-main">
           <Show when={tabs().files.length}>
@@ -186,7 +219,10 @@ export function EditorView(props: {
                     path={path()}
                     document={document()}
                     worktreePath={props.worktreePath}
-                    onReveal={(path) => setReveal({ path })}
+                    onReveal={(path) => {
+                      setSidebar('files')
+                      setReveal({ path })
+                    }}
                     onAddToMessage={props.onAddToMessage}
                     onNotify={props.onNotify}
                   />

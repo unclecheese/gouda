@@ -135,13 +135,15 @@ test('with no session running, adding to the message says so and stays in the Ed
   expect(screen.getByRole('textbox', { name: 'Contents of src/a.txt' })).toBeTruthy()
 })
 
-test('reveal opens the folders down to the active file and selects it', async () => {
+test('reveal shows the Files tab, opens the folders down to the active file and selects it', async () => {
   localStorage.setItem('gouda.editor.tabs.w1', JSON.stringify({ files: [{ path: 'src/lib/deep.txt', ephemeral: false }], active: 'src/lib/deep.txt' }))
   mount()
   await openTool('Editor')
   await shown('src/lib/deep.txt')
   expect(tree().queryByRole('button', { name: 'deep.txt' })).toBeNull()
+  fireEvent.click(screen.getByRole('tab', { name: 'Search' }))
   await command('Reveal in file tree')
+  expect(screen.getByRole('tab', { name: 'Files' }).getAttribute('aria-selected')).toBe('true')
   await waitFor(() => expect(row('deep.txt').hasAttribute('data-selected')).toBe(true))
   expect(row('src').getAttribute('aria-expanded')).toBe('true')
   expect(row('lib').getAttribute('aria-expanded')).toBe('true')
