@@ -1,4 +1,4 @@
-import { createSignal, Show } from 'solid-js'
+import { createSignal, Show, type JSX } from 'solid-js'
 import type { CodeDocument } from '@gouda/ui/code-editor/document.ts'
 import { ContextMenu, IconButton } from '@gouda/ui/kit.tsx'
 import { fileReference } from './reference.ts'
@@ -11,6 +11,7 @@ export function EditorActions(props: {
   onReveal(path: string): void
   onAddToMessage(reference: string): void
   onNotify(message: string): void
+  children?: JSX.Element
 }) {
   const [menu, setMenu] = createSignal<{ x: number; y: number } | null>(null)
 
@@ -23,6 +24,7 @@ export function EditorActions(props: {
 
   return (
     <div class="editor-tab-actions">
+      {props.children}
       <Show when={props.document}>
         {(document) => (
           <IconButton

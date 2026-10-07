@@ -13,11 +13,16 @@
   "dependencies": {
     "@codemirror/state": "catalog:",
     "@codemirror/view": "catalog:",
+    "@gouda/plugin-terminal": "workspace:*",
     "@gouda/protocol": "workspace:*",
     "@gouda/server": "workspace:*",
     "@gouda/ui": "workspace:*",
     "@vscode/ripgrep": "^1.18.0",
     "hono": "catalog:",
     "solid-js": "catalog:"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.2",
+    "ws": "^8.22.0"
   }
 }

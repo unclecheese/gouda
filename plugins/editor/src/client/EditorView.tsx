@@ -1,17 +1,19 @@
 import { EditorState, type Text } from '@codemirror/state'
 import { EditorView as CodeMirrorView } from '@codemirror/view'
-import { batch, createEffect, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js'
+import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js'
 import { CodeEditor } from '@gouda/ui/code-editor/CodeEditor.tsx'
 import type { CodeDocument } from '@gouda/ui/code-editor/document.ts'
-import { Alert, Button, EmptyState, Icon, Tabs } from '@gouda/ui/kit.tsx'
+import { Alert, Button, EmptyState, Icon, IconButton, Tabs } from '@gouda/ui/kit.tsx'
 import type { EditorFile, EditorListing, EditorSaved } from '../contract/editor.ts'
 import { imageType } from '../contract/image.ts'
 import type { LineMarkers } from '../contract/markers.ts'
 import type { EditorApi, EditorRequest } from './api.ts'
 import { EditorActions } from './EditorActions.tsx'
+import { EditorTerminal } from './EditorTerminal.tsx'
 import { FileTree, type FileTreeHandle, type RevealRequest } from './FileTree.tsx'
 import { ImagePreview } from './ImagePreview.tsx'
 import { lineMarkersEffect, lineMarkersExtension } from './line-markers.ts'
+import { readEditorMode, writeEditorMode } from './mode.ts'
 import { dropRecovery, flushRecovery, keepRecovery, recoveredText } from './recovery.ts'
 import { onTreeStale, reloadClean } from './reload.ts'
 import { SearchPanel } from './SearchPanel.tsx'
@@ -169,6 +171,33 @@ export function EditorView(props: {
   }
 
   createEffect(on(active, (path) => path && !image() && void load(path)))
+
+  const [mode, setMode] = createSignal(readEditorMode())
+  // The file whose `$EDITOR` last exited, and its status. It stays in the code editor until the reader asks again.
+  const [quit, setQuit] = createSignal<{ path: string; code: number } | null>(null)
+  const [editing, setEditing] = createSignal<string | null>(null)
+  const wantsTerminal = createMemo(() => (mode() === 'terminal' && !image() && active() !== quit()?.path ? active() : null))
+  const toggleMode = () => {
+    const next = mode() === 'terminal' ? 'graphical' : 'terminal'
+    writeEditorMode(next)
+    batch(() => {
+      setQuit(null)
+      setMode(next)
+    })
+  }
+  createEffect(on(active, () => setQuit(null), { defer: true }))
+  // `$EDITOR` works on the file on disk, so unsaved text is saved before it starts, and the file is read again once it stops.
+  createEffect(on(wantsTerminal, async (path) => {
+    setEditing(null)
+    const pending = path ? pool.get(path) : undefined
+    await pending?.flush().catch(() => {})
+    if (path && wantsTerminal() === path && !pending?.dirty()) setEditing(path)
+  }))
+  createEffect(on(editing, (_, previous) => {
+    if (!previous) return
+    loaded.delete(previous)
+    void load(previous)
+  }))
   createEffect(() => {
     const doc = document()
     const target = lineToReveal()
@@ -274,58 +303,79 @@ export function EditorView(props: {
                     }}
                     onAddToMessage={props.onAddToMessage}
                     onNotify={props.onNotify}
-                  />
+                  >
+                    <IconButton
+                      icon="terminal"
+                      title={'Edit in your terminal editor\nUses $EDITOR'}
+                      aria-label="Edit in your terminal editor"
+                      aria-pressed={mode() === 'terminal'}
+                      active={mode() === 'terminal'}
+                      size={13}
+                      onClick={toggleMode}
+                    />
+                  </EditorActions>
                 )}
               </Show>
             </div>
+          </Show>
+          <Show when={quit()?.code}>
+            {(code) => <div class="editor-alert"><Alert>Your editor exited with status {code()}.</Alert></div>}
           </Show>
           <Show when={image()} keyed>
             {(path) => <ImagePreview api={props.api} worktreeId={props.worktreeId} path={path} />}
           </Show>
           <Show
-            when={document()}
+            when={editing()}
+            keyed
             fallback={
               <Show
-                when={failure()?.path === active() && failure()}
-                fallback={!image() && <EmptyState icon="editor" title="No file open" body="Pick a file from the tree to edit it." />}
+                when={document()}
+                fallback={
+                  <Show
+                    when={failure()?.path === active() && failure()}
+                    fallback={!image() && <EmptyState icon="editor" title="No file open" body="Pick a file from the tree to edit it." />}
+                  >
+                    {(failed) => <EmptyState icon="alert" title={`Can't open ${failed().path}`} body={failed().reason} />}
+                  </Show>
+                }
               >
-                {(failed) => <EmptyState icon="alert" title={`Can't open ${failed().path}`} body={failed().reason} />}
+                {(doc) => (
+                  <>
+                    <div class="editor-head">
+                      <span class="editor-path" title={doc().key}>{doc().key}</span>
+                      <Show when={doc().error()} fallback={
+                        <Show when={unreadable()[doc().key]} fallback={<span class="editor-state">{doc().saving() ? 'Saving…' : doc().dirty() ? 'Edited' : ''}</span>}>
+                          {(reason) => <span class="editor-state" data-error="" role="status">Read-only: {reason()}</span>}
+                        </Show>
+                      }>
+                        {(error) => <span class="editor-state" data-error="" role="alert">Couldn't save: {error()}</span>}
+                      </Show>
+                    </div>
+                    <Show when={doc().held()}>
+                      <div class="editor-recovered">
+                        <Alert
+                          tone="warn"
+                          actions={<>
+                            <Button onClick={() => void doc().save().catch(() => {})}>Save</Button>
+                            <Button variant="quiet" onClick={() => doc().revert()}>Discard</Button>
+                          </>}
+                        >
+                          Unsaved changes from before Gouda closed. They aren't on disk until you save them.
+                        </Alert>
+                      </div>
+                    </Show>
+                    <CodeEditor
+                      document={doc()}
+                      extensions={[lineMarkersExtension, recovery, unreadable()[doc().key] ? readOnly : []]}
+                      label={`Contents of ${doc().key}`}
+                      viewState={viewStates}
+                    />
+                  </>
+                )}
               </Show>
             }
           >
-            {(doc) => (
-              <>
-                <div class="editor-head">
-                  <span class="editor-path" title={doc().key}>{doc().key}</span>
-                  <Show when={doc().error()} fallback={
-                    <Show when={unreadable()[doc().key]} fallback={<span class="editor-state">{doc().saving() ? 'Saving…' : doc().dirty() ? 'Edited' : ''}</span>}>
-                      {(reason) => <span class="editor-state" data-error="" role="status">Read-only: {reason()}</span>}
-                    </Show>
-                  }>
-                    {(error) => <span class="editor-state" data-error="" role="alert">Couldn't save: {error()}</span>}
-                  </Show>
-                </div>
-                <Show when={doc().held()}>
-                  <div class="editor-recovered">
-                    <Alert
-                      tone="warn"
-                      actions={<>
-                        <Button onClick={() => void doc().save().catch(() => {})}>Save</Button>
-                        <Button variant="quiet" onClick={() => doc().revert()}>Discard</Button>
-                      </>}
-                    >
-                      Unsaved changes from before Gouda closed. They aren't on disk until you save them.
-                    </Alert>
-                  </div>
-                </Show>
-                <CodeEditor
-                  document={doc()}
-                  extensions={[lineMarkersExtension, recovery, unreadable()[doc().key] ? readOnly : []]}
-                  label={`Contents of ${doc().key}`}
-                  viewState={viewStates}
-                />
-              </>
-            )}
+            {(path) => <EditorTerminal api={props.api} worktreeId={props.worktreeId} path={path} onExit={(code) => setQuit({ path, code })} />}
           </Show>
         </div>
       </div>
