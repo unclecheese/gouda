@@ -25,3 +25,7 @@
 .editor-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
 .editor-state { margin-left: auto; flex-shrink: 0; color: var(--faint); }
 .editor-state[data-error] { color: var(--bad); }
+.editor-tabs { overflow-x: auto; scrollbar-width: none; }
+.editor-tabs .tab { flex-shrink: 0; cursor: default; }
+.editor-tabs .tab[data-preview] .tab-name { font-style: italic; }
+.editor-tabs .tab-dot[data-state='dirty'] { background: var(--ink-2); }

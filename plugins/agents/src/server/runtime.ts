@@ -15,6 +15,8 @@ type Live = {
   /** Set when an interrupt arrives before the turn reached the agent. */
   cancelled: boolean
   pending: Map<string, number>
+  /** Prompts waiting for the turn to end, delivered in order unless the turn is interrupted. */
+  queue: string[]
   error: boolean
   message: { type: string; messageId: string; seq: number } | null
   tools: Map<string, number>
@@ -96,11 +98,26 @@ export class AgentRuntime {
     void this.#runTurn(sessionId, text)
   }
 
+  /** Prompts the session now, or after the current turn when Claude is busy. */
+  send(sessionId: string, text: string): { queued: boolean } {
+    const session = this.#session(sessionId)
+    if (session.closedAt != null) throw conflict('session_closed', 'That session is closed.')
+    if (!text.trim()) throw badRequest('empty_prompt', 'Say something first.')
+    const live = this.#liveFor(sessionId)
+    if (!live.turn) {
+      this.prompt(sessionId, text)
+      return { queued: false }
+    }
+    live.queue.push(text)
+    return { queued: true }
+  }
+
   async cancel(sessionId: string): Promise<void> {
     this.#session(sessionId)
     const live = this.#live.get(sessionId)
     if (!live?.turn) return
     live.cancelled = true
+    live.queue = []
     const driver = live.driver ?? (await live.starting?.catch(() => null))
     await driver?.cancel()
   }
@@ -146,7 +163,7 @@ export class AgentRuntime {
   #liveFor(sessionId: string): Live {
     let live = this.#live.get(sessionId)
     if (!live) {
-      live = { driver: null, starting: null, turn: false, cancelled: false, pending: new Map(), error: false, message: null, tools: new Map(), changes: new Map(), planSeq: null }
+      live = { driver: null, starting: null, turn: false, cancelled: false, pending: new Map(), queue: [], error: false, message: null, tools: new Map(), changes: new Map(), planSeq: null }
       this.#live.set(sessionId, live)
     }
     return live
@@ -166,7 +183,17 @@ export class AgentRuntime {
       if (!live.error) this.#fail(sessionId, error)
     } finally {
       live.turn = false
-      this.#recompute(sessionId)
+      const next = this.#live.get(sessionId) === live ? live.queue.shift() : undefined
+      if (next != null) this.#deliver(sessionId, next)
+      else this.#recompute(sessionId)
+    }
+  }
+
+  #deliver(sessionId: string, text: string): void {
+    try {
+      this.prompt(sessionId, text)
+    } catch (error) {
+      this.#fail(sessionId, error)
     }
   }
 
@@ -213,6 +240,7 @@ export class AgentRuntime {
     const driver = live.driver ?? (await live.starting?.catch(() => null))
     live.driver = null
     live.pending.clear()
+    live.queue = []
     live.turn = false
     await driver?.stop()
     this.#live.delete(sessionId)

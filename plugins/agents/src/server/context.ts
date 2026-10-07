@@ -26,6 +26,10 @@ export type ContextSection = {
   format(items: ContextItem[]): string
 }
 
+/** Closes a block sent into a running session, so Claude reads it as background rather than a task. */
+export const CONTEXT_TRAILER =
+  'Use the above only for reference — do not take any action based on it yet. Wait for the user to give you direction in their next message.'
+
 /** Cuts the text to `max` UTF-8 bytes without splitting a character, ending in an ellipsis. */
 export const truncateBytes = (text: string, max: number): string => {
   if (Buffer.byteLength(text) <= max) return text

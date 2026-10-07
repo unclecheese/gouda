@@ -38,10 +38,14 @@ export async function bootWithAgents(options: {
 
 export type SessionStart = { method: 'new' | 'load'; meta: { systemPrompt?: { append?: string } } | null }
 
-/** The sessions the fake agent was asked to start or load, with the metadata each one carried. */
+/**
+ * The sessions the fake agent was asked to start or load, with the metadata each one carried. A line
+ * the agent is still writing has no newline yet, so it's left for the next read.
+ */
 export const sessionStarts = (agentState: string): SessionStart[] => {
   const file = join(agentState, 'starts.jsonl')
-  return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as SessionStart) : []
+  if (!existsSync(file)) return []
+  return readFileSync(file, 'utf8').split('\n').slice(0, -1).map((line) => JSON.parse(line) as SessionStart)
 }
 
 export async function primaryWorktree(svc: TestService): Promise<Worktree> {
