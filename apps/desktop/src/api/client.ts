@@ -5,6 +5,7 @@ export type EventHandler = (payload: any, channel: string) => void
 export type ApiClient = {
   get<T>(path: string): Promise<T>
   post<T>(path: string, body?: unknown): Promise<T>
+  put<T>(path: string, body: unknown): Promise<T>
   patch<T>(path: string, body: unknown): Promise<T>
   del<T>(path: string): Promise<T>
   /** `channel` may end in `*` to match a prefix. */
@@ -64,6 +65,7 @@ export function createApiClient(endpoint: Endpoint): ApiClient & { close(): void
   return {
     get: (path) => request('GET', path),
     post: (path, body) => request('POST', path, body ?? {}),
+    put: (path, body) => request('PUT', path, body),
     patch: (path, body) => request('PATCH', path, body),
     del: (path) => request('DELETE', path),
     socketUrl: (path) => `ws://127.0.0.1:${endpoint.port}${path}?token=${endpoint.token}`,

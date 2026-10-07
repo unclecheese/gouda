@@ -15,6 +15,7 @@ import { Changes } from './Changes.tsx'
 import { Context } from './Context.tsx'
 import { Database } from './Database.tsx'
 import { Docker, DockerTool } from './Docker.tsx'
+import { Editor } from './Editor.tsx'
 import { Notes } from './Notes.tsx'
 import { PullRequest } from './PullRequest.tsx'
 import { Terminal } from './Terminal.tsx'
@@ -60,6 +61,7 @@ export function Shell() {
           agent={() => <Agent transcripts={transcripts} />}
           changes={() => <Changes />}
           context={() => <Context />}
+          editor={() => <Editor />}
           notes={() => <Notes />}
           pullRequest={() => <PullRequest />}
           terminal={() => <Terminal />}

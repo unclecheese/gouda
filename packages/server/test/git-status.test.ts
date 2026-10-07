@@ -53,3 +53,13 @@ test('statuses for all worktrees can be read at once', async () => {
   const all = (await svc.get('/v1/git/status')).body as Record<string, GitStatus>
   expect(all[worktree.id]).toMatchObject({ branch: 'main' })
 })
+
+test('a forced refresh publishes even when the status reads the same', async () => {
+  svc = await bootService()
+  const worktree = await primary(svc, await initRepo())
+  await svc.get(`/v1/worktrees/${worktree.id}/status`)
+  const events = await svc.events()
+  await svc.service.ctx.gitStatus.refresh(worktree, { force: true })
+  expect((await events.next((m) => m.channel === 'git:status')).payload).toMatchObject({ worktreeId: worktree.id, status: { dirty: false } })
+  events.close()
+})

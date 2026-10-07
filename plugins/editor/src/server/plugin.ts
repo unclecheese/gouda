@@ -1,0 +1,79 @@
+import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { readdir, readFile, writeFile } from 'node:fs/promises'
+import { badRequest, HttpError, notFound } from '@gouda/server/http.ts'
+import type { ServerPlugin } from '@gouda/server/service.ts'
+import type { EditorEntry, EditorFile, EditorListing, EditorSaved, EditorWrite } from '../contract/editor.ts'
+import { resolveInRoot } from './confine.ts'
+
+const HIDDEN = new Set(['.git', 'node_modules'])
+const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+
+const outside = () => new HttpError(403, 'path_outside', 'That path is outside the worktree.')
+const unsupported = () => new HttpError(422, 'unsupported_text', 'This file is not UTF-8 text.')
+
+const decode = (bytes: Uint8Array): string => {
+  let text: string
+  try {
+    text = decoder.decode(bytes)
+  } catch {
+    throw unsupported()
+  }
+  if (text.includes('\0')) throw unsupported()
+  return text
+}
+
+const missing = (error: unknown) => {
+  const code = (error as NodeJS.ErrnoException).code
+  return code === 'ENOENT' || code === 'ENOTDIR' || code === 'EISDIR'
+}
+
+export function editorPlugin(): ServerPlugin {
+  return {
+    id: 'editor',
+    init(ctx) {
+      const { app } = ctx
+      const confine = (id: string, path: string | undefined) => {
+        const worktree = ctx.worktrees.get(id)
+        if (!existsSync(worktree.path)) throw new HttpError(404, 'worktree_missing', "Can't find this worktree's files.")
+        const abs = resolveInRoot(worktree.path, path ?? '')
+        if (!abs) throw outside()
+        return { worktree, abs }
+      }
+
+      app.get('/v1/worktrees/:id/editor/list', async (c) => {
+        const { abs } = confine(c.req.param('id'), c.req.query('path'))
+        const dirents = await readdir(abs, { withFileTypes: true }).catch((error) => {
+          throw missing(error) ? notFound('Folder') : error
+        })
+        const entries = dirents
+          .filter((d) => !HIDDEN.has(d.name))
+          .map((d): EditorEntry => ({ name: d.name, dir: d.isDirectory() }))
+          .sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name) : a.dir ? -1 : 1))
+        return c.json({ entries } satisfies EditorListing)
+      })
+
+      app.get('/v1/worktrees/:id/editor/read', async (c) => {
+        const { abs } = confine(c.req.param('id'), c.req.query('path'))
+        const bytes = await readFile(abs).catch((error) => {
+          throw missing(error) ? notFound('File') : error
+        })
+        return c.json({ text: decode(bytes) } satisfies EditorFile)
+      })
+
+      app.put('/v1/worktrees/:id/editor/file', async (c) => {
+        const body = (await c.req.json().catch(() => null)) as Partial<EditorWrite> | null
+        if (typeof body?.path !== 'string' || !body.path || typeof body.content !== 'string') {
+          throw badRequest('invalid_write', 'A write needs a path and its content.')
+        }
+        const { worktree, abs } = confine(c.req.param('id'), body.path)
+        if (body.content.includes('\0') || !body.content.isWellFormed()) throw unsupported()
+        await writeFile(abs, body.content, 'utf8').catch((error) => {
+          throw missing(error) ? notFound('File') : error
+        })
+        void ctx.gitStatus.refresh(worktree, { force: true })
+        return c.json({ revision: createHash('sha256').update(body.content, 'utf8').digest('hex') } satisfies EditorSaved)
+      })
+    },
+  }
+}
