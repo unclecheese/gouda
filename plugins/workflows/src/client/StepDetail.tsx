@@ -1,8 +1,9 @@
-import { Show } from 'solid-js'
+import { createSignal, Show } from 'solid-js'
 import { Dynamic } from 'solid-js/web'
 import { Alert, Button, EmptyState, StatusDot } from '@gouda/ui/kit.tsx'
 import type { WorkflowRunDetail, WorkflowStep } from '../contract.ts'
 import type { WorkflowsApi } from './api.ts'
+import { RetryPromptDialog } from './RetryPromptDialog.tsx'
 import { statusLabel, statusTone, stepElapsed } from './run-display.ts'
 import { stepBody, type StepSessions } from './steps/bodies.ts'
 
@@ -20,17 +21,24 @@ type StepDetailProps = {
   tail: string
   now: number
   kindLabel(kind: string): string
+  /** Whether a kind runs an agent, and so can be retried with an edited prompt. */
+  runsAgent(kind: string): boolean
   busy: boolean
   /** Why the last action on this step was refused. */
   error: string | null
   onKill(stepId: string): void
   onRetry(stepId: string): void
+  /** Throws when the retry is refused, so the dialog can say why. */
+  onRetryWithPrompt(stepId: string, prompt: string): Promise<void>
   sessions?: StepSessions
   onError(error: unknown): void
 }
 
 /** One step: what it is, where it stands, and what it's doing, drawn by its kind. */
 export function StepDetail(props: StepDetailProps) {
+  const [editing, setEditing] = createSignal<string | null>(null)
+  const frozenPrompt = (stepId: string) => props.run.def.steps.find((def) => def.id === stepId)?.prompt ?? ''
+
   return (
     <Show when={props.step} fallback={<EmptyState icon="workflows" title="No step selected" body="Choose a step to see what it's doing." />}>
       {(step) => (
@@ -44,6 +52,9 @@ export function StepDetail(props: StepDetailProps) {
               <Button variant="danger" disabled={props.busy} onClick={() => props.onKill(step().stepId)}>Stop step</Button>
             </Show>
             <Show when={RETRYABLE.has(step().status)}>
+              <Show when={props.runsAgent(step().kind)}>
+                <Button disabled={props.busy} onClick={() => setEditing(step().stepId)}>Edit prompt and retry</Button>
+              </Show>
               <Button variant="filled" disabled={props.busy} onClick={() => props.onRetry(step().stepId)}>Retry</Button>
             </Show>
           </div>
@@ -56,6 +67,15 @@ export function StepDetail(props: StepDetailProps) {
           <div class="workflows-step-body">
             <Dynamic component={stepBody(step().kind)} api={props.api} run={props.run} step={step()} tail={props.tail} sessions={props.sessions} onError={props.onError} />
           </div>
+          <Show when={editing()}>
+            {(stepId) => (
+              <RetryPromptDialog
+                prompt={frozenPrompt(stepId())}
+                retry={(prompt) => props.onRetryWithPrompt(stepId(), prompt)}
+                onClose={() => setEditing(null)}
+              />
+            )}
+          </Show>
         </div>
       )}
     </Show>

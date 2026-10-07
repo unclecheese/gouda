@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import type { Project, Worktree } from '@gouda/protocol/domain.ts'
 import type { WorkflowRun, WorkflowRunDetail, WorkflowStep } from '@gouda/plugin-workflows/contract.ts'
@@ -98,6 +98,39 @@ test('a failed step offers Retry, and a refused retry says why', async () => {
 
   fireEvent.click(screen.getByText('Step build'))
   await waitFor(() => expect(button('Retry')).toBeNull())
+})
+
+test('a failed agent step can be retried with an edited prompt, which starts as the step’s own', async () => {
+  const steps = [step('plan', { kind: 'agent', status: 'failed', error: 'Internal error' }), step('test', { idx: 1, status: 'failed', error: 'The command exited 1.' })]
+  const fake = mount(run('failed'), steps, {
+    '/v1/workflows/catalog': { kinds: [{ id: 'agent', pluginId: null, describe: { label: 'Ask an agent', description: '', icon: 'agent', runsAgent: true, fields: [], output: { description: '' } } }] },
+    '/v1/workflow-runs/r1': { ...detail(run('failed'), steps), def: { formatVersion: 1, name: 'Ship it', steps: [{ id: 'plan', name: 'Step plan', prompt: 'Plan ${inputs.issue}' }, { id: 'test', name: 'Step test', kind: 'terminal:command' }] } },
+    'POST /v1/workflow-runs/r1/retry': new Error('The original workflow deadline has expired. Start a fresh run.'),
+  })
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit prompt and retry' }))
+  const prompt = await screen.findByLabelText('Prompt') as HTMLTextAreaElement
+  expect(prompt.value).toBe('Plan ${inputs.issue}')
+  const dialog = () => screen.queryByRole('dialog', { name: 'Retry with an edited prompt' })
+  const retry = () => within(dialog()!).getByRole('button', { name: 'Retry' }) as HTMLButtonElement
+
+  fireEvent.input(prompt, { target: { value: '  ' } })
+  expect(retry().disabled).toBe(true)
+  fireEvent.input(prompt, { target: { value: 'Plan it smaller' } })
+  fireEvent.click(retry())
+  expect(await within(dialog()!).findByText('The original workflow deadline has expired. Start a fresh run.')).toBeTruthy()
+
+  fake.routes['POST /v1/workflow-runs/r1/retry'] = { ok: true }
+  fireEvent.click(retry())
+  await waitFor(() => expect(dialog()).toBeNull())
+  expect(posts(fake)).toEqual([
+    ['/v1/workflow-runs/r1/retry', { stepId: 'plan', prompt: 'Plan it smaller' }],
+    ['/v1/workflow-runs/r1/retry', { stepId: 'plan', prompt: 'Plan it smaller' }],
+  ])
+
+  fireEvent.click(screen.getByText('Step test'))
+  await waitFor(() => expect(document.querySelector('.workflows-step-name')!.textContent).toBe('Step test'))
+  expect(button('Retry')).toBeTruthy()
+  expect(button('Edit prompt and retry')).toBeNull()
 })
 
 test('recent runs drop a deleted worktree’s runs', async () => {
