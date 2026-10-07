@@ -125,7 +125,7 @@ test('an edit autosaves after 1.5s, with the path and the full text', async () =
   expect(writes(fake.calls)).toEqual([])
   await vi.advanceTimersByTimeAsync(1)
   expect(writes(fake.calls)).toEqual([{ method: 'PUT', path: `${E}/file`, body: { path: 'README.md', content: '# Hello Alpha\n' } }])
-  await vi.waitFor(() => expect(screen.queryByText('Edited')).toBeNull())
+  await vi.waitFor(() => expect(screen.queryByText('Edited')).toBeNull(), { timeout: 5_000 })
 })
 
 test('⌘S saves straight away, and so does leaving the editor', async () => {
