@@ -1,0 +1,20 @@
+{
+  "name": "@gouda/plugin-editor",
+  "private": true,
+  "type": "module",
+  "description": "The Editor tool: browse and edit a worktree's files.",
+  "exports": {
+    "./*": "./src/*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@gouda/protocol": "workspace:*",
+    "@gouda/server": "workspace:*",
+    "@gouda/ui": "workspace:*",
+    "hono": "catalog:",
+    "solid-js": "catalog:"
+  }
+}
