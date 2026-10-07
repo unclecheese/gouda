@@ -116,3 +116,93 @@ test('stopping a run cancels the turn its agent step is waiting on', async () =>
   expect((await transcript(svc!, session.id)).at(-1)).toEqual({ type: 'turn_completed', stopReason: 'cancelled' })
   await waitFor(async () => (await sessionState(svc!, session.id)) === 'idle')
 })
+
+const chain = (inputs?: string) => [
+  'format_version = 1', 'name = "Chain"',
+  '[[steps]]', 'id = "plan"', 'name = "Plan"', 'prompt = "echo the plan"',
+  '[[steps]]', 'id = "build"', 'name = "Build"', 'prompt = "echo building"', ...(inputs ? [`inputs = "${inputs}"`] : []),
+].join('\n')
+
+test('by default an agent step reads each upstream output after its prompt', async () => {
+  const { agentState, write, start } = await boot()
+  write('chain', chain())
+
+  expect((await settled(await start('repo:chain'))).status).toBe('done')
+
+  expect(promptsReceived(agentState)[1]!.text).toMatch(/^echo building\n\n## Output of Plan\n<pasted_content id="\w+">\nthe plan\n<\/pasted_content id="\w+">$/)
+})
+
+test('with inputs = "template" or "none", upstream outputs reach Claude only through the prompt', async () => {
+  const { agentState, write, start } = await boot()
+  write('template', chain('template').replace('echo building', 'echo building on ${steps.plan.output}'))
+  write('none', chain('none'))
+
+  await settled(await start('repo:template'))
+  await settled(await start('repo:none'))
+
+  expect(promptsReceived(agentState).map((p) => p.text)).toEqual(['echo the plan', 'echo building on the plan', 'echo the plan', 'echo building'])
+})
+
+test('the worktree’s selected context follows an agent step’s prompt', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'gouda-home-'))
+  homes.push(home)
+  const booted = await bootWithAgents({
+    sections: [{
+      id: 'notes', label: 'Notes', order: 10, defaultIncluded: true, budget: { overflow: 'truncate-tail' },
+      items: () => [{ id: 'n1', kind: 'note', label: 'Use pnpm' }],
+      format: (items) => items.map((item) => `## Notes\n- ${item.label}`).join('\n'),
+    }],
+    plugins: (agents) => [workflowsPlugin({ home, agents })],
+  })
+  svc = booted.svc
+  const worktree = await primaryWorktree(booted.svc)
+  mkdirSync(join(worktree.path, '.gouda', 'workflows'), { recursive: true })
+  writeFileSync(join(worktree.path, '.gouda', 'workflows', 'chain.toml'), chain('none'))
+
+  const res = await booted.svc.post(`/v1/worktrees/${worktree.id}/workflow-runs`, { workflowId: 'repo:chain' })
+  await settled((res.body as WorkflowRunDetail).id)
+
+  const prompts = promptsReceived(booted.agentState).map((p) => p.text)
+  expect(prompts).toHaveLength(2)
+  for (const text of prompts) expect(text).toMatch(/\n\n# Worktree: .*\n\n## Notes\n- Use pnpm$/)
+})
+
+const structured = (prompt: string, extra: string[] = []) => [
+  'format_version = 1', 'name = "Triage"',
+  '[[steps]]', 'id = "judge"', 'name = "Judge"', `prompt = '${prompt}'`,
+  `schema_json = '{"type":"object","properties":{"verdict":{"type":"string"}},"required":["verdict"]}'`,
+  ...extra,
+].join('\n')
+
+test('an agent step with a schema outputs the value from Claude’s json block, which later steps read', async () => {
+  const { agentState, write, start } = await boot()
+  write('triage', structured('json {"verdict":"ship"}', ['[[steps]]', 'id = "next"', 'name = "Next"', 'prompt = "echo ${steps.judge.output}"', 'inputs = "template"']))
+
+  const run = await settled(await start('repo:triage'))
+
+  expect(run.status).toBe('done')
+  expect(run.steps[0]).toMatchObject({ status: 'done', structured: { verdict: 'ship' } })
+  expect(promptsReceived(agentState)[0]!.text).toContain('fenced `json` block')
+  expect(run.steps[1]).toMatchObject({ status: 'done', result: '{"verdict":"ship"}' })
+})
+
+test('an agent step still without its json block after two reminders is malformed, and fails the run', async () => {
+  const { agentState, write, start } = await boot()
+  write('triage', structured('nojson'))
+
+  const run = await settled(await start('repo:triage'))
+
+  expect(run.status).toBe('failed')
+  expect(run.steps[0]).toMatchObject({ status: 'failed', error: 'Claude ended its turn without a fenced `json` block matching the schema.' })
+  expect(promptsReceived(agentState)).toHaveLength(3)
+})
+
+test('a refusal fails the agent step', async () => {
+  const { write, start } = await boot()
+  write('triage', structured('refuse'))
+
+  const run = await settled(await start('repo:triage'))
+
+  expect(run.status).toBe('failed')
+  expect(run.steps[0]).toMatchObject({ status: 'failed', error: "Claude declined this request. Rephrase the step's prompt." })
+})
