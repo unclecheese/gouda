@@ -1,12 +1,16 @@
 import type { Context } from 'hono'
 import { badRequest, conflict, HttpError } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
-import { MAX_ROWS, type DatabaseAvailability, type DatabaseColumn, type DatabaseConnection, type DatabaseRows, type DatabaseTable } from '../contract.ts'
+import { MAX_ROWS, type DatabaseAvailability, type DatabaseColumn, type DatabaseConnection, type DatabaseRows, type DatabaseTable, type DatabaseWrite } from '../contract.ts'
 import { connectionUrl } from './connection-url.ts'
-import { DatabaseEngine } from './engine.ts'
+import { cellOf, column, deleteStatement, insertStatement, keyOf, primaryKey, qid, updateStatement, valuesOf, type Statement } from './edits.ts'
+import { DatabaseEngine, type CatalogTable } from './engine.ts'
 import { openDatabaseStore } from './store.ts'
 
-const qid = (identifier: string): string => `"${identifier.replace(/"/g, '""')}"`
+const bodyOf = async (c: Context): Promise<Record<string, unknown>> => {
+  const body = await c.req.json().catch(() => null)
+  return body && typeof body === 'object' ? body : {}
+}
 
 /** Driver and server failures reach the tool as 422s carrying Postgres's own message. */
 function toHttpError(error: unknown): never {
@@ -47,16 +51,33 @@ export function databasePlugin(): ServerPlugin {
         if (channel === 'worktrees:changed') void publishAvailability()
       }))
 
-      const tableOf = async (c: Context, worktreeId: string) => {
-        const schema = c.req.query('schema')
-        const name = c.req.query('name')
-        if (!schema || !name) throw badRequest('bad_request', 'Both schema and name are required.')
+      const findTable = async (worktreeId: string, schema: unknown, name: unknown) => {
+        if (typeof schema !== 'string' || typeof name !== 'string' || !schema || !name) throw badRequest('bad_request', 'Both schema and name are required.')
         const table = (await engine.catalog(worktreeId)).find((t) => t.schema === schema && t.name === name)
         if (!table) throw new HttpError(404, 'unknown_table', `There's no table ${schema}.${name}.`)
         return table
       }
+      const tableOf = (c: Context, worktreeId: string) => findTable(worktreeId, c.req.query('schema'), c.req.query('name'))
+
+      /** A row edit: one statement on a catalog table with a primary key. An update or delete that matches no row is a 404. */
+      const edit = (route: string, build: (table: CatalogTable, body: Record<string, unknown>) => Statement, needsRow: boolean) =>
+        ctx.app.post(`/v1/worktrees/:id/database/${route}`, async (c) => {
+          const { id } = ctx.worktrees.get(c.req.param('id'))
+          const body = await bodyOf(c)
+          return c.json(await run(async (): Promise<DatabaseWrite> => {
+            const table = await findTable(id, body.schema, body.name)
+            primaryKey(table)
+            const { sql, params } = build(table, body)
+            const { rowCount } = await engine.query(id, sql, params)
+            if (needsRow && !rowCount) throw new HttpError(404, 'row_not_found', 'That row is no longer in the table.')
+            return { rowCount: rowCount ?? 0 }
+          }))
+        })
 
       const { app } = ctx
+      edit('update', (table, body) => updateStatement(table, column(table, body.column), cellOf(body.value), keyOf(table, body.key)), true)
+      edit('insert', (table, body) => insertStatement(table, valuesOf(table, body.values)), false)
+      edit('delete', (table, body) => deleteStatement(table, keyOf(table, body.key)), true)
       app.get('/v1/database/available', async (c) => {
         const list = await availability()
         published = JSON.stringify(list)
