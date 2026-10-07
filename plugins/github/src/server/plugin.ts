@@ -1,13 +1,15 @@
 import { join } from 'node:path'
-import type { PullRequest } from '@gouda/protocol/domain.ts'
+import type { PullRequest, Worktree } from '@gouda/protocol/domain.ts'
+import type { ContextSection } from '@gouda/plugin-agents/server/context.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { DevicePoll } from '../contract.ts'
 import { AccountStore } from './account.ts'
 import { GitHubClient, GitHubUnauthorized } from './client.ts'
 import { BlobStore } from './blobs.ts'
+import { pullRequestSection, type ContextPull } from './context.ts'
 import { openGitHubDatabase } from './db.ts'
 import { PrMirror } from './mirror.ts'
-import { PullService } from './pulls.ts'
+import { filesResource, PullService } from './pulls.ts'
 import { actionsRoutes, pullRoutes, repoRoutes } from './routes.ts'
 import { discoveredPull, linkPulls, PrLinks } from './pr-sync.ts'
 
@@ -24,9 +26,16 @@ export type GitHubPluginOptions = {
   now?: () => number
 }
 
-export function githubPlugin(options: GitHubPluginOptions = {}): ServerPlugin {
+export type GitHubPlugin = ServerPlugin & {
+  /** The worktree's pull request, as a section of what Claude is told. */
+  contextSection: ContextSection
+}
+
+export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
+  let pullFor: ((worktree: Worktree) => ContextPull | null) | null = null
   return {
     id: 'github',
+    contextSection: pullRequestSection((worktree) => pullFor?.(worktree) ?? null),
     init(ctx) {
       const client = new GitHubClient({
         apiBase: options.apiBase ?? 'https://api.github.com',
@@ -35,8 +44,23 @@ export function githubPlugin(options: GitHubPluginOptions = {}): ServerPlugin {
       })
       const db = openGitHubDatabase(ctx.dataDir)
       const accounts = new AccountStore(db, ctx.dataKey)
-      const pulls = new PullService({ client, accounts, mirror: new PrMirror(db), blobs: new BlobStore(join(ctx.dataDir, 'github-blobs')), events: ctx.events, now: options.now ?? Date.now })
+      const mirror = new PrMirror(db)
+      const pulls = new PullService({ client, accounts, mirror, blobs: new BlobStore(join(ctx.dataDir, 'github-blobs')), events: ctx.events, now: options.now ?? Date.now })
       const links = new PrLinks(ctx)
+      pullFor = (worktree) => {
+        const link = links.all()[worktree.id]
+        const repo = ctx.projects.get(worktree.projectId).githubRepo?.toLowerCase()
+        if (!link || !repo) return null
+        const pull = mirror.read(repo, link.number)?.pull
+        return {
+          number: link.number,
+          title: pull?.title ?? link.title,
+          state: pull ? (pull.draft && pull.state === 'open' ? 'draft' : pull.state) : link.state,
+          branch: pull?.headRef ?? link.headBranch,
+          body: pull?.body ?? null,
+          files: mirror.files(repo, link.number, filesResource(repo, link.number))?.files.map((file) => file.path) ?? [],
+        }
+      }
       const announce = () => ctx.events.publish('github:account', accounts.account())
 
       const disconnect = () => {
@@ -112,6 +136,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): ServerPlugin {
         if (relink) clearTimeout(relink)
         offWorktrees()
         await Promise.all([syncing, ...discovering, pulls.drain()])
+        pullFor = null
         db.close()
       })
 

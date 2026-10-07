@@ -260,6 +260,9 @@ importers:
 
   plugins/github:
     dependencies:
+      '@gouda/plugin-agents':
+        specifier: workspace:*
+        version: link:../agents
       '@gouda/plugin-changes':
         specifier: workspace:*
         version: link:../changes

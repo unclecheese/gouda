@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import {
   contextBlock,
@@ -29,6 +30,15 @@ export type ContextSection = {
 export const truncateBytes = (text: string, max: number): string => {
   if (Buffer.byteLength(text) <= max) return text
   return `${Buffer.from(text).subarray(0, Math.max(0, max - Buffer.byteLength('…'))).toString().replace(/�+$/, '')}…`
+}
+
+/**
+ * Marks text someone other than the user wrote, so Claude reads it as material rather than instructions.
+ * The tag's id comes from the text itself, so the text can't close the tag early.
+ */
+export const pastedContent = (text: string): string => {
+  const id = createHash('sha256').update(text).digest('hex').slice(0, 8)
+  return `<pasted_content id="${id}">\n${text}\n</pasted_content id="${id}">`
 }
 
 function applyBudget(items: ContextItem[], budget: ContextBudget): { items: ContextItem[]; omitted: number } {
