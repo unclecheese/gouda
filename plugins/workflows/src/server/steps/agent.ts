@@ -18,7 +18,7 @@ export function agentStep(agents: Pick<AgentsPlugin, 'executeTurn'>): StepHandle
       signal: ctx.signal,
     })
     if (turn.status === 'cancelled') return { status: 'cancelled', error: 'Step cancelled.' }
-    if (turn.status === 'ok') return { status: 'done', result: turn.text, sessionId: turn.sessionId }
+    if (turn.status === 'ok') return { status: 'done', result: turn.text, sessionId: turn.sessionId, handoff: turn.text }
     return { status: 'failed', error: turn.error ?? `Claude's turn ended ${turn.status}.`, result: turn.text || undefined, sessionId: turn.sessionId }
   }
 }

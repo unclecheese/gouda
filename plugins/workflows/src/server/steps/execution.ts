@@ -16,6 +16,7 @@ export type FinishStatus = 'done' | 'completed-with-failures' | 'failed' | 'safe
 type ExecutionServices = {
   state: RunState
   kind(kind: string): StepKindEntry | undefined
+  handoff(run: RunRecord, stepName: string, text: string): Promise<void>
   finishRun(runId: string, status: FinishStatus, error?: string): Promise<void>
 }
 
@@ -159,5 +160,6 @@ export class StepExecution {
       return
     }
     state.setStep(step.id, { ...patch, status: 'done' })
+    if (outcome.handoff) await this.#services.handoff(run, def.name, outcome.handoff)
   }
 }
