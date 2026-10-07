@@ -2,6 +2,8 @@
 .database-toolbar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; flex: none; border-bottom: 1px solid var(--stroke-soft); }
 .database-toolbar .spacer { flex: 1; }
 .database-heading { font-size: 12px; font-weight: 600; color: var(--ink); }
+.database-console { height: 168px; flex: none; display: flex; flex-direction: column; min-height: 0; border-bottom: 1px solid var(--stroke-soft); }
+.database-console-error { flex: none; padding: 6px 12px; font-size: 11px; color: var(--bad); border-top: 1px solid var(--stroke-soft); }
 .database-body { flex: 1; min-height: 0; display: flex; }
 .database-list { width: 240px; flex: none; display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--stroke-soft); }
 .database-filter { margin: 10px 10px 6px; height: 26px; font-size: 11.5px; }

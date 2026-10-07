@@ -121,7 +121,10 @@ test('invalid UTF-8 and NUL bytes are unsupported_text, on read and on write', a
   const { repo, base } = await setup()
   for (const [name, bytes] of [['invalid.txt', Buffer.from([0xc3, 0x28])], ['binary.bin', Buffer.from([65, 0, 66])]] as const) {
     writeFileSync(join(repo, name), bytes)
-    expect(await svc.get(`${base}/read${q(name)}`)).toMatchObject({ status: 422, body: { error: 'unsupported_text' } })
+    expect(await svc.get(`${base}/read${q(name)}`)).toMatchObject({
+      status: 422,
+      body: { error: 'unsupported_text', message: "This file is binary or not UTF-8 text, so the Editor won't open it." },
+    })
     expect(readFileSync(join(repo, name))).toEqual(bytes)
   }
   for (const content of ['a\0b', 'lone \ud800 surrogate']) {

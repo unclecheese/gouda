@@ -4,6 +4,8 @@ export type EventHandler = (payload: any, channel: string) => void
 
 export type ApiClient = {
   get<T>(path: string): Promise<T>
+  /** A GET for raw bytes, such as an image to show through `URL.createObjectURL`. */
+  blob(path: string): Promise<Blob>
   post<T>(path: string, body?: unknown): Promise<T>
   put<T>(path: string, body: unknown): Promise<T>
   patch<T>(path: string, body: unknown): Promise<T>
@@ -73,6 +75,14 @@ export function createApiClient(endpoint: Endpoint): ApiClient & { close(): void
 
   return {
     get: (path) => request('GET', path),
+    async blob(path) {
+      const res = await fetch(base + path, { headers: { authorization: `Bearer ${endpoint.token}` } })
+      if (!res.ok) {
+        const data = await res.json().catch(() => null)
+        throw new ApiError(res.status, data?.error ?? 'error', data?.message ?? res.statusText)
+      }
+      return res.blob()
+    },
     post: (path, body) => request('POST', path, body ?? {}),
     put: (path, body) => request('PUT', path, body),
     patch: (path, body) => request('PATCH', path, body),
