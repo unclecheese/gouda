@@ -3,6 +3,7 @@ import { resolveInRoot } from '@gouda/plugin-editor/server/confine.ts'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import { HttpError } from '@gouda/server/http.ts'
 import type { DatabaseSettings } from '../contract.ts'
+import { qid, relation } from '../sql.ts'
 import { runCommand, stripAnsi } from './command.ts'
 import type { CatalogTable } from './engine.ts'
 
@@ -12,14 +13,12 @@ const SCRIPT_MAX_OUTPUT = 4 << 20
 
 const unavailable = (message: string) => new HttpError(422, 'db_schema_unavailable', message)
 
-const qid = (identifier: string): string => `"${identifier.replace(/"/g, '""')}"`
-
 /** CREATE TABLE-like text for Claude to read, not to run. */
 const formatSchema = (tables: readonly CatalogTable[]): string =>
   tables
     .map((table) => {
       const columns = table.columns.map((c) => `  ${qid(c.name)} ${c.dataType}${c.nullable ? '' : ' NOT NULL'}${c.primaryKey ? ', -- PK' : ','}`)
-      return `CREATE TABLE ${qid(table.schema)}.${qid(table.name)} (\n${columns.join('\n')}\n);`
+      return `CREATE TABLE ${relation(table)} (\n${columns.join('\n')}\n);`
     })
     .join('\n\n')
 

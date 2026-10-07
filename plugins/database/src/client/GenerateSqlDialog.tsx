@@ -2,7 +2,7 @@ import { createSignal, For, Show } from 'solid-js'
 import { Alert, Button, Chip, Dialog, Field, Label, Picker } from '@gouda/ui/kit.tsx'
 import { messageOf } from '@gouda/ui/errors.ts'
 import { MAX_GENERATE_EXAMPLES, MAX_GENERATE_PROMPT, type DatabaseGenerate, type DatabaseSavedQuery } from '../contract.ts'
-import { savedQueryLabel } from './api.ts'
+import { matchingQueries, savedQueryLabel } from './api.ts'
 
 /**
  * Describe a query, and Claude writes it from the schema, with the project's saved queries chosen as
@@ -86,8 +86,7 @@ export function GenerateSqlDialog(props: {
                 label="Add example…"
                 placeholder="Filter saved queries…"
                 emptyText="No more saved queries."
-                results={(query) =>
-                  props.queries.filter((q) => !exampleIds().includes(q.id) && `${q.name}\n${q.notes}`.toLowerCase().includes(query.trim().toLowerCase()))}
+                results={(filter) => matchingQueries(props.queries, filter).filter((q) => !exampleIds().includes(q.id))}
                 rowLabel={savedQueryLabel}
                 onSelect={(query) => setExampleIds((ids) => [...ids, query.id])}
               />

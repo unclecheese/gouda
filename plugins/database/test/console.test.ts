@@ -88,12 +88,13 @@ test('a query runs as written, writes included, and reports its command, rows an
   expect((await query("SELECT NULL AS a, 'NULL' AS b")).rows).toEqual([[null, 'NULL']])
 })
 
-test('a query runs under the 15s statement timeout and returns at most 500 rows, with the full count', async () => {
+test('a query runs under the 15s statement timeout and returns at most 500 rows, saying there were more', async () => {
   await svc.post(`${base()}/connect`)
   expect((await query("SELECT current_setting('statement_timeout') AS t")).rows).toEqual([['15s']])
   const many = await query('SELECT generate_series(1, 620) AS n')
   expect(many.rows).toHaveLength(500)
-  expect(many.rowCount).toBe(620)
+  expect(many).toMatchObject({ truncated: true, rowCount: null })
+  expect(await query('SELECT generate_series(1, 500) AS n')).toMatchObject({ truncated: false, rowCount: 500 })
 })
 
 test('a query that fails says why, and one needs a connection and some SQL', async () => {
@@ -124,5 +125,21 @@ test('a statement other than SELECT, INSERT, UPDATE or DELETE refreshes the cata
   await query('CREATE TABLE invoices (id serial PRIMARY KEY); SELECT 1')
   expect((await events.next((m) => m.channel === 'database:schema-changed')).payload).toEqual({ worktreeId: worktree.id })
   expect((await svc.get(`${base()}/tables`)).body).toHaveLength(4)
+  events.close()
+})
+
+test('CREATE TABLE … AS and SELECT … INTO report SELECT, but still refresh the catalog and say the schema changed', async () => {
+  await pg.exec("CREATE TABLE users (id serial PRIMARY KEY, email text); INSERT INTO users (email) VALUES ('ada@example.com');")
+  await svc.post(`${base()}/connect`)
+  expect((await svc.get(`${base()}/tables`)).body).toHaveLength(1)
+  const events = await svc.events()
+
+  expect((await query('/* copy */ CREATE TABLE emails AS SELECT email FROM users')).command).toBe('SELECT')
+  expect((await events.next((m) => m.channel === 'database:schema-changed')).payload).toEqual({ worktreeId: worktree.id })
+  expect((await svc.get(`${base()}/tables`)).body).toHaveLength(2)
+
+  expect((await query("SELECT id, '-- not a comment' AS note\n-- INTO is in this comment only\nINTO ids FROM users")).command).toBe('SELECT')
+  expect((await events.next((m) => m.channel === 'database:schema-changed')).payload).toEqual({ worktreeId: worktree.id })
+  expect((await svc.get(`${base()}/tables`)).body).toHaveLength(3)
   events.close()
 })

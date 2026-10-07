@@ -13,20 +13,23 @@ export type DatabaseRows = { columns: string[]; rows: DatabaseCell[][]; total: n
 /** A row's primary key: each key column's value. */
 export type DatabaseKey = Record<string, string>
 
-export type DatabaseUpdate = { schema: string; name: string; column: string; value: DatabaseCell; key: DatabaseKey }
+export type DatabaseUpdate = DatabaseTable & { column: string; value: DatabaseCell; key: DatabaseKey }
 
 /** Columns left out take their default. */
-export type DatabaseInsert = { schema: string; name: string; values: Record<string, DatabaseCell> }
+export type DatabaseInsert = DatabaseTable & { values: Record<string, DatabaseCell> }
 
-export type DatabaseDelete = { schema: string; name: string; key: DatabaseKey }
+export type DatabaseDelete = DatabaseTable & { key: DatabaseKey }
 
 export type DatabaseWrite = { rowCount: number }
 
 /** Payload of `database:available`, and the availability route: which live worktrees have a database to connect to. */
 export type DatabaseAvailability = Record<string, boolean>
 
-/** What `query` returns: at most MAX_ROWS rows, with `rowCount` as Postgres counted them, and how long it took. */
-export type DatabaseQueryResult = { columns: string[]; rows: DatabaseCell[][]; rowCount: number | null; command: string; ms: number }
+/**
+ * What `query` returns: at most MAX_ROWS rows, with `rowCount` as Postgres counted them, and how long it took.
+ * `truncated` says there were more rows. A single statement stops reading there, so its `rowCount` and `command` are unknown.
+ */
+export type DatabaseQueryResult = { columns: string[]; rows: DatabaseCell[][]; rowCount: number | null; command: string; truncated: boolean; ms: number }
 
 /** The worktree's scratch query: the SQL console's text. */
 export type DatabaseScratch = { sql: string }

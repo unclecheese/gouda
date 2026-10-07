@@ -15,6 +15,12 @@ export type DatabaseSettingsApi = {
   patch<T>(path: string, body: unknown): Promise<T>
 }
 
+/** The saved queries whose name or notes contain `filter`, ignoring case. */
+export const matchingQueries = (queries: readonly DatabaseSavedQuery[], filter: string): DatabaseSavedQuery[] => {
+  const needle = filter.trim().toLowerCase()
+  return queries.filter((query) => `${query.name}\n${query.notes}`.toLowerCase().includes(needle))
+}
+
 /** A saved query as a picker row: its name, and the first line of its notes. */
 export const savedQueryLabel = (query: DatabaseSavedQuery): string =>
   query.notes.trim() ? `${query.name} — ${query.notes.trim().split('\n')[0]}` : query.name
