@@ -1,15 +1,16 @@
-import { EditorState, type Text } from '@codemirror/state'
+import type { Text } from '@codemirror/state'
 import { EditorView as CodeMirrorView } from '@codemirror/view'
-import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js'
-import { CodeEditor } from '@gouda/ui/code-editor/CodeEditor.tsx'
+import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from 'solid-js'
 import type { CodeDocument } from '@gouda/ui/code-editor/document.ts'
-import { Alert, Button, EmptyState, Icon, IconButton, Tabs } from '@gouda/ui/kit.tsx'
-import { messageOf } from '@gouda/ui/errors.ts'
+import { Alert, EmptyState, IconButton, Tabs } from '@gouda/ui/kit.tsx'
+import { ApiError, messageOf } from '@gouda/ui/errors.ts'
 import type { EditorFile, EditorListing, EditorSaved } from '../contract/editor.ts'
 import { imageType } from '../contract/image.ts'
 import type { LineMarkers } from '../contract/markers.ts'
 import type { EditorApi, EditorRequest } from './api.ts'
+import { DocumentPane } from './DocumentPane.tsx'
 import { EditorActions } from './EditorActions.tsx'
+import { EditorTabs } from './EditorTabs.tsx'
 import { EditorTerminal } from './EditorTerminal.tsx'
 import { FileTree, type FileTreeHandle, type RevealRequest } from './FileTree.tsx'
 import { ImagePreview } from './ImagePreview.tsx'
@@ -19,11 +20,10 @@ import { dropRecovery, flushRecovery, keepRecovery, recoveredText } from './reco
 import { onTreeStale, reloadClean } from './reload.ts'
 import { SearchPanel } from './SearchPanel.tsx'
 import { editorSession, onCloseTab } from './session.ts'
+import { readStored, writeStored } from './storage.ts'
 import { closeTab, openTab, pinTab, readTabs, writeTabs, type OpenTabs } from './tabs.ts'
 import './editor.css'
 
-const basename = (path: string) => path.slice(path.lastIndexOf('/') + 1)
-const readOnly = [EditorState.readOnly.of(true), CodeMirrorView.editable.of(false)]
 
 const sha256 = async (text: string) => {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
@@ -31,6 +31,8 @@ const sha256 = async (text: string) => {
 }
 
 type SidebarTab = 'files' | 'search'
+
+const COLLAPSED_KEY = 'gouda.editor.sidebarCollapsed'
 
 export function EditorView(props: {
   api: EditorApi
@@ -44,7 +46,7 @@ export function EditorView(props: {
 }) {
   const base = `/v1/worktrees/${props.worktreeId}/editor`
   const query = (path: string) => `?path=${encodeURIComponent(path)}`
-  const { pool, viewStates } = editorSession(props.api, props.worktreeId)
+  const { pool, viewStates, expanded } = editorSession(props.api, props.worktreeId)
   const [missing, setMissing] = createSignal(false)
   const [tabs, setTabs] = createSignal<OpenTabs>(readTabs(props.worktreeId))
   const [documents, setDocuments] = createSignal<Record<string, CodeDocument>>(
@@ -60,6 +62,16 @@ export function EditorView(props: {
   // Files read from disk since this mount opened their tab. Any other file is read before it shows.
   const loaded = new Set<string>()
   const [sidebar, setSidebar] = createSignal<SidebarTab>('files')
+  // Whether the sidebar is narrowed to a rail. A device preference, like the editor mode.
+  const [collapsed, setCollapsed] = createSignal(readStored(COLLAPSED_KEY) === true)
+  const collapse = (next: boolean) => {
+    writeStored(COLLAPSED_KEY, next)
+    setCollapsed(next)
+  }
+  const showSidebar = (tab: SidebarTab) => batch(() => {
+    setSidebar(tab)
+    collapse(false)
+  })
   const [lineToReveal, setLineToReveal] = createSignal<{ path: string; line: number } | null>(null)
   let root!: HTMLDivElement
   let searchPanel!: HTMLDivElement
@@ -70,14 +82,14 @@ export function EditorView(props: {
     const path = active()
     return path && imageType(path) ? path : null
   }
-  const document = () => {
+  const shownDocument = () => {
     const path = active()
     return path ? documents()[path] : undefined
   }
 
   const list = (dir: string) =>
     props.api.get<EditorListing>(`${base}/list${query(dir)}`).catch((error: unknown) => {
-      if ((error as { code?: string }).code === 'worktree_missing') setMissing(true)
+      if (error instanceof ApiError && error.code === 'worktree_missing') setMissing(true)
       throw error
     })
   const save = (path: string) => (text: string) => props.api.put<EditorSaved>(`${base}/file`, { path, content: text })
@@ -90,7 +102,7 @@ export function EditorView(props: {
     const ask = ++markersAsked
     const revision = await sha256(saved.sliceString(0, saved.length, doc.state.lineBreak))
     const answer = await props.api.get<LineMarkers>(`${base}/line-markers${query(doc.key)}&revision=${revision}`).catch(() => null)
-    if (!answer || ask !== markersAsked || document() !== doc || doc.dirty() || !doc.state.doc.eq(saved)) return
+    if (!answer || ask !== markersAsked || shownDocument() !== doc || doc.dirty() || !doc.state.doc.eq(saved)) return
     doc.dispatch({ effects: lineMarkersEffect(answer.revision === revision ? answer.markers : []) })
   }
 
@@ -102,7 +114,7 @@ export function EditorView(props: {
 
   // Markers belong to the text on disk, so they're asked for whenever the document is clean against a new saved text.
   createEffect(() => {
-    const doc = document()
+    const doc = shownDocument()
     if (!doc) return
     gitMoved()
     const saved = doc.saved()
@@ -123,45 +135,46 @@ export function EditorView(props: {
     try {
       const text = await read(path)
       if (!tabs().files.some((tab) => tab.path === path)) return
-      let document = pool.get(path)
-      if (document && !document.dirty() && !document.saving() && document.text() !== text) document.replace(text, { saved: true })
-      if (!document) {
+      let doc = pool.get(path)
+      if (doc && !doc.dirty() && !doc.saving() && doc.text() !== text) doc.replace(text, { saved: true })
+      if (!doc) {
         const recovered = recoveredText(props.worktreeId, path)
-        document = recovered === null || recovered === text
+        doc = recovered === null || recovered === text
           ? pool.open(path, { text, path, save: save(path) })
           : pool.open(path, { text: recovered, saved: text, path, save: save(path) })
       }
       loaded.add(path)
       readable(path, null)
-      setDocuments((current) => ({ ...current, [path]: document }))
+      setDocuments((current) => ({ ...current, [path]: doc }))
     } catch (error) {
-      const document = pool.get(path)
-      if (!document) return setFailure({ path, reason: messageOf(error) })
+      const doc = pool.get(path)
+      if (!doc) return setFailure({ path, reason: messageOf(error) })
       readable(path, messageOf(error))
-      setDocuments((current) => ({ ...current, [path]: document }))
+      setDocuments((current) => ({ ...current, [path]: doc }))
     }
   }
 
   // On focus, clean files take what's on disk and a file that couldn't be read is tried again.
   const reload = () => {
-    for (const document of Object.values(documents())) {
-      reloadClean(document, () => read(document.key)).then(
-        () => readable(document.key, null),
-        (error: unknown) => readable(document.key, messageOf(error)),
+    for (const doc of Object.values(documents())) {
+      reloadClean(doc, () => read(doc.key)).then(
+        () => readable(doc.key, null),
+        (error: unknown) => readable(doc.key, messageOf(error)),
       )
     }
     const path = active()
     if (path && !image() && !documents()[path]) void load(path)
   }
 
+  // Saves before closing, again for any edit made while it saved. A failed save keeps the tab, in front, saying why.
   const close = async (path: string) => {
-    const document = pool.get(path)
+    const doc = pool.get(path)
     try {
-      await document?.flush()
+      do await doc?.flush()
+      while (doc?.dirty() && !doc.held())
     } catch {
       return setTabs((current) => ({ ...current, active: path }))
     }
-    if (document?.dirty() && !document.held()) return
     update(closeTab(tabs(), path))
   }
 
@@ -173,7 +186,7 @@ export function EditorView(props: {
   createEffect(on(active, (path) => path && !image() && void load(path)))
 
   const [mode, setMode] = createSignal(readEditorMode())
-  // The file whose `$EDITOR` last exited, and its status. It stays in the code editor until the reader asks again.
+  // The file whose `$EDITOR` last exited, and its status, negative when a signal stopped it. It stays in the code editor until the reader asks again.
   const [quit, setQuit] = createSignal<{ path: string; code: number } | null>(null)
   const [editing, setEditing] = createSignal<string | null>(null)
   const wantsTerminal = createMemo(() => (mode() === 'terminal' && !image() && active() !== quit()?.path ? active() : null))
@@ -199,7 +212,7 @@ export function EditorView(props: {
     void load(previous)
   }))
   createEffect(() => {
-    const doc = document()
+    const doc = shownDocument()
     const target = lineToReveal()
     if (!doc || doc.key !== target?.path) return
     setLineToReveal(null)
@@ -209,19 +222,19 @@ export function EditorView(props: {
     if (!request) return
     props.onRequestTaken?.()
     if ('open' in request) return openAt(request.open.path, request.open.line)
-    setSidebar('search')
+    showSidebar('search')
     queueMicrotask(() => searchPanel.querySelector('input')?.focus())
   }))
   createEffect(() => {
-    const edited = document()
+    const edited = shownDocument()
     if (edited?.dirty()) setTabs((current) => pinTab(current, edited.key))
   })
   createEffect(() => writeTabs(props.worktreeId, tabs()))
   createEffect(() => {
-    for (const document of Object.values(documents())) if (!document.dirty()) dropRecovery(props.worktreeId, document.key)
+    for (const doc of Object.values(documents())) if (!doc.dirty()) dropRecovery(props.worktreeId, doc.key)
   })
   const recovery = CodeMirrorView.updateListener.of((update) => {
-    const shown = document()
+    const shown = shownDocument()
     if (update.docChanged && shown) keepRecovery(props.worktreeId, shown)
   })
   onMount(() => {
@@ -242,63 +255,54 @@ export function EditorView(props: {
   return (
     <Show when={!missing()} fallback={<EmptyState icon="folder" title="Can't find this worktree's files" body="Its folder isn't where Gouda expects it." />}>
       <div class="editor" ref={root}>
-        <div class="editor-sidebar">
-          <Tabs label="Sidebar" tabs={[{ id: 'files', label: 'Files' }, { id: 'search', label: 'Search' }]} active={sidebar()} onChange={setSidebar} />
-          <div class="editor-sidebar-panel" hidden={sidebar() !== 'files'}>
+        <div class="editor-sidebar" data-collapsed={collapsed() ? '' : undefined}>
+          <Show
+            when={!collapsed()}
+            fallback={
+              <div class="editor-rail">
+                <IconButton icon="panel-left" size={14} title="Show sidebar" onClick={() => collapse(false)} />
+                <IconButton icon="folder" size={14} title="Files" onClick={() => showSidebar('files')} />
+                <IconButton icon="search" size={14} title="Search" onClick={() => showSidebar('search')} />
+              </div>
+            }
+          >
+            <div class="editor-sidebar-head">
+              <Tabs label="Sidebar" tabs={[{ id: 'files', label: 'Files' }, { id: 'search', label: 'Search' }]} active={sidebar()} onChange={setSidebar} />
+              <IconButton icon="panel-left" size={14} title="Hide sidebar" onClick={() => collapse(true)} />
+            </div>
+          </Show>
+          <div class="editor-sidebar-panel" hidden={collapsed() || sidebar() !== 'files'}>
             <FileTree
               ref={(handle) => (tree = handle)}
               list={list}
+              expanded={expanded}
               selected={active()}
               reveal={reveal()}
               onOpen={(path) => update(openTab(tabs(), path, true))}
               onPin={(path) => update(openTab(tabs(), path, false))}
             />
           </div>
-          <div class="editor-sidebar-panel" hidden={sidebar() !== 'search'} ref={searchPanel}>
-            <SearchPanel api={props.api} worktreeId={props.worktreeId} active={sidebar() === 'search'} onOpen={openAt} />
+          <div class="editor-sidebar-panel" hidden={collapsed() || sidebar() !== 'search'} ref={searchPanel}>
+            <SearchPanel api={props.api} worktreeId={props.worktreeId} active={!collapsed() && sidebar() === 'search'} onOpen={openAt} />
           </div>
         </div>
         <div class="editor-main">
           <Show when={tabs().files.length}>
-            <div class="tabstrip editor-tabs" role="tablist" aria-label="Open files">
-              <For each={tabs().files}>
-                {(tab) => (
-                  <div
-                    class="tab"
-                    role="tab"
-                    aria-label={basename(tab.path)}
-                    aria-selected={active() === tab.path}
-                    data-active={active() === tab.path ? '' : undefined}
-                    data-preview={tab.ephemeral ? '' : undefined}
-                    title={tab.path}
-                    onClick={() => update(openTab(tabs(), tab.path, true))}
-                    onDblClick={() => update(pinTab(tabs(), tab.path))}
-                    onAuxClick={(e) => e.button === 1 && void close(tab.path)}
-                  >
-                    <span class="tab-name">{basename(tab.path)}</span>
-                    <Show when={documents()[tab.path]?.dirty()}>
-                      <span class="tab-dot" data-state="dirty" role="img" aria-label="Unsaved changes" />
-                    </Show>
-                    <button
-                      type="button"
-                      class="tab-close"
-                      aria-label={`Close ${basename(tab.path)}`}
-                      title="Close (⌘W)"
-                      onClick={(e) => { e.stopPropagation(); void close(tab.path) }}
-                    >
-                      <Icon name="x" size={10} stroke={2.4} />
-                    </button>
-                  </div>
-                )}
-              </For>
+            <EditorTabs
+              tabs={tabs()}
+              documents={documents()}
+              onShow={(path) => update(openTab(tabs(), path, true))}
+              onPin={(path) => update(pinTab(tabs(), path))}
+              onClose={(path) => void close(path)}
+            >
               <Show when={active()}>
                 {(path) => (
                   <EditorActions
                     path={path()}
-                    document={document()}
+                    document={shownDocument()}
                     worktreePath={props.worktreePath}
                     onReveal={(path) => {
-                      setSidebar('files')
+                      showSidebar('files')
                       setReveal({ path })
                     }}
                     onAddToMessage={props.onAddToMessage}
@@ -316,10 +320,10 @@ export function EditorView(props: {
                   </EditorActions>
                 )}
               </Show>
-            </div>
+            </EditorTabs>
           </Show>
           <Show when={quit()?.code}>
-            {(code) => <div class="editor-alert"><Alert>Your editor exited with status {code()}.</Alert></div>}
+            {(code) => <div class="editor-alert"><Alert>{code() < 0 ? 'Your editor was stopped.' : `Your editor exited with status ${code()}.`}</Alert></div>}
           </Show>
           <Show when={image()} keyed>
             {(path) => <ImagePreview api={props.api} worktreeId={props.worktreeId} path={path} />}
@@ -329,7 +333,7 @@ export function EditorView(props: {
             keyed
             fallback={
               <Show
-                when={document()}
+                when={shownDocument()}
                 fallback={
                   <Show
                     when={failure()?.path === active() && failure()}
@@ -340,37 +344,7 @@ export function EditorView(props: {
                 }
               >
                 {(doc) => (
-                  <>
-                    <div class="editor-head">
-                      <span class="editor-path" title={doc().key}>{doc().key}</span>
-                      <Show when={doc().error()} fallback={
-                        <Show when={unreadable()[doc().key]} fallback={<span class="editor-state">{doc().saving() ? 'Saving…' : doc().dirty() ? 'Edited' : ''}</span>}>
-                          {(reason) => <span class="editor-state" data-error="" role="status">Read-only: {reason()}</span>}
-                        </Show>
-                      }>
-                        {(error) => <span class="editor-state" data-error="" role="alert">Couldn't save: {error()}</span>}
-                      </Show>
-                    </div>
-                    <Show when={doc().held()}>
-                      <div class="editor-recovered">
-                        <Alert
-                          tone="warn"
-                          actions={<>
-                            <Button onClick={() => void doc().save().catch(() => {})}>Save</Button>
-                            <Button variant="quiet" onClick={() => doc().revert()}>Discard</Button>
-                          </>}
-                        >
-                          Unsaved changes from before Gouda closed. They aren't on disk until you save them.
-                        </Alert>
-                      </div>
-                    </Show>
-                    <CodeEditor
-                      document={doc()}
-                      extensions={[lineMarkersExtension, recovery, unreadable()[doc().key] ? readOnly : []]}
-                      label={`Contents of ${doc().key}`}
-                      viewState={viewStates}
-                    />
-                  </>
+                  <DocumentPane document={doc()} unreadable={unreadable()[doc().key]} extensions={[lineMarkersExtension, recovery]} viewState={viewStates} />
                 )}
               </Show>
             }

@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from 'solid-js'
 import { Badge, IconButton, TextInput } from '@gouda/ui/kit.tsx'
 import { messageOf } from '@gouda/ui/errors.ts'
-import type { SearchHit, SearchOptions, SearchResult } from '../contract/search.ts'
+import type { FileHits, SearchHit, SearchOptions, SearchResult } from '../contract/search.ts'
 import type { EditorApi } from './api.ts'
 
 export const SEARCH_DEBOUNCE_MS = 200
@@ -60,7 +60,8 @@ export function SearchPanel(props: { api: EditorApi; worktreeId: string; active:
   createEffect(on(() => props.active, (active) => active && queueMicrotask(() => input?.focus())))
 
   const files = () => result()?.files ?? []
-  const total = createMemo(() => files().reduce((n, file) => n + file.hits.length, 0))
+  const matchesIn = (file: FileHits) => file.hits.reduce((n, hit) => n + hit.matches.length, 0)
+  const total = createMemo(() => files().reduce((n, file) => n + matchesIn(file), 0))
   const status = () => {
     if (!settled()) return "Type to search this worktree's files."
     if (error()) return error()
@@ -94,7 +95,7 @@ export function SearchPanel(props: { api: EditorApi; worktreeId: string; active:
             <div class="editor-search-file" role="group" aria-label={file.path}>
               <div class="editor-search-file-head">
                 <span class="editor-search-path" title={file.path}>{file.path}</span>
-                <Badge tone="muted">{file.hits.length}</Badge>
+                <Badge tone="muted">{matchesIn(file)}</Badge>
                 <IconButton icon="copy" title="Copy file path" size={12} onClick={() => void navigator.clipboard?.writeText(file.path).catch(() => {})} />
               </div>
               <For each={file.hits}>
@@ -113,19 +114,25 @@ export function SearchPanel(props: { api: EditorApi; worktreeId: string; active:
   )
 }
 
+/** The line, its leading indent dropped up to the first match, with every match marked. */
 function Preview(props: { hit: SearchHit }) {
   const parts = () => {
-    const { preview, col, endCol } = props.hit
-    const start = Math.max(0, col - 1)
-    const end = Math.max(start, endCol - 1)
-    const indent = Math.min(start, preview.length - preview.trimStart().length)
-    return { before: preview.slice(indent, start), match: preview.slice(start, end), after: preview.slice(end) }
+    const { preview, matches } = props.hit
+    const first = Math.max(0, (matches[0]?.col ?? 1) - 1)
+    let at = Math.min(first, preview.length - preview.trimStart().length)
+    const out: Array<{ text: string; match: boolean }> = []
+    for (const { col, endCol } of matches) {
+      const start = Math.max(at, col - 1)
+      const end = Math.max(start, endCol - 1)
+      out.push({ text: preview.slice(at, start), match: false }, { text: preview.slice(start, end), match: true })
+      at = end
+    }
+    out.push({ text: preview.slice(at), match: false })
+    return out
   }
   return (
     <span class="editor-search-preview">
-      {parts().before}
-      <mark class="editor-search-match">{parts().match}</mark>
-      {parts().after}
+      <For each={parts()}>{(part) => (part.match ? <mark class="editor-search-match">{part.text}</mark> : part.text)}</For>
     </span>
   )
 }

@@ -64,10 +64,12 @@ function Shortcuts() {
     else if (command === 'database') {
       if (app.database(app.worktree()?.id)) app.setUi({ tool: 'database', section: null })
     }
-    else if (app.ui.tool === 'editor') closeFocusedTab()
-    else {
-      const session = app.session()
-      if (session && app.ui.tool === 'agent') void closeSession(app, session.id)
+    else if (command === 'close-session') {
+      if (app.ui.tool === 'editor') closeFocusedTab()
+      else if (app.ui.tool === 'agent') {
+        const session = app.session()
+        if (session) void closeSession(app, session.id)
+      }
     }
   }
   const onKey = (event: KeyboardEvent) => {

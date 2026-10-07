@@ -1,5 +1,6 @@
 // A worktree's open tabs and the active one, kept in local storage so coming back to the worktree
 // restores them.
+import { readStored, writeStored } from './storage.ts'
 
 /** An ephemeral tab is a preview: italic, and replaced by the next preview unless pinned. */
 export type OpenTab = { path: string; ephemeral: boolean }
@@ -34,32 +35,22 @@ export function closeTab(tabs: OpenTabs, path: string): OpenTabs {
 const pin = (files: OpenTab[], path: string) => files.map((tab) => (tab.path === path ? { ...tab, ephemeral: false } : tab))
 
 export function readTabs(worktreeId: string): OpenTabs {
-  try {
-    const saved = JSON.parse(localStorage.getItem(KEY_PREFIX + worktreeId) ?? 'null') as { files?: unknown; active?: unknown } | null
-    if (!saved || !Array.isArray(saved.files)) return noTabs
-    const files = saved.files
-      .filter((tab): tab is { path: string; ephemeral?: unknown } => typeof tab?.path === 'string' && !!tab.path)
-      .map((tab) => ({ path: tab.path, ephemeral: tab.ephemeral === true }))
-    const active = files.some((tab) => tab.path === saved.active) ? (saved.active as string) : (files[0]?.path ?? null)
-    return { files, active }
-  } catch {
-    return noTabs
-  }
+  const saved = readStored(KEY_PREFIX + worktreeId) as { files?: unknown; active?: unknown } | null
+  if (!saved || !Array.isArray(saved.files)) return noTabs
+  const files = saved.files
+    .filter((tab): tab is { path: string; ephemeral?: unknown } => typeof tab?.path === 'string' && !!tab.path)
+    .map((tab) => ({ path: tab.path, ephemeral: tab.ephemeral === true }))
+  const active = files.some((tab) => tab.path === saved.active) ? (saved.active as string) : (files[0]?.path ?? null)
+  return { files, active }
 }
 
 /** Saves the tabs, dropping the oldest inactive ones while they're over 32 KiB. */
 export function writeTabs(worktreeId: string, tabs: OpenTabs): void {
   let files = tabs.files
-  let json = JSON.stringify({ files, active: tabs.active })
-  while (new TextEncoder().encode(json).length > MAX_BYTES && files.length > 1) {
+  const size = () => new TextEncoder().encode(JSON.stringify({ files, active: tabs.active })).length
+  while (size() > MAX_BYTES && files.length > 1) {
     const oldest = files.findIndex((tab) => tab.path !== tabs.active)
     files = files.filter((_, index) => index !== oldest)
-    json = JSON.stringify({ files, active: tabs.active })
   }
-  try {
-    if (files.length) localStorage.setItem(KEY_PREFIX + worktreeId, json)
-    else localStorage.removeItem(KEY_PREFIX + worktreeId)
-  } catch {
-    // Without storage, the tabs last as long as the app.
-  }
+  writeStored(KEY_PREFIX + worktreeId, files.length ? { files, active: tabs.active } : null)
 }

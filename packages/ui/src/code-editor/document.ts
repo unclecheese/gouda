@@ -63,6 +63,8 @@ export class CodeDocument {
   #timer: ReturnType<typeof setTimeout> | undefined
   #pending: Promise<void> | null = null
   #reveal: number | null = null
+  #grammar: Extension = []
+  #grammarAsked = 0
 
   constructor(key: string, source: CodeDocumentSource) {
     this.key = key
@@ -85,9 +87,7 @@ export class CodeDocument {
     this.held = held
     this.#setHeld = setHeld
     setDirty(held())
-    if (source.path) {
-      void languageFor(source.path, source.text.length).then((grammar) => this.dispatch({ effects: language.reconfigure(grammar) }))
-    }
+    this.#pickGrammar()
   }
 
   /** The current editor state: text, selection and history. */
@@ -105,11 +105,19 @@ export class CodeDocument {
    */
   replace(text: string, options: ReplaceOptions = {}): boolean {
     if (options.expectedText !== undefined && this.text() !== options.expectedText) return false
-    const transaction = this.#state.update({ changes: { from: 0, to: this.#state.doc.length, insert: text } })
+    const changes = { from: 0, to: this.#state.doc.length, insert: text }
+    let transaction
+    try {
+      transaction = this.#state.update({ changes })
+    } catch {
+      this.#plainText()
+      transaction = this.#state.update({ changes })
+    }
     if (options.saved) this.#setSaved(transaction.state.doc)
     if (this.#view) this.#view.dispatch(transaction)
     else this.#apply(transaction.state, transaction.docChanged)
     if (options.saved) this.#setDirty(this.#isDirty())
+    this.#pickGrammar()
     return true
   }
 
@@ -216,6 +224,26 @@ export class CodeDocument {
     this.#setDirty(dirty)
     clearTimeout(this.#timer)
     if (dirty) this.#timer = setTimeout(() => void this.flush().catch(() => {}), AUTOSAVE_MS)
+  }
+
+  /** Loads the grammar for the path and the text's length. One that throws while parsing leaves the text plain. */
+  #pickGrammar(): void {
+    if (!this.path) return
+    const ask = ++this.#grammarAsked
+    void languageFor(this.path, this.#state.doc.length).then((grammar) => {
+      if (ask !== this.#grammarAsked || grammar === this.#grammar) return
+      try {
+        this.dispatch({ effects: language.reconfigure(grammar) })
+        this.#grammar = grammar
+      } catch {
+        this.#plainText()
+      }
+    })
+  }
+
+  #plainText(): void {
+    this.#grammar = []
+    this.dispatch({ effects: language.reconfigure([]) })
   }
 
   #isDirty(): boolean {

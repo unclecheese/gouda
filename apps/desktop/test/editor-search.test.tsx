@@ -1,16 +1,11 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
+import { cleanup, fireEvent, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import type { Project, Worktree } from '@gouda/protocol/domain.ts'
-import type { EditorListing } from '@gouda/plugin-editor/contract/editor.ts'
 import type { SearchQuery, SearchResult } from '@gouda/plugin-editor/contract/search.ts'
 import { codeEditor } from '@gouda/ui/code-editor/testing.ts'
 import { ApiError, type RequestOptions } from '../src/api/client.ts'
-import { StaticServiceProvider } from '../src/api/service.tsx'
-import { App } from '../src/App.tsx'
-import { AppProvider, useApp, type App as AppState } from '../src/state/app.tsx'
+import { useApp, type App as AppState } from '../src/state/app.tsx'
 import { openInEditor } from '../src/state/editor.ts'
-import { Shell } from '../src/shell/Shell.tsx'
-import { fakeApi } from './fake-api.ts'
+import { E, list, listing, mountShell, openTool, read } from './editor-support.tsx'
 
 const menu = vi.hoisted(() => ({ handler: null as ((event: { payload: string }) => void) | null }))
 vi.mock('@tauri-apps/api/event', () => ({
@@ -30,24 +25,12 @@ afterEach(() => {
   delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
 })
 
-const E = '/v1/worktrees/w1/editor'
 const SEARCH = `POST ${E}/search`
-const list = (path: string) => `${E}/list?path=${encodeURIComponent(path)}`
-const read = (path: string) => `${E}/read?path=${encodeURIComponent(path)}`
-const listing = (...entries: Array<[string, boolean?]>): EditorListing => ({ entries: entries.map(([name, dir]) => ({ name, dir: dir ?? false })) })
-
-const project: Project = {
-  id: 'p1', name: 'Alpha', slug: 'alpha', repoPath: '/code/alpha', colour: '#ff9357', label: null, iconPath: null, iconBackground: false, githubRepo: null, defaultBranch: 'main', postCreateCommand: null, order: 0, createdAt: 0,
-}
-const worktree: Worktree = {
-  id: 'w1', projectId: 'p1', name: 'checkout', branch: 'checkout', path: '/code/alpha', isPrimary: true, archivedAt: null, prNumber: null, provisioning: null, order: 0, createdAt: 0,
-}
-
 const found: SearchResult = {
   truncated: false,
   files: [
-    { path: 'src/a.ts', hits: [{ line: 1, col: 14, endCol: 20, preview: 'export const needle = 1' }, { line: 3, col: 9, endCol: 15, preview: '    use(needle)' }] },
-    { path: 'README.md', hits: [{ line: 2, col: 3, endCol: 9, preview: 'a needle here' }] },
+    { path: 'src/a.ts', hits: [{ line: 1, matches: [{ col: 14, endCol: 20 }], preview: 'export const needle = 1' }, { line: 3, matches: [{ col: 9, endCol: 15 }, { col: 17, endCol: 23 }], preview: '    use(needle, needle)' }] },
+    { path: 'README.md', hits: [{ line: 2, matches: [{ col: 3, endCol: 9 }], preview: 'a needle here' }] },
   ],
 }
 
@@ -55,7 +38,7 @@ const files = {
   [list('')]: listing(['src', true], ['README.md']),
   [list('src')]: listing(['a.ts']),
   [read('README.md')]: { text: '# Alpha\na needle here\n' },
-  [read('src/a.ts')]: { text: 'export const needle = 1\n\nuse(needle)\n' },
+  [read('src/a.ts')]: { text: 'export const needle = 1\n\nuse(needle, needle)\n' },
   [SEARCH]: () => found,
 }
 
@@ -65,26 +48,11 @@ function Grab() {
   return null
 }
 
-function mount(routes: Record<string, unknown> = {}, options: { app?: boolean } = {}) {
-  const fake = fakeApi({
-    '/v1/projects': [project], '/v1/worktrees': [worktree], '/v1/git/status': {}, '/v1/github/prs': {},
-    '/v1/sessions': [], '/v1/sessions/running': { count: 0 },
-    '/v1/worktrees/w1/notes': [], '/v1/projects/p1/notes': [], '/v1/notes': [],
-    ...files,
-    ...routes,
-  })
-  render(() => (
-    <StaticServiceProvider client={fake.api}>
-      {options.app ? <App /> : <AppProvider api={fake.api}><Grab /><Shell /></AppProvider>}
-    </StaticServiceProvider>
-  ))
-  return fake
-}
+const mount = (routes: Record<string, unknown> = {}, options: { app?: boolean } = {}) => mountShell({ ...files, ...routes }, { ...options, inside: Grab })
 
 async function mountSearch(routes: Record<string, unknown> = {}) {
   const fake = mount(routes)
-  await waitFor(() => expect(screen.getByTitle('Editor').hasAttribute('disabled')).toBe(false))
-  fireEvent.click(screen.getByTitle('Editor'))
+  await openTool('Editor')
   fireEvent.click(await screen.findByRole('tab', { name: 'Search' }))
   return fake
 }
@@ -108,7 +76,7 @@ test('the Search tab sits beside Files, and both keep their state while the othe
   expect(within(screen.getByRole('region', { name: 'Files' })).getByRole('button', { name: 'src' }).getAttribute('aria-expanded')).toBe('true')
 })
 
-test('typing searches once it pauses, then lists hits per file with counts and the match marked', async () => {
+test('typing searches once it pauses, then lists a row per matching line, with counts and every match marked', async () => {
   const fake = await mountSearch()
   type('n')
   type('nee')
@@ -116,12 +84,12 @@ test('typing searches once it pauses, then lists hits per file with counts and t
   await new Promise((resolve) => setTimeout(resolve, 100))
   expect(searches(fake.calls)).toEqual([])
   await waitFor(() => expect(searches(fake.calls)).toEqual([{ query: 'needle', opts: { caseSensitive: false, wholeWord: false, regex: false } }]))
-  await waitFor(() => expect(status()).toBe('3 results in 2 files'))
+  await waitFor(() => expect(status()).toBe('4 results in 2 files'))
   const group = screen.getByRole('group', { name: 'src/a.ts' })
-  expect(within(group).getByText('2')).toBeTruthy()
+  expect(group.querySelector('.g-badge')!.textContent).toBe('3')
   const hits = within(group).getAllByTitle(/^Open/)
-  expect(hits.map((h) => h.textContent)).toEqual(['1export const needle = 1', '3use(needle)'])
-  expect([...group.querySelectorAll('mark')].map((m) => m.textContent)).toEqual(['needle', 'needle'])
+  expect(hits.map((h) => h.textContent)).toEqual(['1export const needle = 1', '3use(needle, needle)'])
+  expect([...hits[1]!.querySelectorAll('mark')].map((m) => m.textContent)).toEqual(['needle', 'needle'])
   expect(within(screen.getByRole('group', { name: 'README.md' })).getByText('1')).toBeTruthy()
 })
 
@@ -150,9 +118,9 @@ test('a new query cancels the one in flight, whose results never show', async ()
   await waitFor(() => expect(pending).toHaveLength(2))
   expect(pending[0]!.signal!.aborted).toBe(true)
   expect(pending[1]!.signal!.aborted).toBe(false)
-  pending[0]!.resolve({ truncated: false, files: [{ path: 'stale.ts', hits: [{ line: 1, col: 1, endCol: 4, preview: 'old' }] }] })
+  pending[0]!.resolve({ truncated: false, files: [{ path: 'stale.ts', hits: [{ line: 1, matches: [{ col: 1, endCol: 4 }], preview: 'old' }] }] })
   pending[1]!.resolve(found)
-  await waitFor(() => expect(status()).toBe('3 results in 2 files'))
+  await waitFor(() => expect(status()).toBe('4 results in 2 files'))
   expect(screen.queryByRole('group', { name: 'stale.ts' })).toBeNull()
   expect(searches(fake.calls).map((s) => s.query)).toEqual(['old', 'needle'])
 })

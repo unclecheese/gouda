@@ -3,7 +3,14 @@ import { createSignal, Show } from 'solid-js'
 import { afterEach, expect, test, vi } from 'vitest'
 import { CodeEditor, type CodeViewState } from '@gouda/ui/code-editor/CodeEditor.tsx'
 import { AUTOSAVE_MS, createDocumentPool } from '@gouda/ui/code-editor/document.ts'
+import { MAX_HIGHLIGHT_CHARACTERS } from '@gouda/ui/code-editor/language.ts'
 import { codeEditor } from '@gouda/ui/code-editor/testing.ts'
+
+vi.mock('@gouda/ui/code-editor/language.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@gouda/ui/code-editor/language.ts')>()
+  const { throwingGrammar } = await import('@gouda/ui/code-editor/testing.ts')
+  return { ...actual, languageFor: async (path: string, characters?: number) => (path.endsWith('.boom') ? throwingGrammar() : actual.languageFor(path, characters)) }
+})
 
 afterEach(() => {
   vi.useRealTimers()
@@ -172,6 +179,25 @@ test('a known file type gets its grammar, and a pool close saves then forgets', 
   await pool.close('a.ts')
   expect(saves).toEqual([{ key: 'a.ts', text: '// const a = 1\n' }])
   expect(pool.get('a.ts')).toBeUndefined()
+})
+
+test('a text replaced past the grammar cap drops its grammar, and gets it back once it fits', async () => {
+  const { current } = setup()
+  await waitFor(() => expect(codeEditor().language()).toBe('typescript'))
+  current().replace(`const a = '${'x'.repeat(MAX_HIGHLIGHT_CHARACTERS)}'\n`, { saved: true })
+  await waitFor(() => expect(codeEditor().language()).toBeNull())
+  current().replace('const a = 2\n', { saved: true })
+  await waitFor(() => expect(codeEditor().language()).toBe('typescript'))
+})
+
+test('a grammar that throws while parsing leaves the file as plain text', async () => {
+  const { current } = setup({ 'broken.boom': 'one\ntwo\n' })
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(codeEditor().language()).toBeNull()
+  codeEditor().type('zero\n', 0)
+  expect(codeEditor().text()).toBe('zero\none\ntwo\n')
+  expect(current().replace('three\n', { saved: true })).toBe(true)
+  expect(codeEditor().text()).toBe('three\n')
 })
 
 /** Spies on CodeMirror's scroll effect, reached through the mounted view since only the UI package depends on CodeMirror. */

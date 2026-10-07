@@ -1,13 +1,8 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
+import { cleanup, fireEvent, screen, waitFor } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import type { Project, Session, Worktree } from '@gouda/protocol/domain.ts'
-import type { EditorListing } from '@gouda/plugin-editor/contract/editor.ts'
+import type { Session } from '@gouda/protocol/domain.ts'
 import { codeEditor } from '@gouda/ui/code-editor/testing.ts'
-import { StaticServiceProvider } from '../src/api/service.tsx'
-import { AppProvider } from '../src/state/app.tsx'
-import { Shell } from '../src/shell/Shell.tsx'
-import { fakeApi } from './fake-api.ts'
-import './memory-storage.ts'
+import { list, listing, mountShell, openTool, read, row, shown, tree } from './editor-support.tsx'
 
 const writeText = vi.fn(async (_text: string) => {})
 
@@ -18,17 +13,6 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
-const E = '/v1/worktrees/w1/editor'
-const list = (path: string) => `${E}/list?path=${encodeURIComponent(path)}`
-const read = (path: string) => `${E}/read?path=${encodeURIComponent(path)}`
-const listing = (...entries: Array<[string, boolean?]>): EditorListing => ({ entries: entries.map(([name, dir]) => ({ name, dir: dir ?? false })) })
-
-const project: Project = {
-  id: 'p1', name: 'Alpha', slug: 'alpha', repoPath: '/code/alpha', colour: '#ff9357', label: null, iconPath: null, iconBackground: false, githubRepo: null, defaultBranch: 'main', postCreateCommand: null, order: 0, createdAt: 0,
-}
-const worktree: Worktree = {
-  id: 'w1', projectId: 'p1', name: 'checkout', branch: 'checkout', path: '/code/alpha', isPrimary: true, archivedAt: null, prNumber: null, provisioning: null, order: 0, createdAt: 0,
-}
 const session = (id: string, extra: Partial<Session> = {}): Session => ({
   id, worktreeId: 'w1', title: `Session ${id}`, harness: 'claude', acpSessionId: null, state: 'idle', order: 0, createdAt: 0, closedAt: null, ...extra,
 })
@@ -42,30 +26,14 @@ const files = {
 }
 
 function mount(sessions: Session[] = [session('s1', { order: 0 }), session('s2', { order: 1 })]) {
-  const fake = fakeApi({
-    '/v1/projects': [project], '/v1/worktrees': [worktree], '/v1/git/status': {}, '/v1/github/prs': {},
-    '/v1/sessions': sessions, '/v1/sessions/running': { count: 0 },
+  return mountShell({
+    '/v1/sessions': sessions,
     '/v1/sessions/s1/events': [], '/v1/sessions/s2/events': [], '/v1/sessions/s1/commands': [], '/v1/sessions/s2/commands': [],
     ...files,
   })
-  render(() => (
-    <StaticServiceProvider client={fake.api}>
-      <AppProvider api={fake.api}><Shell /></AppProvider>
-    </StaticServiceProvider>
-  ))
-  return fake
 }
 
-async function openTool(title: string) {
-  await waitFor(() => expect(screen.getByTitle(title).hasAttribute('disabled')).toBe(false))
-  fireEvent.click(screen.getByTitle(title))
-}
-
-const tree = () => within(screen.getByRole('region', { name: 'Files' }))
-const row = (name: string) => tree().getByRole('button', { name })
 const prompt = () => screen.getByRole('textbox', { name: 'Prompt' }) as HTMLTextAreaElement
-
-const shown = (path: string) => waitFor(() => expect(screen.getByRole('textbox', { name: `Contents of ${path}` })).toBeTruthy())
 
 /** Opens `src/a.txt` in the Editor. */
 async function openFile() {
@@ -147,6 +115,18 @@ test('reveal shows the Files tab, opens the folders down to the active file and 
   await waitFor(() => expect(row('deep.txt').hasAttribute('data-selected')).toBe(true))
   expect(row('src').getAttribute('aria-expanded')).toBe('true')
   expect(row('lib').getAttribute('aria-expanded')).toBe('true')
+})
+
+test('reveal shows the sidebar when it is collapsed', async () => {
+  localStorage.setItem('gouda.editor.sidebarCollapsed', 'true')
+  localStorage.setItem('gouda.editor.tabs.w1', JSON.stringify({ files: [{ path: 'src/a.txt', ephemeral: false }], active: 'src/a.txt' }))
+  mount()
+  await openTool('Editor')
+  await shown('src/a.txt')
+  expect(screen.queryByRole('region', { name: 'Files' })).toBeNull()
+  await command('Reveal in file tree')
+  await waitFor(() => expect(row('a.txt').hasAttribute('data-selected')).toBe(true))
+  expect(localStorage.getItem('gouda.editor.sidebarCollapsed')).toBe('false')
 })
 
 test('copy commands put the relative or absolute path on the clipboard and say so', async () => {

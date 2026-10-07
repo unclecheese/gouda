@@ -1,15 +1,9 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
+import { cleanup, fireEvent, screen, waitFor } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import type { Project, Worktree } from '@gouda/protocol/domain.ts'
-import type { EditorListing } from '@gouda/plugin-editor/contract/editor.ts'
 import { AUTOSAVE_MS } from '@gouda/ui/code-editor/document.ts'
 import { codeEditor } from '@gouda/ui/code-editor/testing.ts'
 import { ApiError } from '../src/api/client.ts'
-import { StaticServiceProvider } from '../src/api/service.tsx'
-import { AppProvider } from '../src/state/app.tsx'
-import { Shell } from '../src/shell/Shell.tsx'
-import { fakeApi } from './fake-api.ts'
-import './memory-storage.ts'
+import { E, list, listing, mountEditor, openFile, read, row, tree, writes } from './editor-support.tsx'
 
 beforeEach(() => globalThis.localStorage?.clear?.())
 afterEach(() => {
@@ -17,18 +11,7 @@ afterEach(() => {
   cleanup()
 })
 
-const E = '/v1/worktrees/w1/editor'
-const list = (path: string) => `${E}/list?path=${encodeURIComponent(path)}`
-const read = (path: string) => `${E}/read?path=${encodeURIComponent(path)}`
-const listing = (...entries: Array<[string, boolean?]>): EditorListing => ({ entries: entries.map(([name, dir]) => ({ name, dir: dir ?? false })) })
 const recoveryKey = (path: string) => `gouda.editor.recovery.${JSON.stringify(['w1', path])}`
-
-const project: Project = {
-  id: 'p1', name: 'Alpha', slug: 'alpha', repoPath: '/code/alpha', colour: '#ff9357', label: null, iconPath: null, iconBackground: false, githubRepo: null, defaultBranch: 'main', postCreateCommand: null, order: 0, createdAt: 0,
-}
-const worktree: Worktree = {
-  id: 'w1', projectId: 'p1', name: 'checkout', branch: 'checkout', path: '/code/alpha', isPrimary: true, archivedAt: null, prNumber: null, provisioning: null, order: 0, createdAt: 0,
-}
 
 const files = () => ({
   [list('')]: listing(['src', true], ['README.md']),
@@ -38,22 +21,6 @@ const files = () => ({
   [read('src/a.ts')]: { text: 'export const a = 1\n' },
 })
 
-async function mountEditor(routes: Record<string, unknown> = files()) {
-  const fake = fakeApi({
-    '/v1/projects': [project], '/v1/worktrees': [worktree], '/v1/git/status': {}, '/v1/github/prs': {},
-    '/v1/sessions': [], '/v1/sessions/running': { count: 0 },
-    '/v1/worktrees/w1/notes': [], '/v1/projects/p1/notes': [], '/v1/notes': [],
-    ...routes,
-  })
-  render(() => <StaticServiceProvider client={fake.api}><AppProvider api={fake.api}><Shell /></AppProvider></StaticServiceProvider>)
-  await waitFor(() => expect(screen.getByTitle('Editor').hasAttribute('disabled')).toBe(false))
-  fireEvent.click(screen.getByTitle('Editor'))
-  return fake
-}
-
-const tree = () => within(screen.getByRole('region', { name: 'Files' }))
-const row = (name: string) => tree().getByRole('button', { name })
-const writes = (calls: Array<{ method: string; path: string; body?: unknown }>) => calls.filter((c) => c.method === 'PUT')
 const listed = (calls: Array<{ method: string; path: string }>) =>
   calls.filter((c) => c.path.startsWith(`${E}/list?`)).map((c) => decodeURIComponent(c.path.slice(c.path.indexOf('=') + 1)))
 const tabNames = () => [...(screen.queryByRole('tablist', { name: 'Open files' })?.querySelectorAll('[role=tab]') ?? [])].map((t) => t.getAttribute('aria-label'))
@@ -61,13 +28,8 @@ const dirtyDot = () => document.querySelector('.tab-dot[data-state=dirty]')
 const focusWindow = () => window.dispatchEvent(new Event('focus'))
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
 
-async function openFile(path: string) {
-  fireEvent.click(await waitFor(() => row(path.split('/').pop()!)))
-  await waitFor(() => expect(screen.getByRole('textbox', { name: `Contents of ${path}` })).toBeTruthy())
-}
-
 test('a clean file reloads quietly from disk when the window regains focus', async () => {
-  const fake = await mountEditor()
+  const fake = await mountEditor(files())
   await openFile('README.md')
   fake.routes[read('README.md')] = { text: '# Alpha, by Claude\n' }
   focusWindow()
@@ -99,7 +61,7 @@ test('a dirty file is left alone on focus, and so is one being saved', async () 
 })
 
 test('a clean file in a background tab reloads on focus too', async () => {
-  const fake = await mountEditor()
+  const fake = await mountEditor(files())
   await openFile('README.md')
   fireEvent.dblClick(row('README.md'))
   fireEvent.click(row('src'))
@@ -113,7 +75,7 @@ test('a clean file in a background tab reloads on focus too', async () => {
 })
 
 test('a file that fails to read on focus goes read-only, and editable again once a read succeeds', async () => {
-  const fake = await mountEditor()
+  const fake = await mountEditor(files())
   await openFile('README.md')
   fake.routes[read('README.md')] = new ApiError(404, 'not_found', 'No such file.')
   focusWindow()
@@ -154,7 +116,7 @@ function seedRecovery() {
 
 test('unsaved text comes back after a crash, dirty, without being written', async () => {
   await crashWithUnsavedText()
-  const fake = await mountEditor()
+  const fake = await mountEditor(files())
   await waitFor(() => expect(codeEditor().text()).toBe('unsaved # Alpha\n'))
   expect(tabNames()).toEqual(['README.md'])
   expect(dirtyDot()).toBeTruthy()
@@ -174,7 +136,7 @@ test('unsaved text comes back after a crash, dirty, without being written', asyn
 
 test('saving recovered text writes it and forgets the copy', async () => {
   seedRecovery()
-  const fake = await mountEditor()
+  const fake = await mountEditor(files())
   fireEvent.click(await screen.findByRole('button', { name: 'Save' }))
   await waitFor(() => expect(writes(fake.calls).map((c) => c.body)).toEqual([{ path: 'README.md', content: 'unsaved # Alpha\n' }]))
   await waitFor(() => expect(dirtyDot()).toBeNull())
@@ -184,7 +146,7 @@ test('saving recovered text writes it and forgets the copy', async () => {
 
 test('an edit to recovered text lets autosave take it from there', async () => {
   seedRecovery()
-  const fake = await mountEditor()
+  const fake = await mountEditor(files())
   await waitFor(() => expect(codeEditor().text()).toBe('unsaved # Alpha\n'))
   codeEditor().type('!', 0)
   expect(screen.queryByText(/Unsaved changes from before Gouda closed/)).toBeNull()
@@ -205,7 +167,7 @@ test('discarding recovered text puts the file on disk back, writing nothing', as
 
 test('closing a tab with recovered text closes it, keeping the text for next time', async () => {
   seedRecovery()
-  const fake = await mountEditor()
+  const fake = await mountEditor(files())
   await waitFor(() => expect(codeEditor().text()).toBe('unsaved # Alpha\n'))
   fireEvent.click(screen.getByRole('button', { name: 'Close README.md' }))
   await waitFor(() => expect(tabNames()).toEqual([]))
@@ -217,7 +179,7 @@ test('closing a tab with recovered text closes it, keeping the text for next tim
 
 test('recovered text that matches the file on disk is simply forgotten', async () => {
   localStorage.setItem(recoveryKey('README.md'), JSON.stringify({ text: '# Alpha\n' }))
-  await mountEditor()
+  await mountEditor(files())
   await openFile('README.md')
   expect(dirtyDot()).toBeNull()
   expect(screen.queryByText(/Unsaved changes from before Gouda closed/)).toBeNull()
@@ -225,7 +187,7 @@ test('recovered text that matches the file on disk is simply forgotten', async (
 })
 
 test("the tree lists its loaded folders again, parents first, when the worktree's git status changes", async () => {
-  const fake = await mountEditor()
+  const fake = await mountEditor(files())
   fireEvent.click(await waitFor(() => row('src')))
   fireEvent.click(await waitFor(() => row('lib')))
   await waitFor(() => expect(row('deep.ts')).toBeTruthy())
@@ -242,7 +204,7 @@ test("the tree lists its loaded folders again, parents first, when the worktree'
 })
 
 test('the tree lists its loaded folders again when the events socket reconnects and when the window regains focus', async () => {
-  const fake = await mountEditor()
+  const fake = await mountEditor(files())
   fireEvent.click(await waitFor(() => row('src')))
   await waitFor(() => expect(row('a.ts')).toBeTruthy())
   const before = listed(fake.calls).length
@@ -253,7 +215,7 @@ test('the tree lists its loaded folders again when the events socket reconnects 
 })
 
 test('a folder that has gone is forgotten rather than listed again', async () => {
-  const fake = await mountEditor()
+  const fake = await mountEditor(files())
   fireEvent.click(await waitFor(() => row('src')))
   fireEvent.click(await waitFor(() => row('lib')))
   await waitFor(() => expect(row('deep.ts')).toBeTruthy())
@@ -266,7 +228,7 @@ test('a folder that has gone is forgotten rather than listed again', async () =>
 })
 
 test('a folder that fails to list keeps its last good listing, says why, and offers Retry', async () => {
-  const fake = await mountEditor()
+  const fake = await mountEditor(files())
   fireEvent.click(await waitFor(() => row('src')))
   await waitFor(() => expect(row('a.ts')).toBeTruthy())
   fake.routes[list('src')] = new ApiError(500, 'internal', 'Permission denied.')
