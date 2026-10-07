@@ -64,6 +64,8 @@ export function WorkflowsSection(props: {
     )
   void loadRecent()
   onCleanup(props.api.on('workflows:run-changed', () => void loadRecent()))
+  // A deleted worktree takes its runs with it.
+  onCleanup(props.api.on('worktrees:changed', () => void loadRecent()))
 
   const open = (run: Pick<WorkflowRun, 'id' | 'worktreeId'>) => {
     rememberRun(run.worktreeId, run.id)

@@ -1,0 +1,114 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { afterEach, beforeEach, expect, test } from 'vitest'
+import type { Project, Worktree } from '@gouda/protocol/domain.ts'
+import type { WorkflowRun, WorkflowRunDetail, WorkflowStep } from '@gouda/plugin-workflows/contract.ts'
+import { forgetRuns } from '@gouda/plugin-workflows/client/view-state.ts'
+import { StaticServiceProvider } from '../src/api/service.tsx'
+import { AppProvider } from '../src/state/app.tsx'
+import { Shell } from '../src/shell/Shell.tsx'
+import { fakeApi } from './fake-api.ts'
+import './memory-storage.ts'
+
+beforeEach(() => {
+  globalThis.localStorage?.clear?.()
+  forgetRuns()
+})
+afterEach(cleanup)
+
+const project: Project = {
+  id: 'p1', name: 'Alpha', slug: 'alpha', repoPath: '/code/alpha', colour: '#ff9357', label: null, iconPath: null, iconBackground: false, githubRepo: null, defaultBranch: 'main', postCreateCommand: null, order: 0, createdAt: 0,
+}
+const worktree: Worktree = {
+  id: 'w1', projectId: 'p1', name: 'main', branch: 'main', path: '/code/alpha', isPrimary: true, archivedAt: null, prNumber: null, provisioning: null, order: 0, createdAt: 0,
+}
+
+const started = Date.now() - 30_000
+const run = (status: WorkflowRun['status']): WorkflowRun => ({
+  id: 'r1', worktreeId: 'w1', workflowId: 'repo:ship', name: 'Ship it', status, posture: 'gated', error: null, createdAt: started, updatedAt: started + 10_000,
+})
+const step = (stepId: string, extra: Partial<WorkflowStep> = {}): WorkflowStep => ({
+  id: `row-${stepId}`, runId: 'r1', idx: 0, stepId, name: `Step ${stepId}`, kind: 'terminal:command', status: 'pending', inputs: null, result: null,
+  structured: null, sessionId: null, iteration: 0, error: null, createdAt: started, updatedAt: started, ...extra,
+})
+const detail = (summary: WorkflowRun, steps: WorkflowStep[]): WorkflowRunDetail => ({
+  ...summary, def: { formatVersion: 1, name: summary.name, steps: [] }, inputs: {}, deadlineAt: null, steps,
+})
+
+function mount(summary: WorkflowRun, steps: WorkflowStep[], routes: Record<string, unknown> = {}) {
+  localStorage.setItem('gouda.ui', JSON.stringify({ tool: 'workflows', worktreeByProject: { p1: 'w1' } }))
+  const fake = fakeApi({
+    '/v1/projects': [project], '/v1/worktrees': [worktree], '/v1/git/status': {}, '/v1/github/prs': {},
+    '/v1/sessions': [], '/v1/sessions/running': { count: 0 }, '/v1/workflows/catalog': { kinds: [] },
+    '/v1/workflow-runs/worktrees': ['w1'],
+    '/v1/worktrees/w1/workflow-runs': [summary],
+    '/v1/workflow-runs/r1': detail(summary, steps),
+    ...routes,
+  })
+  render(() => (
+    <StaticServiceProvider client={fake.api}>
+      <AppProvider api={fake.api}><Shell /></AppProvider>
+    </StaticServiceProvider>
+  ))
+  return fake
+}
+
+const posts = (fake: ReturnType<typeof fakeApi>) => fake.calls.filter((call) => call.method === 'POST').map((call) => [call.path, call.body])
+const button = (name: string) => screen.queryByRole('button', { name })
+
+test('a live run can be cancelled from its footer, after a confirm', async () => {
+  const fake = mount(run('running'), [step('test', { status: 'running' })])
+  const cancel = await screen.findByRole('button', { name: 'Cancel run' })
+
+  fireEvent.click(cancel)
+  expect(posts(fake)).toEqual([])
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel run?' }))
+  await waitFor(() => expect(posts(fake)).toEqual([['/v1/workflow-runs/r1/cancel', {}]]))
+
+  fake.routes['/v1/worktrees/w1/workflow-runs'] = [run('cancelled')]
+  fake.routes['/v1/workflow-runs/r1'] = detail(run('cancelled'), [step('test', { status: 'cancelled', error: 'Run cancelled.' })])
+  fake.emit('workflows:run-changed', { worktreeId: 'w1', runId: 'r1', status: 'cancelled' })
+  await waitFor(() => expect(button('Cancel run')).toBeNull())
+  expect(screen.getByText('This step was cancelled')).toBeTruthy()
+})
+
+test('a running step can be stopped on its own', async () => {
+  const fake = mount(run('running'), [step('build', { status: 'done' }), step('test', { idx: 1, status: 'running' })])
+  fireEvent.click(await screen.findByRole('button', { name: 'Stop step' }))
+  await waitFor(() => expect(posts(fake)).toEqual([['/v1/workflow-runs/r1/kill', { stepId: 'test' }]]))
+
+  fireEvent.click(screen.getByText('Step build'))
+  await waitFor(() => expect(document.querySelector('.workflows-step-name')!.textContent).toBe('Step build'))
+  expect(button('Stop step')).toBeNull()
+})
+
+test('a failed step offers Retry, and a refused retry says why', async () => {
+  const fake = mount(run('failed'), [step('build', { status: 'done' }), step('test', { idx: 1, status: 'failed', error: 'The command exited 1.' })], {
+    'POST /v1/workflow-runs/r1/retry': new Error('A running run cannot be retried.'),
+  })
+  expect(await screen.findByText('This step failed')).toBeTruthy()
+  expect(button('Cancel run')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  await waitFor(() => expect(posts(fake)).toEqual([['/v1/workflow-runs/r1/retry', { stepId: 'test' }]]))
+  expect(await screen.findByText('A running run cannot be retried.')).toBeTruthy()
+
+  fake.routes['POST /v1/workflow-runs/r1/retry'] = { ok: true }
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  await waitFor(() => expect(posts(fake)).toHaveLength(2))
+  await waitFor(() => expect(screen.queryByText('A running run cannot be retried.')).toBeNull())
+
+  fireEvent.click(screen.getByText('Step build'))
+  await waitFor(() => expect(button('Retry')).toBeNull())
+})
+
+test('recent runs drop a deleted worktree’s runs', async () => {
+  const elsewhere: WorkflowRun = { ...run('done'), id: 'r2', worktreeId: 'w2' }
+  const fake = mount(run('done'), [], { '/v1/workflow-runs?limit=10': [elsewhere, run('done')], '/v1/worktrees/w1/workflows': { workflows: [], errors: [] } })
+  const flows = (await screen.findAllByTitle('Flows')).find((el) => el.classList.contains('section-item'))!
+  fireEvent.click(flows)
+  const recent = () => document.querySelectorAll('[aria-label="Recent runs"] .workflows-row')
+  await waitFor(() => expect(recent()).toHaveLength(2))
+
+  fake.routes['/v1/workflow-runs?limit=10'] = [run('done')]
+  fake.emit('worktrees:changed', { projectId: 'p1' })
+  await waitFor(() => expect(recent()).toHaveLength(1))
+})
