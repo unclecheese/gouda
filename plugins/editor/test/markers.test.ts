@@ -8,6 +8,7 @@ import { addProject } from '@gouda/server/test/helpers.ts'
 import { git, initRepo } from '@gouda/server/test/repos.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
 import type { LineMarkers } from '../src/contract/markers.ts'
+import { addedLineRanges, translateLineRanges } from '../src/server/markers.ts'
 import { editorPlugin, type LineMarkerProvider } from '../src/server/plugin.ts'
 
 let svc: TestService
@@ -123,4 +124,19 @@ test('providers of a kind are merged, and one that fails leaves the others', asy
     { kind: 'uncommitted', ranges: async () => { throw new Error('unavailable') } },
   ])
   expect((await markersOf('src/a.ts')).body).toEqual(uncommitted(lines(10), [{ from: 2, to: 5 }, { from: 9, to: 9 }]))
+})
+
+test('a patch with context adds only its + lines, a new file adds them all, and a deleted file none', () => {
+  expect(addedLineRanges('@@ -1,4 +1,5 @@\n a\n-b\n+B\n+C\n c\n d\n@@ -10,2 +11,2 @@\n j\n-k\n\\ No newline at end of file\n+k\n')).toEqual([{ from: 2, to: 3 }, { from: 12, to: 12 }])
+  expect(addedLineRanges('@@ -0,0 +1,2 @@\n+one\n+two')).toEqual([{ from: 1, to: 2 }])
+  expect(addedLineRanges('@@ -1,2 +0,0 @@\n-one\n-two')).toEqual([])
+})
+
+test('lines carried through a diff shift past insertions and deletions at either end', () => {
+  const marked = [{ from: 1, to: 1 }, { from: 4, to: 5 }]
+  expect(translateLineRanges(marked, '@@ -0,0 +1,2 @@\n+x\n+y')).toEqual([{ from: 3, to: 3 }, { from: 6, to: 7 }])
+  expect(translateLineRanges(marked, '@@ -1 +0,0 @@\n-line 1')).toEqual([{ from: 3, to: 4 }])
+  expect(translateLineRanges(marked, '@@ -4,2 +4 @@\n-line 4\n-line 5\n+both')).toEqual([{ from: 1, to: 1 }, { from: 4, to: 4 }])
+  expect(translateLineRanges(marked, '@@ -2,0 +3 @@\n+x\n@@ -5,0 +7,2 @@\n+y\n+z')).toEqual([{ from: 1, to: 1 }, { from: 5, to: 6 }])
+  expect(translateLineRanges(marked, '')).toEqual(marked)
 })
