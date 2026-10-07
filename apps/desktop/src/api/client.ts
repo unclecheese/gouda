@@ -1,3 +1,5 @@
+import { ApiError } from '@gouda/ui/errors.ts'
+
 export type Endpoint = { port: number; token: string }
 
 export type EventHandler = (payload: any, channel: string) => void
@@ -18,16 +20,7 @@ export type ApiClient = {
   socketUrl(path: string): string
 }
 
-export class ApiError extends Error {
-  readonly status: number
-  readonly code: string
-
-  constructor(status: number, code: string, message: string) {
-    super(message)
-    this.status = status
-    this.code = code
-  }
-}
+export { ApiError }
 
 export function createApiClient(endpoint: Endpoint): ApiClient & { close(): void } {
   const base = `http://127.0.0.1:${endpoint.port}`
