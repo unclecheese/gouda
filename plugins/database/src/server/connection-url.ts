@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 
 const ENV_LINE = /^\s*(?:export\s+)?DATABASE_URL\s*=\s*(.*?)\s*$/
+// oxlint-disable-next-line no-control-regex
 const ANSI = /\x1b(?:\[[0-9;?]*[A-Za-z]|\(B)/g
 const COMMAND_TIMEOUT_MS = 15_000
 const COMMAND_MAX_OUTPUT = 1 << 20

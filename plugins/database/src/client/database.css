@@ -26,3 +26,4 @@
 .database-grid td { max-width: 360px; padding: 4px 12px; border-bottom: 1px solid var(--stroke-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .database-grid td[data-null] { color: var(--faint); font-style: italic; }
 .database-grid tbody tr:hover { background: var(--surface-low); }
+.database-notes { height: auto; padding: 8px 10px; font-family: var(--font-mono); line-height: 1.5; resize: vertical; }
