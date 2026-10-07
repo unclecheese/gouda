@@ -29,6 +29,8 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         &[
             &MenuItem::with_id(app, "new-session", "New Session", true, Some("CmdOrCtrl+T"))?,
             &MenuItem::with_id(app, "close-session", "Close Session", true, Some("CmdOrCtrl+W"))?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(app, "go-to-file", "Go to File…", true, Some("CmdOrCtrl+P"))?,
         ],
     )?;
     let edit_menu = Submenu::with_items(
@@ -69,7 +71,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
 }
 
 pub fn forward<R: Runtime>(app: &AppHandle<R>, id: &str) {
-    if matches!(id, "settings" | "new-session" | "close-session" | "notes" | "pull-request" | "context" | "editor" | "database" | "find-in-files") {
+    if matches!(id, "settings" | "new-session" | "close-session" | "notes" | "pull-request" | "context" | "editor" | "database" | "go-to-file" | "find-in-files") {
         let _ = app.emit("menu", id);
     }
 }
