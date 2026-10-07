@@ -3,7 +3,8 @@ import { Button, EmptyState, IconButton, Kbd, Label, Spinner } from '@gouda/ui/k
 import type { ChangedFile, FileStatus } from '../contract/changes.ts'
 import type { ChangesApi } from './api.ts'
 import { DiffLines } from './DiffLines.tsx'
-import { diffLines, firstChangedLine, sections, splitPath, statusLetter, type Entry, type Side } from './model.ts'
+import { diffLines, sections, splitPath, statusLetter, type Entry, type Side } from './model.ts'
+import { OpenInEditorButton, type OpenInEditor } from './OpenInEditor.tsx'
 import './changes.css'
 
 type Selection = { path: string; side: Side }
@@ -13,7 +14,7 @@ export function ChangesView(props: {
   worktreeId: string
   onError(error: unknown): void
   onCommitted?(sha: string): void
-  onOpenInEditor?(path: string, line?: number): void
+  onOpenInEditor?: OpenInEditor
 }) {
   const [files, setFiles] = createSignal<ChangedFile[] | null>(null)
   const [selected, setSelected] = createSignal<Selection | null>(null)
@@ -160,7 +161,7 @@ export function ChangesView(props: {
                     side={sel().side}
                     status={grouped()[sel().side].find((e) => e.file.path === sel().path)?.status}
                     diff={diff()}
-                    onOpen={props.onOpenInEditor && ((line) => props.onOpenInEditor?.(sel().path, line))}
+                    onOpen={props.onOpenInEditor && ((line) => props.onOpenInEditor?.(sel().path, line, sel().side === 'staged' ? 'index' : undefined))}
                   />
                 )}
               </Show>
@@ -210,9 +211,7 @@ function DiffView(props: { path: string; side: Side; status?: FileStatus; diff: 
       <div class="diff-head">
         <span class="diff-path">{props.path}</span>
         <span class="diff-side">{props.side === 'staged' ? 'staged' : 'working tree'}</span>
-        <Show when={props.onOpen}>
-          {(open) => <IconButton icon="editor" title="Open in editor" size={13} disabled={deleted()} onClick={() => open()(firstChangedLine(lines()))} />}
-        </Show>
+        <OpenInEditorButton rows={lines()} deleted={deleted()} onOpen={props.onOpen} />
       </div>
       <Show when={props.diff != null} fallback={<div class="changes-loading"><Spinner /></div>}>
         <Show when={lines().length} fallback={<div class="diff-empty">No textual changes.</div>}>

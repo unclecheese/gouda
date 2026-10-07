@@ -2,7 +2,8 @@ import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from 
 import { createStore } from 'solid-js/store'
 import { Badge, EmptyState, IconButton, Spinner } from '@gouda/ui/kit.tsx'
 import { DiffLines } from '@gouda/plugin-changes/client/DiffLines.tsx'
-import { diffLines, expandGap, firstChangedLine, withGaps, type DiffGap, type DiffLine, type DiffRow } from '@gouda/plugin-changes/client/model.ts'
+import { diffLines, expandGap, withGaps, type DiffGap, type DiffLine, type DiffRow } from '@gouda/plugin-changes/client/model.ts'
+import { OpenInEditorButton, type OpenInEditor } from '@gouda/plugin-changes/client/OpenInEditor.tsx'
 import type { PullFile } from '../../contract.ts'
 import { fileStatus } from './Files.tsx'
 import { createNear } from './lazy.ts'
@@ -24,7 +25,7 @@ function fileRows(file: PullFile, expanded: Record<number, DiffLine[]> | undefin
 }
 
 /** The pull request's whole diff, one section per file, each drawn once it comes near the screen. */
-export function PrDiff(props: { pull: Pull; extras?(file: PullFile): LineExtras; onOpenInEditor?(path: string, line?: number): void }) {
+export function PrDiff(props: { pull: Pull; extras?(file: PullFile): LineExtras; onOpenInEditor?: OpenInEditor }) {
   const [expanded, setExpanded] = createStore<Record<string, Record<number, DiffLine[]>>>({})
   const [findOpen, setFindOpen] = createSignal(false)
   const [query, setQuery] = createSignal('')
@@ -136,7 +137,7 @@ export function PrDiff(props: { pull: Pull; extras?(file: PullFile): LineExtras;
                 root={() => scroller}
                 extras={props.extras?.(file)}
                 onExpand={(gap) => void expand(file, gap)}
-                onOpen={props.onOpenInEditor && ((line) => props.onOpenInEditor?.(file.path, line))}
+                onOpen={props.onOpenInEditor && ((line) => props.onOpenInEditor?.(file.path, line, props.pull.pull()?.headSha ?? undefined))}
                 ref={(el) => sections.set(file.path, el)}
               />
             )}
@@ -162,7 +163,7 @@ function FileDiff(props: {
   let section: HTMLElement | undefined
   const near = createNear(() => section, props.root)
   const status = () => fileStatus(props.file.status)
-  const removed = () => props.file.status?.toLowerCase() === 'removed'
+  const removed = () => status().letter === 'D'
   return (
     <section
       class="pr-diff-file"
@@ -176,9 +177,7 @@ function FileDiff(props: {
         <Badge tone={status().tone}>{status().letter}</Badge>
         <span class="pr-diff-path">{props.file.path}</span>
         <span class="pr-stat"><span class="add">+{props.file.additions ?? 0}</span> <span class="del">−{props.file.deletions ?? 0}</span></span>
-        <Show when={props.onOpen}>
-          {(open) => <IconButton icon="editor" title="Open in editor" size={13} disabled={removed()} onClick={() => open()(firstChangedLine(props.rows))} />}
-        </Show>
+        <OpenInEditorButton rows={props.rows} deleted={removed()} onOpen={props.onOpen} />
       </div>
       <Show
         when={near() || props.force}

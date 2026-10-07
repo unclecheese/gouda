@@ -1,5 +1,6 @@
 import { createSignal, Show } from 'solid-js'
 import { Button, EmptyState, IconButton, Spinner } from '@gouda/ui/kit.tsx'
+import type { OpenInEditor } from '@gouda/plugin-changes/client/OpenInEditor.tsx'
 import type { GitHubApi } from '../api.ts'
 import { Overview } from './Overview.tsx'
 import { PrDiff } from './PrDiff.tsx'
@@ -28,7 +29,7 @@ export type PullRequestViewProps = {
   number: number
   onOpen(url: string): void
   onReconnect(): void
-  onOpenInEditor?(path: string, line?: number): void
+  onOpenInEditor?: OpenInEditor
 }
 
 /** The Pull request tool: the overview and sections in a column beside the diff. */

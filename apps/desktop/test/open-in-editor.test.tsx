@@ -7,7 +7,7 @@ import { StaticServiceProvider } from '../src/api/service.tsx'
 import { AppProvider } from '../src/state/app.tsx'
 import { Shell } from '../src/shell/Shell.tsx'
 import { fakeApi } from './fake-api.ts'
-import { filesRoute, mountShell, prFile } from './pr-support.tsx'
+import { filesRoute, mountShell, PR_PATH, prFile, pullDetail } from './pr-support.tsx'
 import './memory-storage.ts'
 
 beforeEach(() => {
@@ -50,11 +50,16 @@ function mountChanges() {
       files: [
         { path: 'src/a.ts', staged: null, unstaged: 'modified', additions: 1, deletions: 1 },
         { path: 'gone.ts', staged: null, unstaged: 'deleted', additions: 0, deletions: 1 },
+        { path: 'src/b.ts', staged: 'modified', unstaged: 'modified', additions: 1, deletions: 1 },
       ],
     },
     [`${CHANGES}/diff?path=src%2Fa.ts`]: { diff: '@@ -2,3 +2,3 @@\n two\n-3\n+three\n four\n' },
     [`${CHANGES}/diff?path=gone.ts`]: { diff: '@@ -1 +0,0 @@\n-gone\n' },
+    [`${CHANGES}/diff?path=src%2Fb.ts&staged=1`]: { diff: '@@ -2,3 +2,3 @@\n two\n-3\n+three\n four\n' },
+    ['/v1/worktrees/w1/editor/working-line?path=src%2Fb.ts&line=3&from=index']: { line: 5 },
+    ['/v1/worktrees/w1/editor/working-line?path=src%2Fb.ts&line=4&from=index']: { line: 6 },
     ...editorRoutes('w1', 'src/a.ts'),
+    ...editorRoutes('w1', 'src/b.ts'),
   })
   render(() => <StaticServiceProvider client={fake.api}><AppProvider api={fake.api}><Shell /></AppProvider></StaticServiceProvider>)
   return fake
@@ -73,6 +78,24 @@ test('Changes opens the file at a line whose number is clicked', async () => {
   fireEvent.click(await screen.findByText('a.ts'))
   fireEvent.click(await screen.findByRole('button', { name: 'Open line 4 in editor' }))
   await expectEditorAt('src/a.ts', 4)
+})
+
+const stagedSection = () => waitFor(() => {
+  const section = [...document.querySelectorAll<HTMLElement>('.changes-section')].find((s) => s.textContent?.includes('Staged'))
+  if (!section) throw new Error('No staged section')
+  return section
+})
+
+test('a staged line opens where the working tree has it now', async () => {
+  mountChanges()
+  fireEvent.click(within(await stagedSection()).getByText('b.ts'))
+  await screen.findByText('+three')
+  fireEvent.click(screen.getByRole('button', { name: 'Open in editor' }))
+  await expectEditorAt('src/b.ts', 5)
+  fireEvent.click(screen.getByTitle('Changes'))
+  fireEvent.click(within(await stagedSection()).getByText('b.ts'))
+  fireEvent.click(await screen.findByRole('button', { name: 'Open line 4 in editor' }))
+  await expectEditorAt('src/b.ts', 6)
 })
 
 test("Changes can't open a deleted file", async () => {
@@ -102,4 +125,22 @@ test('the pull request diff opens a file in the Editor at its first changed line
   fireEvent.click(screen.getByTitle('Pull request'))
   fireEvent.click(await waitFor(() => within(prSection('src/a.ts')).getByRole('button', { name: 'Open line 2 in editor' })))
   await expectEditorAt('src/a.ts', 2)
+})
+
+test("the pull request diff opens a line where it is now, past the worktree's own commits and edits", async () => {
+  const head = 'c'.repeat(40)
+  mountShell({
+    [PR_PATH]: pullDetail({ pull: { headSha: head } }),
+    ...filesRoute([prFile('src/a.ts', { patch: '@@ -1,3 +1,3 @@\n one\n two\n-3\n+three' })]),
+    ...editorRoutes('feature', 'src/a.ts'),
+    [`/v1/worktrees/feature/editor/working-line?path=src%2Fa.ts&line=3&from=${head}`]: { line: 4 },
+    [`/v1/worktrees/feature/editor/working-line?path=src%2Fa.ts&line=2&from=${head}`]: { line: 1 },
+  }, { tool: 'pr' })
+  const file = await waitFor(() => prSection('src/a.ts'))
+  await within(file).findByText('+three')
+  fireEvent.click(within(file).getByRole('button', { name: 'Open in editor' }))
+  await expectEditorAt('src/a.ts', 4)
+  fireEvent.click(screen.getByTitle('Pull request'))
+  fireEvent.click(await waitFor(() => within(prSection('src/a.ts')).getByRole('button', { name: 'Open line 2 in editor' })))
+  await expectEditorAt('src/a.ts', 1)
 })

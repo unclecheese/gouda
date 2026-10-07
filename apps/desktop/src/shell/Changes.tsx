@@ -13,7 +13,7 @@ export function Changes() {
           worktreeId={worktree().id}
           onError={app.fail}
           onCommitted={() => app.notify('info', 'Committed.')}
-          onOpenInEditor={(path, line) => openInEditor(app, { path, line })}
+          onOpenInEditor={(path, line, from) => openInEditor(app, { path, line }, from)}
         />
       )}
     </Show>

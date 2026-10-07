@@ -22,7 +22,7 @@ export function PullRequest() {
           number={t.number}
           onOpen={(url) => void openExternal(url).catch(app.fail)}
           onReconnect={() => app.setUi('settingsOpen', true)}
-          onOpenInEditor={(path, line) => openInEditor(app, { path, line })}
+          onOpenInEditor={(path, line, from) => openInEditor(app, { path, line }, from)}
         />
       )}
     </Show>
