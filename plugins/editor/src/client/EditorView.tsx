@@ -4,7 +4,7 @@ import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMo
 import { CodeEditor } from '@gouda/ui/code-editor/CodeEditor.tsx'
 import type { CodeDocument } from '@gouda/ui/code-editor/document.ts'
 import { Alert, Button, EmptyState, Icon, IconButton, Tabs } from '@gouda/ui/kit.tsx'
-import { messageOf } from '@gouda/ui/errors.ts'
+import { ApiError, messageOf } from '@gouda/ui/errors.ts'
 import type { EditorFile, EditorListing, EditorSaved } from '../contract/editor.ts'
 import { imageType } from '../contract/image.ts'
 import type { LineMarkers } from '../contract/markers.ts'
@@ -83,14 +83,14 @@ export function EditorView(props: {
     const path = active()
     return path && imageType(path) ? path : null
   }
-  const document = () => {
+  const shownDocument = () => {
     const path = active()
     return path ? documents()[path] : undefined
   }
 
   const list = (dir: string) =>
     props.api.get<EditorListing>(`${base}/list${query(dir)}`).catch((error: unknown) => {
-      if ((error as { code?: string }).code === 'worktree_missing') setMissing(true)
+      if (error instanceof ApiError && error.code === 'worktree_missing') setMissing(true)
       throw error
     })
   const save = (path: string) => (text: string) => props.api.put<EditorSaved>(`${base}/file`, { path, content: text })
@@ -103,7 +103,7 @@ export function EditorView(props: {
     const ask = ++markersAsked
     const revision = await sha256(saved.sliceString(0, saved.length, doc.state.lineBreak))
     const answer = await props.api.get<LineMarkers>(`${base}/line-markers${query(doc.key)}&revision=${revision}`).catch(() => null)
-    if (!answer || ask !== markersAsked || document() !== doc || doc.dirty() || !doc.state.doc.eq(saved)) return
+    if (!answer || ask !== markersAsked || shownDocument() !== doc || doc.dirty() || !doc.state.doc.eq(saved)) return
     doc.dispatch({ effects: lineMarkersEffect(answer.revision === revision ? answer.markers : []) })
   }
 
@@ -115,7 +115,7 @@ export function EditorView(props: {
 
   // Markers belong to the text on disk, so they're asked for whenever the document is clean against a new saved text.
   createEffect(() => {
-    const doc = document()
+    const doc = shownDocument()
     if (!doc) return
     gitMoved()
     const saved = doc.saved()
@@ -136,31 +136,31 @@ export function EditorView(props: {
     try {
       const text = await read(path)
       if (!tabs().files.some((tab) => tab.path === path)) return
-      let document = pool.get(path)
-      if (document && !document.dirty() && !document.saving() && document.text() !== text) document.replace(text, { saved: true })
-      if (!document) {
+      let doc = pool.get(path)
+      if (doc && !doc.dirty() && !doc.saving() && doc.text() !== text) doc.replace(text, { saved: true })
+      if (!doc) {
         const recovered = recoveredText(props.worktreeId, path)
-        document = recovered === null || recovered === text
+        doc = recovered === null || recovered === text
           ? pool.open(path, { text, path, save: save(path) })
           : pool.open(path, { text: recovered, saved: text, path, save: save(path) })
       }
       loaded.add(path)
       readable(path, null)
-      setDocuments((current) => ({ ...current, [path]: document }))
+      setDocuments((current) => ({ ...current, [path]: doc }))
     } catch (error) {
-      const document = pool.get(path)
-      if (!document) return setFailure({ path, reason: messageOf(error) })
+      const doc = pool.get(path)
+      if (!doc) return setFailure({ path, reason: messageOf(error) })
       readable(path, messageOf(error))
-      setDocuments((current) => ({ ...current, [path]: document }))
+      setDocuments((current) => ({ ...current, [path]: doc }))
     }
   }
 
   // On focus, clean files take what's on disk and a file that couldn't be read is tried again.
   const reload = () => {
-    for (const document of Object.values(documents())) {
-      reloadClean(document, () => read(document.key)).then(
-        () => readable(document.key, null),
-        (error: unknown) => readable(document.key, messageOf(error)),
+    for (const doc of Object.values(documents())) {
+      reloadClean(doc, () => read(doc.key)).then(
+        () => readable(doc.key, null),
+        (error: unknown) => readable(doc.key, messageOf(error)),
       )
     }
     const path = active()
@@ -169,10 +169,10 @@ export function EditorView(props: {
 
   // Saves before closing, again for any edit made while it saved. A failed save keeps the tab, in front, saying why.
   const close = async (path: string) => {
-    const document = pool.get(path)
+    const doc = pool.get(path)
     try {
-      do await document?.flush()
-      while (document?.dirty() && !document.held())
+      do await doc?.flush()
+      while (doc?.dirty() && !doc.held())
     } catch {
       return setTabs((current) => ({ ...current, active: path }))
     }
@@ -213,7 +213,7 @@ export function EditorView(props: {
     void load(previous)
   }))
   createEffect(() => {
-    const doc = document()
+    const doc = shownDocument()
     const target = lineToReveal()
     if (!doc || doc.key !== target?.path) return
     setLineToReveal(null)
@@ -227,15 +227,15 @@ export function EditorView(props: {
     queueMicrotask(() => searchPanel.querySelector('input')?.focus())
   }))
   createEffect(() => {
-    const edited = document()
+    const edited = shownDocument()
     if (edited?.dirty()) setTabs((current) => pinTab(current, edited.key))
   })
   createEffect(() => writeTabs(props.worktreeId, tabs()))
   createEffect(() => {
-    for (const document of Object.values(documents())) if (!document.dirty()) dropRecovery(props.worktreeId, document.key)
+    for (const doc of Object.values(documents())) if (!doc.dirty()) dropRecovery(props.worktreeId, doc.key)
   })
   const recovery = CodeMirrorView.updateListener.of((update) => {
-    const shown = document()
+    const shown = shownDocument()
     if (update.docChanged && shown) keepRecovery(props.worktreeId, shown)
   })
   onMount(() => {
@@ -324,7 +324,7 @@ export function EditorView(props: {
                 {(path) => (
                   <EditorActions
                     path={path()}
-                    document={document()}
+                    document={shownDocument()}
                     worktreePath={props.worktreePath}
                     onReveal={(path) => {
                       showSidebar('files')
@@ -358,7 +358,7 @@ export function EditorView(props: {
             keyed
             fallback={
               <Show
-                when={document()}
+                when={shownDocument()}
                 fallback={
                   <Show
                     when={failure()?.path === active() && failure()}
