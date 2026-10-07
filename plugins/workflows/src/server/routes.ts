@@ -23,6 +23,7 @@ export function workflowRoutes(ctx: ServiceContext, { kinds, runner, home }: Wor
   app.get('/v1/worktrees/:id/workflows', (c) => c.json(listing(ctx.worktrees.get(c.req.param('id')).path)))
 
   app.post('/v1/worktrees/:id/workflow-runs', async (c) => {
+    await runner.reconciled
     const worktree = ctx.worktrees.get(c.req.param('id'))
     const body = (await c.req.json().catch(() => ({}))) as Partial<StartWorkflowRun>
     if (typeof body.workflowId !== 'string' || !body.workflowId) throw badRequest('invalid_body', 'Say which workflow to run.')

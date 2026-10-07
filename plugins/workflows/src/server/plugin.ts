@@ -2,6 +2,7 @@ import { homedir } from 'node:os'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { StepKindContribution } from '../contract.ts'
 import { builtinStepKinds, registerStepKind } from './kinds.ts'
+import { runActionRoutes } from './run-actions.ts'
 import { workflowRoutes } from './routes.ts'
 import { WorkflowRunner } from './runs/runner.ts'
 import { WorkflowStore } from './store.ts'
@@ -28,7 +29,12 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
         runner.stop()
         store.close()
       })
+      ctx.onArchive((worktree) => runner.cancelWorktreeRuns(worktree.id, 'The worktree was archived.'))
+      ctx.onDelete((worktree) => runner.deleteWorktreeRuns(worktree.id))
       workflowRoutes(ctx, { kinds, runner, home: options.home ?? homedir() })
+      runActionRoutes(ctx, runner)
+      // After every plugin listed before this one has started, so a contributed kind's handler is ready to run.
+      void runner.reconcile()
     },
   }
 }
