@@ -60,7 +60,7 @@ export function createApiClient(endpoint: Endpoint): ApiClient & { close(): void
   }
   connect()
 
-  async function request<T>(method: string, path: string, body?: unknown, options: RequestOptions = {}): Promise<T> {
+  async function send(method: string, path: string, body?: unknown, options: RequestOptions = {}): Promise<Response> {
     const res = await fetch(base + path, {
       method,
       signal: options.signal,
@@ -70,22 +70,21 @@ export function createApiClient(endpoint: Endpoint): ApiClient & { close(): void
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     })
-    const text = await res.text()
-    const data = text ? JSON.parse(text) : null
-    if (!res.ok) throw new ApiError(res.status, data?.error ?? 'error', data?.message ?? res.statusText)
-    return data as T
+    if (!res.ok) {
+      const data = await res.json().catch(() => null)
+      throw new ApiError(res.status, data?.error ?? 'error', data?.message ?? res.statusText)
+    }
+    return res
+  }
+
+  async function request<T>(method: string, path: string, body?: unknown, options: RequestOptions = {}): Promise<T> {
+    const text = await (await send(method, path, body, options)).text()
+    return (text ? JSON.parse(text) : null) as T
   }
 
   return {
     get: (path) => request('GET', path),
-    async blob(path) {
-      const res = await fetch(base + path, { headers: { authorization: `Bearer ${endpoint.token}` } })
-      if (!res.ok) {
-        const data = await res.json().catch(() => null)
-        throw new ApiError(res.status, data?.error ?? 'error', data?.message ?? res.statusText)
-      }
-      return res.blob()
-    },
+    blob: async (path) => (await send('GET', path)).blob(),
     post: (path, body, options) => request('POST', path, body ?? {}, options),
     put: (path, body) => request('PUT', path, body),
     patch: (path, body) => request('PATCH', path, body),
