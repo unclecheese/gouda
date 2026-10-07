@@ -2,9 +2,9 @@ import { RangeSet, StateEffect, StateField, type EditorState, type Extension, ty
 import { EditorView, gutter, GutterMarker } from '@codemirror/view'
 import type { LineMarkerKind, LineMarkerSet } from '../contract/markers.ts'
 
-const KIND_ORDER: readonly LineMarkerKind[] = ['uncommitted']
+const KIND_ORDER: readonly LineMarkerKind[] = ['pull-request', 'uncommitted']
 
-const LABELS: Record<LineMarkerKind, string> = { uncommitted: 'Uncommitted' }
+const LABELS: Record<LineMarkerKind, string> = { 'pull-request': 'Pull request', uncommitted: 'Uncommitted' }
 
 class LineMarker extends GutterMarker {
   readonly kinds: readonly LineMarkerKind[]
@@ -63,9 +63,10 @@ const markers = StateField.define<RangeSet<LineMarker>>({
 
 const theme = EditorView.baseTheme({
   '.cm-line-markers .cm-gutterElement': { display: 'flex', padding: '0 2px' },
-  '.cm-line-marker': { display: 'flex', gap: '1px', height: '100%' },
+  '.cm-line-marker': { display: 'flex', flex: '1', gap: '1px', height: '100%' },
   '.cm-line-marker-bar': { width: '2px', height: '100%' },
-  '.cm-line-marker-bar[data-kind="uncommitted"]': { backgroundColor: 'var(--good)' },
+  '.cm-line-marker-bar[data-kind="pull-request"]': { backgroundColor: 'var(--accent)' },
+  '.cm-line-marker-bar[data-kind="uncommitted"]': { backgroundColor: 'var(--good)', marginLeft: 'auto' },
 })
 
 /** A gutter of bars beside lines, one lane per marker kind. Fill it with `lineMarkersEffect`. */

@@ -13,6 +13,7 @@
   "dependencies": {
     "@gouda/plugin-agents": "workspace:*",
     "@gouda/plugin-changes": "workspace:*",
+    "@gouda/plugin-editor": "workspace:*",
     "@gouda/protocol": "workspace:*",
     "@gouda/server": "workspace:*",
     "@gouda/ui": "workspace:*",
