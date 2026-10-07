@@ -43,6 +43,8 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &PredefinedMenuItem::copy(app, None)?,
             &PredefinedMenuItem::paste(app, None)?,
             &PredefinedMenuItem::select_all(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(app, "find-in-files", "Find in Files…", true, Some("CmdOrCtrl+Shift+F"))?,
         ],
     )?;
     let view_menu = Submenu::with_items(
@@ -67,7 +69,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
 }
 
 pub fn forward<R: Runtime>(app: &AppHandle<R>, id: &str) {
-    if matches!(id, "settings" | "new-session" | "close-session" | "notes" | "pull-request" | "context" | "editor" | "database") {
+    if matches!(id, "settings" | "new-session" | "close-session" | "notes" | "pull-request" | "context" | "editor" | "database" | "find-in-files") {
         let _ = app.emit("menu", id);
     }
 }

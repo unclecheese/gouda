@@ -1,15 +1,24 @@
-import { createSignal, Show } from 'solid-js'
+import { createEffect, createSignal, on, Show } from 'solid-js'
 import { CodeEditor } from '@gouda/ui/code-editor/CodeEditor.tsx'
 import { createDocumentPool, type CodeDocument } from '@gouda/ui/code-editor/document.ts'
-import { EmptyState, Label } from '@gouda/ui/kit.tsx'
+import { EmptyState, Tabs } from '@gouda/ui/kit.tsx'
 import type { EditorFile, EditorListing, EditorSaved } from '../contract/editor.ts'
-import type { EditorApi } from './api.ts'
+import type { EditorApi, EditorRequest } from './api.ts'
 import { FileTree } from './FileTree.tsx'
+import { SearchPanel } from './SearchPanel.tsx'
 import './editor.css'
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
-export function EditorView(props: { api: EditorApi; worktreeId: string }) {
+type SidebarTab = 'files' | 'search'
+
+export function EditorView(props: {
+  api: EditorApi
+  worktreeId: string
+  /** A request from elsewhere in the app, handled once; `onRequestTaken` lets the caller drop it. */
+  request?: EditorRequest | null
+  onRequestTaken?(): void
+}) {
   const base = `/v1/worktrees/${props.worktreeId}/editor`
   const query = (path: string) => `?path=${encodeURIComponent(path)}`
   const pool = createDocumentPool()
@@ -17,6 +26,8 @@ export function EditorView(props: { api: EditorApi; worktreeId: string }) {
   const [selected, setSelected] = createSignal<string | null>(null)
   const [document, setDocument] = createSignal<CodeDocument | null>(null)
   const [failure, setFailure] = createSignal<string | null>(null)
+  const [tab, setTab] = createSignal<SidebarTab>('files')
+  let searchPanel!: HTMLDivElement
 
   const list = (dir: string) =>
     props.api.get<EditorListing>(`${base}/list${query(dir)}`).catch((error: unknown) => {
@@ -36,7 +47,7 @@ export function EditorView(props: { api: EditorApi; worktreeId: string }) {
       const { text } = await props.api.get<EditorFile>(`${base}/read${query(path)}`)
       if (selected() !== path) return
       setFailure(null)
-      setDocument(pool.open(path, { text, path, save: save(path) }))
+      return setDocument(pool.open(path, { text, path, save: save(path) }))
     } catch (error) {
       if (selected() !== path) return
       setDocument(null)
@@ -44,12 +55,31 @@ export function EditorView(props: { api: EditorApi; worktreeId: string }) {
     }
   }
 
+  const openAt = async (path: string, line?: number) => {
+    const opened = await open(path)
+    if (opened && line !== undefined && selected() === path) opened.revealLine(line)
+  }
+
+  createEffect(on(() => props.request, (request) => {
+    if (!request) return
+    props.onRequestTaken?.()
+    if ('find' in request) {
+      setTab('search')
+      queueMicrotask(() => searchPanel.querySelector('input')?.focus())
+    } else void openAt(request.open.path, request.open.line)
+  }))
+
   return (
     <Show when={!missing()} fallback={<EmptyState icon="folder" title="Can't find this worktree's files" body="Its folder isn't where Gouda expects it." />}>
       <div class="editor">
         <div class="editor-sidebar">
-          <div class="editor-sidebar-head"><Label>Files</Label></div>
-          <FileTree list={list} selected={selected()} onOpen={(path) => void open(path)} />
+          <Tabs label="Sidebar" tabs={[{ id: 'files', label: 'Files' }, { id: 'search', label: 'Search' }]} active={tab()} onChange={setTab} />
+          <div class="editor-sidebar-panel" hidden={tab() !== 'files'}>
+            <FileTree list={list} selected={selected()} onOpen={(path) => void open(path)} />
+          </div>
+          <div class="editor-sidebar-panel" hidden={tab() !== 'search'} ref={searchPanel}>
+            <SearchPanel api={props.api} worktreeId={props.worktreeId} active={tab() === 'search'} onOpen={(path, line) => void openAt(path, line)} />
+          </div>
         </div>
         <div class="editor-main">
           <Show
