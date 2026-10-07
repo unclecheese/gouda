@@ -160,3 +160,28 @@ test('a known file type gets its grammar, and a pool close saves then forgets', 
   expect(saves).toEqual([{ key: 'a.ts', text: '// const a = 1\n' }])
   expect(pool.get('a.ts')).toBeUndefined()
 })
+
+/** Spies on CodeMirror's scroll effect, reached through the mounted view since only the UI package depends on CodeMirror. */
+const spyOnScroll = () => vi.spyOn(codeEditor().view.constructor as unknown as { scrollIntoView(pos: number, options: object): unknown }, 'scrollIntoView')
+
+test('revealing a line puts the cursor at its start and scrolls it to the middle', () => {
+  const { current } = setup({ 'a.ts': 'one\ntwo\nthree\n' })
+  const scroll = spyOnScroll()
+  current().revealLine(3)
+  expect(codeEditor().selection()).toEqual({ anchor: 8, head: 8 })
+  expect(scroll).toHaveBeenLastCalledWith(8, { y: 'center' })
+  current().revealLine(99)
+  expect(codeEditor().selection().head).toBe(14)
+  scroll.mockRestore()
+})
+
+test('a line revealed in a document off screen scrolls into view once it is shown', async () => {
+  const { open, show } = setup({ 'a.ts': 'a\n', 'b.md': '# B\n\nbody\n' })
+  const scroll = spyOnScroll()
+  open('b.md').revealLine(3)
+  expect(scroll).not.toHaveBeenCalled()
+  show('b.md')
+  expect(codeEditor().selection()).toEqual({ anchor: 5, head: 5 })
+  await waitFor(() => expect(scroll).toHaveBeenCalledWith(5, { y: 'center' }))
+  scroll.mockRestore()
+})

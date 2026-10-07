@@ -51,6 +51,7 @@ export class CodeDocument {
   #view: EditorView | null = null
   #timer: ReturnType<typeof setTimeout> | undefined
   #pending: Promise<void> | null = null
+  #reveal: number | null = null
 
   constructor(key: string, source: CodeDocumentSource) {
     this.key = key
@@ -95,6 +96,22 @@ export class CodeDocument {
     return true
   }
 
+  /**
+   * Puts the cursor at the start of `line` (1-based, clamped to the document) and scrolls it to the
+   * middle of the editor. A document no editor shows scrolls when one next shows it.
+   */
+  revealLine(line: number): void {
+    const { doc } = this.#state
+    const at = doc.line(Math.min(Math.max(1, Math.trunc(line)), doc.lines)).from
+    if (!this.#view) {
+      this.#state = this.#state.update({ selection: { anchor: at } }).state
+      this.#reveal = at
+      return
+    }
+    this.#view.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: 'center' }) })
+    this.#view.focus()
+  }
+
   /** Saves now if dirty. Resolves once the text on screen at the call is saved; rejects if a save fails. */
   flush(): Promise<void> {
     clearTimeout(this.#timer)
@@ -122,6 +139,16 @@ export class CodeDocument {
   /** `CodeEditor` hands its view over while it shows this document, and takes the state from here. */
   attach(view: EditorView): EditorState {
     this.#view = view
+    const at = this.#reveal
+    this.#reveal = null
+    if (at !== null) {
+      // The editor takes this state once attach returns, so the scroll has to wait for that.
+      queueMicrotask(() => {
+        if (this.#view !== view) return
+        view.dispatch({ effects: EditorView.scrollIntoView(at, { y: 'center' }) })
+        view.focus()
+      })
+    }
     return this.#state
   }
 

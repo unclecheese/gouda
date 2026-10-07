@@ -1,6 +1,9 @@
-import type { ApiClient, EventHandler } from '../src/api/client.ts'
+import type { ApiClient, EventHandler, RequestOptions } from '../src/api/client.ts'
 
-/** An in-memory ApiClient: GETs read from `routes`, everything else is recorded. A route holding an Error throws it. */
+/**
+ * An in-memory ApiClient: GETs read from `routes`, everything else is recorded. A route holding an Error throws it,
+ * and a POST route holding a function answers with what it returns for the body and options.
+ */
 export function fakeApi(given: Record<string, unknown>) {
   const routes: Record<string, unknown> = {
     '/v1/settings': { claudePath: null, createWorktreeCommand: null, removeWorktreeCommand: null, needsInputSound: null },
@@ -18,10 +21,12 @@ export function fakeApi(given: Record<string, unknown>) {
       if (routes[path] instanceof Error) throw routes[path]
       return structuredClone(routes[path]) as T
     },
-    async post<T>(path: string, body?: unknown) {
+    async post<T>(path: string, body?: unknown, options?: RequestOptions) {
       calls.push({ method: 'POST', path, body })
-      if (routes[`POST ${path}`] instanceof Error) throw routes[`POST ${path}`]
-      return (routes[`POST ${path}`] ?? null) as T
+      const route = routes[`POST ${path}`]
+      if (route instanceof Error) throw route
+      if (typeof route === 'function') return (await route(body, options ?? {})) as T
+      return (route ?? null) as T
     },
     async put<T>(path: string, body: unknown) {
       calls.push({ method: 'PUT', path, body })
