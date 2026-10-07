@@ -8,8 +8,9 @@ import { addProject, createWorktree, waitFor } from '@gouda/server/test/helpers.
 import { initRepo } from '@gouda/server/test/repos.ts'
 import type { TestService } from '@gouda/server/testkit'
 import type { ContextItem, WorktreeContext } from '../src/contract/context.ts'
+import type { AgentEvent } from '../src/contract/events.ts'
 import type { ContextSection } from '../src/server/context.ts'
-import { bootWithAgents, newSession, primaryWorktree, sessionStarts, turn } from './support.ts'
+import { bootWithAgents, newSession, primaryWorktree, prompt, sessionStarts, transcript, turn, waitForState } from './support.ts'
 
 const running: TestService[] = []
 afterEach(async () => {
@@ -275,4 +276,68 @@ test('deleting a worktree forgets its selection', async () => {
   const db = new DatabaseSync(join(svc.dataDir, 'agents.sqlite'), { readOnly: true })
   expect(db.prepare('SELECT worktree_id FROM context_selection').all().map((row) => row.worktree_id)).toEqual([primary!.id])
   db.close()
+})
+
+const TRAILER = 'Use the above only for reference — do not take any action based on it yet. Wait for the user to give you direction in their next message.'
+
+const sendContext = async (svc: TestService, sessionId: string) => svc.post(`/v1/sessions/${sessionId}/context`)
+
+const contextReplies = (events: AgentEvent[]) =>
+  events.filter((e): e is Extract<AgentEvent, { type: 'assistant_message' }> => e.type === 'assistant_message' && e.text.startsWith('unknown: # Worktree:'))
+
+test('sending context to an idle session prompts it with the block and a trailer', async () => {
+  const { svc } = await boot([section('notes'), section('pr', { defaultIncluded: false })])
+  const worktree = await primaryWorktree(svc)
+  const session = await newSession(svc, worktree)
+  const res = await sendContext(svc, session.id)
+  expect(res).toEqual({ status: 200, body: { queued: false } })
+  await waitFor(async () => contextReplies(await transcript(svc, session.id)).length === 1)
+  const text = `${heading(worktree)}\n\n## notes\n- notes one\n\n${TRAILER}`
+  const events = await transcript(svc, session.id)
+  expect(events).toContainEqual({ type: 'user_message', text })
+  expect(contextReplies(events)[0]!.text).toBe(`unknown: ${text}`)
+})
+
+test('context sent while Claude is mid-turn is queued and delivered when the turn ends', async () => {
+  const { svc } = await boot([section('notes')])
+  const worktree = await primaryWorktree(svc)
+  const session = await newSession(svc, worktree)
+  await prompt(svc, session.id, 'permission')
+  await waitForState(svc, session.id, 'needs_input')
+  expect(await sendContext(svc, session.id)).toEqual({ status: 200, body: { queued: true } })
+  expect((await transcript(svc, session.id)).filter((e) => e.type === 'user_message')).toHaveLength(1)
+
+  const request = (await transcript(svc, session.id)).find((e): e is Extract<AgentEvent, { type: 'request' }> => e.type === 'request')!
+  await svc.post(`/v1/sessions/${session.id}/requests/${request.requestId}`, { optionId: 'allow' })
+  await waitFor(async () => contextReplies(await transcript(svc, session.id)).length === 1)
+  const events = await transcript(svc, session.id)
+  const chose = events.findIndex((e) => e.type === 'assistant_message' && e.text === 'chose allow')
+  const delivered = events.findIndex((e) => e.type === 'user_message' && e.text.startsWith('# Worktree:'))
+  expect(chose).toBeGreaterThan(-1)
+  expect(delivered).toBeGreaterThan(chose)
+  await waitForState(svc, session.id, 'idle')
+})
+
+test('interrupting a turn drops the context queued behind it', async () => {
+  const { svc } = await boot([section('notes')])
+  const session = await newSession(svc, await primaryWorktree(svc))
+  await prompt(svc, session.id, 'wait')
+  await waitForState(svc, session.id, 'running')
+  expect((await sendContext(svc, session.id)).body).toEqual({ queued: true })
+  await svc.post(`/v1/sessions/${session.id}/cancel`)
+  await waitFor(async () => (await transcript(svc, session.id)).some((e) => e.type === 'turn_completed'))
+  await waitForState(svc, session.id, 'idle')
+  await turn(svc, session.id, 'echo after')
+  expect((await transcript(svc, session.id)).filter((e) => e.type === 'user_message').map((e) => (e as { text: string }).text)).toEqual(['wait', 'echo after'])
+})
+
+test('sending with nothing selected, to a closed session or to no session is refused', async () => {
+  const { svc } = await boot([section('notes', { defaultIncluded: false })])
+  const worktree = await primaryWorktree(svc)
+  const session = await newSession(svc, worktree)
+  expect(await sendContext(svc, session.id)).toEqual({ status: 400, body: { error: 'nothing_selected', message: 'Nothing selected.' } })
+  await select(svc, worktree, { notes: true })
+  await svc.post(`/v1/sessions/${session.id}/close`)
+  expect((await sendContext(svc, session.id)).status).toBe(409)
+  expect((await sendContext(svc, 'nope')).status).toBe(404)
 })
