@@ -193,6 +193,7 @@ export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; on
         <Show when={detail()} fallback={<EmptyState icon="workflows" title="No run selected" body="Start one from the Workflows section." />}>
           {(current) => (
             <StepDetail
+              api={props.api}
               run={current()}
               step={step()}
               tail={tails()[step()?.stepId ?? ''] ?? ''}
@@ -202,6 +203,7 @@ export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; on
               error={actionError()}
               onKill={(stepId) => void act('kill', stepId)}
               onRetry={(stepId) => void act('retry', stepId)}
+              onError={props.onError}
             />
           )}
         </Show>

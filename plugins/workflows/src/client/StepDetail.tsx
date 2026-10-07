@@ -2,6 +2,7 @@ import { Show } from 'solid-js'
 import { Dynamic } from 'solid-js/web'
 import { Alert, Button, EmptyState, StatusDot } from '@gouda/ui/kit.tsx'
 import type { WorkflowRunDetail, WorkflowStep } from '../contract.ts'
+import type { WorkflowsApi } from './api.ts'
 import { statusLabel, statusTone, stepElapsed } from './run-display.ts'
 import { stepBody } from './steps/bodies.ts'
 
@@ -13,6 +14,7 @@ const STOPPED_TITLE: Record<string, string> = {
 const RETRYABLE = new Set(['failed', 'safety-rail'])
 
 type StepDetailProps = {
+  api: WorkflowsApi
   run: WorkflowRunDetail
   step: WorkflowStep | undefined
   tail: string
@@ -23,6 +25,7 @@ type StepDetailProps = {
   error: string | null
   onKill(stepId: string): void
   onRetry(stepId: string): void
+  onError(error: unknown): void
 }
 
 /** One step: what it is, where it stands, and what it's doing, drawn by its kind. */
@@ -50,7 +53,7 @@ export function StepDetail(props: StepDetailProps) {
             {(title) => <div class="workflows-step-alert"><Alert title={title()}>{step().error}</Alert></div>}
           </Show>
           <div class="workflows-step-body">
-            <Dynamic component={stepBody(step().kind)} run={props.run} step={step()} tail={props.tail} />
+            <Dynamic component={stepBody(step().kind)} api={props.api} run={props.run} step={step()} tail={props.tail} onError={props.onError} />
           </div>
         </div>
       )}

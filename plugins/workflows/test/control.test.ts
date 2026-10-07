@@ -273,3 +273,20 @@ test('archiving a worktree cancels its live runs and keeps them; deleting it rem
   expect(((await svc.get('/v1/workflow-runs')).body as Array<{ id: string }>).map((run) => run.id)).toEqual([elsewhere])
   expect((await svc.get('/v1/workflow-runs/worktrees')).body).toEqual([worktree.id])
 })
+
+test('a run waiting at a gate is still waiting after a restart, and the answer carries it on', async () => {
+  const dataDir = tempFolder('gouda-restart-')
+  const first = await boot({ dataDir })
+  const project = await addProject(first.svc, await initRepo())
+  const worktree = ((await first.svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[])[0]!
+  const id = write(worktree, 'gated', `[[steps]]\nid = "ok"\nname = "Check"\nkind = "gate-human"\n${step('a', 'say = "after"')}`)
+  const runId = await start(first.svc, worktree, id)
+  await until(first.svc, runId, runIs('gated'))
+  await first.svc.close()
+
+  const second = await boot({ dataDir, home: first.home })
+  expect(statuses(await read(second.svc, runId))).toEqual([['ok', 'waiting-gate'], ['a', 'pending']])
+  expect((await second.svc.post(`/v1/workflow-runs/${runId}/gate`, { stepId: 'ok', approved: true })).status).toBe(200)
+  const run = await until(second.svc, runId, runIs('done'))
+  expect(statuses(run)).toEqual([['ok', 'done'], ['a', 'done']])
+})

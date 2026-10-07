@@ -1,5 +1,5 @@
 import type { EventBus } from '@gouda/server/events.ts'
-import type { LoadedWorkflow, WorkflowDef, WorkflowRunDetail, WorkflowValue } from '../../contract.ts'
+import type { LoadedWorkflow, WorkflowDef, WorkflowNotice, WorkflowRunDetail, WorkflowValue } from '../../contract.ts'
 import { workflowEdges } from '../definition.ts'
 import type { StepKindEntry } from '../kinds.ts'
 import { StepExecution, type FinishStatus } from '../steps/execution.ts'
@@ -8,6 +8,15 @@ import { reconcileRuns } from './recovery.ts'
 import { retryStep, type RetryOutcome } from './retry.ts'
 import { RunState, TERMINAL_RUN, TERMINAL_STEP } from './state.ts'
 import { RunTermination } from './termination.ts'
+
+export type GateResolution = 'resolved' | 'not-found' | 'already-resolved'
+
+const FINISHED_NOTICE: Partial<Record<FinishStatus, [WorkflowNotice['kind'], string]>> = {
+  done: ['run-done', 'finished'],
+  failed: ['run-failed', 'failed'],
+  'completed-with-failures': ['run-failed', 'finished with failures'],
+  'safety-rail': ['run-failed', 'stopped at a limit'],
+}
 
 /**
  * Runs workflows over the store. There is no loop held open: `tick` starts whatever is ready and
@@ -155,11 +164,33 @@ export class WorkflowRunner {
     }
   }
 
+  /**
+   * Answers a waiting gate. The step leaves `waiting-gate` in the same write that checks it is still
+   * there, so of two answers only the first counts. Rejecting fails the run.
+   */
+  async resolveGate(runId: string, stepId: string, approved: boolean): Promise<GateResolution> {
+    const step = this.state.run(runId) && this.state.steps(runId).find((candidate) => candidate.stepId === stepId)
+    if (!step) return 'not-found'
+    if (!approved) {
+      if (!this.state.setStepIf(step.id, 'waiting-gate', { status: 'failed', error: 'Rejected at the human gate.' })) return 'already-resolved'
+      await this.finishRun(runId, 'failed', `Gate '${step.name}' rejected.`)
+      return 'resolved'
+    }
+    if (!this.state.setStepIf(step.id, 'waiting-gate', { status: 'done', result: { approved: true } })) return 'already-resolved'
+    // Another gate still waiting keeps the run needing you.
+    const stillGated = this.state.steps(runId).some((candidate) => candidate.status === 'waiting-gate')
+    if (this.state.run(runId)?.status === 'gated' && !stillGated) this.state.setRun(runId, { status: 'running' })
+    void this.tick(runId)
+    return 'resolved'
+  }
+
   async finishRun(runId: string, status: FinishStatus, error?: string): Promise<void> {
     const run = this.state.run(runId)
     if (!run || TERMINAL_RUN.has(run.status)) return
     if (status !== 'done') this.#stopActiveWork(runId, error ?? 'The run stopped.')
     this.state.setRun(runId, { status, error: error ?? null })
+    const notice = FINISHED_NOTICE[status]
+    if (notice) this.state.notify({ worktreeId: run.worktreeId, runId, kind: notice[0], message: `${run.name} ${notice[1]}` })
   }
 
   /** Stops whatever is still in flight. Pending steps stay pending: they never started, and a retry

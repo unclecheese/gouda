@@ -1,6 +1,6 @@
 import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
-import type { StartWorkflowRun, WorkflowListing, WorkflowValue } from '../contract.ts'
+import type { StartWorkflowRun, WorkflowGateAnswer, WorkflowListing, WorkflowValue } from '../contract.ts'
 import { loadWorkflowFiles } from './files.ts'
 import { validationCatalog, workflowCatalog, type StepKindEntry } from './kinds.ts'
 import type { WorkflowRunner } from './runs/runner.ts'
@@ -54,5 +54,16 @@ export function workflowRoutes(ctx: ServiceContext, { kinds, runner, home }: Wor
     const detail = runner.detail(c.req.param('id'))
     if (!detail) throw notFound('Run')
     return c.json(detail)
+  })
+
+  app.post('/v1/workflow-runs/:id/gate', async (c) => {
+    await runner.reconciled
+    const runId = c.req.param('id')
+    const body = (await c.req.json().catch(() => ({}))) as Partial<WorkflowGateAnswer>
+    if (typeof body.stepId !== 'string' || typeof body.approved !== 'boolean') throw badRequest('invalid_body', 'Say which gate, and whether it is approved.')
+    const resolution = await runner.resolveGate(runId, body.stepId, body.approved)
+    if (resolution === 'not-found') throw notFound('Gate')
+    if (resolution === 'already-resolved') throw conflict('gate-resolved', 'This gate was already answered.')
+    return c.json(runner.detail(runId))
   })
 }
