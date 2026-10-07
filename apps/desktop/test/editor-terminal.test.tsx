@@ -63,7 +63,7 @@ async function openFile(name: string) {
   await waitFor(() => expect(screen.getByRole('textbox', { name: `Contents of ${name}` })).toBeTruthy())
 }
 
-test('the toggle opens the active file in $EDITOR in a terminal, and the mode is remembered', async () => {
+test('the toggle opens the active file in $EDITOR in a terminal', async () => {
   const fake = await mountEditor()
   await openFile('a.ts')
   expect(toggle().getAttribute('title')).toContain('Uses $EDITOR')
@@ -74,11 +74,16 @@ test('the toggle opens the active file in $EDITOR in a terminal, and the mode is
   expect(screen.queryByRole('textbox', { name: 'Contents of a.ts' })).toBeNull()
   expect(opens(fake.calls)).toEqual([{ method: 'POST', path: `${E}/terminal`, body: { path: 'a.ts' } }])
   expect(toggle().getAttribute('aria-pressed')).toBe('true')
+  expect(localStorage.getItem('gouda.editor.mode')).toBe('terminal')
+})
 
-  cleanup()
-  const again = await mountEditor()
-  await waitFor(() => expect(screen.getByTestId('xterm')).toBeTruthy())
-  expect(opens(again.calls)).toEqual([{ method: 'POST', path: `${E}/terminal`, body: { path: 'a.ts' } }])
+test('in terminal mode, opening a file opens it in $EDITOR', async () => {
+  localStorage.setItem('gouda.editor.mode', 'terminal')
+  const fake = await mountEditor()
+  fireEvent.click(await waitFor(() => tree().getByRole('button', { name: 'b.ts' })))
+  await screen.findByTestId('xterm')
+  expect(screen.getByText('Editing b.ts')).toBeTruthy()
+  expect(opens(fake.calls)).toEqual([{ method: 'POST', path: `${E}/terminal`, body: { path: 'b.ts' } }])
 })
 
 test('unsaved text is saved before $EDITOR opens the file', async () => {
