@@ -27,6 +27,8 @@ export type RuntimeDeps = {
   events: EventBus
   /** The working directory for a worktree's sessions. */
   cwdFor(worktreeId: string): string
+  /** Text to append to Claude's system prompt for a worktree's sessions, or null for none. */
+  contextFor(worktreeId: string): Promise<string | null>
   launch(): AcpLaunch
   env: NodeJS.ProcessEnv
 }
@@ -179,6 +181,7 @@ export class AgentRuntime {
         cwd: this.#deps.cwdFor(session.worktreeId),
         env: this.#deps.env,
         acpSessionId: session.acpSessionId,
+        systemPrompt: await this.#deps.contextFor(session.worktreeId),
         replay: session.acpSessionId != null && this.#deps.store.events(sessionId).length === 0,
         onEvent: (event) => this.#onEvent(sessionId, event),
         onClosed: (error) => {

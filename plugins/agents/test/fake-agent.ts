@@ -14,7 +14,9 @@
 //
 // Session ids starting `ext-` stand for sessions started outside Gouda: loading one replays a short
 // history, the way Claude Code replays a resumed session.
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+//
+// Each new or loaded session's `_meta` is appended to starts.jsonl in FAKE_AGENT_STATE.
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Readable, Writable } from 'node:stream'
 import * as acp from '@agentclientprotocol/sdk'
@@ -23,6 +25,8 @@ const stateDir = process.env.FAKE_AGENT_STATE
 const statePath = stateDir ? join(stateDir, 'fake-agent.json') : null
 const load = (): Record<string, number> => (statePath && existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) : {})
 const save = (sessions: Record<string, number>) => statePath && writeFileSync(statePath, JSON.stringify(sessions))
+const recordStart = (method: 'new' | 'load', meta: unknown) =>
+  stateDir && appendFileSync(join(stateDir, 'starts.jsonl'), `${JSON.stringify({ method, meta: meta ?? null })}\n`)
 
 class FakeAgent implements acp.Agent {
   readonly #conn: acp.AgentSideConnection
@@ -42,6 +46,7 @@ class FakeAgent implements acp.Agent {
   }
 
   async newSession(params: acp.NewSessionRequest): Promise<acp.NewSessionResponse> {
+    recordStart('new', params._meta)
     const sessionId = `fake-${Math.random().toString(16).slice(2)}`
     this.#sessions[sessionId] = 0
     save(this.#sessions)
@@ -52,6 +57,7 @@ class FakeAgent implements acp.Agent {
 
   async loadSession(params: acp.LoadSessionRequest): Promise<acp.LoadSessionResponse> {
     const { sessionId } = params
+    recordStart('load', params._meta)
     if (sessionId.startsWith('ext-')) {
       const update = (u: acp.SessionNotification['update']) => this.#conn.sessionUpdate({ sessionId, update: u })
       await update({ sessionUpdate: 'user_message_chunk', messageId: 'u1', content: { type: 'text', text: 'Fix the ' } })

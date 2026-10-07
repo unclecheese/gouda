@@ -85,12 +85,27 @@ function Group(props: { model: NotesModel; scope: NoteScope; rows: Row[] }) {
             <Show when={!row.virtual}>
               <span class="notes-row-actions" onClick={(e) => e.stopPropagation()}>
                 <ConfirmButton variant="quiet" icon="trash" title="Delete" confirmLabel="Delete note?" onConfirm={() => void model.remove(props.scope, row.note.slug)} />
+                <IncludeBox checked={row.note.included} onChange={(included) => void model.toggleIncluded(props.scope, row.note.slug, included)} />
               </span>
             </Show>
           </div>
         )}
       </For>
     </section>
+  )
+}
+
+function IncludeBox(props: { checked: boolean; disabled?: boolean; onChange(included: boolean): void }) {
+  return (
+    <input
+      type="checkbox"
+      class="notes-include"
+      aria-label="Include in Claude's context"
+      title="Include in Claude's context"
+      checked={props.checked}
+      disabled={props.disabled}
+      onChange={(e) => props.onChange(e.currentTarget.checked)}
+    />
   )
 }
 
@@ -117,6 +132,14 @@ function NoteEditor(props: { model: NotesModel; scope: NoteScope }) {
           onBlur={() => model.flush()}
         />
         <span class="notes-badge">{NOTE_SCOPE_LABEL[props.scope]}</span>
+        <IncludeBox
+          checked={model.selectedIncluded()}
+          disabled={model.selected()?.virtual}
+          onChange={(included) => {
+            const selected = model.selected()
+            if (selected) void model.toggleIncluded(selected.scope, selected.slug, included)
+          }}
+        />
         <div class="notes-view">
           <SegmentedControl
             options={[{ value: 'edit', label: 'Edit' }, { value: 'preview', label: 'Preview' }]}

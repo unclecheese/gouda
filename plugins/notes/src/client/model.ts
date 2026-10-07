@@ -102,6 +102,10 @@ export function createNotesModel(options: NotesModelOptions) {
   const scratchpad = () => notesIn('worktree').find((n) => n.slug === SCRATCHPAD_SLUG)
   const shown = (scope: NoteScope) => notesIn(scope).filter((n) => (scope !== 'worktree' || n.slug !== SCRATCHPAD_SLUG) && matches(n))
   const isActive = (scope: NoteScope, slug: string) => selected()?.scope === scope && selected()?.slug === slug
+  const selectedIncluded = () => {
+    const sel = selected()
+    return sel ? (notesIn(sel.scope).find((n) => n.slug === sel.slug)?.included ?? true) : true
+  }
 
   const adopt = (next: Omit<Document, 'release'>) => {
     const release = next.draft.retain()
@@ -244,6 +248,19 @@ export function createNotesModel(options: NotesModelOptions) {
     }
   }
 
+  async function toggleIncluded(scope: NoteScope, slug: string, included: boolean) {
+    const location = locationFor(scope)
+    if (disposed) return
+    const path = notePath(location, slug)
+    const draft = document?.scope === scope && document.slug === slug ? document.draft : noteDraft(path)
+    try {
+      await draft.run(() => api.post(`${path}/included`, { included }))
+      await refetch(scope)
+    } catch (failure) {
+      if (!disposed) setError(messageOf(failure))
+    }
+  }
+
   function onBodyInput(value: string) {
     setBody(value)
     document?.draft.edit('body', value)
@@ -296,6 +313,8 @@ export function createNotesModel(options: NotesModelOptions) {
     scratchpad,
     shown,
     isActive,
+    selectedIncluded,
+    toggleIncluded,
     titleRef: (element: HTMLInputElement) => (titleField = element),
     flush,
     switchView,

@@ -1,8 +1,10 @@
 import { join } from 'node:path'
 import type { Context } from 'hono'
+import type { Worktree } from '@gouda/protocol/domain.ts'
 import { badRequest } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { NoteLocation } from '../contract/notes.ts'
+import { notesContext } from './context.ts'
 import { NotesStore } from './store.ts'
 
 const bodyOf = async (c: Context): Promise<Record<string, unknown>> => {
@@ -10,39 +12,54 @@ const bodyOf = async (c: Context): Promise<Record<string, unknown>> => {
   return body && typeof body === 'object' ? body : {}
 }
 
-export function notesPlugin(): ServerPlugin {
+export type NotesPlugin = ServerPlugin & {
+  /** The included notes for a worktree, for Claude's system prompt. */
+  context(worktree: Worktree): Promise<string | null>
+}
+
+export function notesPlugin(): NotesPlugin {
+  let store: NotesStore | null = null
   return {
     id: 'notes',
+    context: async (worktree) => (store ? notesContext(store, worktree) : null),
     init(ctx) {
-      const store = new NotesStore(join(ctx.dataDir, 'notes'), (location) => ctx.events.publish('notes:changed', location))
+      const notes = new NotesStore(join(ctx.dataDir, 'notes'), (location) => ctx.events.publish('notes:changed', location))
+      store = notes
       const { app } = ctx
 
       const routes = (base: string, locate: (c: Context) => NoteLocation) => {
-        app.get(base, async (c) => c.json(await store.list(locate(c))))
+        app.get(base, async (c) => c.json(await notes.list(locate(c))))
         app.post(base, async (c) => {
           const location = locate(c)
           const { title, scratchpad } = await bodyOf(c)
           if (typeof title !== 'string') throw badRequest('invalid_title', 'Give the note a title.')
           if (scratchpad === true && location.scope !== 'worktree') throw badRequest('invalid_scratchpad', 'Only a worktree has a scratchpad.')
-          return c.json(await store.create(location, title, { scratchpad: scratchpad === true }), 201)
+          return c.json(await notes.create(location, title, { scratchpad: scratchpad === true }), 201)
         })
-        app.get(`${base}/:slug`, async (c) => c.json(await store.read(locate(c), c.req.param('slug')!)))
+        app.get(`${base}/:slug`, async (c) => c.json(await notes.read(locate(c), c.req.param('slug')!)))
         app.patch(`${base}/:slug`, async (c) => {
           const location = locate(c)
           const { body } = await bodyOf(c)
           if (typeof body !== 'string') throw badRequest('invalid_body', 'A note body is text.')
-          await store.write(location, c.req.param('slug')!, body)
+          await notes.write(location, c.req.param('slug')!, body)
           return c.body(null, 204)
         })
         app.post(`${base}/:slug/title`, async (c) => {
           const location = locate(c)
           const { title } = await bodyOf(c)
           if (typeof title !== 'string' || !title.trim()) throw badRequest('invalid_title', 'Give the note a title.')
-          await store.setTitle(location, c.req.param('slug')!, title.trim())
+          await notes.setTitle(location, c.req.param('slug')!, title.trim())
+          return c.body(null, 204)
+        })
+        app.post(`${base}/:slug/included`, async (c) => {
+          const location = locate(c)
+          const { included } = await bodyOf(c)
+          if (typeof included !== 'boolean') throw badRequest('invalid_included', 'Say whether the note is included.')
+          await notes.setIncluded(location, c.req.param('slug')!, included)
           return c.body(null, 204)
         })
         app.delete(`${base}/:slug`, async (c) => {
-          await store.remove(locate(c), c.req.param('slug')!)
+          await notes.remove(locate(c), c.req.param('slug')!)
           return c.body(null, 204)
         })
       }
@@ -51,8 +68,8 @@ export function notesPlugin(): ServerPlugin {
       routes('/v1/projects/:id/notes', (c) => ({ scope: 'project', projectId: ctx.projects.get(c.req.param('id')!).id }))
       routes('/v1/notes', () => ({ scope: 'global' }))
 
-      ctx.onDelete((worktree) => store.clear({ scope: 'worktree', worktreeId: worktree.id }))
-      ctx.onRemoveProject((project) => store.clear({ scope: 'project', projectId: project.id }))
+      ctx.onDelete((worktree) => notes.clear({ scope: 'worktree', worktreeId: worktree.id }))
+      ctx.onRemoveProject((project) => notes.clear({ scope: 'project', projectId: project.id }))
     },
   }
 }

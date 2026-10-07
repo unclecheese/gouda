@@ -166,6 +166,13 @@ export class NotesStore {
     this.#changed(location)
   }
 
+  /** Whether the note is handed to Claude. Only an opt-out is written to the file. */
+  async setIncluded(location: NoteLocation, slug: string, included: boolean): Promise<void> {
+    const { file, meta, body } = await this.#load(location, slug)
+    await this.#write(file, serializeNote({ ...meta, included }, body))
+    this.#changed(location)
+  }
+
   /** The slug never changes, so links to the note keep working. */
   async setTitle(location: NoteLocation, slug: string, title: string): Promise<void> {
     const { file, meta, body } = await this.#load(location, slug)

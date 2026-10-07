@@ -4,7 +4,8 @@
   "type": "module",
   "description": "Claude sessions over ACP: driver, runtime, transcript store, and the session UI.",
   "exports": {
-    "./*": "./src/*"
+    "./*": "./src/*",
+    "./test/*": "./test/*"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

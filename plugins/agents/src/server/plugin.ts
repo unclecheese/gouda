@@ -2,6 +2,7 @@ import { conflict, notFound } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { ExternalSession } from '../contract/external.ts'
 import { listClaudeSessions } from './claude-sessions.ts'
+import type { ContextProvider } from './context.ts'
 import { claudeLaunch, type AcpLaunch } from './harness.ts'
 import { AgentRuntime } from './runtime.ts'
 import { SessionStore } from './store.ts'
@@ -11,6 +12,8 @@ export type AgentsPluginOptions = {
   launch?: () => AcpLaunch
   /** Replaces reading Claude Code's own sessions, for tests. */
   listClaudeSessions?: (cwd: string) => Promise<ExternalSession[]>
+  /** Asked for text to append to Claude's system prompt whenever a session starts or resumes. */
+  context?: ContextProvider[]
 }
 
 export function agentsPlugin(options: AgentsPluginOptions = {}): ServerPlugin {
@@ -23,6 +26,18 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): ServerPlugin {
         events: ctx.events,
         env: ctx.env,
         cwdFor: (worktreeId) => ctx.worktrees.get(worktreeId).path,
+        contextFor: async (worktreeId) => {
+          const worktree = ctx.worktrees.get(worktreeId)
+          const parts = await Promise.all((options.context ?? []).map(async (provide) => {
+            try {
+              return await provide(worktree)
+            } catch (error) {
+              console.error(error)
+              return null
+            }
+          }))
+          return parts.filter((part) => part?.trim()).join('\n\n') || null
+        },
         launch: options.launch ?? (() => claudeLaunch(ctx.env, ctx.settings.get().claudePath)),
       })
       ctx.onArchive((worktree) => runtime.stopWorktree(worktree.id))

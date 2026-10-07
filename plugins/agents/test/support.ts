@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from 'node:fs'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,6 +10,8 @@ import { bootService, type TestService } from '@gouda/server/testkit'
 import type { AgentEventRecord } from '../src/contract/events.ts'
 import { agentsPlugin } from '../src/server/plugin.ts'
 import type { ExternalSession } from '../src/contract/external.ts'
+import type { ContextProvider } from '../src/server/context.ts'
+import type { ServerPlugin } from '@gouda/server/service.ts'
 
 export const FAKE_AGENT = fileURLToPath(new URL('./fake-agent.ts', import.meta.url))
 
@@ -18,14 +21,27 @@ export async function bootWithAgents(options: {
   agentEnv?: Record<string, string>
   launch?: Parameters<typeof agentsPlugin>[0]
   claudeSessions?: ExternalSession[]
+  context?: ContextProvider[]
+  plugins?: ServerPlugin[]
 } = {}) {
   const agentState = options.agentState ?? (await mkdtemp(join(tmpdir(), 'gouda-fake-agent-')))
   const fake = { launch: () => ({ file: process.execPath, args: [FAKE_AGENT], env: { FAKE_AGENT_STATE: agentState, ...options.agentEnv } }) }
   const svc = await bootService({
     dataDir: options.dataDir,
-    plugins: [agentsPlugin({ ...(options.launch ?? fake), listClaudeSessions: async () => options.claudeSessions ?? [] })],
+    plugins: [
+      agentsPlugin({ ...(options.launch ?? fake), listClaudeSessions: async () => options.claudeSessions ?? [], context: options.context }),
+      ...(options.plugins ?? []),
+    ],
   })
   return { svc, agentState }
+}
+
+export type SessionStart = { method: 'new' | 'load'; meta: { systemPrompt?: { append?: string } } | null }
+
+/** The sessions the fake agent was asked to start or load, with the metadata each one carried. */
+export const sessionStarts = (agentState: string): SessionStart[] => {
+  const file = join(agentState, 'starts.jsonl')
+  return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as SessionStart) : []
 }
 
 export async function primaryWorktree(svc: TestService): Promise<Worktree> {

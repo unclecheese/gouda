@@ -340,3 +340,29 @@ test('saves to one note coalesce into one write in flight and one follow-up', as
   await waitFor(() => expect(screen.getByText('Note saved')).toBeTruthy())
   expect(sent).toHaveLength(2)
 })
+
+test('each note has an include box, on by default, and toggling it says so to the service', async () => {
+  const fake = mount({ ...withPlan, [W]: [summary('plan', 'Plan', 2), { ...summary('secret', 'Secret', 1), included: false }] })
+  await openNotes()
+  await waitFor(() => expect(rowTitles()).toEqual(['Scratchpad', 'Plan', 'Secret']))
+  const box = (title: string) => within(row(title)).queryByLabelText<HTMLInputElement>("Include in Claude's context")
+  expect(box('Scratchpad')).toBeNull()
+  expect(box('Plan')!.checked).toBe(true)
+  expect(box('Secret')!.checked).toBe(false)
+  const toolbarBox = () => within(screen.getByRole('toolbar')).getByLabelText<HTMLInputElement>("Include in Claude's context")
+  expect(toolbarBox().disabled).toBe(true)
+
+  fake.routes[W] = [{ ...summary('plan', 'Plan', 2), included: false }, { ...summary('secret', 'Secret', 1), included: false }]
+  fireEvent.click(box('Plan')!)
+  await waitFor(() => expect(box('Plan')!.checked).toBe(false))
+  expect(writes(fake.calls)).toEqual([{ method: 'POST', path: `${W}/plan/included`, body: { included: false } }])
+
+  fireEvent.click(row('Plan'))
+  await waitFor(() => expect(titleField().value).toBe('Plan'))
+  expect(toolbarBox().disabled).toBe(false)
+  await waitFor(() => expect(toolbarBox().checked).toBe(false))
+  fake.routes[W] = [summary('plan', 'Plan', 2), { ...summary('secret', 'Secret', 1), included: false }]
+  fireEvent.click(toolbarBox())
+  await waitFor(() => expect(toolbarBox().checked).toBe(true))
+  expect(writes(fake.calls).at(-1)).toEqual({ method: 'POST', path: `${W}/plan/included`, body: { included: true } })
+})

@@ -22,6 +22,8 @@ export type DriverOptions = {
   acpSessionId: string | null
   /** Pass the reloaded session's history through as events, for a session new to Gouda. */
   replay?: boolean
+  /** Appended to Claude's system prompt for the new or reloaded session. */
+  systemPrompt?: string | null
   onEvent(event: AgentEvent): void | Promise<void>
   /** The child went away without being asked to. */
   onClosed(error?: Error): void
@@ -143,9 +145,11 @@ export async function startAcpSession(launch: AcpLaunch, options: DriverOptions)
       }),
     ])
     const supportsLoad = initialized.agentCapabilities?.loadSession === true
+    // Claude's ACP adapter reads `systemPrompt.append` from the session metadata.
+    const meta = options.systemPrompt ? { _meta: { systemPrompt: { append: options.systemPrompt } } } : {}
 
     const createSession = async () => {
-      const created = await agent.newSession({ cwd: options.cwd, mcpServers: [] })
+      const created = await agent.newSession({ cwd: options.cwd, mcpServers: [], ...meta })
       acpSessionId = created.sessionId
     }
     const startFresh = async (reason: string) => {
@@ -156,7 +160,7 @@ export async function startAcpSession(launch: AcpLaunch, options: DriverOptions)
       await startFresh("This Claude can't resume earlier sessions")
     } else if (acpSessionId) {
       try {
-        await agent.loadSession!({ sessionId: acpSessionId, cwd: options.cwd, mcpServers: [] })
+        await agent.loadSession!({ sessionId: acpSessionId, cwd: options.cwd, mcpServers: [], ...meta })
       } catch (error) {
         const code = error instanceof RequestError ? error.code : null
         if (code !== ACP_RESOURCE_NOT_FOUND && code !== ACP_INVALID_PARAMS) throw error

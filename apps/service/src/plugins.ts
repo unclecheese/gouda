@@ -5,4 +5,7 @@ import { githubPlugin } from '@gouda/plugin-github/server/plugin.ts'
 import { notesPlugin } from '@gouda/plugin-notes/server/plugin.ts'
 import { terminalPlugin } from '@gouda/plugin-terminal/server/plugin.ts'
 
-export const plugins = (): ServerPlugin[] => [agentsPlugin(), changesPlugin(), terminalPlugin(), githubPlugin(), notesPlugin()]
+export const plugins = (): ServerPlugin[] => {
+  const notes = notesPlugin()
+  return [agentsPlugin({ context: [notes.context] }), changesPlugin(), terminalPlugin(), githubPlugin(), notes]
+}
