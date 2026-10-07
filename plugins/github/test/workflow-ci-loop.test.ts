@@ -8,7 +8,7 @@ import { FAKE_AGENT, promptsReceived, sessionState } from '@gouda/plugin-agents/
 import type { WorkflowRunDetail } from '@gouda/plugin-workflows/contract.ts'
 import { workflowsPlugin } from '@gouda/plugin-workflows/server/plugin.ts'
 import { waitFor } from '@gouda/server/test/helpers.ts'
-import { bootGitHub, widgetsProject } from './support.ts'
+import { bootGitHub, graphqlCalls, widgetsProject } from './support.ts'
 import { stubDetail, type StubContext, type StubPull } from './stub-github.ts'
 
 let env: Awaited<ReturnType<typeof bootGitHub>>
@@ -24,11 +24,12 @@ const temp = (prefix: string) => {
   return dir
 }
 
-const checkRun = (name: string, conclusion: string): StubContext => ({
-  __typename: 'CheckRun', id: `K_${name}`, name, status: 'COMPLETED', conclusion, detailsUrl: `https://ci/${name}`, checkSuite: { workflowRun: { databaseId: 55 } },
+const checkRun = (name: string, conclusion: string | null, status = 'COMPLETED'): StubContext => ({
+  __typename: 'CheckRun', id: `K_${name}`, name, status, conclusion, detailsUrl: `https://ci/${name}`, checkSuite: { workflowRun: { databaseId: 55 } },
 })
 const RED = [checkRun('lint', 'SUCCESS'), checkRun('test', 'FAILURE')]
 const GREEN = [checkRun('lint', 'SUCCESS'), checkRun('test', 'SUCCESS')]
+const RUNNING = [checkRun('lint', 'SUCCESS'), checkRun('test', null, 'IN_PROGRESS')]
 
 const OPEN: StubPull = { number: 7, title: 'Add widgets', state: 'open', head: 'main' }
 
@@ -47,7 +48,7 @@ async function setup(pulls: StubPull[] = [OPEN]) {
         launch: () => ({ file: process.execPath, args: [FAKE_AGENT], env: { FAKE_AGENT_STATE: agentState } }),
         listClaudeSessions: async () => [],
       })
-      const workflows = workflowsPlugin({ home, github, agents })
+      const workflows = workflowsPlugin({ home, github, agents, checksPollMs: 10 })
       workflows.register('test:halt', {
         describe: { label: 'Halt', description: 'Fails when told to.', icon: 'x', fields: [], output: { description: 'Nothing.' } },
         handler: async () => {
@@ -65,12 +66,17 @@ async function setup(pulls: StubPull[] = [OPEN]) {
   return { worktree, agentState, halt }
 }
 
-/** The pull request's checks: red until Claude has been sent `fixes` prompts, green from then on. */
-function greenAfter(agentState: string, fixes: number) {
+/** The pull request's checks, as `read` says each time GitHub is asked for them. */
+function checksFrom(read: () => StubContext[]) {
   const detail = stubDetail(7, { headRefName: 'main' })
-  Object.defineProperty(detail, 'checks', { get: () => (promptsReceived(agentState).length >= fixes ? GREEN : RED) })
+  Object.defineProperty(detail, 'checks', { get: read })
   env.gh.state.details.set('acme/widgets#7', detail)
 }
+
+/** The pull request's checks: red until Claude has been sent `fixes` prompts, green from then on. */
+const greenAfter = (agentState: string, fixes: number) => checksFrom(() => (promptsReceived(agentState).length >= fixes ? GREEN : RED))
+
+const checkReads = () => graphqlCalls(env.gh).filter((r) => r.body.includes('pullRequest(number')).length
 
 async function start(worktree: Worktree, steps: string) {
   mkdirSync(join(worktree.path, '.gouda', 'workflows'), { recursive: true })
@@ -106,6 +112,40 @@ test('a ci-loop resumes the same session with the failing checks until they go g
   expect(await sessions()).toEqual([expect.objectContaining({
     id: step!.sessionId, title: 'Fix the checks · Fix CI', origin: { kind: 'workflow', runId: run.id, stepId: 'fix' },
   })])
+})
+
+test('a ci-loop waits for running checks to finish, then hands Claude only those that failed', async () => {
+  const { worktree, agentState } = await setup()
+  let checks = RUNNING
+  checksFrom(() => (promptsReceived(agentState).length ? GREEN : checks))
+  const before = checkReads()
+  const runId = await start(worktree, CI_LOOP)
+  await waitFor(async () => checkReads() >= before + 3)
+  expect(promptsReceived(agentState)).toEqual([])
+
+  checks = [...RED, checkRun('e2e', 'SUCCESS')]
+
+  const run = await settled(runId)
+  expect(run.status).toBe('done')
+  expect(run.steps[0]).toMatchObject({ status: 'done', iteration: 1, result: { green: true, iterations: 1 } })
+  expect(promptsReceived(agentState).map((p) => p.text)).toEqual([`echo pushed a fix\n\n${FAILING}`])
+})
+
+test('a ci-loop whose running checks finish green is done without asking Claude', async () => {
+  const { worktree, agentState } = await setup()
+  let checks = RUNNING
+  checksFrom(() => checks)
+  const before = checkReads()
+  const runId = await start(worktree, CI_LOOP)
+  await waitFor(async () => checkReads() >= before + 3)
+
+  checks = GREEN
+
+  const run = await settled(runId)
+  expect(run.status).toBe('done')
+  expect(run.steps[0]).toMatchObject({ status: 'done', iteration: 0, result: { green: true, iterations: 0 } })
+  expect(promptsReceived(agentState)).toEqual([])
+  expect(await sessions()).toEqual([])
 })
 
 test('a ci-loop on a green pull request is done without asking Claude', async () => {

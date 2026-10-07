@@ -77,6 +77,19 @@ test('failingChecks lists every check that is not green, failed or still running
   expect(await github.failingChecks(worktree.id)).toBe('- test: FAILURE (https://ci/test)\n- e2e: IN_PROGRESS (https://ci/e2e)\n- deploy: ERROR')
 })
 
+test('checkStates keeps the checks that finished red apart from those still running', async () => {
+  const { worktree, github } = await setup()
+  setChecks([checkRun('lint', 'SUCCESS'), checkRun('test', 'FAILURE'), checkRun('e2e', null, 'IN_PROGRESS'), checkRun('docs', null, 'QUEUED'), statusContext('deploy', 'PENDING'), statusContext('size', 'ERROR')])
+  expect(await github.checkStates(worktree.id)).toEqual({
+    failed: '- test: FAILURE (https://ci/test)\n- size: ERROR',
+    pending: '- e2e: IN_PROGRESS (https://ci/e2e)\n- docs: QUEUED (https://ci/docs)\n- deploy: PENDING',
+  })
+  setChecks([checkRun('lint', 'SUCCESS')])
+  expect(await github.checkStates(worktree.id)).toEqual({ failed: '', pending: '' })
+  setChecks([])
+  expect(await github.checkStates(worktree.id)).toBeNull()
+})
+
 test('failingChecks reads GitHub again rather than a mirror that has gone stale', async () => {
   const { worktree, github } = await setup()
   setChecks([checkRun('test', 'FAILURE')])

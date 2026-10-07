@@ -17,6 +17,8 @@ export type WorkflowsPluginOptions = {
   home?: string
   /** The github plugin's checks, which `gate-policy` and `ci-loop` read. Without it, those kinds can't run. */
   github?: ChecksSource
+  /** How long `ci-loop` waits between reads of checks that are still running. */
+  checksPollMs?: number
   /** Runs the steps that ask Claude. Without it, a workflow with one can be listed but not run. */
   agents?: Pick<AgentsPlugin, 'executeTurn'>
   /** Where each run's handoff note is kept. Without it, runs keep no handoff note. */
@@ -33,7 +35,7 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
     'gate-human': humanGate,
     ...(options.github ? { 'gate-policy': policyStep(options.github) } : {}),
     ...(options.agents ? { agent: agentStep(options.agents) } : {}),
-    ...(options.github && options.agents ? { 'ci-loop': ciLoopStep(options.github, options.agents) } : {}),
+    ...(options.github && options.agents ? { 'ci-loop': ciLoopStep(options.github, options.agents, { pollMs: options.checksPollMs }) } : {}),
   })
   return {
     id: 'workflows',
