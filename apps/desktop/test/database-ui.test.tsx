@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { codeEditor } from '@gouda/ui/code-editor/testing.ts'
 import type { Project, Worktree } from '@gouda/protocol/domain.ts'
@@ -43,6 +43,7 @@ function mount(options: { available?: Record<string, boolean>; app?: boolean; sc
     '/v1/worktrees/w1/database/tables': TABLES,
     '/v1/worktrees/w1/database/rows?schema=public&name=users': USERS,
     '/v1/worktrees/w1/database/scratch': { sql: options.scratch ?? '' },
+    '/v1/worktrees/w1/database/queries': [],
     '/v1/worktrees/w1/database/columns?schema=public&name=users': USER_COLUMNS,
     '/v1/worktrees/w1/database/rows?schema=public&name=accounts': { columns: ['name'], rows: [['acme']], total: 1 },
     '/v1/worktrees/w1/database/columns?schema=public&name=accounts': [{ name: 'name', dataType: 'text', nullable: true, primaryKey: false }],
@@ -316,7 +317,7 @@ test('Save sends one update per changed column keyed by primary key, then reload
   toggleNull('nickname')
   type('id', '20')
   fake.routes['/v1/worktrees/w1/database/rows?schema=public&name=users'] = { ...USERS, rows: [USERS.rows[0], ['20', 'bobby@example.com', null]] }
-  fireEvent.click(screen.getByText('Save'))
+  fireEvent.click(within(panel()!).getByText('Save'))
   await waitFor(() => expect(gridRow(1).textContent).toContain('bobby@example.com'))
   const table = { schema: 'public', name: 'users' }
   expect(writes(fake).map((c) => c.body)).toEqual([
@@ -334,7 +335,7 @@ test('Save with nothing changed sends nothing', async () => {
   await waitFor(() => expect(panel()).toBeTruthy())
   type('email', 'other@example.com')
   type('email', 'ada@example.com')
-  fireEvent.click(screen.getByText('Save'))
+  fireEvent.click(within(panel()!).getByText('Save'))
   await Promise.resolve()
   expect(writes(fake)).toEqual([])
 })
@@ -345,7 +346,7 @@ test("a refused edit shows Postgres's reason and keeps the draft", async () => {
   fireEvent.click(gridRow(0))
   await waitFor(() => expect(panel()).toBeTruthy())
   type('email', 'a-much-longer-address@example.com')
-  fireEvent.click(screen.getByText('Save'))
+  fireEvent.click(within(panel()!).getByText('Save'))
   expect((await screen.findByRole('alert')).textContent).toContain('value too long')
   expect(fields()[1]!.value).toBe('a-much-longer-address@example.com')
   expect(document.querySelectorAll('.database-grid tbody tr')).toHaveLength(2)
@@ -362,7 +363,7 @@ test('Add row starts every column NULL and inserts only the columns given a valu
   toggleNull('email')
   type('email', 'cy@example.com')
   fake.routes['/v1/worktrees/w1/database/rows?schema=public&name=users'] = { ...USERS, rows: [...USERS.rows, ['3', 'cy@example.com', null]], total: 1205 }
-  fireEvent.click(screen.getByText('Save'))
+  fireEvent.click(within(panel()!).getByText('Save'))
   await screen.findByText('3 of 1,205 rows')
   expect(writes(fake).map((c) => c.body)).toEqual([{ schema: 'public', name: 'users', values: { email: 'cy@example.com' } }])
   expect(panel()).toBeNull()
@@ -390,6 +391,6 @@ test("a table without a primary key shows its rows read-only and says why, with 
   await waitFor(() => expect(panel()).toBeTruthy())
   expect(panel()!.textContent).toContain("This table has no primary key, so its rows can't be edited here.")
   expect(fields()).toEqual([{ label: 'name', hint: 'text', value: 'acme', disabled: true, isNull: undefined }])
-  expect(screen.queryByText('Save')).toBeNull()
+  expect(within(panel()!).queryByText('Save')).toBeNull()
   expect(screen.queryByText('Delete')).toBeNull()
 })

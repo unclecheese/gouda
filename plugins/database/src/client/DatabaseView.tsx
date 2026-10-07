@@ -3,7 +3,7 @@ import { keymap } from '@codemirror/view'
 import { batch, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import { CodeEditor } from '@gouda/ui/code-editor/CodeEditor.tsx'
 import { CodeDocument } from '@gouda/ui/code-editor/document.ts'
-import { Alert, Badge, Button, EmptyState, IconButton } from '@gouda/ui/kit.tsx'
+import { Alert, Badge, Button, EmptyState, IconButton, Picker } from '@gouda/ui/kit.tsx'
 import {
   MAX_ROWS,
   tableLabel,
@@ -13,12 +13,16 @@ import {
   type DatabaseKey,
   type DatabaseQueryResult,
   type DatabaseRows,
+  type DatabaseSavedQueriesChanged,
+  type DatabaseSavedQuery,
+  type DatabaseSaveQuery,
   type DatabaseSchemaChanged,
   type DatabaseScratch,
   type DatabaseTable,
 } from '../contract.ts'
 import { errorText, type DatabaseApi } from './api.ts'
 import { RowDetail } from './RowDetail.tsx'
+import { SaveQueryDialog } from './SaveQueryDialog.tsx'
 import './database.css'
 
 /** What the grid shows: a table's first rows or a query's result, and the line that sums it up. */
@@ -27,6 +31,9 @@ type Result = { columns: string[]; rows: DatabaseCell[][]; footer: string }
 const count = (n: number): string => new Intl.NumberFormat().format(n)
 
 const qid = (identifier: string): string => `"${identifier.replace(/"/g, '""')}"`
+
+const savedQueryLabel = (query: DatabaseSavedQuery): string =>
+  query.notes.trim() ? `${query.name} — ${query.notes.trim().split('\n')[0]}` : query.name
 
 const tableResult = (page: DatabaseRows): Result => ({ columns: page.columns, rows: page.rows, footer: `${count(page.rows.length)} of ${count(page.total)} rows` })
 
@@ -44,8 +51,9 @@ const queryResult = (result: DatabaseQueryResult): Result => {
 /**
  * A worktree's Database tool: connects on open, keeps the worktree's scratch query in a SQL editor
  * that runs on ⌘↵, lists the tables, and shows the chosen table's first rows to edit or the query's result.
+ * The project's saved queries load into the editor from a picker, and Save adds the editor's query to them.
  */
-export function DatabaseView(props: { api: DatabaseApi; worktreeId: string }) {
+export function DatabaseView(props: { api: DatabaseApi; worktreeId: string; projectId: string }) {
   const base = `/v1/worktrees/${props.worktreeId}/database`
   const [status, setStatus] = createSignal<'connecting' | 'connected' | 'failed'>('connecting')
   const [database, setDatabase] = createSignal('')
@@ -62,6 +70,11 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string }) {
   const [scratch, setScratch] = createSignal<CodeDocument | null>(null)
   const [scratchError, setScratchError] = createSignal<string | null>(null)
   const [running, setRunning] = createSignal(false)
+  const [savedQueries, setSavedQueries] = createSignal<DatabaseSavedQuery[]>([])
+  /** The name of the saved query last loaded into the editor, which Save offers to overwrite. */
+  const [loadedName, setLoadedName] = createSignal('')
+  /** The SQL the Save dialog is saving, while it's open. */
+  const [saving, setSaving] = createSignal<string | null>(null)
 
   let connection = 0
   let selection = 0
@@ -210,12 +223,41 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string }) {
       setRunning(false)
     }
   }
+  const loadSavedQueries = async () => {
+    try {
+      setSavedQueries(await props.api.get<DatabaseSavedQuery[]>(`${base}/queries`))
+    } catch (e) {
+      setError(errorText(e))
+    }
+  }
+  const saveQuery = async (query: DatabaseSaveQuery) => {
+    const saved = await props.api.post<DatabaseSavedQuery>(`${base}/queries`, query)
+    setLoadedName(saved.name)
+    await loadSavedQueries()
+  }
+  const loadQuery = (query: DatabaseSavedQuery) => {
+    if (scratch()?.replace(query.sql)) setLoadedName(query.name)
+  }
+  const deleteQuery = async (query: DatabaseSavedQuery) => {
+    try {
+      await props.api.del(`${base}/queries/${query.id}`)
+    } catch (e) {
+      return setError(errorText(e))
+    }
+    if (loadedName() === query.name) setLoadedName('')
+    await loadSavedQueries()
+  }
+
   const runKeys = Prec.highest(keymap.of([{ key: 'Mod-Enter', preventDefault: true, run: () => (void run(), true) }]))
 
   onMount(() => {
     void connect()
     void loadScratch()
+    void loadSavedQueries()
   })
+  onCleanup(props.api.on('database:saved-queries-changed', (payload: DatabaseSavedQueriesChanged) => {
+    if (payload.projectId === props.projectId) void loadSavedQueries()
+  }))
   onCleanup(props.api.on('database:schema-changed', (payload: DatabaseSchemaChanged) => {
     if (payload.worktreeId === props.worktreeId && status() === 'connected') void loadTables().catch((e: unknown) => setError(errorText(e)))
   }))
@@ -244,11 +286,34 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string }) {
           {status() === 'connected' ? database() : status() === 'connecting' ? 'Connecting…' : 'Not connected'}
         </Badge>
         <span class="spacer" />
+        <Picker<DatabaseSavedQuery>
+          label="Saved queries"
+          icon="history"
+          placeholder="Filter saved queries…"
+          emptyText="No saved queries. Use Save to keep the one in the editor."
+          results={(query) => savedQueries().filter((q) => `${q.name}\n${q.notes}`.toLowerCase().includes(query.trim().toLowerCase()))}
+          rowLabel={savedQueryLabel}
+          onSelect={loadQuery}
+          onRemove={(query) => void deleteQuery(query)}
+          removeLabel="Delete saved query"
+        />
+        <Button
+          disabled={!scratch()}
+          onClick={() => {
+            const sql = scratch()?.text().trim()
+            if (sql) setSaving(sql)
+          }}
+        >
+          Save
+        </Button>
         <Button variant="filled" icon="play" title="Run query ⌘↵" disabled={!scratch() || running() || status() !== 'connected'} onClick={() => void run()}>
           Run
         </Button>
         <IconButton icon="refresh" title="Reconnect" onClick={() => void connect()} />
       </div>
+      <Show when={saving()}>
+        {(sql) => <SaveQueryDialog sql={sql()} name={loadedName()} existing={savedQueries()} save={saveQuery} onClose={() => setSaving(null)} />}
+      </Show>
       <div class="database-console">
         <Show when={scratch()} fallback={<Show when={scratchError()}>{(message) => <div class="database-alert"><Alert>{message()}</Alert></div>}</Show>}>
           {(editor) => (
