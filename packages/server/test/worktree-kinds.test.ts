@@ -14,6 +14,7 @@ type Choices = {
   defaultBranch: string
   branches: string[]
   freeWorktrees: Array<{ path: string; branch: string }>
+  freeBranches: Array<{ branch: string; remote: string | null; updatedAt: number }>
   projectFolder: { available: boolean; branch: string | null }
 }
 
@@ -105,6 +106,50 @@ test('an adopted worktree is removed when archived, like any other', async () =>
   expect(adopted.name).toBe('Outside')
   expect((await svc.post(`/v1/worktrees/${adopted.id}/archive`)).status).toBe(200)
   expect(existsSync(outside)).toBe(false)
+})
+
+async function withBranches() {
+  const ctx = await setup()
+  const repo = ctx.project.repoPath
+  git(repo, 'branch', 'loose')
+  git(repo, 'remote', 'add', 'origin', join(repo, '..', 'origin.git'))
+  git(repo, 'update-ref', 'refs/remotes/origin/theirs', 'HEAD')
+  git(repo, 'update-ref', 'refs/remotes/origin/loose', 'HEAD')
+  git(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+  git(repo, 'worktree', 'add', '-q', '-b', 'elsewhere', join(repo, '..', 'elsewhere'))
+  await createWorktree(svc, ctx.project, { name: 'managed' })
+  return ctx
+}
+
+test('choices list branches no worktree has, local ones before their remote copies', async () => {
+  const { project } = await withBranches()
+  const free = (await choices(project)).freeBranches
+  expect(free.map((b) => [b.branch, b.remote]).sort()).toEqual([['loose', null], ['theirs', 'origin']])
+  expect(free[0]!.updatedAt).toEqual(expect.any(Number))
+})
+
+test('a free local branch gets a worktree', async () => {
+  const { project } = await withBranches()
+  const created = await createWorktree(svc, project, { kind: 'branch', branch: 'loose' })
+  expect(created).toMatchObject({ name: 'loose', branch: 'loose', provisioning: null, isPrimary: false })
+  expect(git(created.path, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('loose')
+  expect((await choices(project)).freeBranches.map((b) => b.branch)).toEqual(['theirs'])
+})
+
+test('a remote-only branch gets a local branch that tracks it', async () => {
+  const { project } = await withBranches()
+  const created = await createWorktree(svc, project, { kind: 'branch', branch: 'theirs', name: 'Their work' })
+  expect(created).toMatchObject({ name: 'Their work', branch: 'theirs', provisioning: null })
+  expect(git(created.path, 'rev-parse', '--abbrev-ref', '@{upstream}')).toBe('origin/theirs')
+})
+
+test('a branch that already has a worktree is refused', async () => {
+  const { project } = await withBranches()
+  for (const branch of ['main', 'elsewhere', 'managed', 'nope']) {
+    const res = await svc.post(`/v1/projects/${project.id}/worktrees`, { kind: 'branch', branch })
+    expect(res.status).toBe(409)
+    expect(res.body.error).toBe('branch_not_free')
+  }
 })
 
 test('new is the default kind, and choices list base branches', async () => {

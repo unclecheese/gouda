@@ -1,8 +1,9 @@
 import { createResource, createSignal, For, Match, Show, Switch } from 'solid-js'
 import type { Project, Worktree } from '@gouda/protocol/domain.ts'
 import { branchFromName } from '@gouda/core/command/branch-name.ts'
-import { Button, Dialog, Field, SegmentedControl, TextInput } from '@gouda/ui/kit.tsx'
+import { Button, Dialog, Field, Label, SegmentedControl, TextInput } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
+import { WorktreePicker, type FreeBranch, type Pick } from './WorktreePicker.tsx'
 
 type Kind = 'new' | 'existing' | 'folder'
 
@@ -10,6 +11,7 @@ type Choices = {
   defaultBranch: string
   branches: string[]
   freeWorktrees: Array<{ path: string; branch: string }>
+  freeBranches: FreeBranch[]
   projectFolder: { available: boolean; branch: string | null }
 }
 
@@ -25,7 +27,7 @@ export function NewWorktreeDialog(props: { project: Project; onClose(): void }) 
   const [name, setName] = createSignal('')
   const [branch, setBranch] = createSignal<string | null>(null)
   const [base, setBase] = createSignal<string | null>(null)
-  const [path, setPath] = createSignal<string | null>(null)
+  const [picked, setPicked] = createSignal<Pick | null>(null)
   const [error, setError] = createSignal<string | null>(null)
   const [busy, setBusy] = createSignal(false)
   const [loaded] = createResource(() => app.api.get<Choices>(`/v1/projects/${props.project.id}/worktree-choices`))
@@ -33,17 +35,19 @@ export function NewWorktreeDialog(props: { project: Project; onClose(): void }) 
   const loadError = () => (loaded.error ? `Couldn't load branches and worktrees: ${loaded.error instanceof Error ? loaded.error.message : loaded.error}` : null)
 
   const derived = () => branch() ?? branchFromName(name())
-  const adopted = () => path() ?? choices()?.freeWorktrees[0]?.path ?? null
   const folderUser = () => app.projectWorktrees().find((w) => w.isPrimary && w.archivedAt == null)
   const canSubmit = () => {
     if (busy() || !choices()) return false
     if (kind() === 'new') return !!name().trim() && !!derived()
-    if (kind() === 'existing') return adopted() != null
+    if (kind() === 'existing') return picked() != null
     return choices()!.projectFolder.available
   }
 
   const body = () => {
-    if (kind() === 'existing') return { kind: 'existing', path: adopted(), name: name() }
+    if (kind() === 'existing') {
+      const pick = picked()!
+      return pick.kind === 'existing' ? { kind: 'existing', path: pick.path, name: name() } : { kind: 'branch', branch: pick.branch, name: name() }
+    }
     if (kind() === 'folder') return { kind: 'folder', name: name() }
     return { kind: 'new', name: name(), branch: derived(), base: base() ?? choices()?.defaultBranch }
   }
@@ -100,16 +104,18 @@ export function NewWorktreeDialog(props: { project: Project; onClose(): void }) 
             </Show>
           </Match>
           <Match when={kind() === 'existing'}>
-            <Show
-              when={choices()?.freeWorktrees.length}
-              fallback={<span class="g-field-hint">No free worktrees. Ones made with <code>git worktree add</code> for this repo show up here.</span>}
-            >
-              <Field label="Worktree">
-                <select class="g-input" value={adopted() ?? ''} onChange={(e) => setPath(e.currentTarget.value)}>
-                  <For each={choices()?.freeWorktrees}>{(w) => <option value={w.path}>{w.branch} — {w.path}</option>}</For>
-                </select>
-              </Field>
-              {nameField(choices()?.freeWorktrees.find((w) => w.path === adopted())?.branch, 'Defaults to the branch name.')}
+            <Show when={choices()}>
+              {(c) => (
+                <>
+                  <div class="g-field">
+                    <Label>Worktree or branch</Label>
+                    <WorktreePicker worktrees={c().freeWorktrees} branches={c().freeBranches} picked={picked()} onPick={setPicked} />
+                  </div>
+                  <Show when={picked()}>
+                    {(pick) => nameField(pick().branch, pick().kind === 'branch' ? 'Defaults to the branch name. Gouda makes a worktree for it.' : 'Defaults to the branch name.')}
+                  </Show>
+                </>
+              )}
             </Show>
           </Match>
           <Match when={kind() === 'folder'}>

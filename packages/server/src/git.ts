@@ -59,6 +59,18 @@ export class Git {
     return out ? out.split('\n').filter(Boolean) : []
   }
 
+  /** Local and remote-tracking branches, most recently committed first. */
+  async branchRefs(cwd: string): Promise<Array<{ branch: string; remote: string | null; updatedAt: number }>> {
+    const out = await this.tryRun(cwd, ['for-each-ref', '--sort=-committerdate', '--format=%(refname)%09%(committerdate:unix)', 'refs/heads', 'refs/remotes'])
+    return (out ? out.split('\n') : []).flatMap((line): Array<{ branch: string; remote: string | null; updatedAt: number }> => {
+      const [ref, at] = line.split('\t')
+      const updatedAt = Number(at) * 1000
+      if (ref?.startsWith('refs/heads/')) return [{ branch: ref.slice(11), remote: null, updatedAt }]
+      const match = ref?.match(/^refs\/remotes\/([^/]+)\/(.+)$/)
+      return match && match[2] !== 'HEAD' ? [{ branch: match[2]!, remote: match[1]!, updatedAt }] : []
+    })
+  }
+
   async remoteBranches(cwd: string): Promise<Array<{ display: string; bare: string }>> {
     const out = await this.tryRun(cwd, ['for-each-ref', '--format=%(refname:short)', 'refs/remotes'])
     return (out ? out.split('\n') : [])

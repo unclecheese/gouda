@@ -19,15 +19,22 @@ const LOG_FLUSH_MS = 300
 
 export type WorktreeHook = (worktree: Worktree) => void | Promise<void>
 
-/** `new` makes a branch and worktree, `existing` adopts a worktree git already has, `folder` uses the project folder itself. */
+/**
+ * `new` makes a branch and worktree, `branch` makes a worktree for a branch that has none,
+ * `existing` adopts a worktree git already has, `folder` uses the project folder itself.
+ */
 export type CreateInput = { kind?: unknown; name?: unknown; branch?: unknown; base?: unknown; path?: unknown }
 
 export type WorktreeChoices = {
   defaultBranch: string
   branches: string[]
   freeWorktrees: Array<{ path: string; branch: string }>
+  /** Branches with no worktree, newest first. A remote one only appears when there's no local branch of that name. */
+  freeBranches: FreeBranch[]
   projectFolder: { available: boolean; branch: string | null }
 }
+
+export type FreeBranch = { branch: string; remote: string | null; updatedAt: number }
 
 function canonical(path: string): string {
   try {
@@ -58,16 +65,18 @@ export class WorktreeOps {
   /** What the new-worktree dialog can offer: base branches, worktrees git has that nobody uses, and the project folder. */
   async choices(projectId: string): Promise<WorktreeChoices> {
     const project = this.#projects.get(projectId)
-    const [local, remote, freeWorktrees, folderBranch] = await Promise.all([
+    const [local, remote, freeWorktrees, freeBranches, folderBranch] = await Promise.all([
       this.#git.localBranches(project.repoPath),
       this.#git.remoteBranches(project.repoPath),
       this.#freeWorktrees(project),
+      this.#freeBranches(project),
       this.#git.currentBranch(project.repoPath),
     ])
     return {
       defaultBranch: project.defaultBranch,
       branches: baseBranchChoices({ local, remote, defaultBranch: project.defaultBranch }),
       freeWorktrees,
+      freeBranches,
       projectFolder: { available: !this.#activeFolder(projectId), branch: folderBranch },
     }
   }
@@ -76,6 +85,7 @@ export class WorktreeOps {
     const project = this.#projects.get(projectId)
     if (input.kind === 'folder') return this.#createFolder(project, input)
     if (input.kind === 'existing') return this.#adopt(project, input)
+    if (input.kind === 'branch') return this.#createForBranch(project, input)
     return this.#createNew(project, input)
   }
 
@@ -102,6 +112,38 @@ export class WorktreeOps {
     return (await this.#git.worktrees(project.repoPath))
       .filter((w) => !w.bare && !w.prunable && w.branch != null && canonical(w.path) !== root && !claimed.has(canonical(w.path)))
       .map((w) => ({ path: w.path, branch: w.branch! }))
+  }
+
+  async #freeBranches(project: Project): Promise<FreeBranch[]> {
+    const [refs, worktrees] = await Promise.all([this.#git.branchRefs(project.repoPath), this.#git.worktrees(project.repoPath)])
+    const taken = new Set([
+      ...worktrees.flatMap((w) => (w.branch ? [w.branch] : [])),
+      ...this.#worktrees.list(project.id).filter((w) => w.archivedAt == null).map((w) => w.branch),
+    ])
+    const local = new Set(refs.filter((r) => r.remote == null).map((r) => r.branch))
+    const seen = new Set<string>()
+    return refs.filter((r) => {
+      if (taken.has(r.branch) || seen.has(r.branch) || (r.remote != null && local.has(r.branch))) return false
+      seen.add(r.branch)
+      return true
+    })
+  }
+
+  async #createForBranch(project: Project, input: CreateInput): Promise<Worktree> {
+    const wanted = typeof input.branch === 'string' ? input.branch.trim() : ''
+    const free = (await this.#freeBranches(project)).find((b) => b.branch === wanted)
+    if (!free) throw conflict('branch_not_free', `${wanted || 'That branch'} already has a worktree, or doesn't exist.`)
+    const name = typeof input.name === 'string' && input.name.trim() ? input.name.trim() : free.branch
+    const worktree = this.#worktrees.insert({
+      projectId: project.id,
+      name,
+      branch: free.branch,
+      path: worktreePath(project.repoPath, free.branch),
+      isPrimary: false,
+      provisioning: { status: 'running', log: '' },
+    })
+    this.#track(this.#provision(project, worktree, '', free.remote ? `${free.remote}/${free.branch}` : undefined))
+    return worktree
   }
 
   #activeFolder(projectId: string): Worktree | undefined {
@@ -247,7 +289,8 @@ export class WorktreeOps {
     void work.finally(() => this.#pending.delete(work))
   }
 
-  async #provision(project: Project, worktree: Worktree, base: string): Promise<void> {
+  /** `track` names a remote branch to check out as a new local one, instead of cutting from `base`. */
+  async #provision(project: Project, worktree: Worktree, base: string, track?: string): Promise<void> {
     let log = ''
     let timer: ReturnType<typeof setTimeout> | null = null
     const flush = () => {
@@ -270,7 +313,7 @@ export class WorktreeOps {
     try {
       const exists = await this.#git.branchExists(project.repoPath, worktree.branch)
       const custom = this.#settings.get().createWorktreeCommand
-      if (custom && !exists) {
+      if (custom && !exists && !track) {
         const command = substituteCommand(custom, ctx)
         append(`$ ${command}\n`)
         const result = await runShell(command, { cwd: project.repoPath, env, onOutput: append })
@@ -286,13 +329,15 @@ export class WorktreeOps {
         mkdirSync(dirname(path), { recursive: true })
         const args = exists
           ? ['worktree', 'add', worktree.path, worktree.branch]
-          : ['worktree', 'add', worktree.path, '-b', worktree.branch, base]
+          : track
+            ? ['worktree', 'add', worktree.path, '-b', worktree.branch, '--track', track]
+            : ['worktree', 'add', worktree.path, '-b', worktree.branch, base]
         append(`$ git ${args.join(' ')}\n`)
         try {
           append(await this.#git.run(project.repoPath, args))
         } catch (error) {
           append(`${error instanceof Error ? error.message : error}\n`)
-          return fail(exists ? `Couldn't attach a worktree to ${worktree.branch}.` : `Couldn't create ${worktree.branch} from ${base}.`)
+          return fail(exists ? `Couldn't attach a worktree to ${worktree.branch}.` : `Couldn't create ${worktree.branch} from ${track ?? base}.`)
         }
       }
 
