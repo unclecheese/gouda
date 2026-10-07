@@ -1,6 +1,16 @@
+import { randomUUID } from 'node:crypto'
 import { openDatabase, type Database } from '@gouda/server/db.ts'
 import { badRequest } from '@gouda/server/http.ts'
-import { DEFAULT_DATABASE_SETTINGS, type DatabaseSchemaSource, type DatabaseSettings } from '../contract.ts'
+import {
+  DEFAULT_DATABASE_SETTINGS,
+  MAX_QUERY_NAME,
+  MAX_QUERY_NOTES,
+  MAX_QUERY_SQL,
+  type DatabaseSavedQuery,
+  type DatabaseSaveQuery,
+  type DatabaseSchemaSource,
+  type DatabaseSettings,
+} from '../contract.ts'
 
 // Append-only, like the service's own list.
 const MIGRATIONS: string[] = [
@@ -17,6 +27,16 @@ const MIGRATIONS: string[] = [
     worktree_id TEXT PRIMARY KEY,
     sql TEXT NOT NULL,
     updated_at INTEGER NOT NULL
+  );`,
+  `CREATE TABLE saved_queries (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    notes TEXT NOT NULL,
+    sql TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE (project_id, name)
   );`,
 ]
 
@@ -75,3 +95,45 @@ export const writeScratch = (db: Database, worktreeId: string, sql: string): voi
   )
 
 export const forgetScratch = (db: Database, worktreeId: string): void => db.run('DELETE FROM scratch WHERE worktree_id = ?', worktreeId)
+
+type SavedQueryRow = { id: string; name: string; notes: string; sql: string; created_at: number; updated_at: number }
+
+const savedQueryOf = (row: SavedQueryRow): DatabaseSavedQuery => ({
+  id: row.id, name: row.name, notes: row.notes, sql: row.sql, createdAt: row.created_at, updatedAt: row.updated_at,
+})
+
+export const listSavedQueries = (db: Database, projectId: string): DatabaseSavedQuery[] =>
+  db.all<SavedQueryRow>('SELECT * FROM saved_queries WHERE project_id = ? ORDER BY name COLLATE NOCASE, name', projectId).map(savedQueryOf)
+
+/** The query to save, trimmed. Blank or oversized input is refused, never truncated. */
+export function saveQueryInput(input: Record<string, unknown>): DatabaseSaveQuery {
+  const { name, notes, sql } = input
+  if (typeof name !== 'string' || typeof notes !== 'string' || typeof sql !== 'string') throw badRequest('invalid_query', 'Send the name, notes and SQL as text.')
+  const query = { name: name.trim(), notes: notes.trim(), sql: sql.trim() }
+  if (!query.name) throw badRequest('invalid_query', 'Give the query a name.')
+  if (!query.sql) throw badRequest('invalid_query', 'Write some SQL to save.')
+  if (query.name.length > MAX_QUERY_NAME) throw badRequest('too_long', `The name is longer than ${MAX_QUERY_NAME} characters.`)
+  if (query.notes.length > MAX_QUERY_NOTES) throw badRequest('too_long', `The notes are longer than ${MAX_QUERY_NOTES} characters.`)
+  if (query.sql.length > MAX_QUERY_SQL) throw badRequest('too_long', `The SQL is longer than ${MAX_QUERY_SQL} characters.`)
+  return query
+}
+
+/** Saves the query under its name in the project, overwriting the one already there. */
+export function saveQuery(db: Database, projectId: string, query: DatabaseSaveQuery): DatabaseSavedQuery {
+  const now = Date.now()
+  db.run(
+    `INSERT INTO saved_queries (id, project_id, name, notes, sql, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (project_id, name) DO UPDATE SET notes = excluded.notes, sql = excluded.sql, updated_at = excluded.updated_at`,
+    randomUUID(), projectId, query.name, query.notes, query.sql, now, now,
+  )
+  return savedQueryOf(db.get<SavedQueryRow>('SELECT * FROM saved_queries WHERE project_id = ? AND name = ?', projectId, query.name)!)
+}
+
+/** Deletes the project's query with this id. False when the project has no such query. */
+export function deleteSavedQuery(db: Database, projectId: string, id: string): boolean {
+  if (!db.get('SELECT id FROM saved_queries WHERE project_id = ? AND id = ?', projectId, id)) return false
+  db.run('DELETE FROM saved_queries WHERE project_id = ? AND id = ?', projectId, id)
+  return true
+}
+
+export const forgetSavedQueries = (db: Database, projectId: string): void => db.run('DELETE FROM saved_queries WHERE project_id = ?', projectId)

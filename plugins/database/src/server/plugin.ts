@@ -1,6 +1,6 @@
 import type { Context } from 'hono'
 import type { Worktree } from '@gouda/protocol/domain.ts'
-import { badRequest, conflict, HttpError } from '@gouda/server/http.ts'
+import { badRequest, conflict, HttpError, notFound } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import {
   MAX_ROWS,
@@ -10,6 +10,8 @@ import {
   type DatabaseConnection,
   type DatabaseQueryResult,
   type DatabaseRows,
+  type DatabaseSavedQueriesChanged,
+  type DatabaseSavedQuery,
   type DatabaseSchemaChanged,
   type DatabaseScratch,
   type DatabaseSettings,
@@ -19,7 +21,21 @@ import {
 import { connectionUrl, hasConnectionSource } from './connection-url.ts'
 import { cellOf, column, deleteStatement, insertStatement, keyOf, primaryKey, qid, updateStatement, valuesOf, type Statement } from './edits.ts'
 import { DatabaseEngine, type CatalogTable } from './engine.ts'
-import { forgetScratch, forgetSettings, openDatabaseStore, patchSettings, readScratch, readSettings, writeScratch, writeSettings } from './store.ts'
+import {
+  deleteSavedQuery,
+  forgetSavedQueries,
+  forgetScratch,
+  forgetSettings,
+  listSavedQueries,
+  openDatabaseStore,
+  patchSettings,
+  readScratch,
+  readSettings,
+  saveQuery,
+  saveQueryInput,
+  writeScratch,
+  writeSettings,
+} from './store.ts'
 
 const bodyOf = async (c: Context): Promise<Record<string, unknown>> => {
   const body = await c.req.json().catch(() => null)
@@ -55,7 +71,10 @@ export function databasePlugin(): ServerPlugin {
         await engine.disconnect(worktree.id)
         forgetScratch(store, worktree.id)
       })
-      ctx.onRemoveProject((project) => forgetSettings(store, project.id))
+      ctx.onRemoveProject((project) => {
+        forgetSettings(store, project.id)
+        forgetSavedQueries(store, project.id)
+      })
 
       const urlCommand = (worktree: Worktree) => readSettings(store, worktree.projectId).urlCommand
 
@@ -148,6 +167,24 @@ export function databasePlugin(): ServerPlugin {
         if (tooLarge(sql)) throw new HttpError(413, 'scratch_too_large', 'The query is over 2 MiB, so it was not saved.')
         writeScratch(store, id, sql)
         return c.json({ ok: true })
+      })
+      const savedQueriesChanged = (projectId: string) =>
+        ctx.events.publish('database:saved-queries-changed', { projectId } satisfies DatabaseSavedQueriesChanged)
+      app.get('/v1/worktrees/:id/database/queries', (c) => {
+        const { projectId } = ctx.worktrees.get(c.req.param('id'))
+        return c.json(listSavedQueries(store, projectId) satisfies DatabaseSavedQuery[])
+      })
+      app.post('/v1/worktrees/:id/database/queries', async (c) => {
+        const { projectId } = ctx.worktrees.get(c.req.param('id'))
+        const saved = saveQuery(store, projectId, saveQueryInput(await bodyOf(c)))
+        savedQueriesChanged(projectId)
+        return c.json(saved satisfies DatabaseSavedQuery)
+      })
+      app.delete('/v1/worktrees/:id/database/queries/:queryId', (c) => {
+        const { projectId } = ctx.worktrees.get(c.req.param('id'))
+        if (!deleteSavedQuery(store, projectId, c.req.param('queryId'))) throw notFound('Saved query')
+        savedQueriesChanged(projectId)
+        return c.body(null, 204)
       })
       app.get('/v1/worktrees/:id/database/tables', async (c) => {
         const { id } = ctx.worktrees.get(c.req.param('id'))
