@@ -57,12 +57,12 @@ export class WorktreeStore {
     return this.get(id)
   }
 
-  update(id: string, patch: Partial<Pick<Worktree, 'provisioning' | 'archivedAt' | 'prNumber' | 'branch'>>): Worktree {
+  update(id: string, patch: Partial<Pick<Worktree, 'provisioning' | 'archivedAt' | 'prNumber' | 'branch' | 'path'>>): Worktree {
     const current = this.get(id)
     const next = { ...current, ...patch }
     this.#db.run(
-      'UPDATE worktrees SET provisioning = ?, archived_at = ?, pr_number = ?, branch = ? WHERE id = ?',
-      next.provisioning ? JSON.stringify(next.provisioning) : null, next.archivedAt, next.prNumber, next.branch, id,
+      'UPDATE worktrees SET provisioning = ?, archived_at = ?, pr_number = ?, branch = ?, path = ? WHERE id = ?',
+      next.provisioning ? JSON.stringify(next.provisioning) : null, next.archivedAt, next.prNumber, next.branch, next.path, id,
     )
     const updated = this.get(id)
     this.changed(updated.projectId)

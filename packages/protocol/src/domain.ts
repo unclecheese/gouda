@@ -74,4 +74,6 @@ export type Settings = {
   claudePath: string | null
   createWorktreeCommand: string | null
   removeWorktreeCommand: string | null
+  /** Chime when a session starts waiting on you. Null means the default, on. */
+  needsInputSound: boolean | null
 }

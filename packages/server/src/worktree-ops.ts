@@ -264,10 +264,10 @@ export class WorktreeOps {
     }
 
     const ctx = this.#context(project, worktree, base)
-    const env = { ...this.#env, ...commandEnv(ctx) }
+    let env = { ...this.#env, ...commandEnv(ctx) }
 
+    let path = worktree.path
     try {
-      mkdirSync(dirname(worktree.path), { recursive: true })
       const exists = await this.#git.branchExists(project.repoPath, worktree.branch)
       const custom = this.#settings.get().createWorktreeCommand
       if (custom && !exists) {
@@ -275,7 +275,15 @@ export class WorktreeOps {
         append(`$ ${command}\n`)
         const result = await runShell(command, { cwd: project.repoPath, env, onOutput: append })
         if (result.code !== 0) return fail(`Create command exited with ${result.code}.`)
+        // Tools like wt choose their own folder, so ask git where the branch landed.
+        const made = (await this.#git.worktrees(project.repoPath)).find((w) => w.branch === worktree.branch && !w.bare)
+        if (!made) return fail(`The create command finished, but git has no worktree for ${worktree.branch}.`)
+        if (made.path !== path) {
+          path = this.#worktrees.update(worktree.id, { path: made.path }).path
+          env = { ...this.#env, ...commandEnv({ ...ctx, path }) }
+        }
       } else {
+        mkdirSync(dirname(path), { recursive: true })
         const args = exists
           ? ['worktree', 'add', worktree.path, worktree.branch]
           : ['worktree', 'add', worktree.path, '-b', worktree.branch, base]
@@ -291,7 +299,7 @@ export class WorktreeOps {
       const command = this.#projects.get(project.id).postCreateCommand
       if (command) {
         append(`$ ${command}\n`)
-        const result = await runShell(command, { cwd: worktree.path, env, onOutput: append })
+        const result = await runShell(command, { cwd: path, env, onOutput: append })
         if (result.code !== 0) return fail(`Post-create command exited with ${result.code}.`)
       }
       if (timer) clearTimeout(timer)

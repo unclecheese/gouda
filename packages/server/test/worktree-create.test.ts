@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import type { Worktree } from '@gouda/protocol/domain.ts'
@@ -55,6 +55,26 @@ test('a custom create command template is honoured', async () => {
   await svc.patch('/v1/settings', { createWorktreeCommand: 'git worktree add {path} -b {branch} {base} && touch {path}/custom' })
   const worktree = await createWorktree(svc, project, { name: 'custom' })
   expect(existsSync(join(worktree.path, 'custom'))).toBe(true)
+})
+
+test('a create command that picks its own folder is followed there', async () => {
+  svc = await bootService()
+  const repo = await initRepo({ name: 'widgets' })
+  const project = await addProject(svc, repo)
+  await svc.patch(`/v1/projects/${project.id}`, { postCreateCommand: 'echo ready > setup.txt' })
+  await svc.patch('/v1/settings', { createWorktreeCommand: 'git worktree add {repo_path}.elsewhere -b {branch} {base}' })
+  const worktree = await createWorktree(svc, project, { name: 'roamer' })
+  expect(worktree.provisioning).toBeNull()
+  expect(realpathSync(worktree.path)).toBe(realpathSync(`${repo}.elsewhere`))
+  expect(readFileSync(join(worktree.path, 'setup.txt'), 'utf8').trim()).toBe('ready')
+})
+
+test('a create command that makes no worktree for the branch fails provisioning', async () => {
+  svc = await bootService()
+  const project = await addProject(svc, await initRepo())
+  await svc.patch('/v1/settings', { createWorktreeCommand: 'true' })
+  const worktree = await createWorktree(svc, project, { name: 'ghost' })
+  expect(worktree.provisioning).toMatchObject({ status: 'failed', error: expect.stringContaining('no worktree for ghost') })
 })
 
 test('a failing create leaves the row with the error and log', async () => {

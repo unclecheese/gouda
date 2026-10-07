@@ -3,7 +3,8 @@ import type { Database } from './db.ts'
 import type { EventBus } from './events.ts'
 import { badRequest } from './http.ts'
 
-const KEYS = ['claudePath', 'createWorktreeCommand', 'removeWorktreeCommand'] as const satisfies Array<keyof Settings>
+const KEYS = ['claudePath', 'createWorktreeCommand', 'removeWorktreeCommand', 'needsInputSound'] as const satisfies Array<keyof Settings>
+const BOOLEANS: ReadonlySet<string> = new Set(['needsInputSound'])
 
 export class SettingsStore {
   readonly #db: Database
@@ -23,6 +24,7 @@ export class SettingsStore {
   patch(input: Record<string, unknown>): Settings {
     for (const key of Object.keys(input)) {
       if (!(KEYS as readonly string[]).includes(key)) throw badRequest('unknown_setting', `Unknown setting: ${key}`)
+      if (BOOLEANS.has(key) && input[key] != null && typeof input[key] !== 'boolean') throw badRequest('invalid_setting', `${key} must be true or false.`)
     }
     this.#db.transaction(() => {
       for (const [key, raw] of Object.entries(input)) {

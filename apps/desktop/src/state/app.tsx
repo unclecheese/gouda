@@ -1,9 +1,10 @@
 import { createContext, createMemo, createSignal, onCleanup, useContext, type ParentProps } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
-import type { GitStatus, Project, PullRequest, Session, SessionState, Worktree } from '@gouda/protocol/domain.ts'
+import type { GitStatus, Project, PullRequest, Session, SessionState, Settings, Worktree } from '@gouda/protocol/domain.ts'
 import { mergeStates } from '@gouda/core/agent-state.ts'
 import type { Toast } from '@gouda/ui/kit.tsx'
 import type { ApiClient } from '../api/client.ts'
+import { playNeedsInputChime } from './chime.ts'
 import { createUiStore } from './ui.ts'
 
 export type AppData = {
@@ -66,14 +67,19 @@ function createApp(api: ApiClient) {
   const loadPrs = async () => setData('prs', reconcile(await api.get<Record<string, PullRequest>>('/v1/github/prs')))
   const refresh = () => Promise.all([loadProjects(), loadWorktrees(), loadGit(), loadSessions(), loadPrs()]).catch(fail)
   void refresh()
+  const [settings, setSettings] = createSignal<Settings | null>(null)
+  api.get<Settings>('/v1/settings').then(setSettings, fail)
   const unsubscribers = [
     api.on('projects:changed', () => void loadProjects().catch(fail)),
     api.on('worktrees:changed', () => void loadWorktrees().catch(fail)),
     api.on('agents:session', (session: Session) => {
       const at = data.sessions.findIndex((s) => s.id === session.id)
+      const before = at >= 0 ? data.sessions[at]!.state : null
+      if (before && before !== 'needs_input' && session.state === 'needs_input' && settings()?.needsInputSound !== false) playNeedsInputChime()
       if (at >= 0) setData('sessions', at, reconcile(session))
       else setData('sessions', data.sessions.length, session)
     }),
+    api.on('settings:changed', (next: Settings) => setSettings(next)),
     api.on('agents:sessions-changed', () => void loadSessions().catch(fail)),
     api.on('git:status', (payload: { worktreeId: string; status: GitStatus }) => setData('git', payload.worktreeId, payload.status)),
     api.on('github:prs', (prs: Record<string, PullRequest>) => setData('prs', reconcile(prs))),
@@ -95,6 +101,7 @@ function createApp(api: ApiClient) {
     notify,
     fail,
     refresh,
+    settings,
     sessionsFor,
     session,
     stateOf,

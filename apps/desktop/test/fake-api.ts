@@ -1,7 +1,11 @@
 import type { ApiClient, EventHandler } from '../src/api/client.ts'
 
 /** An in-memory ApiClient: GETs read from `routes`, everything else is recorded. */
-export function fakeApi(routes: Record<string, unknown>) {
+export function fakeApi(given: Record<string, unknown>) {
+  const routes: Record<string, unknown> = {
+    '/v1/settings': { claudePath: null, createWorktreeCommand: null, removeWorktreeCommand: null, needsInputSound: null },
+    ...given,
+  }
   const handlers = new Map<string, Set<EventHandler>>()
   const calls: Array<{ method: string; path: string; body?: unknown }> = []
   const api: ApiClient = {

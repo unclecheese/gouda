@@ -9,8 +9,8 @@ export function SettingsDialog(props: { github: () => JSX.Element }) {
   const [error, setError] = createSignal<string | null>(null)
   const close = () => app.setUi('settingsOpen', false)
 
-  const save = async (key: keyof Settings, value: string) => {
-    if ((settings()?.[key] ?? '') === value.trim()) return
+  const save = async (key: keyof Settings, value: string | boolean) => {
+    if ((settings()?.[key] ?? '') === (typeof value === 'string' ? value.trim() : value)) return
     try {
       mutate(await app.api.patch<Settings>('/v1/settings', { [key]: value }))
       setError(null)
@@ -34,13 +34,17 @@ export function SettingsDialog(props: { github: () => JSX.Element }) {
             </Field>
             <Field
               label="Create worktree command"
-              hint={<>Blank uses <code>git worktree add {'{path}'} -b {'{branch}'} {'{base}'}</code>. Placeholders: {'{branch} {path} {repo_path} {base}'}.</>}
+              hint={<>Blank uses <code>git worktree add {'{path}'} -b {'{branch}'} {'{base}'}</code>. Placeholders: {'{branch} {path} {repo_path} {base}'}. It can put the worktree anywhere; Gouda asks git where it landed.</>}
             >
               <TextInput placeholder="git worktree add {path} -b {branch} {base}" value={s().createWorktreeCommand ?? ''} onChange={(e) => save('createWorktreeCommand', e.currentTarget.value)} />
             </Field>
             <Field label="Remove worktree command" hint={<>Blank uses <code>git worktree remove {'{path}'}</code>.</>}>
               <TextInput placeholder="git worktree remove {path}" value={s().removeWorktreeCommand ?? ''} onChange={(e) => save('removeWorktreeCommand', e.currentTarget.value)} />
             </Field>
+            <label class="g-check">
+              <input type="checkbox" checked={s().needsInputSound !== false} onChange={(e) => save('needsInputSound', e.currentTarget.checked)} />
+              Chime when a session needs you
+            </label>
           </>
         )}
       </Show>
