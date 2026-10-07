@@ -271,6 +271,9 @@ importers:
 
   plugins/changes:
     dependencies:
+      '@gouda/core':
+        specifier: workspace:*
+        version: link:../../packages/core
       '@gouda/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
@@ -372,6 +375,9 @@ importers:
       '@codemirror/view':
         specifier: 'catalog:'
         version: 6.43.13
+      '@gouda/core':
+        specifier: workspace:*
+        version: link:../../packages/core
       '@gouda/plugin-terminal':
         specifier: workspace:*
         version: link:../terminal

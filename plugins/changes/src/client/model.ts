@@ -1,3 +1,4 @@
+import { parseHunkHeader } from '@gouda/core/diff-hunk.ts'
 import type { ChangedFile, FileStatus } from '../contract/changes.ts'
 
 export type Side = 'staged' | 'unstaged'
@@ -31,11 +32,11 @@ export function diffLines(diff: string): DiffLine[] {
   let oldNo = 0
   let newNo = 0
   for (const line of diff.split('\n')) {
-    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line)
+    const hunk = parseHunkHeader(line)
     if (hunk) {
       inHunk = true
-      oldNo = Number(hunk[1])
-      newNo = Number(hunk[2])
+      oldNo = hunk.oldStart
+      newNo = hunk.newStart
       lines.push({ kind: 'hunk', text: line })
     } else if (!inHunk) {
       if (line.startsWith('Binary files')) lines.push({ kind: 'note', text: 'Binary file' })
@@ -56,8 +57,6 @@ export function diffLines(diff: string): DiffLine[] {
 export type DiffGap = { kind: 'gap'; from: number; to: number | null; oldFrom: number }
 export type DiffRow = DiffLine | DiffGap
 
-const HUNK = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/
-
 /** The diff's lines with a gap row wherever lines were left out: before, between and after the hunks. */
 export function withGaps(lines: DiffLine[]): DiffRow[] {
   const rows: DiffRow[] = []
@@ -66,10 +65,9 @@ export function withGaps(lines: DiffLine[]): DiffRow[] {
   let sawHunk = false
   for (const line of lines) {
     if (line.kind === 'hunk') {
-      const match = HUNK.exec(line.text)
-      if (match) {
-        const newStart = Number(match[1])
-        if (newStart > nextNew) rows.push({ kind: 'gap', from: nextNew, to: newStart - 1, oldFrom: nextOld })
+      const hunk = parseHunkHeader(line.text)
+      if (hunk) {
+        if (hunk.newStart > nextNew) rows.push({ kind: 'gap', from: nextNew, to: hunk.newStart - 1, oldFrom: nextOld })
         sawHunk = true
       }
     }
@@ -85,7 +83,7 @@ export function withGaps(lines: DiffLine[]): DiffRow[] {
 export function firstChangedLine(rows: DiffRow[]): number | undefined {
   let next = 1
   for (const row of rows) {
-    if (row.kind === 'hunk') next = Math.max(1, Number(HUNK.exec(row.text)?.[1] ?? next))
+    if (row.kind === 'hunk') next = Math.max(1, parseHunkHeader(row.text)?.newStart ?? next)
     else if (row.kind === 'context') next = row.new + 1
     else if (row.kind === 'add') return row.new
     else if (row.kind === 'del') return next
