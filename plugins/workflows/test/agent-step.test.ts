@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest'
 import type { Session } from '@gouda/protocol/domain.ts'
-import { promptsReceived, sessionState, transcript } from '@gouda/plugin-agents/test/support.ts'
+import type { AgentEventRecord } from '@gouda/plugin-agents/contract/events.ts'
+import { promptsReceived, sessionStarts, sessionState, transcript } from '@gouda/plugin-agents/test/support.ts'
 import { waitFor } from '@gouda/server/test/helpers.ts'
 import type { TestService } from '@gouda/server/testkit'
 import type { WorkflowsPlugin } from '../src/server/plugin.ts'
@@ -86,6 +87,45 @@ test('a retry with an edited prompt is another turn in the step’s session, and
   expect(new Set(prompts.slice(0, 3).map((p) => p.sessionId)).size).toBe(1)
   expect(await sessionsOf(svc)).toHaveLength(2)
 })
+
+test('a run that ends stops the Claude processes behind its sessions, and a retry starts its step’s again', async () => {
+  const { svc, agentState, write, start, settled } = await boot()
+  write('broken', 'format_version = 1\nname = "Broken"\n[[steps]]\nid = "a"\nname = "Plan"\nprompt = "echo planned"\n[[steps]]\nid = "b"\nname = "Try"\nprompt = "fail"\n')
+  const runId = await start('repo:broken')
+  expect((await settled(runId)).status).toBe('failed')
+  expect(sessionStarts(agentState).map((s) => s.method)).toEqual(['new', 'new'])
+
+  expect((await svc.post(`/v1/workflow-runs/${runId}/retry`, { stepId: 'b', prompt: 'history' })).status).toBe(200)
+  const run = await settled(runId)
+
+  expect(run.status).toBe('done')
+  expect(run.steps[1]).toMatchObject({ status: 'done', result: 'seen 2' })
+  expect(sessionStarts(agentState).map((s) => s.method)).toEqual(['new', 'new', 'load'])
+})
+
+for (const [posture, run] of [['gated', 'a gated run'], ['autonomous', 'even an autonomous run']]) {
+  test(`an agent step that asks permission in ${run} tells you, waits for your answer, and carries on with it`, async () => {
+    const { svc, worktree, write, start, settled, read } = await boot()
+    write('ask', `format_version = 1\nname = "Ask"\nposture = "${posture}"\n[[steps]]\nid = "clean"\nname = "Clean"\nprompt = "permission"\n`)
+    const events = await svc.events()
+
+    const runId = await start('repo:ask')
+    const notice = await events.next((m) => m.channel === 'workflows:notice')
+    events.close()
+    expect(notice.payload).toEqual({ worktreeId: worktree.id, runId, stepId: 'clean', kind: 'gate', message: 'Ask needs you: Clean' })
+    const session = await waitFor(async () => (await sessionsOf(svc))[0])
+    const request = await waitFor(async () => (await svc.get(`/v1/sessions/${session.id}/events`)).body as AgentEventRecord[])
+      .then((records) => records.find((r) => r.event.type === 'request')!.event as { requestId: string })
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect((await read(runId)).steps[0]!.status).toBe('running')
+
+    expect((await svc.post(`/v1/sessions/${session.id}/requests/${request.requestId}`, { optionId: 'allow' })).status).toBe(204)
+
+    const settledRun = await settled(runId)
+    expect(settledRun.status).toBe('done')
+    expect(settledRun.steps[0]!.result).toBe('chose allow')
+  })
+}
 
 test('stopping a run cancels the turn its agent step is waiting on', async () => {
   const { svc, write, start, halt, settled } = await boot()

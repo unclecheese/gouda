@@ -1,6 +1,6 @@
-import type { StepHandler, StepHandlerContext, StepHandlerOutcome, WorkflowStep, WorkflowStepDef } from '../../contract.ts'
+import { cancelledOutcome, type StepHandler, type StepHandlerContext, type StepHandlerOutcome, type WorkflowStep, type WorkflowStepDef } from '../../contract.ts'
 import { stepUnavailable, type StepKindEntry } from '../kinds.ts'
-import type { RunState } from '../runs/state.ts'
+import { TERMINAL_STEP, type RunState } from '../runs/state.ts'
 import { runSummary, type RunRecord } from '../store.ts'
 import { untakenSteps } from '../runs/graph.ts'
 import { retryRecord } from '../runs/retry.ts'
@@ -54,16 +54,16 @@ export class StepExecution {
     this.#active.set(runId, handlers)
   }
 
-  #unregister(runId: string, stepId: string): void {
+  #unregister(runId: string, stepId: string, controller: AbortController): void {
     const handlers = this.#active.get(runId)
-    handlers?.delete(stepId)
+    if (handlers?.get(stepId) === controller) handlers.delete(stepId)
     if (!handlers?.size) this.#active.delete(runId)
   }
 
   async execute(run: RunRecord, step: WorkflowStep, def: WorkflowStepDef, rows: readonly WorkflowStep[], edges: ReadonlyMap<string, string[]>): Promise<void> {
     const { state } = this.#services
     // Starting a run refuses a kind the service lacks, so this is a run picked back up without the plugin it needs.
-    const kind = def.kind ?? 'agent'
+    const { kind } = def
     const handler = this.#services.kind(kind)?.handler
     if (!handler) {
       const error = stepUnavailable(def, this.#services.kind) ?? 'The step could not start.'
@@ -88,13 +88,17 @@ export class StepExecution {
       outcome = SLOTLESS_KINDS.has(kind)
         ? await work()
         : await this.#slots.use(controller.signal, work, { key: run.id, limit: run.def.maxConcurrency ?? MAX_CONCURRENT_STEPS })
-    } catch {
-      // Stopped while it waited for a slot. It never started, so it stays pending.
+    } catch (error) {
+      // Stopped while it waited for a slot, it never started, so it stays pending. Anything else fails it.
+      if (!(error instanceof DOMException && error.name === 'AbortError')) {
+        outcome = { status: 'failed', error: error instanceof Error ? error.message : 'The step could not run.' }
+      }
     } finally {
-      this.#unregister(run.id, step.stepId)
+      this.#unregister(run.id, step.stepId, controller)
     }
-    // Shutting down leaves the rows as they are, for the next start to pick back up.
-    if (this.#stopping || !outcome) return
+    // Shutting down leaves the rows as they are, for the next start to pick back up. A step retried
+    // while this attempt wound down belongs to the newer attempt.
+    if (this.#stopping || !outcome || this.#active.get(run.id)?.has(step.stepId)) return
     await this.#persist(run, step, def, outcome)
   }
 
@@ -117,6 +121,7 @@ export class StepExecution {
       upstream: prepared.upstream,
       emit: ({ event }) => state.emit(run.id, step.stepId, event),
       checkpoint: (progress) => state.setStep(step.id, progress),
+      needsYou: () => this.#needsYou(run, step, prepared.def),
     }
     const { timeoutMs } = prepared.def
     let timedOut = false
@@ -129,7 +134,7 @@ export class StepExecution {
       outcome = await handler(context)
     } catch (error) {
       outcome = controller.signal.aborted
-        ? { status: 'cancelled', error: 'Step cancelled.' }
+        ? cancelledOutcome
         : { status: 'failed', error: error instanceof Error ? error.message : 'Step handler failed.' }
     } finally {
       clearTimeout(timer)
@@ -137,19 +142,24 @@ export class StepExecution {
     return timedOut ? { status: 'safety-rail', error: `Wall-time budget exhausted after ${timeoutMs}ms.` } : outcome
   }
 
+  #needsYou(run: RunRecord, step: WorkflowStep, def: WorkflowStepDef): void {
+    this.#services.state.notify({ worktreeId: run.worktreeId, runId: run.id, stepId: step.stepId, kind: 'gate', message: `${run.name} needs you: ${def.name}` })
+  }
+
   async #persist(run: RunRecord, step: WorkflowStep, def: WorkflowStepDef, outcome: StepHandlerOutcome): Promise<void> {
     const { state } = this.#services
     const current = state.run(run.id)
     const row = state.steps(run.id).find((candidate) => candidate.id === step.id)
-    if (!current || current.status === 'cancelling' || current.status === 'cancelled' || row?.status === 'cancelled') return
+    // A step stopped, or a run halted, while the handler wound down has already been settled.
+    if (!current || (current.status !== 'running' && current.status !== 'gated') || !row || TERMINAL_STEP.has(row.status)) return
     if (outcome.status === 'waiting-gate') {
       state.setStep(step.id, { status: 'waiting-gate', ...(outcome.inputs !== undefined ? { inputs: outcome.inputs } : {}) })
       state.setRun(run.id, { status: 'gated' })
-      state.notify({ worktreeId: run.worktreeId, runId: run.id, stepId: step.stepId, kind: 'gate', message: `${run.name} needs you: ${def.name}` })
+      this.#needsYou(run, step, def)
       return
     }
     if (outcome.status === 'cancelled') {
-      state.setStep(step.id, { status: 'cancelled', error: outcome.error ?? 'Step cancelled.' })
+      state.setStep(step.id, { status: 'cancelled', error: outcome.error ?? cancelledOutcome.error })
       await this.#services.finishRun(run.id, 'cancelled', outcome.error ?? `Step '${def.name}' cancelled.`)
       return
     }

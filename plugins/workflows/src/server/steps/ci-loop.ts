@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises'
-import type { AgentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
-import type { StepHandler } from '../../contract.ts'
+import { cancelledOutcome, type StepHandler } from '../../contract.ts'
 import type { ChecksSource } from './policy.ts'
+import { failedTurn, turnRequest, type StepTurns } from './turns.ts'
 
 export const DEFAULT_CI_ITERATIONS = 3
 export const MAX_CI_ITERATIONS = 8
@@ -28,7 +28,7 @@ async function settledChecks(checks: ChecksSource, worktreeId: string, pollMs: n
  * of iterations stops it at a limit rather than failing it. The iteration and session are saved as
  * it goes, so a step picked back up continues the count and the conversation.
  */
-export function ciLoopStep(checks: ChecksSource, agents: Pick<AgentsPlugin, 'executeTurn'>, options: { pollMs?: number } = {}): StepHandler {
+export function ciLoopStep(checks: ChecksSource, agents: StepTurns, options: { pollMs?: number } = {}): StepHandler {
   const pollMs = options.pollMs ?? DEFAULT_CHECKS_POLL_MS
   return async (ctx) => {
     const max = Math.min(ctx.def.maxIterations ?? DEFAULT_CI_ITERATIONS, MAX_CI_ITERATIONS)
@@ -36,26 +36,18 @@ export function ciLoopStep(checks: ChecksSource, agents: Pick<AgentsPlugin, 'exe
     let iteration = ctx.step.iteration
     let sessionId = ctx.step.sessionId ?? undefined
     for (;;) {
-      if (ctx.signal.aborted) return { status: 'cancelled', error: 'Step cancelled.' }
+      if (ctx.signal.aborted) return cancelledOutcome
       const states = await settledChecks(checks, ctx.run.worktreeId, pollMs, ctx.signal)
-      if (states === undefined) return { status: 'cancelled', error: 'Step cancelled.' }
+      if (states === undefined) return cancelledOutcome
       if (states === null) return { status: 'failed', error: 'No checks to poll (no PR?).', sessionId }
       if (!states.failed) return { status: 'done', result: { green: true, iterations: iteration }, sessionId }
       if (iteration >= max) return { status: 'safety-rail', error: `Safety rail: ${max} fix iterations exhausted.`, sessionId }
       iteration += 1
       ctx.checkpoint({ iteration })
-      const turn = await agents.executeTurn({
-        worktreeId: ctx.run.worktreeId,
-        prompt: `${prompt}\n\nFailing checks:\n${states.failed}`,
-        sessionId,
-        title: `${ctx.def.name} · ${ctx.run.name}`,
-        origin: { kind: 'workflow', runId: ctx.run.id, stepId: ctx.step.stepId },
-        signal: ctx.signal,
-      })
+      const turn = await agents.executeTurn(turnRequest(ctx, { prompt: `${prompt}\n\nFailing checks:\n${states.failed}`, sessionId }))
       sessionId = turn.sessionId
       ctx.checkpoint({ sessionId })
-      if (turn.status === 'cancelled') return { status: 'cancelled', error: 'Step cancelled.' }
-      if (turn.status !== 'ok') return { status: 'failed', error: turn.error ?? `Claude's turn ended ${turn.status}.`, result: turn.text || undefined, sessionId }
+      if (turn.status !== 'ok') return failedTurn(turn)
     }
   }
 }

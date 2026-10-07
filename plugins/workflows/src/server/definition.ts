@@ -22,7 +22,7 @@ const INPUT_TYPES = new Set(['string', 'number', 'boolean'])
  * step without one waits on the step declared before it, which is what a plain list always meant.
  * `after = []` is an explicit root.
  */
-export function workflowEdges(steps: readonly WorkflowStepDef[]): Map<string, string[]> {
+export function workflowEdges(steps: readonly Pick<WorkflowStepDef, 'id' | 'after'>[]): Map<string, string[]> {
   const edges = new Map<string, string[]>()
   steps.forEach((step, index) => {
     const previous = index > 0 ? steps[index - 1]!.id : undefined
@@ -70,10 +70,9 @@ function findCycle(edges: ReadonlyMap<string, string[]>): string[] | null {
   return null
 }
 
-// A kind the service lacks isn't checked here: the workflow still lists, and starting it is refused.
 export type WorkflowValidationCatalog = {
   policies: ReadonlySet<string>
-  /** A kind's description, for the host-applied field checks below. Absent for a kind the service lacks. */
+  /** A kind's description, for the host-applied field checks below. A kind it has none for is one nobody provides. */
   describeStepKind?: (kind: string) => StepKindDescription | undefined
   validateStepKind?: (kind: string, step: WorkflowStepDef, context: StepValidationContext) => string[]
 }
@@ -166,6 +165,14 @@ export const stepKindPluginId = (kind: string): string | undefined => {
   return separator > 0 ? kind.slice(0, separator) : undefined
 }
 
+/** Why nothing runs a step's kind: the plugin it names doesn't provide it, or no kind has that name. */
+export function unknownStepKind(step: Pick<WorkflowStepDef, 'name' | 'kind'>): string {
+  const pluginId = stepKindPluginId(step.kind)
+  return pluginId
+    ? `Step '${step.name}' cannot run. Plugin '${pluginId}' does not provide workflow step '${step.kind}'.`
+    : `Step '${step.name}' has unknown kind '${step.kind}'.`
+}
+
 export function validateWorkflow(def: WorkflowDef, catalog: WorkflowValidationCatalog): string[] {
   const errors: string[] = []
   if (def.formatVersion !== 1) errors.push('Incompatible workflow. Set format_version = 1.')
@@ -227,9 +234,10 @@ export function validateWorkflow(def: WorkflowDef, catalog: WorkflowValidationCa
   const precedes = (candidate: string, step: string): boolean => predecessors.get(step)?.has(candidate) ?? false
 
   for (const [index, step] of def.steps.entries()) {
-    const kind = step.kind ?? 'agent'
+    const { kind } = step
     const label = `step '${step.name || index + 1}'`
     const described = catalog.describeStepKind?.(kind)
+    if (catalog.describeStepKind && !described) errors.push(unknownStepKind(step))
     if (step.timeoutMs != null && !positiveInteger(step.timeoutMs)) errors.push(`${label} timeout_ms must be a positive integer`)
     // The description's own checks first, and the kind's validator only when they pass: the
     // contract a validator relies on is "the shape is already right".

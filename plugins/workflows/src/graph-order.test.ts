@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 import type { WorkflowDef, WorkflowStep, WorkflowStepDef } from './contract.ts'
 import { graphOrder, orderSteps } from './graph-order.ts'
 
-const def = (steps: Omit<WorkflowStepDef, 'name'>[]): WorkflowDef => ({ formatVersion: 1, name: 'Graph', steps: steps.map((step) => ({ name: step.id, ...step })) })
+const def = (steps: (Omit<WorkflowStepDef, 'name' | 'kind'> & { kind?: string })[]): WorkflowDef => ({ formatVersion: 1, name: 'Graph', steps: steps.map((step) => ({ name: step.id, kind: 'agent', ...step })) })
 
 const investigate = def([
   { id: 'reproduce', after: [] },

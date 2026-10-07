@@ -23,7 +23,8 @@ export type WorkflowInput = {
 export type WorkflowStepDef = {
   id: string
   name: string
-  kind?: string
+  /** A file that names no kind asks an agent; the parser fills that in. */
+  kind: string
   // The steps this one waits on, by id. Absent means the step declared before it; an empty list
   // means a root. Edges are derived from this and never stored.
   after?: string[]
@@ -194,6 +195,8 @@ export type StepHandlerContext = {
   /** Saves progress on the step's row while it runs, so a step picked back up after a restart resumes
    *  where it was rather than starting over. */
   checkpoint(progress: { iteration?: number; sessionId?: string }): void
+  /** Tells the person the step is waiting on them, the way a gate does, such as when Claude asks permission. */
+  needsYou(): void
 }
 
 type StepHandlerData = {
@@ -211,6 +214,9 @@ export type StepHandlerOutcome =
   // `inputs` is frozen into the step before it waits, so what a person answers can't move under them.
   | { status: 'waiting-gate'; inputs?: unknown }
   | { status: 'cancelled'; error?: string }
+
+/** What a handler answers when its signal stopped it. */
+export const cancelledOutcome = { status: 'cancelled', error: 'Step cancelled.' } as const satisfies StepHandlerOutcome
 
 export type StepHandler = (ctx: StepHandlerContext) => Promise<StepHandlerOutcome>
 

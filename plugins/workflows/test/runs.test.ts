@@ -166,7 +166,7 @@ test('starting refuses a missing required input, an undeclared one and a value o
   expect(log).toEqual([])
 })
 
-test('a step whose kind isn’t available lists normally, but starting it is refused, naming the kind', async () => {
+test('a kind nobody provides is flagged in the list, naming it; a built-in without its plugin lists, and starting it is refused', async () => {
   const { svc, worktree, write } = await boot()
   write('ask', 'format_version = 1\nname = "Ask"\n[[steps]]\nid = "plan"\nname = "Plan"\nprompt = "Plan it"\n')
   write('fetch', `${flow('Fetch', scripted('a', 'say = "x"'))}[[steps]]\nid = "get"\nname = "Get"\nkind = "http:request"\n`)
@@ -174,8 +174,11 @@ test('a step whose kind isn’t available lists normally, but starting it is ref
   write('ship', 'format_version = 1\nname = "Ship"\n[[steps]]\nid = "ci"\nname = "CI"\nkind = "gate-policy"\npolicy = "checks-green"\n')
 
   const { workflows, errors } = (await svc.get(`/v1/worktrees/${worktree.id}/workflows`)).body as WorkflowListing
-  expect(workflows.map((w) => w.id)).toEqual(['repo:ask', 'repo:fetch', 'repo:ship', 'repo:spread'])
-  expect(errors).toEqual([])
+  expect(workflows.map((w) => w.id)).toEqual(['repo:ask', 'repo:ship'])
+  expect(errors.map((e) => [e.id, e.message])).toEqual([
+    ['repo:fetch', "Step 'Get' cannot run. Plugin 'http' does not provide workflow step 'http:request'."],
+    ['repo:spread', "Step 'Spread' has unknown kind 'fan-out'."],
+  ])
 
   const refused = async (workflowId: string) => {
     const res = await svc.post(`/v1/worktrees/${worktree.id}/workflow-runs`, { workflowId })
@@ -184,9 +187,10 @@ test('a step whose kind isn’t available lists normally, but starting it is ref
     return (res.body as { message: string }).message
   }
   expect(await refused('repo:ask')).toBe("Step 'Plan' cannot run. Workflow step 'agent' is not available.")
-  expect(await refused('repo:fetch')).toBe("Step 'Get' cannot run. Plugin 'http' does not provide workflow step 'http:request'.")
-  expect(await refused('repo:spread')).toBe("Step 'Spread' has unknown kind 'fan-out'.")
   expect(await refused('repo:ship')).toBe("Step 'CI' cannot run. Workflow step 'gate-policy' is not available.")
+  expect(await svc.post(`/v1/worktrees/${worktree.id}/workflow-runs`, { workflowId: 'repo:fetch' })).toEqual({
+    status: 400, body: { error: 'workflow_unreadable', message: "Step 'Get' cannot run. Plugin 'http' does not provide workflow step 'http:request'." },
+  })
   expect((await svc.get(`/v1/worktrees/${worktree.id}/workflow-runs`)).body).toEqual([])
 })
 

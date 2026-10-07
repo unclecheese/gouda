@@ -93,3 +93,27 @@ test('a run with no agent step leaves no handoff note', async () => {
   expect((await settled(runId)).status).toBe('done')
   expect(await handoffs(runId)).toBeNull()
 })
+
+test('a retry that puts the run back to running gives Claude its handoff note again', async () => {
+  const { svc, write, start, settled, handoffs, release } = await boot()
+  write('broken', [
+    'format_version = 1', 'name = "Broken"',
+    '[[steps]]', 'id = "plan"', 'name = "Plan"', 'prompt = "echo planned"',
+    '[[steps]]', 'id = "try"', 'name = "Try"', 'prompt = "fail"',
+    '[[steps]]', 'id = "hold"', 'name = "Hold"', 'kind = "test:hold"',
+  ].join('\n'))
+  const runId = await start('repo:broken')
+  expect((await settled(runId)).status).toBe('failed')
+  await waitFor(async () => (await handoffs(runId))?.included === false)
+
+  expect((await svc.post(`/v1/workflow-runs/${runId}/retry`, { stepId: 'try', prompt: 'echo fixed' })).status).toBe(200)
+
+  const during = await waitFor(async () => {
+    const note = await handoffs(runId)
+    return note?.body.includes('## Try') ? note : null
+  })
+  expect(during).toMatchObject({ included: true, body: '## Plan\nplanned\n\n## Try\nfixed\n' })
+  release()
+  expect((await settled(runId)).status).toBe('done')
+  await waitFor(async () => (await handoffs(runId))?.included === false)
+})

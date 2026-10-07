@@ -135,7 +135,7 @@ export class WorkflowStore {
       run.def.steps.forEach((step, idx) => {
         this.#db.run(
           `INSERT INTO workflow_steps (id, run_id, idx, step_id, name, kind, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
-          randomUUID(), id, idx, step.id, step.name, step.kind ?? 'agent', now, now,
+          randomUUID(), id, idx, step.id, step.name, step.kind, now, now,
         )
       })
     })

@@ -63,13 +63,13 @@ test('a repo workflow wins over a personal one with the same file name', async (
   expect(workflows.map((w) => [w.id, w.name])).toEqual([['repo:flow', 'Team flow']])
 })
 
-test('a personal workflow fills the gap when the repo’s copy can’t be read, and both show', async () => {
+test('a repo workflow that can’t be read still wins over the personal one, which stays hidden', async () => {
   const { svc, home, worktree, write } = await boot()
   write('flow', '[[steps]]\nid = "old"\n')
   write('flow', 'format_version = 1\nname = "My flow"\n[[steps]]\nid = "mine"\n', home)
 
   const { workflows, errors } = await listing(svc, worktree)
-  expect(workflows.map((w) => w.id)).toEqual(['user:flow'])
+  expect(workflows).toEqual([])
   expect(errors).toEqual([{ id: 'repo:flow', layer: 'repo', file: 'flow', message: 'Incompatible workflow. Set format_version = 1 before loading it.' }])
 })
 
@@ -97,7 +97,7 @@ test('malformed, unversioned and invalid files are error rows with the reason', 
   const message = (id: string) => errors.find((e) => e.id === id)!.message
   expect(message('repo:broken')).toMatch(/./)
   expect(message('repo:loop')).toBe("workflow 'loop' has a cycle: a → b → a")
-  expect(message('user:odd').split('\n')).toEqual(["step 'b' references 'c', which is not one of its predecessors"])
+  expect(message('user:odd').split('\n')).toEqual(["Step 'a' has unknown kind 'fan-out'.", "step 'b' references 'c', which is not one of its predecessors"])
   expect(message('user:unversioned')).toContain('format_version = 1')
 })
 

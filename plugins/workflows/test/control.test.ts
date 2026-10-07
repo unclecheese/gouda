@@ -1,9 +1,14 @@
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
-import { expect, test } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 import type { Project } from '@gouda/protocol/domain.ts'
 import { createWorktree, waitFor } from '@gouda/server/test/helpers.ts'
+import { WorkflowStore } from '../src/server/store.ts'
 import { boot, flow, runHelpers, runIs, scripted, statuses, stepIs, tempFolder } from './support.ts'
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
 
 test('cancelling a live run aborts its in-flight steps and settles it cancelled', async () => {
   const { svc, log, write, start, read, until } = await boot()
@@ -28,7 +33,7 @@ test('cancelling a live run aborts its in-flight steps and settles it cancelled'
   expect((await svc.post('/v1/workflow-runs/nope/cancel')).status).toBe(404)
 })
 
-test('killing a running step stops it alone, and the run settles cancelled with the reason', async () => {
+test('stopping a running step fails it alone, which halts the run, and a retry runs it again', async () => {
   const { svc, log, write, start, until } = await boot()
   const id = write('stuck', flow('stuck', `${scripted('a', 'say = "fine"')}${scripted('b', 'hang = true')}${scripted('c', 'say = "never"')}`))
   const runId = await start(id)
@@ -38,11 +43,17 @@ test('killing a running step stops it alone, and the run settles cancelled with 
   expect((await svc.post(`/v1/workflow-runs/${runId}/kill`, { stepId: 'nope' })).status).toBe(404)
   expect(await svc.post(`/v1/workflow-runs/${runId}/kill`, { stepId: 'b' })).toEqual({ status: 200, body: { ok: true } })
 
-  const run = await until(runId, runIs('cancelled'))
-  expect(run.error).toBe("Step 'Step b' was killed.")
-  expect(run.steps.map((s) => [s.stepId, s.status, s.error])).toEqual([['a', 'done', null], ['b', 'cancelled', 'Step killed by user.'], ['c', 'pending', null]])
+  const run = await until(runId, runIs('failed'))
+  expect(run.error).toBe("Step 'Step b': Stopped.")
+  expect(run.steps.map((s) => [s.stepId, s.status, s.error])).toEqual([['a', 'done', null], ['b', 'failed', 'Stopped.'], ['c', 'pending', null]])
   await waitFor(async () => log.includes('aborted b'))
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect((await until(runId, runIs('failed'))).steps[1]!.status).toBe('failed')
   expect(log).not.toContain('start c')
+
+  expect(await svc.post(`/v1/workflow-runs/${runId}/retry`, { stepId: 'b' })).toEqual({ status: 200, body: { ok: true } })
+  await until(runId, (current) => current.status === 'running' && stepIs('b', 'running')(current))
+  expect(log.filter((line) => line.startsWith('start b'))).toHaveLength(2)
 })
 
 test('retrying a failed step runs it again and the run carries on from there', async () => {
@@ -171,4 +182,47 @@ test('a run waiting at a gate is still waiting after a restart, and the answer c
   expect((await second.svc.post(`/v1/workflow-runs/${runId}/gate`, { stepId: 'ok', approved: true })).status).toBe(200)
   const run = await second.until(runId, runIs('done'))
   expect(statuses(run)).toEqual([['ok', 'done'], ['a', 'done']])
+})
+
+test('a restart sweep that fails is logged, and runs can still be started', async () => {
+  const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  const { runId, second } = await restartWith("UPDATE workflow_runs SET def_json = '{' WHERE id = ?")
+  await waitFor(async () => error.mock.calls.length > 0)
+
+  const fresh = await second.start(second.write('fresh', flow('fresh', scripted('a', 'say = "ok"'))))
+  expect((await second.until(fresh, runIs('done'))).steps[0]!.result).toBe('ok')
+  expect(runId).not.toBe(fresh)
+})
+
+test('a step whose start can’t be written fails, rather than leaving the run hanging', async () => {
+  const { write, start, until } = await boot()
+  const updateStep = WorkflowStore.prototype.updateStep
+  vi.spyOn(WorkflowStore.prototype, 'updateStep').mockImplementationOnce(function (this: WorkflowStore, id, patch, expected) {
+    if (patch.status === 'running') throw new Error('disk full')
+    return updateStep.call(this, id, patch, expected)
+  })
+
+  const run = await until(await start(write('full', flow('full', scripted('a', 'say = "never"')))), runIs('failed'))
+  expect(run.steps.map((s) => [s.stepId, s.status, s.error])).toEqual([['a', 'failed', 'disk full']])
+})
+
+test('a deadline that can’t be written is logged rather than left unhandled', async () => {
+  const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  const unhandled: unknown[] = []
+  const onUnhandled = (reason: unknown) => unhandled.push(reason)
+  process.on('unhandledRejection', onUnhandled)
+  try {
+    const { write, start, until } = await boot()
+    const updateRun = WorkflowStore.prototype.updateRun
+    vi.spyOn(WorkflowStore.prototype, 'updateRun').mockImplementation(function (this: WorkflowStore, id, patch) {
+      if (patch.status === 'safety-rail') throw new Error('disk full')
+      return updateRun.call(this, id, patch)
+    })
+    const runId = await start(write('late', flow('late', `max_wall_time_ms = 50\n${scripted('a', 'hang = true')}`)))
+    await until(runId, stepIs('a', 'running'))
+    await waitFor(async () => error.mock.calls.some(([logged]) => (logged as Error)?.message === 'disk full'))
+    expect(unhandled).toEqual([])
+  } finally {
+    process.off('unhandledRejection', onUnhandled)
+  }
 })

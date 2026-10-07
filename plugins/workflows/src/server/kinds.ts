@@ -1,6 +1,6 @@
 import type { StepHandler, StepKindContribution, StepKindDescription, StepValidator, WorkflowCatalog, WorkflowStepDef } from '../contract.ts'
 import { BUILTIN_STEP_DESCRIPTIONS } from '../step-fields.ts'
-import { stepKindPluginId, type WorkflowValidationCatalog } from './definition.ts'
+import { stepKindPluginId, unknownStepKind, type WorkflowValidationCatalog } from './definition.ts'
 
 export const BUILTIN_STEP_KINDS = ['agent', 'decide', 'gate-human', 'gate-policy', 'ci-loop'] as const
 export type BuiltinStepKind = (typeof BUILTIN_STEP_KINDS)[number]
@@ -76,12 +76,9 @@ export function registerStepKind(kinds: Map<string, StepKindEntry>, id: string, 
 
 /** Why a step can't run on this service, naming its kind, or null when the kind has a handler. */
 export function stepUnavailable(def: WorkflowStepDef, lookup: (kind: string) => StepKindEntry | undefined): string | null {
-  const kind = def.kind ?? 'agent'
-  const entry = lookup(kind)
+  const entry = lookup(def.kind)
   if (entry?.handler) return null
-  const pluginId = stepKindPluginId(kind)
-  if (pluginId) return `Step '${def.name}' cannot run. Plugin '${pluginId}' does not provide workflow step '${kind}'.`
-  return entry ? `Step '${def.name}' cannot run. Workflow step '${kind}' is not available.` : `Step '${def.name}' has unknown kind '${kind}'.`
+  return entry ? `Step '${def.name}' cannot run. Workflow step '${def.kind}' is not available.` : unknownStepKind(def)
 }
 
 export const workflowCatalog = (kinds: ReadonlyMap<string, StepKindEntry>): WorkflowCatalog => ({

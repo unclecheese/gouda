@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { promptsReceived } from '@gouda/plugin-agents/test/support.ts'
+import { promptsReceived, sessionStarts } from '@gouda/plugin-agents/test/support.ts'
 import type { WorkflowListing } from '../src/contract.ts'
 import { boot as bootService, statuses } from './support.ts'
 
@@ -34,6 +34,7 @@ test('a decision runs its branch and skips the other, with everything only the o
   expect(statuses(run)).toEqual([['route', 'done'], ['ship', 'skipped'], ['ship-only', 'skipped'], ['fix', 'done'], ['either', 'done']])
   expect(run.steps[0]).toMatchObject({ structured: { verdict: 'fix' }, sessionId: expect.any(String) })
   expect(promptsReceived(agentState).map((p) => p.text.split('\n')[0])).toEqual(['json {"verdict":"fix"}', 'echo fix', 'echo either'])
+  expect(sessionStarts(agentState).map((start) => start.meta)).toEqual([{ claudeCode: { options: { tools: [] } } }, null, null])
 })
 
 test('a decision asks for a verdict and reads the output it decides on', async () => {

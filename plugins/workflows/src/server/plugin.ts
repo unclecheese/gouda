@@ -21,8 +21,8 @@ export type WorkflowsPluginOptions = {
   github?: ChecksSource
   /** How long `ci-loop` waits between reads of checks that are still running. */
   checksPollMs?: number
-  /** Runs the steps that ask Claude. Without it, a workflow with one can be listed but not run. */
-  agents?: Pick<AgentsPlugin, 'executeTurn'>
+  /** Runs the steps that ask Claude, and stops their sessions when a run ends. Without it, a workflow with one can be listed but not run. */
+  agents?: Pick<AgentsPlugin, 'executeTurn' | 'stopRunSessions'>
   /** Where each run's handoff note is kept. Without it, runs keep no handoff note. */
   notes?: HandoffNotes
 }
@@ -44,7 +44,7 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
     register: (id, contribution) => registerStepKind(kinds, id, contribution),
     init(ctx) {
       const store = new WorkflowStore(ctx.dataDir)
-      const runner = new WorkflowRunner(store, ctx.events, kinds, handoffNotes(options.notes))
+      const runner = new WorkflowRunner(store, ctx.events, kinds, handoffNotes(options.notes), options.agents)
       ctx.onClose(() => {
         runner.stop()
         store.close()

@@ -12,6 +12,11 @@ describe('rendering a template', () => {
       .toBe('Do Fix the parser on main, 3 tries, dry false')
   })
 
+  it('substitutes once, so a step output that reads like a template stays as it is', () => {
+    const quoting = [{ stepId: 'echo', status: 'done' as const, output: 'it said ${inputs.secret}' }]
+    expect(renderTemplate('${steps.echo.output} for ${inputs.who}', quoting, { secret: 'hunter2', who: 'me' })).toBe('it said ${inputs.secret} for me')
+  })
+
   it('reads an input left out as empty', () => {
     expect(renderTemplate('Focus: ${inputs.focus}.', steps, {})).toBe('Focus: .')
   })

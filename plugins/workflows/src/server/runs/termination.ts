@@ -8,6 +8,8 @@ type TerminationServices = {
   finishRun(runId: string, status: FinishStatus, error?: string): Promise<void>
 }
 
+const STOPPED = 'Stopped.'
+
 /** Stops a run, or one of its steps, before it finishes on its own. */
 export class RunTermination {
   readonly #services: TerminationServices
@@ -29,14 +31,14 @@ export class RunTermination {
     await this.#services.finishRun(runId, 'cancelled', reason)
   }
 
-  /** Stops one unsettled step. The run can't carry on past it, so the run settles cancelled too. */
+  /** Stops one unsettled step, which fails it. That halts the run the way any failure does, so the step can be retried. */
   async kill(runId: string, stepId: string): Promise<void> {
     const { state } = this.#services
     const run = state.run(runId)
     const step = state.steps(runId).find((candidate) => candidate.stepId === stepId)
     if (!run || !step || TERMINAL_RUN.has(run.status) || TERMINAL_STEP.has(step.status)) return
+    state.setStep(step.id, { status: 'failed', error: STOPPED })
     this.#services.abortStep(runId, stepId)
-    state.setStep(step.id, { status: 'cancelled', error: 'Step killed by user.' })
-    await this.#services.finishRun(runId, 'cancelled', `Step '${step.name}' was killed.`)
+    await this.#services.finishRun(runId, 'failed', `Step '${step.name}': ${STOPPED}`)
   }
 }
