@@ -35,6 +35,9 @@ export type Worktree = {
 
 export type SessionState = 'running' | 'needs_input' | 'idle' | 'error'
 
+/** What started a session other than a person: a workflow step's turns run in a session of their own. */
+export type SessionOrigin = { kind: 'workflow'; runId: string; stepId: string }
+
 export type Session = {
   id: string
   worktreeId: string
@@ -45,6 +48,8 @@ export type Session = {
   order: number
   createdAt: number
   closedAt: number | null
+  /** Absent for a session a person started. */
+  origin?: SessionOrigin
 }
 
 export type GitStatus = {

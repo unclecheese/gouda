@@ -3,10 +3,11 @@ import type { EventBus } from '@gouda/server/events.ts'
 import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
 import type { PlanLimit } from '../contract/limits.ts'
 import type { AgentCommand, AgentEvent, AgentEventRecord, AgentToolCall } from '../contract/events.ts'
+import type { TurnRequest, TurnResult } from '../contract/turns.ts'
 import { startAcpSession, type DriverSession } from './acp-session.ts'
 import type { AcpLaunch } from './harness.ts'
 import { HarnessUnavailable } from './harness.ts'
-import type { SessionStore } from './store.ts'
+import type { NewSession, SessionStore } from './store.ts'
 
 type Live = {
   driver: DriverSession | null
@@ -35,12 +36,16 @@ export type RuntimeDeps = {
   env: NodeJS.ProcessEnv
 }
 
+const REFUSED = "Claude declined this request. Rephrase the step's prompt."
+
 const defined = <T extends object>(value: T): Partial<T> =>
   Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined && v !== '')) as Partial<T>
 
 export class AgentRuntime {
   readonly #deps: RuntimeDeps
   readonly #live = new Map<string, Live>()
+  /** Whoever is waiting on a session's turn through `executeTurn`, told about each row it writes. */
+  readonly #observers = new Map<string, (record: AgentEventRecord) => void>()
 
   constructor(deps: RuntimeDeps) {
     this.#deps = deps
@@ -66,7 +71,7 @@ export class AgentRuntime {
   }
 
   /** Starts a session, or picks up a Claude Code session started elsewhere and replays its history. */
-  create(worktreeId: string, from?: { acpSessionId: string; title: string }): Session {
+  create(worktreeId: string, from?: NewSession): Session {
     const session = this.#deps.store.insert(worktreeId, from)
     this.#publishSession(session)
     void this.#ensureDriver(session.id).catch(() => undefined)
@@ -83,6 +88,59 @@ export class AgentRuntime {
 
   /** Starts a turn and returns once it's under way; the reply streams over events. */
   prompt(sessionId: string, text: string): void {
+    void this.#start(sessionId, text)
+  }
+
+  /**
+   * Runs one turn and waits for it to end, in a new session tagged with where it came from or in the
+   * one given. Resolves with how the turn ended rather than throwing.
+   */
+  async executeTurn(request: TurnRequest): Promise<TurnResult> {
+    let sessionId = request.sessionId ?? ''
+    const ended = (status: TurnResult['status'], error?: string): TurnResult => ({ status, text: '', structured: null, sessionId, ...(error ? { error } : {}) })
+    let turn: Promise<void>
+    let from: number
+    try {
+      const session = request.sessionId ? this.#reopen(request.sessionId, request.worktreeId) : this.create(request.worktreeId, { title: request.title, origin: request.origin })
+      sessionId = session.id
+      from = this.#deps.store.events(sessionId).at(-1)?.seq ?? 0
+      if (request.onEvent) this.#observers.set(sessionId, request.onEvent)
+      turn = this.#start(sessionId, request.prompt)
+    } catch (error) {
+      this.#observers.delete(sessionId)
+      return ended('error', error instanceof Error ? error.message : String(error))
+    }
+    const cancel = () => void this.cancel(sessionId).catch(() => undefined)
+    request.signal.addEventListener('abort', cancel, { once: true })
+    if (request.signal.aborted) cancel()
+    try {
+      await turn
+    } finally {
+      request.signal.removeEventListener('abort', cancel)
+      this.#observers.delete(sessionId)
+    }
+
+    // The rows this turn wrote, up to its end. A prompt queued behind it starts the next turn straight away.
+    let text = ''
+    let stopReason: string | undefined
+    let failure: string | undefined
+    for (const { seq, event } of this.#deps.store.events(sessionId)) {
+      if (seq <= from) continue
+      if (event.type === 'assistant_message') text = event.text
+      else if (event.type === 'error') failure = event.message
+      else if (event.type === 'turn_completed') {
+        stopReason = event.stopReason
+        break
+      }
+    }
+    if (request.signal.aborted || stopReason === 'cancelled') return { ...ended('cancelled'), text }
+    if (failure) return { ...ended('error', failure), text }
+    if (stopReason === 'refusal') return { ...ended('refused', REFUSED), text }
+    return { ...ended('ok'), text: text.trim() }
+  }
+
+  /** Validates and starts a turn, returning the turn itself to whoever wants to wait on it. */
+  #start(sessionId: string, text: string): Promise<void> {
     const session = this.#session(sessionId)
     if (session.closedAt != null) throw conflict('session_closed', 'That session is closed.')
     if (!text.trim()) throw badRequest('empty_prompt', 'Say something first.')
@@ -95,7 +153,7 @@ export class AgentRuntime {
     live.message = null
     this.#write(sessionId, { type: 'user_message', text })
     this.#recompute(sessionId)
-    void this.#runTurn(sessionId, text)
+    return this.#runTurn(sessionId, text)
   }
 
   /** Prompts the session now, or after the current turn when Claude is busy. */
@@ -152,6 +210,16 @@ export class AgentRuntime {
 
   async shutdown(): Promise<void> {
     await Promise.all([...this.#live.keys()].map((id) => this.#stop(id)))
+  }
+
+  /** A session to take another turn: it must be the worktree's, and closing it doesn't end it for good. */
+  #reopen(sessionId: string, worktreeId: string): Session {
+    const session = this.#session(sessionId)
+    if (session.worktreeId !== worktreeId) throw conflict('session_elsewhere', 'That session belongs to another worktree.')
+    if (session.closedAt == null) return session
+    const reopened = this.#deps.store.update(sessionId, { closedAt: null })
+    this.#publishSession(reopened)
+    return reopened
   }
 
   #session(id: string): Session {
@@ -337,12 +405,14 @@ export class AgentRuntime {
   #write(sessionId: string, event: AgentEvent): AgentEventRecord {
     const record = this.#deps.store.append(sessionId, event)
     this.#deps.events.publish('agents:event', record)
+    this.#observers.get(sessionId)?.(record)
     return record
   }
 
   #rewrite(record: AgentEventRecord): void {
     this.#deps.store.rewrite(record)
     this.#deps.events.publish('agents:event', record)
+    this.#observers.get(record.sessionId)?.(record)
   }
 
   #recompute(sessionId: string): void {

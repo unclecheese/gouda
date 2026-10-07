@@ -8,7 +8,7 @@ import { addProject, waitFor } from '@gouda/server/test/helpers.ts'
 import { initRepo } from '@gouda/server/test/repos.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
 import type { AgentEventRecord } from '../src/contract/events.ts'
-import { agentsPlugin } from '../src/server/plugin.ts'
+import { agentsPlugin, type AgentsPlugin } from '../src/server/plugin.ts'
 import type { ExternalSession } from '../src/contract/external.ts'
 import type { ContextSection } from '../src/server/context.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
@@ -22,18 +22,15 @@ export async function bootWithAgents(options: {
   launch?: Parameters<typeof agentsPlugin>[0]
   claudeSessions?: ExternalSession[]
   sections?: ContextSection[]
-  plugins?: ServerPlugin[]
+  /** Further plugins, or a function making them from the agents plugin for those that call it. */
+  plugins?: ServerPlugin[] | ((agents: AgentsPlugin) => ServerPlugin[])
 } = {}) {
   const agentState = options.agentState ?? (await mkdtemp(join(tmpdir(), 'gouda-fake-agent-')))
   const fake = { launch: () => ({ file: process.execPath, args: [FAKE_AGENT], env: { FAKE_AGENT_STATE: agentState, ...options.agentEnv } }) }
-  const svc = await bootService({
-    dataDir: options.dataDir,
-    plugins: [
-      agentsPlugin({ ...(options.launch ?? fake), listClaudeSessions: async () => options.claudeSessions ?? [], sections: options.sections }),
-      ...(options.plugins ?? []),
-    ],
-  })
-  return { svc, agentState }
+  const agents = agentsPlugin({ ...(options.launch ?? fake), listClaudeSessions: async () => options.claudeSessions ?? [], sections: options.sections })
+  const others = typeof options.plugins === 'function' ? options.plugins(agents) : (options.plugins ?? [])
+  const svc = await bootService({ dataDir: options.dataDir, plugins: [agents, ...others] })
+  return { svc, agentState, agents }
 }
 
 export type SessionStart = { method: 'new' | 'load'; meta: { systemPrompt?: { append?: string } } | null }
@@ -46,6 +43,13 @@ export const sessionStarts = (agentState: string): SessionStart[] => {
   const file = join(agentState, 'starts.jsonl')
   if (!existsSync(file)) return []
   return readFileSync(file, 'utf8').split('\n').slice(0, -1).map((line) => JSON.parse(line) as SessionStart)
+}
+
+/** Every prompt the fake agent was sent, in order, with the agent's own id for the session it went to. */
+export const promptsReceived = (agentState: string): { sessionId: string; text: string }[] => {
+  const file = join(agentState, 'prompts.jsonl')
+  if (!existsSync(file)) return []
+  return readFileSync(file, 'utf8').split('\n').slice(0, -1).map((line) => JSON.parse(line) as { sessionId: string; text: string })
 }
 
 export async function primaryWorktree(svc: TestService): Promise<Worktree> {

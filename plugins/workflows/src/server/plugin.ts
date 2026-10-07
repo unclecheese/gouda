@@ -1,9 +1,11 @@
 import { homedir } from 'node:os'
+import type { AgentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { StepKindContribution } from '../contract.ts'
 import { builtinStepKinds, registerStepKind } from './kinds.ts'
 import { workflowRoutes } from './routes.ts'
 import { WorkflowRunner } from './runs/runner.ts'
+import { agentStep } from './steps/agent.ts'
 import { humanGate } from './steps/gate.ts'
 import { policyStep, type ChecksSource } from './steps/policy.ts'
 import { WorkflowStore } from './store.ts'
@@ -13,6 +15,8 @@ export type WorkflowsPluginOptions = {
   home?: string
   /** The github plugin's checks, which `gate-policy` reads. Without it, that kind can't run. */
   github?: ChecksSource
+  /** Runs the steps that ask Claude. Without it, a workflow with one can be listed but not run. */
+  agents?: Pick<AgentsPlugin, 'executeTurn'>
 }
 
 export type WorkflowsPlugin = ServerPlugin & {
@@ -24,6 +28,7 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
   const kinds = builtinStepKinds({
     'gate-human': humanGate,
     ...(options.github ? { 'gate-policy': policyStep(options.github) } : {}),
+    ...(options.agents ? { agent: agentStep(options.agents) } : {}),
   })
   return {
     id: 'workflows',

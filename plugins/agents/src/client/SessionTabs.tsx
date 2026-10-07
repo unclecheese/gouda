@@ -9,6 +9,8 @@ export function SessionTabs(props: {
   onNew(): void
   onClose(id: string): void
   onRename(id: string, title: string): void
+  /** Shows the workflow run a session's turns belong to. */
+  onOpenOrigin?(session: Session): void
 }) {
   const [editing, setEditing] = createSignal<string | null>(null)
 
@@ -48,6 +50,11 @@ export function SessionTabs(props: {
                 }}
                 onBlur={(e) => finish(session, e.currentTarget.value)}
               />
+            </Show>
+            <Show when={session.origin?.kind === 'workflow'}>
+              <button type="button" class="tab-badge" title="Open the workflow run" onClick={(e) => { e.stopPropagation(); props.onOpenOrigin?.(session) }}>
+                Workflow
+              </button>
             </Show>
             <button type="button" class="tab-close" title="Close session (⌘W)" onClick={(e) => { e.stopPropagation(); props.onClose(session.id) }}>
               <Icon name="x" size={10} stroke={2.4} />
