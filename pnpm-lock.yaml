@@ -280,6 +280,12 @@ importers:
 
   plugins/database:
     dependencies:
+      '@codemirror/state':
+        specifier: 'catalog:'
+        version: 6.7.6
+      '@codemirror/view':
+        specifier: 'catalog:'
+        version: 6.43.13
       '@gouda/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
