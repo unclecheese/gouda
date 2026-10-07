@@ -248,3 +248,103 @@
   overflow: visible;
   padding: 4px 0 8px;
 }
+.pr-conversation {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.pr-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pr-textarea {
+  resize: vertical;
+  min-height: 56px;
+  background: var(--surface-low);
+  border: 1px solid var(--stroke);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink);
+  outline: none;
+  user-select: text;
+}
+.pr-textarea:focus {
+  border-color: var(--accent);
+}
+.pr-textarea::placeholder {
+  color: var(--faint);
+}
+.pr-composer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+}
+.pr-timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+}
+.pr-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 11px;
+  border: 1px solid var(--stroke-soft);
+  border-left: 3px solid var(--accent);
+  border-radius: 8px;
+  background: var(--surface-low);
+}
+.pr-card[data-stripe='ok'] {
+  border-left-color: var(--good);
+}
+.pr-card[data-stripe='danger'] {
+  border-left-color: var(--bad);
+}
+.pr-card[data-kind='commit'] {
+  border-left-color: var(--stroke);
+}
+.pr-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.pr-byline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11.5px;
+}
+.pr-byline strong {
+  font-weight: 600;
+  color: var(--ink);
+}
+.pr-commit-message {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-2);
+}
+.pr-link {
+  align-self: flex-start;
+  font-size: 11.5px;
+  color: var(--accent);
+}
+.pr-link:hover {
+  text-decoration: underline;
+}
+.pr-reply {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}

@@ -3,7 +3,7 @@ import { badRequest } from '@gouda/server/http.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
 import type { Label, PullConflicts, RunJob } from '../contract.ts'
 import { failure, ghError, notLoaded } from './errors.ts'
-import type { PullService } from './pulls.ts'
+import { detailResource, type PullService } from './pulls.ts'
 
 type RouteContext = { req: { param(name: string): string | undefined; json(): Promise<unknown>; query(name: string): string | undefined } }
 
@@ -140,6 +140,29 @@ export function pullRoutes(ctx: ServiceContext, pulls: PullService): void {
   app.delete(`${base}/requested-reviewers/:login`, async (c) => {
     const { repo, number, token } = await writeTarget(pulls, c)
     return c.json(await setReviewers(repo, number, await pulls.client.restOk(token, `/repos/${repo}/pulls/${number}/requested_reviewers`, { method: 'DELETE', body: { reviewers: [c.req.param('login')] } })))
+  })
+
+  app.post(`${base}/comments`, async (c) => {
+    const body = await text(c, 'body').catch(() => {
+      throw badRequest('empty_body', 'Write something first.')
+    })
+    const { repo, number, token } = await writeTarget(pulls, c)
+    const res = await pulls.client.restOk(token, `/repos/${repo}/issues/${number}/comments`, { method: 'POST', body: { body }, accept: 'application/vnd.github.full+json' })
+    const made = (await res.json()) as { node_id: string; user: { login: string } | null; body_html?: string; created_at: string }
+    const comment = { id: made.node_id, author: made.user?.login ?? null, body: made.body_html ?? body, createdAt: Date.parse(made.created_at) }
+    pulls.mirror.addComment(repo, number, comment)
+    return c.json(done(repo, number, comment))
+  })
+
+  app.post(`${base}/reviews`, async (c) => {
+    const { event, body } = await bodyOf(c)
+    if (event !== 'APPROVE' && event !== 'REQUEST_CHANGES' && event !== 'COMMENT') throw badRequest('bad_request', 'Unknown review verdict.')
+    const trimmed = typeof body === 'string' ? body.trim() : ''
+    if (event !== 'APPROVE' && !trimmed) throw badRequest('body_required', 'Say what needs to change.')
+    const { repo, number, token } = await writeTarget(pulls, c)
+    await pulls.client.restOk(token, `/repos/${repo}/pulls/${number}/reviews`, { method: 'POST', body: { event, body: trimmed } })
+    pulls.mirror.invalidate(detailResource(repo, number))
+    return c.json(done(repo, number, { ok: true }))
   })
 
   app.get(`${base}/files`, async (c) => {

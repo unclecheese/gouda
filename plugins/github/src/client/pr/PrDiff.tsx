@@ -1,10 +1,11 @@
-import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from 'solid-js'
 import { createStore } from 'solid-js/store'
 import { Badge, EmptyState, IconButton, Spinner } from '@gouda/ui/kit.tsx'
 import { DiffLines } from '@gouda/plugin-changes/client/DiffLines.tsx'
 import { diffLines, expandGap, withGaps, type DiffGap, type DiffLine, type DiffRow } from '@gouda/plugin-changes/client/model.ts'
 import type { PullFile } from '../../contract.ts'
 import { fileStatus } from './Files.tsx'
+import { createNear } from './lazy.ts'
 import type { Pull } from './state.ts'
 
 /** What a caller can draw beside and under each line of one file's diff. */
@@ -151,19 +152,8 @@ function FileDiff(props: {
   onExpand(gap: DiffGap): void
   ref(el: HTMLElement): void
 }) {
-  const [near, setNear] = createSignal(typeof IntersectionObserver === 'undefined')
   let section: HTMLElement | undefined
-  onMount(() => {
-    if (near() || !section) return
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((e) => e.isIntersecting)) {
-        setNear(true)
-        observer.disconnect()
-      }
-    }, { root: props.root() ?? null, rootMargin: '100% 0px' })
-    observer.observe(section)
-    onCleanup(() => observer.disconnect())
-  })
+  const near = createNear(() => section, props.root)
   const status = () => fileStatus(props.file.status)
   return (
     <section

@@ -1,9 +1,10 @@
 import { Show } from 'solid-js'
 import { Fold, IconButton, StatusDot } from '@gouda/ui/kit.tsx'
 import { Checks } from './Checks.tsx'
+import { Conversation } from './Conversation.tsx'
 import { Files } from './Files.tsx'
 import { Labels, Reviewers } from './People.tsx'
-import { checksDot, checksSummary, hasRenderableBody } from './model.ts'
+import { checksDot, checksSummary, conversationEntries, hasRenderableBody } from './model.ts'
 import { HtmlBody, htmlText } from './HtmlBody.tsx'
 import type { Pull } from './state.ts'
 
@@ -38,6 +39,9 @@ export function Sections(props: { pull: Pull; onOpen(url: string): void }) {
       </Fold>
       <Fold title="Files" count={props.pull.files().length}>
         <Files pull={props.pull} />
+      </Fold>
+      <Fold title="Conversation" count={conversationEntries(props.pull.detail()).length}>
+        <Conversation pull={props.pull} onOpen={props.onOpen} />
       </Fold>
     </>
   )
