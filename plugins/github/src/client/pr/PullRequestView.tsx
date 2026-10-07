@@ -2,6 +2,7 @@ import { createSignal, Show } from 'solid-js'
 import { Button, EmptyState, IconButton, Spinner } from '@gouda/ui/kit.tsx'
 import type { GitHubApi } from '../api.ts'
 import { Overview } from './Overview.tsx'
+import { PrDiff } from './PrDiff.tsx'
 import { Sections } from './Sections.tsx'
 import { createPull } from './state.ts'
 import './pr.css'
@@ -68,7 +69,9 @@ export function PullRequestView(props: PullRequestViewProps) {
             </div>
           </Show>
         </aside>
-        <div class="pr-main" />
+        <div class="pr-main">
+          <PrDiff pull={pull} />
+        </div>
       </div>
     </Show>
   )

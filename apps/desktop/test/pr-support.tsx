@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from '@solidjs/testing-library'
 import { expect } from 'vitest'
 import type { Project, PullRequest, Worktree } from '@gouda/protocol/domain.ts'
-import type { PullDetail } from '@gouda/plugin-github/contract.ts'
+import type { PullDetail, PullFile } from '@gouda/plugin-github/contract.ts'
 import { ApiError } from '../src/api/client.ts'
 import { StaticServiceProvider } from '../src/api/service.tsx'
 import { AppProvider } from '../src/state/app.tsx'
@@ -62,6 +62,7 @@ export function mountShell(routes: Record<string, unknown> = {}, options: { tool
     '/v1/sessions/running': { count: 0 },
     '/v1/github/account': { connected: false },
     [PR_PATH]: pullDetail(),
+    [`${PR_PATH}/files`]: { files: [], completeness: { kind: 'complete' } },
     ...routes,
   })
   render(() => (
@@ -80,3 +81,9 @@ export async function openPr(routes: Record<string, unknown> = {}) {
 }
 
 export const section = (title: string) => screen.queryByRole('region', { name: title })
+
+export const prFile = (path: string, extra: Partial<PullFile> = {}): PullFile => ({
+  path, status: 'modified', additions: 1, deletions: 1, sha: 'b'.repeat(40), viewed: false, patch: '@@ -1 +1 @@\n-old\n+new', ...extra,
+})
+
+export const filesRoute = (files: PullFile[], completeness: unknown = { kind: 'complete' }) => ({ [`${PR_PATH}/files`]: { files, completeness } })

@@ -1,5 +1,6 @@
 import { createMemo, createResource, createSignal, onCleanup } from 'solid-js'
-import type { PrSynced, PullConflicts, PullDetail } from '../../contract.ts'
+import { createStore, reconcile } from 'solid-js/store'
+import type { PrSynced, PullConflicts, PullDetail, PullFiles } from '../../contract.ts'
 import type { GitHubApi } from '../api.ts'
 import { actionFailure, reviewDecision, type ActionFailure } from './model.ts'
 
@@ -10,26 +11,38 @@ export function createPull(scope: PullScope) {
   const { api, repo, number } = scope
   const repoKey = repo.toLowerCase()
   const path = (suffix = '') => `/v1/github/repos/${repo}/pulls/${number}${suffix}`
-  const [detail, setDetail] = createSignal<PullDetail | null>(null)
+  const [held, setHeld] = createStore<{ detail: PullDetail | null }>({ detail: null })
+  const detail = () => held.detail
   const [loadFailure, setLoadFailure] = createSignal<ActionFailure | null>(null)
   const [actionFailed, setActionFailed] = createSignal<ActionFailure | null>(null)
   const [busy, setBusy] = createSignal<string | null>(null)
 
   const load = async (force = false) => {
     try {
-      setDetail(await api.get<PullDetail>(path(force ? '?force=1' : '')))
+      setHeld('detail', reconcile(await api.get<PullDetail>(path(force ? '?force=1' : ''))))
       setLoadFailure(null)
     } catch (error) {
       if (!detail()) setLoadFailure(actionFailure(error))
     }
   }
-  void load()
+  const [files, setFiles] = createStore<{ loaded: PullFiles | null }>({ loaded: null })
+  const [filesFailed, setFilesFailed] = createSignal(false)
+  const loadFiles = async () => {
+    try {
+      setFiles('loaded', reconcile(await api.get<PullFiles>(path('/files')), { key: 'path' }))
+      setFilesFailed(false)
+    } catch {
+      setFilesFailed(true)
+    }
+  }
+  const reload = () => Promise.all([load(), loadFiles()])
+  void reload()
 
   const listeners: Array<() => void> = []
   const on = (channel: string, handler: (payload: PrSynced) => void) => listeners.push(api.on(channel, handler))
   const mine = (payload: { repo?: string; number?: number }) => payload?.repo?.toLowerCase() === repoKey && payload.number === number
-  on('github:pr-synced', (payload) => mine(payload) && void load())
-  const onFocus = () => void load()
+  on('github:pr-synced', (payload) => mine(payload) && void reload())
+  const onFocus = () => void reload()
   window.addEventListener('focus', onFocus)
   onCleanup(() => {
     listeners.forEach((off) => off())
@@ -50,7 +63,7 @@ export function createPull(scope: PullScope) {
     setActionFailed(null)
     try {
       await work()
-      await load()
+      await reload()
       return true
     } catch (error) {
       setActionFailed(actionFailure(error))
@@ -68,6 +81,18 @@ export function createPull(scope: PullScope) {
     pull: () => detail()?.pull ?? null,
     loadFailure,
     load,
+    files: () => files.loaded?.files ?? [],
+    filesCompleteness: () => files.loaded?.completeness ?? null,
+    filesLoading: () => files.loaded == null && !filesFailed(),
+    /** Ticks a file viewed or not at once, then tells the service. */
+    setViewed: (file: string, viewed: boolean) => {
+      const at = files.loaded?.files.findIndex((f) => f.path === file) ?? -1
+      if (at >= 0) setFiles('loaded', 'files', at, 'viewed', viewed)
+      api.post(path('/viewed'), { path: file, viewed }).catch((error) => {
+        setActionFailed(actionFailure(error))
+        void loadFiles()
+      })
+    },
     reviewDecision: createMemo(() => reviewDecision(detail()?.reviews ?? [])),
     actionError: () => actionFailed()?.text ?? null,
     actionNeedsReconnect: () => actionFailed()?.code === 'reauth',

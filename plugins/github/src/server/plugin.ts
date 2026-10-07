@@ -1,8 +1,10 @@
+import { join } from 'node:path'
 import type { PullRequest } from '@gouda/protocol/domain.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { DevicePoll } from '../contract.ts'
 import { AccountStore } from './account.ts'
 import { GitHubClient, GitHubUnauthorized } from './client.ts'
+import { BlobStore } from './blobs.ts'
 import { openGitHubDatabase } from './db.ts'
 import { PrMirror } from './mirror.ts'
 import { PullService } from './pulls.ts'
@@ -33,7 +35,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): ServerPlugin {
       })
       const db = openGitHubDatabase(ctx.dataDir)
       const accounts = new AccountStore(db, ctx.dataKey)
-      const pulls = new PullService({ client, accounts, mirror: new PrMirror(db), events: ctx.events, now: options.now ?? Date.now })
+      const pulls = new PullService({ client, accounts, mirror: new PrMirror(db), blobs: new BlobStore(join(ctx.dataDir, 'github-blobs')), events: ctx.events, now: options.now ?? Date.now })
       const links = new PrLinks(ctx)
       const announce = () => ctx.events.publish('github:account', accounts.account())
 

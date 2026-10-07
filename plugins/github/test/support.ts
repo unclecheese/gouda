@@ -8,10 +8,11 @@ import { stubGitHub } from './stub-github.ts'
 export type StubGitHub = Awaited<ReturnType<typeof stubGitHub>>
 
 /** A service with the github plugin pointed at a fresh stub, connected as octocat, on a moving clock. */
-export async function bootGitHub(options: { plugins?: ServerPlugin[]; github?: GitHubPluginOptions } = {}) {
-  const gh = await stubGitHub()
+export async function bootGitHub(options: { plugins?: ServerPlugin[]; github?: GitHubPluginOptions; dataDir?: string; stub?: StubGitHub } = {}) {
+  const gh = options.stub ?? await stubGitHub()
   const clock = { now: 1_000_000 }
   const svc: TestService = await bootService({
+    dataDir: options.dataDir,
     plugins: [githubPlugin({ apiBase: gh.base, webBase: gh.base, clientId: 'client-xyz', syncIntervalMs: 0, now: () => clock.now, ...options.github }), ...(options.plugins ?? [])],
   })
   const start = await svc.post('/v1/github/device/start', {})

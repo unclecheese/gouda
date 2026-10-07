@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { ChangedFile } from '../contract/changes.ts'
-import { diffLines, sections, splitPath, statusLetter } from './model.ts'
+import { diffLines, expandGap, sections, splitPath, statusLetter, withGaps } from './model.ts'
 
 const file = (path: string, staged: ChangedFile['staged'], unstaged: ChangedFile['unstaged']): ChangedFile => ({ path, staged, unstaged, additions: 0, deletions: 0 })
 
@@ -46,4 +46,20 @@ test('a unified diff becomes numbered lines, without the file header', () => {
 
 test('a binary diff says so', () => {
   expect(diffLines('diff --git a/x b/x\nBinary files a/x and b/x differ\n')).toEqual([{ kind: 'note', text: 'Binary file' }])
+})
+
+test('gaps mark the lines a diff leaves out, and expand from the full text', () => {
+  const patch = ['@@ -3,2 +3,2 @@', ' three', '-four', '+4', '@@ -9 +9,2 @@', ' nine', '+nine and a half'].join('\n')
+  const rows = withGaps(diffLines(patch))
+  expect(rows.filter((r) => r.kind === 'gap')).toEqual([
+    { kind: 'gap', from: 1, to: 2, oldFrom: 1 },
+    { kind: 'gap', from: 5, to: 8, oldFrom: 5 },
+    { kind: 'gap', from: 11, to: null, oldFrom: 10 },
+  ])
+  const text = Array.from({ length: 12 }, (_, i) => `line ${i + 1}`).join('\n') + '\n'
+  expect(expandGap({ kind: 'gap', from: 5, to: 8, oldFrom: 5 }, text).map((l) => l.kind === 'context' && [l.old, l.new, l.text])).toEqual([
+    [5, 5, 'line 5'], [6, 6, 'line 6'], [7, 7, 'line 7'], [8, 8, 'line 8'],
+  ])
+  expect(expandGap({ kind: 'gap', from: 11, to: null, oldFrom: 10 }, text).map((l) => l.kind === 'context' && l.old)).toEqual([10, 11])
+  expect(withGaps(diffLines(''))).toEqual([])
 })

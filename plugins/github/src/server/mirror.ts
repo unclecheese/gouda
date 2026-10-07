@@ -1,11 +1,13 @@
 import type { SQLInputValue } from 'node:sqlite'
 import type { Database, Row } from '@gouda/server/db.ts'
-import type { Comment, Label, PullDetail, Thread } from '../contract.ts'
+import type { Comment, FilesCompleteness, Label, PullDetail, Thread } from '../contract.ts'
 import type { PullComposite } from './pr-fetch.ts'
 
 const ms = (s: string | null) => (s ? Date.parse(s) : null)
 
 /** What a write needs to know about a mirrored pull before it calls GitHub. */
+export type MirroredFile = { path: string; status: string | null; additions: number | null; deletions: number | null; sha: string | null; patchKey: string | null; viewed: boolean }
+
 export type PullRef = { nodeId: string; headSha: string | null; state: string; draft: boolean; autoMergeEnabled: boolean }
 
 const CHILD_TABLES = ['pr_labels', 'pr_reviews', 'pr_review_requests', 'pr_comments', 'pr_commits', 'pr_threads', 'pr_checks'] as const
@@ -77,6 +79,39 @@ export class PrMirror {
       this.#touch(resource, now)
     })
     return { checksChanged }
+  }
+
+  /** Swaps one pull's file list in, all at once, with how complete GitHub said it was. */
+  writeFiles(repo: string, number: number, files: Omit<MirroredFile, 'viewed'>[], completeness: FilesCompleteness, resource: string, now: number): void {
+    this.#db.transaction(() => {
+      this.#db.run('DELETE FROM pr_files WHERE repo = ? AND number = ?', repo, number)
+      files.forEach((f, position) => this.#db.run(
+        'INSERT INTO pr_files (repo, number, position, path, status, additions, deletions, sha, patch_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        repo, number, position, f.path, f.status, f.additions, f.deletions, f.sha, f.patchKey,
+      ))
+      this.#touch(resource, now)
+      this.#db.run('UPDATE sync_state SET completeness = ? WHERE resource = ?', JSON.stringify(completeness), resource)
+    })
+  }
+
+  files(repo: string, number: number, resource: string): { files: MirroredFile[]; completeness: FilesCompleteness } | null {
+    const state = this.#db.get<{ completeness: string | null }>('SELECT completeness FROM sync_state WHERE resource = ?', resource)
+    if (!state) return null
+    const rows = this.#db.all(
+      `SELECT f.*, (v.path IS NOT NULL) AS viewed FROM pr_files f
+       LEFT JOIN viewed_files v ON v.repo = f.repo AND v.number = f.number AND v.path = f.path
+       WHERE f.repo = ? AND f.number = ? ORDER BY f.position`,
+      repo, number,
+    )
+    return { files: rows.map(toFile), completeness: state.completeness ? JSON.parse(state.completeness) : { kind: 'complete' } }
+  }
+
+  /** Marks a file viewed or not, for this machine only. Says whether that changed anything. */
+  setViewed(repo: string, number: number, path: string, viewed: boolean, now: number): boolean {
+    const had = this.#db.get('SELECT 1 FROM viewed_files WHERE repo = ? AND number = ? AND path = ?', repo, number, path) != null
+    if (viewed && !had) this.#db.run('INSERT INTO viewed_files (repo, number, path, viewed_at) VALUES (?, ?, ?, ?)', repo, number, path, now)
+    if (!viewed && had) this.#db.run('DELETE FROM viewed_files WHERE repo = ? AND number = ? AND path = ?', repo, number, path)
+    return viewed !== had
   }
 
   ref(repo: string, number: number): PullRef | null {
@@ -167,6 +202,16 @@ export class PrMirror {
     return [...before].sort().join('\n') !== [...logins].sort().join('\n')
   }
 }
+
+const toFile = (r: Row): MirroredFile => ({
+  path: r.path as string,
+  status: str(r.status),
+  additions: num(r.additions),
+  deletions: num(r.deletions),
+  sha: str(r.sha),
+  patchKey: str(r.patch_key),
+  viewed: r.viewed === 1,
+})
 
 const str = (v: unknown) => (v == null ? null : String(v))
 const num = (v: unknown) => (v == null ? null : Number(v))

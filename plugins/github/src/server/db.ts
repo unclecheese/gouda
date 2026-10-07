@@ -63,6 +63,25 @@ const MIGRATIONS = [
     fetched_at INTEGER NOT NULL,
     completeness TEXT
   );`,
+  `CREATE TABLE pr_files (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    position INTEGER NOT NULL,
+    path TEXT NOT NULL,
+    status TEXT,
+    additions INTEGER,
+    deletions INTEGER,
+    sha TEXT,
+    patch_key TEXT
+  );
+  CREATE INDEX pr_files_pull ON pr_files(repo, number);
+  CREATE TABLE viewed_files (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    path TEXT NOT NULL,
+    viewed_at INTEGER NOT NULL,
+    PRIMARY KEY (repo, number, path)
+  );`,
 ]
 
 export const openGitHubDatabase = (dataDir: string): Database => openDatabase(dataDir, 'github.sqlite', MIGRATIONS)

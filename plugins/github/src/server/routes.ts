@@ -142,6 +142,20 @@ export function pullRoutes(ctx: ServiceContext, pulls: PullService): void {
     return c.json(await setReviewers(repo, number, await pulls.client.restOk(token, `/repos/${repo}/pulls/${number}/requested_reviewers`, { method: 'DELETE', body: { reviewers: [c.req.param('login')] } })))
   })
 
+  app.get(`${base}/files`, async (c) => {
+    const { repo, number } = pullOf(c)
+    return c.json(await pulls.files(repo, number, { force: c.req.query('force') === '1' }))
+  })
+
+  app.post(`${base}/viewed`, async (c) => {
+    const body = await bodyOf(c)
+    if (typeof body.path !== 'string' || !body.path) throw badRequest('bad_request', 'A path is required.')
+    const { repo, number } = pullOf(c)
+    const viewed = body.viewed === true
+    if (pulls.mirror.setViewed(repo, number, body.path, viewed, Date.now())) pulls.synced(repo, number)
+    return c.json({ path: body.path, viewed })
+  })
+
   app.get(`${base}/conflicts`, async (c) => {
     const { repo, number } = pullOf(c)
     const unavailable: PullConflicts = { available: false, files: [] }
@@ -211,6 +225,11 @@ export function repoRoutes(ctx: ServiceContext, pulls: PullService): void {
     const res = await pulls.client.restOk(await pulls.token(), `/repos/${c.req.param('owner')}/${c.req.param('repo')}/labels?per_page=100`)
     const labels = ((await res.json()) as Label[]).map((l) => ({ name: l.name, color: l.color ?? null }))
     return c.json(labels.sort((a, b) => a.name.localeCompare(b.name)))
+  })
+  app.get(`${base}/blobs/:sha`, async (c) => {
+    const sha = c.req.param('sha')
+    if (!/^[0-9a-f]{40,64}$/.test(sha)) throw badRequest('bad_sha', 'That is not a blob sha.')
+    return c.json({ text: await pulls.blob(`${c.req.param('owner')}/${c.req.param('repo')}`, sha) })
   })
   app.get(`${base}/mentionable`, async (c) => {
     const data = await pulls.client.graphql<{ repository?: { mentionableUsers?: { nodes?: Array<{ login: string } | null> } } | null }>(

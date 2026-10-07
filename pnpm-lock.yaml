@@ -214,6 +214,9 @@ importers:
 
   plugins/github:
     dependencies:
+      '@gouda/plugin-changes':
+        specifier: workspace:*
+        version: link:../changes
       '@gouda/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol

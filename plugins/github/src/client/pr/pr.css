@@ -158,3 +158,93 @@
   border-radius: 50%;
   flex: none;
 }
+.pr-file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pr-file .pr-row {
+  flex: 1;
+  min-width: 0;
+}
+.pr-viewed {
+  accent-color: var(--accent);
+  margin: 0;
+}
+.pr-file[data-viewed] .pr-file-path {
+  color: var(--faint);
+}
+.pr-stat {
+  flex: none;
+  font-size: 10.5px;
+}
+.pr-stat .add {
+  color: var(--good);
+}
+.pr-stat .del {
+  color: var(--bad);
+}
+.pr-diff {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.pr-diff-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 40px;
+  padding: 0 10px 0 16px;
+  border-bottom: 1px solid var(--stroke-soft);
+}
+.pr-find {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.pr-find-input {
+  width: 200px;
+  height: 26px;
+}
+.pr-find-count {
+  min-width: 64px;
+  font-size: 10.5px;
+  color: var(--faint);
+  text-align: right;
+}
+.pr-diff-scroll {
+  flex: 1;
+  overflow: auto;
+  padding-bottom: 24px;
+}
+.pr-diff-file + .pr-diff-file {
+  border-top: 1px solid var(--stroke-soft);
+}
+.pr-diff-file-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--stroke-soft);
+  font-size: 12px;
+}
+.pr-diff-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+  font-weight: 600;
+}
+.pr-diff-body {
+  flex: none;
+  overflow: visible;
+  padding: 4px 0 8px;
+}
