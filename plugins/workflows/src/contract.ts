@@ -109,3 +109,101 @@ export type StepKindDescription = {
   fields: StepField[]
   output: { description: string; schema?: object }
 }
+
+export type WorkflowRunStatus = 'running' | 'gated' | 'cancelling' | 'done' | 'completed-with-failures' | 'failed' | 'safety-rail' | 'cancelled'
+export type WorkflowStepStatus = 'pending' | 'running' | 'waiting-gate' | 'done' | 'failed' | 'skipped' | 'safety-rail' | 'cancelled'
+
+/** A run as lists show it. `GET /v1/worktrees/:id/workflow-runs` and `GET /v1/workflow-runs` answer these, newest first. */
+export type WorkflowRun = {
+  id: string
+  worktreeId: string
+  workflowId: string
+  name: string
+  status: WorkflowRunStatus
+  posture: WorkflowPosture
+  error: string | null
+  createdAt: number
+  updatedAt: number
+}
+
+/** One step of a run. Actions and events name it by `stepId`, the definition's id, which is unique within the run. */
+export type WorkflowStep = {
+  id: string
+  runId: string
+  idx: number
+  stepId: string
+  name: string
+  kind: string
+  status: WorkflowStepStatus
+  inputs: unknown
+  result: unknown
+  structured: unknown
+  sessionId: string | null
+  iteration: number
+  error: string | null
+  createdAt: number
+  updatedAt: number
+}
+
+/** `GET /v1/workflow-runs/:id`: the run, the definition and inputs it froze when it started, and its steps. */
+export type WorkflowRunDetail = WorkflowRun & {
+  def: WorkflowDef
+  inputs: Record<string, WorkflowValue>
+  deadlineAt: number | null
+  steps: WorkflowStep[]
+}
+
+/** `POST /v1/worktrees/:id/workflow-runs`. */
+export type StartWorkflowRun = { workflowId: string; inputs?: Record<string, WorkflowValue> }
+
+/** `workflows:run-changed`, on each run status edge. */
+export type WorkflowRunChanged = { worktreeId: string; runId: string; status: WorkflowRunStatus }
+/** `workflows:step-changed`, on each step status edge. */
+export type WorkflowStepChanged = { runId: string; stepId: string; status: WorkflowStepStatus }
+/** `workflows:step-event`: something a running step emitted, such as a chunk of a command's output. */
+export type WorkflowStepEventMessage = { runId: string; stepId: string; event: Record<string, unknown> }
+
+/** `GET /v1/workflows/catalog`: every kind the service can run, with the description its form is drawn from. */
+export type WorkflowCatalog = { kinds: { id: string; pluginId: string | null; describe: StepKindDescription }[] }
+
+export type WorkflowStepEvent = {
+  at: number
+  event: Record<string, unknown>
+}
+
+// What a kind's handler gets. Templates in the prompt and in `with` are already rendered, so a
+// handler never sees `${...}`.
+export type StepHandlerContext = {
+  run: WorkflowRun
+  step: WorkflowStep
+  def: WorkflowStepDef
+  renderedPrompt: string
+  signal: AbortSignal
+  /** The values this run started with, by declared input name. */
+  inputs: Readonly<Record<string, WorkflowValue>>
+  /** The outputs of this step's incoming edges, in `after` order, as `${steps.<id>.output}` renders them.
+   *  Only steps that finished done appear. */
+  upstream: readonly { id: string; name: string; output: string }[]
+  emit(event: WorkflowStepEvent): void
+}
+
+type StepHandlerData = {
+  inputs?: unknown
+  result?: unknown
+  structured?: unknown
+  sessionId?: string | null
+  handoff?: string
+}
+
+export type StepHandlerOutcome =
+  | ({ status: 'done' } & StepHandlerData)
+  | ({ status: 'failed'; error: string } & StepHandlerData)
+  | ({ status: 'safety-rail'; error: string } & StepHandlerData)
+  // `inputs` is frozen into the step before it waits, so what a person answers can't move under them.
+  | { status: 'waiting-gate'; inputs?: unknown }
+  | { status: 'cancelled'; error?: string }
+
+export type StepHandler = (ctx: StepHandlerContext) => Promise<StepHandlerOutcome>
+
+/** What a plugin registers on the workflows plugin's handle to add a step kind. */
+export type StepKindContribution = { handler: StepHandler; validate?: StepValidator; describe: StepKindDescription }
