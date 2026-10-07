@@ -1,6 +1,7 @@
-import { Match, Show, Switch, type JSX } from 'solid-js'
+import { createSignal, Match, Show, Switch, type JSX } from 'solid-js'
+import type { Worktree } from '@gouda/protocol/domain.ts'
 import { openExternal } from '../state/dialogs.ts'
-import { Button, ComingSoon, EmptyState, Pill, PillAction, PillSegment } from '@gouda/ui/kit.tsx'
+import { Button, ComingSoon, ContextMenu, EmptyState, Icon, Pill, PillAction, PillSegment } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
 import { TOOLS } from './ToolsRail.tsx'
 import { Provisioning } from '../views/Provisioning.tsx'
@@ -13,6 +14,7 @@ export type MainSlots = {
   archive: () => JSX.Element
   usage: () => JSX.Element
   onNewSession(): void
+  onResumeSession(worktree: Worktree): void
 }
 
 const SECTION_TITLES = { github: 'GitHub', docker: 'Docker', workflows: 'Workflows' } as const
@@ -24,6 +26,11 @@ export function MainPanel(props: MainSlots) {
     return w ? app.data.prs[w.id] : undefined
   }
   const tool = () => TOOLS.find((t) => t.id === app.ui.tool)!
+  const [menu, setMenu] = createSignal<{ x: number; y: number } | null>(null)
+  const openMenu = (event: MouseEvent) => {
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+    setMenu(menu() ? null : { x: rect.left, y: rect.bottom + 4 })
+  }
 
   return (
     <main class="main">
@@ -44,7 +51,27 @@ export function MainPanel(props: MainSlots) {
           {(worktree) => (
             <>
               <div class="main-header">
-                <span class="main-title">{worktree().name}</span>
+                <button type="button" class="main-title" aria-haspopup="menu" aria-expanded={menu() != null} onClick={openMenu}>
+                  {worktree().name}
+                  <Icon name="chevron-down" size={11} stroke={2.5} />
+                </button>
+                <Show when={menu()}>
+                  {(at) => (
+                    <ContextMenu
+                      x={at().x}
+                      y={at().y}
+                      onClose={() => setMenu(null)}
+                      items={[
+                        {
+                          label: 'Resume session…',
+                          icon: 'history',
+                          disabled: worktree().provisioning != null || worktree().archivedAt != null,
+                          onSelect: () => props.onResumeSession(worktree()),
+                        },
+                      ]}
+                    />
+                  )}
+                </Show>
                 <span class="branch-pill" title={worktree().branch}>{worktree().branch}</span>
                 <Show when={pr()}>
                   {(p) => (

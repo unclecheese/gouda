@@ -122,7 +122,21 @@
   height: 52px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 14px 0 20px;
   border-bottom: 1px solid var(--stroke-soft);
 }
-.main-title { display: flex; align-items: center; gap: 6px; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; color: var(--ink); }
+.main-title {
+  display: flex; align-items: center; gap: 6px; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; color: var(--ink);
+  margin-left: -6px; padding: 4px 6px; border-radius: 6px; transition: background var(--ease);
+}
+.main-title svg { color: var(--muted); }
+.main-title:hover, .main-title[aria-expanded="true"] { background: var(--surface-high); }
+.resume-list { display: flex; flex-direction: column; gap: 2px; max-height: 360px; overflow-y: auto; margin: 0 -6px; }
+.resume-row {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px; border-radius: 6px; text-align: left; min-width: 0;
+  transition: background var(--ease);
+}
+.resume-row:hover:not(:disabled) { background: var(--surface-high); }
+.resume-row:disabled { opacity: 0.6; }
+.resume-title { font-size: 12.5px; color: var(--ink); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.resume-meta { font-size: 11px; color: var(--muted); }
 .branch-pill {
   font-size: 11px; color: var(--muted); border: 1px solid var(--stroke-soft); background: var(--surface-low);
   border-radius: 10px; padding: 2px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 280px;

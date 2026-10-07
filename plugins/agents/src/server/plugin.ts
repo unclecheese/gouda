@@ -1,4 +1,7 @@
+import { conflict, notFound } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
+import type { ExternalSession } from '../contract/external.ts'
+import { listClaudeSessions } from './claude-sessions.ts'
 import { claudeLaunch, type AcpLaunch } from './harness.ts'
 import { AgentRuntime } from './runtime.ts'
 import { SessionStore } from './store.ts'
@@ -6,6 +9,8 @@ import { SessionStore } from './store.ts'
 export type AgentsPluginOptions = {
   /** Replaces the Claude launch, for tests. */
   launch?: () => AcpLaunch
+  /** Replaces reading Claude Code's own sessions, for tests. */
+  listClaudeSessions?: (cwd: string) => Promise<ExternalSession[]>
 }
 
 export function agentsPlugin(options: AgentsPluginOptions = {}): ServerPlugin {
@@ -27,15 +32,32 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): ServerPlugin {
         store.close()
       })
 
+      const listExternal = options.listClaudeSessions ?? listClaudeSessions
+      const resumable = async (worktreeId: string) => {
+        const open = new Set(runtime.list().flatMap((s) => (s.closedAt == null && s.acpSessionId ? [s.acpSessionId] : [])))
+        const sessions = await listExternal(ctx.worktrees.get(worktreeId).path)
+        return { open, sessions: [...sessions].sort((a, b) => b.updatedAt - a.updatedAt) }
+      }
+
       const { app } = ctx
+      app.get('/v1/worktrees/:id/claude-sessions', async (c) => {
+        const { open, sessions } = await resumable(c.req.param('id'))
+        return c.json(sessions.filter((s) => !open.has(s.id)))
+      })
       app.get('/v1/sessions', (c) => c.json(runtime.list(c.req.query('worktreeId'))))
       app.get('/v1/sessions/running', (c) => c.json({ count: runtime.list().filter((s) => s.state === 'running' || s.state === 'needs_input').length }))
-      app.post('/v1/worktrees/:id/sessions', (c) => {
+      app.post('/v1/worktrees/:id/sessions', async (c) => {
         const worktree = ctx.worktrees.get(c.req.param('id'))
         if (worktree.archivedAt != null || worktree.provisioning) {
           return c.json({ error: 'worktree_unavailable', message: 'That worktree is archived or still being created.' }, 409)
         }
-        return c.json(runtime.create(worktree.id), 201)
+        const { resume } = await c.req.json().catch(() => ({}))
+        if (typeof resume !== 'string') return c.json(runtime.create(worktree.id), 201)
+        const { open, sessions } = await resumable(worktree.id)
+        const external = sessions.find((s) => s.id === resume)
+        if (!external) throw notFound('Claude session')
+        if (open.has(resume)) throw conflict('session_open', 'That session is already open in Gouda.')
+        return c.json(runtime.create(worktree.id, { acpSessionId: external.id, title: external.title }), 201)
       })
       app.get('/v1/sessions/:id/events', (c) => c.json(runtime.transcript(c.req.param('id'))))
       app.post('/v1/sessions/:id/prompt', async (c) => {

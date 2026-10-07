@@ -57,13 +57,13 @@ export class SessionStore {
     return row ? toSession(row) : undefined
   }
 
-  insert(worktreeId: string): Session {
+  insert(worktreeId: string, from?: { acpSessionId: string; title: string }): Session {
     const id = randomUUID()
     const count = this.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sessions WHERE worktree_id = ?', worktreeId)?.n ?? 0
     const order = this.db.get<{ n: number }>('SELECT COALESCE(MAX(sort), -1) + 1 AS n FROM sessions WHERE worktree_id = ?', worktreeId)?.n ?? 0
     this.db.run(
-      'INSERT INTO sessions (id, worktree_id, title, harness, acp_session_id, state, sort, created_at, closed_at) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, NULL)',
-      id, worktreeId, `session ${count + 1}`, 'claude', 'idle', order, Date.now(),
+      'INSERT INTO sessions (id, worktree_id, title, harness, acp_session_id, state, sort, created_at, closed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)',
+      id, worktreeId, from?.title ?? `session ${count + 1}`, 'claude', from?.acpSessionId ?? null, 'idle', order, Date.now(),
     )
     return this.get(id)!
   }

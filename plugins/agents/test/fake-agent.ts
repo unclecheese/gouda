@@ -11,6 +11,9 @@
 //   title <text>     sets the session title
 //   crash            the process exits mid-turn
 //   history          says how many prompts this session has seen (survives a restart via FAKE_AGENT_STATE)
+//
+// Session ids starting `ext-` stand for sessions started outside Gouda: loading one replays a short
+// history, the way Claude Code replays a resumed session.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Readable, Writable } from 'node:stream'
@@ -47,7 +50,18 @@ class FakeAgent implements acp.Agent {
   }
 
   async loadSession(params: acp.LoadSessionRequest): Promise<acp.LoadSessionResponse> {
-    if (!(params.sessionId in this.#sessions)) throw acp.RequestError.resourceNotFound(params.sessionId)
+    const { sessionId } = params
+    if (sessionId.startsWith('ext-')) {
+      const update = (u: acp.SessionNotification['update']) => this.#conn.sessionUpdate({ sessionId, update: u })
+      await update({ sessionUpdate: 'user_message_chunk', messageId: 'u1', content: { type: 'text', text: 'Fix the ' } })
+      await update({ sessionUpdate: 'user_message_chunk', messageId: 'u1', content: { type: 'text', text: 'header' } })
+      await update({ sessionUpdate: 'agent_message_chunk', messageId: 'a1', content: { type: 'text', text: 'Done, ' } })
+      await update({ sessionUpdate: 'agent_message_chunk', messageId: 'a1', content: { type: 'text', text: 'it was CSS.' } })
+      await update({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Read header.css', kind: 'read', status: 'completed' })
+      this.#sessions[sessionId] ??= 1
+      return {}
+    }
+    if (!(sessionId in this.#sessions)) throw acp.RequestError.resourceNotFound(sessionId)
     return {}
   }
 

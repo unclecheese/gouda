@@ -36,7 +36,7 @@ export type AgentUsage = { contextUsed?: number; contextSize?: number; cost?: { 
 export type AgentRequestKind = 'permission' | 'question' | 'elicitation'
 
 export type AgentEvent =
-  | { type: 'user_message'; text: string }
+  | { type: 'user_message'; text: string; messageId?: string; append?: boolean }
   | { type: 'assistant_message'; text: string; messageId?: string; append?: boolean }
   | { type: 'reasoning'; text: string; messageId?: string; append?: boolean }
   | { type: 'tool'; tool: AgentToolCall }

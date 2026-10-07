@@ -20,6 +20,8 @@ export type DriverOptions = {
   env: NodeJS.ProcessEnv
   /** The agent's own session id from a previous run, to reload instead of starting fresh. */
   acpSessionId: string | null
+  /** Pass the reloaded session's history through as events, for a session new to Gouda. */
+  replay?: boolean
   onEvent(event: AgentEvent): void | Promise<void>
   /** The child went away without being asked to. */
   onClosed(error?: Error): void
@@ -51,7 +53,7 @@ export async function startAcpSession(launch: AcpLaunch, options: DriverOptions)
     for (const request of pending.values()) request.drain()
     pending.clear()
   }
-  let replaying = options.acpSessionId != null
+  let replaying = options.acpSessionId != null && !options.replay
   let stopped = false
   let notified = false
   let active = false

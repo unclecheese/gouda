@@ -51,8 +51,9 @@ export class AgentRuntime {
     return this.#deps.store.events(sessionId)
   }
 
-  create(worktreeId: string): Session {
-    const session = this.#deps.store.insert(worktreeId)
+  /** Starts a session, or picks up a Claude Code session started elsewhere and replays its history. */
+  create(worktreeId: string, from?: { acpSessionId: string; title: string }): Session {
+    const session = this.#deps.store.insert(worktreeId, from)
     this.#publishSession(session)
     void this.#ensureDriver(session.id).catch(() => undefined)
     return session
@@ -168,6 +169,7 @@ export class AgentRuntime {
         cwd: this.#deps.cwdFor(session.worktreeId),
         env: this.#deps.env,
         acpSessionId: session.acpSessionId,
+        replay: session.acpSessionId != null && this.#deps.store.events(sessionId).length === 0,
         onEvent: (event) => this.#onEvent(sessionId, event),
         onClosed: (error) => {
           live.driver = null
@@ -223,6 +225,7 @@ export class AgentRuntime {
         return
       case 'turn_completed':
         return
+      case 'user_message':
       case 'assistant_message':
       case 'reasoning': {
         const key = event.messageId ?? ''

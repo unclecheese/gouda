@@ -106,6 +106,10 @@ function acpFileChanges(blocks: readonly ToolCallContent[], locations: readonly 
 
 export function normalizeAcpUpdate(update: SessionUpdate): AgentEvent[] {
   switch (update.sessionUpdate) {
+    case 'user_message_chunk':
+      return update.content.type === 'text'
+        ? [{ type: 'user_message', text: update.content.text, messageId: update.messageId ?? undefined, append: true }]
+        : []
     case 'agent_message_chunk':
       return update.content.type === 'text'
         ? [{ type: 'assistant_message', text: update.content.text, messageId: update.messageId ?? undefined, append: true }]
