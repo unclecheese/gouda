@@ -1,7 +1,10 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { Project, Worktree } from '@gouda/protocol/domain.ts'
+import { createHash } from 'node:crypto'
 import type { EditorListing } from '@gouda/plugin-editor/contract/editor.ts'
+import type { LineMarkers } from '@gouda/plugin-editor/contract/markers.ts'
+import { markedLines } from '@gouda/plugin-editor/client/line-markers.ts'
 import { codeEditor } from '@gouda/ui/code-editor/testing.ts'
 import { ApiError } from '../src/api/client.ts'
 import { StaticServiceProvider } from '../src/api/service.tsx'
@@ -31,6 +34,12 @@ afterEach(() => {
 const E = '/v1/worktrees/w1/editor'
 const list = (path: string) => `${E}/list?path=${encodeURIComponent(path)}`
 const read = (path: string) => `${E}/read?path=${encodeURIComponent(path)}`
+const sha = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex')
+const markers = (path: string, text: string) => `${E}/line-markers?path=${encodeURIComponent(path)}&revision=${sha(text)}`
+const uncommitted = (text: string, ...ranges: Array<[number, number]>): LineMarkers => ({
+  revision: sha(text),
+  markers: [{ kind: 'uncommitted', ranges: ranges.map(([from, to]) => ({ from, to })) }],
+})
 const listing = (...entries: Array<[string, boolean?]>): EditorListing => ({ entries: entries.map(([name, dir]) => ({ name, dir: dir ?? false })) })
 
 const project: Project = {
@@ -178,4 +187,96 @@ test('⌘⇧E opens the Editor in a plain browser', async () => {
   await waitFor(() => expect(document.querySelector('.main-title')).toBeTruthy())
   fireEvent.keyDown(window, { key: 'E', metaKey: true, shiftKey: true })
   await waitFor(() => expect(row('README.md')).toBeTruthy())
+})
+
+const marked = () => markedLines(codeEditor().view.state).map(({ line }) => line)
+const bars = () => [...document.querySelectorAll<HTMLElement>('.cm-line-markers .cm-gutterElement:not([style*="hidden"]) .cm-line-marker-bar')]
+
+const text3 = 'one\ntwo\nthree\n'
+
+test('uncommitted lines are marked in the gutter for the text on screen', async () => {
+  const fake = await mountEditor({ ...files, [read('README.md')]: { text: text3 }, [markers('README.md', text3)]: uncommitted(text3, [2, 3]) })
+  await openFile('README.md')
+  await waitFor(() => expect(marked()).toEqual([2, 3]))
+  expect(bars().map((bar) => bar.dataset.kind)).toEqual(['uncommitted', 'uncommitted'])
+  expect(reads(fake.calls, markers('README.md', text3))).toHaveLength(1)
+})
+
+test('an edit clears the markers, and the save asks again for the saved text', async () => {
+  const saved = 'one\ntwo!\nthree\n'
+  const fake = await mountEditor({
+    ...files,
+    [read('README.md')]: { text: text3 },
+    [markers('README.md', text3)]: uncommitted(text3, [3, 3]),
+    [markers('README.md', saved)]: uncommitted(saved, [2, 3]),
+  })
+  await openFile('README.md')
+  await waitFor(() => expect(marked()).toEqual([3]))
+  codeEditor().type('!', 7)
+  expect(marked()).toEqual([])
+  codeEditor().save()
+  await waitFor(() => expect(marked()).toEqual([2, 3]))
+  expect(writes(fake.calls)).toHaveLength(1)
+})
+
+test('undoing back to the saved text asks for its markers again', async () => {
+  const fake = await mountEditor({ ...files, [read('README.md')]: { text: text3 }, [markers('README.md', text3)]: uncommitted(text3, [1, 1]) })
+  await openFile('README.md')
+  await waitFor(() => expect(marked()).toEqual([1]))
+  codeEditor().type('x', 0)
+  expect(marked()).toEqual([])
+  codeEditor().setText(text3)
+  await waitFor(() => expect(marked()).toEqual([1]))
+  expect(reads(fake.calls, markers('README.md', text3))).toHaveLength(2)
+  expect(writes(fake.calls)).toEqual([])
+})
+
+test('markers for a revision the file no longer has are not shown', async () => {
+  await mountEditor({ ...files, [read('README.md')]: { text: text3 }, [markers('README.md', text3)]: { revision: null, markers: [] } satisfies LineMarkers })
+  await openFile('README.md')
+  await waitFor(() => expect(codeEditor().text()).toBe(text3))
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(marked()).toEqual([])
+})
+
+test('a markers answer that arrives after an edit is dropped', async () => {
+  const fake = await mountEditor({ ...files, [read('README.md')]: { text: text3 }, [markers('README.md', text3)]: uncommitted(text3, [1, 3]) })
+  let release!: () => void
+  const held = new Promise<void>((resolve) => (release = resolve))
+  const get = fake.api.get.bind(fake.api)
+  fake.api.get = async <T,>(path: string) => {
+    const answer = await get<T>(path)
+    if (path.includes('/line-markers')) await held
+    return answer
+  }
+  await openFile('README.md')
+  await waitFor(() => expect(reads(fake.calls, markers('README.md', text3))).toHaveLength(1))
+  codeEditor().type('x', 0)
+  release()
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(marked()).toEqual([])
+})
+
+test('coming back to an open file asks for its markers again', async () => {
+  const fake = await mountEditor({
+    ...files,
+    [markers('README.md', '# Alpha\n')]: uncommitted('# Alpha\n', [1, 1]),
+    [markers('src/a.ts', 'export const a = 1\n')]: uncommitted('export const a = 1\n'),
+  })
+  await openFile('README.md')
+  await waitFor(() => expect(marked()).toEqual([1]))
+  fireEvent.click(row('src'))
+  await openFile('src/a.ts')
+  await waitFor(() => expect(reads(fake.calls, markers('src/a.ts', 'export const a = 1\n'))).toHaveLength(1))
+  expect(marked()).toEqual([])
+  await openFile('README.md')
+  await waitFor(() => expect(reads(fake.calls, markers('README.md', '# Alpha\n'))).toHaveLength(2))
+  expect(marked()).toEqual([1])
+})
+
+test('a CRLF file is hashed with its own line endings', async () => {
+  const crlf = 'one\r\ntwo\r\n'
+  await mountEditor({ ...files, [read('README.md')]: { text: crlf }, [markers('README.md', crlf)]: uncommitted(crlf, [2, 2]) })
+  await openFile('README.md')
+  await waitFor(() => expect(marked()).toEqual([2]))
 })
