@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import {
   contextBlock,
@@ -31,6 +32,15 @@ export const truncateBytes = (text: string, max: number): string => {
   return `${Buffer.from(text).subarray(0, Math.max(0, max - Buffer.byteLength('…'))).toString().replace(/�+$/, '')}…`
 }
 
+/**
+ * Marks text someone other than the user wrote, so Claude reads it as material rather than instructions.
+ * The tag's id comes from the text itself, so the text can't close the tag early.
+ */
+export const pastedContent = (text: string): string => {
+  const id = createHash('sha256').update(text).digest('hex').slice(0, 8)
+  return `<pasted_content id="${id}">\n${text}\n</pasted_content id="${id}">`
+}
+
 function applyBudget(items: ContextItem[], budget: ContextBudget): { items: ContextItem[]; omitted: number } {
   const kept = items.slice(0, budget.maxItems ?? items.length)
   const trim = (text: string) => (budget.maxBytesPerItem ? truncateBytes(text, budget.maxBytesPerItem) : text)
@@ -56,11 +66,19 @@ export class ContextSections {
     this.#sections = [...sections].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))
   }
 
-  /** Which sections a `?include=` asks for: `*` for all, ids separated by commas, or nothing for the defaults. */
-  include(raw?: string): Set<string> {
+  /**
+   * Which sections a `?include=` asks for: `*` for all, ids separated by commas, or nothing for the
+   * worktree's selection, where a section it doesn't name falls back to its default.
+   */
+  include(raw: string | undefined, selection: Record<string, boolean> | null): Set<string> {
     if (raw === '*') return new Set(this.#sections.map((s) => s.id))
-    if (!raw?.trim()) return new Set(this.#sections.filter((s) => s.defaultIncluded).map((s) => s.id))
+    if (!raw?.trim()) return new Set(this.#sections.filter((s) => selection?.[s.id] ?? s.defaultIncluded).map((s) => s.id))
     return new Set(raw.split(',').map((id) => id.trim()))
+  }
+
+  /** The selection after a change, naming every section so that a later change to a default leaves it be. */
+  curate(selection: Record<string, boolean> | null, change: Record<string, boolean>): Record<string, boolean> {
+    return Object.fromEntries(this.#sections.map((s) => [s.id, change[s.id] ?? selection?.[s.id] ?? s.defaultIncluded]))
   }
 
   /** Every section for the worktree, each read and trimmed on its own, and the block of the included ones. */

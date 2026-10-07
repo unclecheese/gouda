@@ -1,14 +1,22 @@
+import type { Text } from '@codemirror/state'
 import { createEffect, createSignal, on, Show } from 'solid-js'
 import { CodeEditor } from '@gouda/ui/code-editor/CodeEditor.tsx'
 import { createDocumentPool, type CodeDocument } from '@gouda/ui/code-editor/document.ts'
 import { EmptyState, Tabs } from '@gouda/ui/kit.tsx'
 import type { EditorFile, EditorListing, EditorSaved } from '../contract/editor.ts'
+import type { LineMarkers } from '../contract/markers.ts'
 import type { EditorApi, EditorRequest } from './api.ts'
 import { FileTree } from './FileTree.tsx'
+import { lineMarkersEffect, lineMarkersExtension } from './line-markers.ts'
 import { SearchPanel } from './SearchPanel.tsx'
 import './editor.css'
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+const sha256 = async (text: string) => {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
+}
 
 type SidebarTab = 'files' | 'search'
 
@@ -35,6 +43,23 @@ export function EditorView(props: {
       throw error
     })
   const save = (path: string) => (text: string) => props.api.put<EditorSaved>(`${base}/file`, { path, content: text })
+
+  let markersAsked = 0
+  const showMarkers = async (doc: CodeDocument, saved: Text) => {
+    const ask = ++markersAsked
+    const revision = await sha256(saved.sliceString(0, saved.length, doc.state.lineBreak))
+    const answer = await props.api.get<LineMarkers>(`${base}/line-markers${query(doc.key)}&revision=${revision}`).catch(() => null)
+    if (!answer || ask !== markersAsked || document() !== doc || doc.dirty() || !doc.state.doc.eq(saved)) return
+    doc.dispatch({ effects: lineMarkersEffect(answer.revision === revision ? answer.markers : []) })
+  }
+
+  // Markers belong to the text on disk, so they're asked for whenever the document is clean against a new saved text.
+  createEffect(() => {
+    const doc = document()
+    if (!doc) return
+    const saved = doc.saved()
+    if (!doc.dirty() && !doc.saving()) void showMarkers(doc, saved)
+  })
 
   const open = async (path: string) => {
     setSelected(path)
@@ -98,7 +123,7 @@ export function EditorView(props: {
                     {(error) => <span class="editor-state" data-error="" role="alert">Couldn't save: {error()}</span>}
                   </Show>
                 </div>
-                <CodeEditor document={doc()} label={`Contents of ${doc().key}`} />
+                <CodeEditor document={doc()} extensions={lineMarkersExtension} label={`Contents of ${doc().key}`} />
               </>
             )}
           </Show>

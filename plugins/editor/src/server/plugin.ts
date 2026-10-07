@@ -1,12 +1,16 @@
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { readdir, readFile, writeFile } from 'node:fs/promises'
+import { relative } from 'node:path'
 import { badRequest, HttpError, notFound } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { EditorEntry, EditorFile, EditorListing, EditorSaved, EditorWrite } from '../contract/editor.ts'
 import type { SearchQuery, SearchResult } from '../contract/search.ts'
 import { resolveInRoot } from './confine.ts'
+import { lineMarkers, uncommittedMarkers, type LineMarkerProvider } from './markers.ts'
 import { ripgrepArgs, runRipgrep, SearchFailure } from './search.ts'
+
+export type { LineMarkerProvider } from './markers.ts'
 
 const HIDDEN = new Set(['.git', 'node_modules'])
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
@@ -33,6 +37,8 @@ const missing = (error: unknown) => {
 const SEARCH_STATUS = { invalid_query: 400, cancelled: 409, timeout: 504, search_failed: 500 } as const
 
 export type EditorPluginOptions = {
+  /** Gutter marker sources beyond the built-in uncommitted lines. */
+  markers?: LineMarkerProvider[]
   /** The ripgrep binary, `@vscode/ripgrep`'s by default. Tests swap in one that hangs. */
   ripgrep?: string
   searchTimeoutMs?: number
@@ -43,6 +49,7 @@ export function editorPlugin(options: EditorPluginOptions = {}): ServerPlugin {
     id: 'editor',
     init(ctx) {
       const { app } = ctx
+      const providers = [uncommittedMarkers(ctx.git), ...(options.markers ?? [])]
       const confine = (id: string, path: string | undefined) => {
         const worktree = ctx.worktrees.get(id)
         if (!existsSync(worktree.path)) throw new HttpError(404, 'worktree_missing', "Can't find this worktree's files.")
@@ -69,6 +76,16 @@ export function editorPlugin(options: EditorPluginOptions = {}): ServerPlugin {
           throw missing(error) ? notFound('File') : error
         })
         return c.json({ text: decode(bytes) } satisfies EditorFile)
+      })
+
+      app.get('/v1/worktrees/:id/editor/line-markers', async (c) => {
+        const revision = c.req.query('revision') ?? ''
+        if (!/^[a-f0-9]{64}$/.test(revision)) throw badRequest('invalid_revision', 'Line markers need the sha256 of the text they are for.')
+        const resolve = () => {
+          const { worktree, abs } = confine(c.req.param('id'), c.req.query('path'))
+          return { worktree, abs, path: relative(worktree.path, abs) }
+        }
+        return c.json(await lineMarkers(providers, resolve, revision))
       })
 
       app.put('/v1/worktrees/:id/editor/file', async (c) => {

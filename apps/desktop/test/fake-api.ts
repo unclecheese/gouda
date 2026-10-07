@@ -35,6 +35,7 @@ export function fakeApi(given: Record<string, unknown>) {
     },
     async patch<T>(path: string, body: unknown) {
       calls.push({ method: 'PATCH', path, body })
+      if (routes[`PATCH ${path}`] instanceof Error) throw routes[`PATCH ${path}`]
       return (routes[`PATCH ${path}`] ?? null) as T
     },
     async del<T>(path: string) {
