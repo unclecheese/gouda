@@ -212,3 +212,38 @@ test('include is on by default and only an opt-out is written down', async () =>
   expect((await svc.post(`${base}/private/included`, { included: 'no' })).status).toBe(400)
   events.close()
 })
+
+test('appending through the handle starts the note, then adds each piece under the last', async () => {
+  const notes = notesPlugin()
+  svc = await bootService({ plugins: [notes] })
+  const project = await addProject(svc, await initRepo())
+  const worktree = ((await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[])[0]!
+  const location = { scope: 'worktree', worktreeId: worktree.id } as const
+  const base = `/v1/worktrees/${worktree.id}/notes`
+  const events = await svc.events()
+  const init = { title: 'Handoffs', author: 'workflow', kind: 'handoff' } as const
+
+  await notes.append(location, 'handoffs', '## Plan\nthe plan', init)
+  await events.next((m) => m.channel === 'notes:changed')
+  await Promise.all([
+    notes.append(location, 'handoffs', '## Build\nbuilt', init),
+    notes.append(location, 'handoffs', '## Test\ntested', init),
+  ])
+
+  const note = (await svc.get(`${base}/handoffs`)).body as Note
+  expect(note).toMatchObject({ title: 'Handoffs', author: 'workflow', kind: 'handoff', originWorktreeId: worktree.id, included: true })
+  expect(note.body).toBe('## Plan\nthe plan\n\n## Build\nbuilt\n\n## Test\ntested\n')
+  events.close()
+})
+
+test('the handle sets a note not included, and the last of several writes keeps every change', async () => {
+  const notes = notesPlugin()
+  svc = await bootService({ plugins: [notes] })
+  const location = { scope: 'global' } as const
+  const init = { title: 'Log', author: 'workflow' } as const
+  await notes.append(location, 'log', 'one', init)
+
+  await Promise.all([notes.append(location, 'log', 'two', init), notes.setIncluded(location, 'log', false)])
+
+  expect((await svc.get('/v1/notes/log')).body).toMatchObject({ included: false, kind: 'scratch', body: 'one\n\ntwo\n' })
+})

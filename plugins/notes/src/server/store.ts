@@ -6,6 +6,9 @@ import { SCRATCHPAD_SLUG, type Note, type NoteAuthor, type NoteKind, type NoteLo
 
 type NoteMeta = Omit<Note, 'slug' | 'body'>
 
+/** What a note started by appending to it is made with. */
+export type NoteInit = { title: string; author: NoteAuthor; kind?: NoteKind }
+
 const AUTHORS: readonly NoteAuthor[] = ['user', 'agent', 'workflow']
 const KINDS: readonly NoteKind[] = ['scratch', 'plan', 'finding', 'handoff']
 
@@ -67,6 +70,8 @@ export function parseNote(text: string, slug: string): { meta: NoteMeta; body: s
 export class NotesStore {
   readonly #root: string
   readonly #changed: (location: NoteLocation) => void
+  // Writes that read the file first, chained per file so one can't drop another's change.
+  readonly #pending = new Map<string, Promise<unknown>>()
 
   constructor(root: string, changed: (location: NoteLocation) => void) {
     this.#root = root
@@ -99,6 +104,16 @@ export class NotesStore {
       await unlink(tmp).catch(() => {})
       throw error
     }
+  }
+
+  #serial<T>(file: string, change: () => Promise<T>): Promise<T> {
+    const next = (this.#pending.get(file) ?? Promise.resolve()).then(change)
+    const settled = next.catch(() => {})
+    this.#pending.set(file, settled)
+    void settled.then(() => {
+      if (this.#pending.get(file) === settled) this.#pending.delete(file)
+    })
+    return next
   }
 
   async #load(location: NoteLocation, slug: string): Promise<{ file: string; meta: NoteMeta; body: string }> {
@@ -158,22 +173,48 @@ export class NotesStore {
   }
 
   async write(location: NoteLocation, slug: string, body: string): Promise<void> {
-    const { file, meta } = await this.#load(location, slug)
-    await this.#write(file, serializeNote(meta, body))
+    await this.#serial(this.#file(location, slug), async () => {
+      const { file, meta } = await this.#load(location, slug)
+      await this.#write(file, serializeNote(meta, body))
+    })
+    this.#changed(location)
+  }
+
+  /** Adds `text` as the note's last paragraph, starting the note with `init` if there isn't one. */
+  async append(location: NoteLocation, slug: string, text: string, init: NoteInit): Promise<void> {
+    const file = this.#file(location, slug)
+    await this.#serial(file, async () => {
+      const existing = await this.#load(location, slug).catch(() => null)
+      const meta: NoteMeta = existing?.meta ?? {
+        title: init.title,
+        author: init.author,
+        kind: init.kind ?? 'scratch',
+        originSessionId: null,
+        originWorktreeId: location.scope === 'worktree' ? location.worktreeId : null,
+        included: true,
+        createdAt: Date.now(),
+      }
+      const before = existing?.body.trim() ? existing.body.replace(/\n*$/, '\n\n') : ''
+      await this.#write(file, serializeNote(meta, before + text.replace(/\n*$/, '\n')))
+    })
     this.#changed(location)
   }
 
   /** Whether the note is handed to Claude. Only an opt-out is written to the file. */
   async setIncluded(location: NoteLocation, slug: string, included: boolean): Promise<void> {
-    const { file, meta, body } = await this.#load(location, slug)
-    await this.#write(file, serializeNote({ ...meta, included }, body))
+    await this.#serial(this.#file(location, slug), async () => {
+      const { file, meta, body } = await this.#load(location, slug)
+      await this.#write(file, serializeNote({ ...meta, included }, body))
+    })
     this.#changed(location)
   }
 
   /** The slug never changes, so links to the note keep working. */
   async setTitle(location: NoteLocation, slug: string, title: string): Promise<void> {
-    const { file, meta, body } = await this.#load(location, slug)
-    await this.#write(file, serializeNote({ ...meta, title }, body))
+    await this.#serial(this.#file(location, slug), async () => {
+      const { file, meta, body } = await this.#load(location, slug)
+      await this.#write(file, serializeNote({ ...meta, title }, body))
+    })
     this.#changed(location)
   }
 
