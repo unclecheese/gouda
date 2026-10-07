@@ -194,6 +194,10 @@ select.g-input { appearance: none; padding-right: 28px; }
   background: var(--surface-container); border: 1px solid var(--stroke); border-radius: 10px; box-shadow: var(--menu-shadow);
 }
 .g-picker-list { max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; }
+.g-picker-row { display: flex; align-items: center; gap: 2px; }
+.g-picker-row .g-menu-item { flex: 1; min-width: 0; }
+.g-picker-row .g-icon-button { flex: none; opacity: 0; }
+.g-picker-row:hover .g-icon-button, .g-picker-row .g-icon-button:focus-visible { opacity: 1; }
 .g-picker-empty { padding: 6px 8px; font-size: 11.5px; color: var(--faint); }
 
 .g-facts[data-grouping='rows'] { grid-template-columns: max-content minmax(0, 1fr); gap: 7px 16px; font-size: 12px; }
