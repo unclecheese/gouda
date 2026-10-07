@@ -18,5 +18,7 @@ export type EditorSaved = { revision: string }
  * - `not_found` (404)
  * - `worktree_missing` (404): the worktree's folder isn't on disk.
  * - `unsupported_text` (422): invalid UTF-8 or NUL bytes.
+ * - `unsupported_image` (422): `image` was asked for a file that isn't a previewable raster image.
+ * - `image_too_large` (422): the image is over 32 MiB.
  */
-export type EditorErrorCode = 'path_outside' | 'not_found' | 'worktree_missing' | 'unsupported_text'
+export type EditorErrorCode = 'path_outside' | 'not_found' | 'worktree_missing' | 'unsupported_text' | 'unsupported_image' | 'image_too_large'

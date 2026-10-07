@@ -7,6 +7,7 @@ import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { Terminals } from '@gouda/plugin-terminal/server/terminals.ts'
 import type { EditorEntry, EditorFile, EditorListing, EditorSaved, EditorWrite } from '../contract/editor.ts'
 import { resolveInRoot } from './confine.ts'
+import { previewType, readImage } from './image.ts'
 import { lineMarkers, uncommittedMarkers, type LineMarkerProvider } from './markers.ts'
 
 export type { LineMarkerProvider } from './markers.ts'
@@ -18,15 +19,16 @@ const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 const outside = () => new HttpError(403, 'path_outside', 'That path is outside the worktree.')
 const unsupported = () => new HttpError(422, 'unsupported_text', 'This file is not UTF-8 text.')
+const unreadable = () => new HttpError(422, 'unsupported_text', "This file is binary or not UTF-8 text, so the Editor won't open it.")
 
 const decode = (bytes: Uint8Array): string => {
   let text: string
   try {
     text = decoder.decode(bytes)
   } catch {
-    throw unsupported()
+    throw unreadable()
   }
-  if (text.includes('\0')) throw unsupported()
+  if (text.includes('\0')) throw unreadable()
   return text
 }
 
@@ -74,6 +76,16 @@ export function editorPlugin(options: EditorPluginOptions = {}): ServerPlugin {
           throw missing(error) ? notFound('File') : error
         })
         return c.json({ text: decode(bytes) } satisfies EditorFile)
+      })
+
+      app.get('/v1/worktrees/:id/editor/image', async (c) => {
+        const type = previewType(c.req.query('path') ?? '')
+        const { abs } = confine(c.req.param('id'), c.req.query('path'))
+        return c.body(await readImage(abs), 200, {
+          'content-type': type,
+          'x-content-type-options': 'nosniff',
+          'cache-control': 'private, no-store',
+        })
       })
 
       app.get('/v1/worktrees/:id/editor/line-markers', async (c) => {

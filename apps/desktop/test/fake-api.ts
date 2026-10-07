@@ -1,6 +1,9 @@
 import type { ApiClient, EventHandler } from '../src/api/client.ts'
 
-/** An in-memory ApiClient: GETs read from `routes`, everything else is recorded. A route holding an Error throws it. */
+/**
+ * An in-memory ApiClient: GETs read from `routes`, everything else is recorded. A route holding an Error throws it.
+ * A `blob` route holds a Blob, or a promise of one to hold the response open.
+ */
 export function fakeApi(given: Record<string, unknown>) {
   const routes: Record<string, unknown> = {
     '/v1/settings': { claudePath: null, createWorktreeCommand: null, removeWorktreeCommand: null, needsInputSound: null },
@@ -17,6 +20,12 @@ export function fakeApi(given: Record<string, unknown>) {
       if (!(path in routes)) throw new Error(`no fake route for ${path}`)
       if (routes[path] instanceof Error) throw routes[path]
       return structuredClone(routes[path]) as T
+    },
+    async blob(path: string) {
+      calls.push({ method: 'GET', path })
+      if (!(path in routes)) throw new Error(`no fake route for ${path}`)
+      if (routes[path] instanceof Error) throw routes[path]
+      return (await routes[path]) as Blob
     },
     async post<T>(path: string, body?: unknown) {
       calls.push({ method: 'POST', path, body })
