@@ -367,7 +367,6 @@ export function Facts(props: { items: Fact[]; grouping?: 'rows' }) {
   )
 }
 
-/** A 0–1 fill that warns past 70% and turns red past 90%. */
 /** A bar from 0 to 1 that turns amber from `warnAt` (0.7 unless given) and red above 0.9. */
 export function Meter(props: { value: number; label: string; warnAt?: number }) {
   const value = () => Math.max(0, Math.min(1, props.value || 0))
