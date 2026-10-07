@@ -11,3 +11,9 @@ export type LineMarkerSet = { kind: LineMarkerKind; ranges: LineRange[] }
  * text the markers belong to; it is null, with no markers, when the file on disk isn't that text.
  */
 export type LineMarkers = { revision: string | null; markers: LineMarkerSet[] }
+
+/**
+ * The answer to `GET …/editor/working-line?path=&line=&from=`: where `line` of the file, numbered as
+ * at commit `from` or in the index when `from` is `index`, sits in the file on disk.
+ */
+export type WorkingLine = { line: number }

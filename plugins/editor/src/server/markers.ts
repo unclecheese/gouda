@@ -97,6 +97,33 @@ export function translateLineRanges(ranges: readonly LineRange[], patch: string)
   return normalizeRanges(out)
 }
 
+/**
+ * Where line `line` of a file's old side sits on the new side of a zero-context diff. A line in a
+ * changed block lands on the block's first line, and a deleted line on the line that followed it.
+ */
+export function translateLine(line: number, patch: string): number {
+  const carried = translateLineRanges([{ from: line, to: line }], patch)[0]
+  if (carried) return carried.from
+  const deletion = diffHunks(patch).find((h) => h.newLines === 0 && line >= h.oldStart && line < h.oldStart + h.oldLines)
+  return deletion ? deletion.newStart + 1 : line
+}
+
+/**
+ * `line` of the file at `path` as numbered at commit `from`, or in the index, carried onto the file on
+ * disk. A commit git doesn't have can't be followed, so the line stays as it is.
+ */
+export async function workingLine(git: Git, worktree: Worktree, path: string, line: number, from: string): Promise<number> {
+  const cwd = worktree.path
+  const base: string[] = []
+  if (from !== 'index') {
+    const commit = await git.tryRun(cwd, ['rev-parse', '--verify', '--quiet', `${from}^{commit}`])
+    if (!commit) return line
+    base.push(commit)
+  }
+  const patch = await git.run(cwd, ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--unified=0', ...base, '--', `:(literal)${path}`])
+  return translateLine(line, patch)
+}
+
 const wholeFile = async (abs: string): Promise<LineRange[]> => {
   const text = await readFile(abs, 'utf8')
   const lines = text.split('\n').length - (text.endsWith('\n') ? 1 : 0)
