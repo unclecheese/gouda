@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from 'solid-js'
-import { EmptyState, StatusDot } from '@gouda/ui/kit.tsx'
+import { ConfirmButton, EmptyState, StatusDot } from '@gouda/ui/kit.tsx'
 import type {
   WorkflowCatalog,
   WorkflowRun,
@@ -12,7 +12,7 @@ import type {
 import { orderSteps } from '../graph-order.ts'
 import { isWorkflowStepEvent } from '../step-events.ts'
 import { errorText, type WorkflowsApi } from './api.ts'
-import { ago, kindLabel, runElapsed, statusLabel, statusTone, stepElapsed } from './run-display.ts'
+import { ago, isLiveRun, kindLabel, runElapsed, statusLabel, statusTone, stepElapsed } from './run-display.ts'
 import { StepDetail } from './StepDetail.tsx'
 import type { StepSessions } from './steps/bodies.ts'
 import { rememberedRun, rememberRun } from './view-state.ts'
@@ -37,6 +37,8 @@ export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; se
   const [chosenStepId, setChosenStepId] = createSignal<string | null>(null)
   const [tails, setTails] = createSignal<Record<string, string>>({})
   const [labels, setLabels] = createSignal<Record<string, string>>({})
+  const [busy, setBusy] = createSignal(false)
+  const [actionError, setActionError] = createSignal<string | null>(null)
   const [now, setNow] = createSignal(Date.now())
   const ticker = setInterval(() => setNow(Date.now()), 1000)
   onCleanup(() => clearInterval(ticker))
@@ -84,6 +86,7 @@ export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; se
     setDetail(null)
     setChosenStepId(null)
     setTails({})
+    setActionError(null)
     if (!runId) return
     rememberRun(props.worktreeId, runId)
     void loadDetail(runId)
@@ -111,6 +114,23 @@ export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; se
   })
   const stepName = (stepId: string) => steps().find((candidate) => candidate.stepId === stepId)?.name ?? stepId
   const step = createMemo(() => steps().find((candidate) => candidate.stepId === chosenStepId()) ?? defaultStep(rows().map((row) => row.step)))
+  createEffect(on(() => step()?.stepId, () => setActionError(null), { defer: true }))
+
+  /** Cancel, kill or retry on the selected run. The events that follow redraw it; a refusal shows beside the step. */
+  const act = async (action: 'cancel' | 'kill' | 'retry', stepId?: string) => {
+    const runId = selectedRunId()
+    if (!runId) return
+    setBusy(true)
+    setActionError(null)
+    try {
+      await props.api.post(`/v1/workflow-runs/${encodeURIComponent(runId)}/${action}`, stepId ? { stepId } : {})
+      if (selectedRunId() === runId) void loadDetail(runId)
+    } catch (error) {
+      if (selectedRunId() === runId) setActionError(errorText(error))
+    } finally {
+      setBusy(false)
+    }
+  }
 
   return (
     <div class="workflows-tool">
@@ -171,6 +191,9 @@ export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; se
               <StatusDot tone={statusTone(run().status)} />
               <span>{statusLabel(run().status)}</span>
               <span class="workflows-footer-elapsed">{runElapsed(run(), now())}</span>
+              <Show when={isLiveRun(run())}>
+                <ConfirmButton variant="quiet" confirmLabel="Cancel run?" disabled={busy()} onConfirm={() => void act('cancel')}>Cancel run</ConfirmButton>
+              </Show>
             </div>
           )}
         </Show>
@@ -185,6 +208,10 @@ export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; se
               tail={tails()[step()?.stepId ?? ''] ?? ''}
               now={now()}
               kindLabel={labelFor}
+              busy={busy()}
+              error={actionError()}
+              onKill={(stepId) => void act('kill', stepId)}
+              onRetry={(stepId) => void act('retry', stepId)}
               sessions={props.sessions}
               onError={props.onError}
             />

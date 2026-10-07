@@ -176,6 +176,14 @@ export class WorkflowStore {
     return row ? toStep(row) : undefined
   }
 
+  /** Removes a worktree's runs and their steps. */
+  deleteRuns(worktreeId: string): void {
+    this.#db.transaction(() => {
+      this.#db.run('DELETE FROM workflow_steps WHERE run_id IN (SELECT id FROM workflow_runs WHERE worktree_id = ?)', worktreeId)
+      this.#db.run('DELETE FROM workflow_runs WHERE worktree_id = ?', worktreeId)
+    })
+  }
+
   updateRun(id: string, patch: RunPatch): void {
     const { sql, params } = assignments(patch, RUN_COLUMNS)
     this.#db.run(`UPDATE workflow_runs SET ${sql} WHERE id = ?`, ...params, id)

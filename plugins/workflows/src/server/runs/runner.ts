@@ -5,7 +5,10 @@ import type { StepKindEntry } from '../kinds.ts'
 import { StepExecution, type FinishStatus } from '../steps/execution.ts'
 import type { RunRecord, WorkflowStore } from '../store.ts'
 import type { Handoffs } from './handoffs.ts'
+import { reconcileRuns } from './recovery.ts'
+import { retryStep, type RetryOutcome } from './retry.ts'
 import { RunState, TERMINAL_RUN, TERMINAL_STEP } from './state.ts'
+import { RunTermination } from './termination.ts'
 
 export type GateResolution = 'resolved' | 'not-found' | 'already-resolved'
 
@@ -23,6 +26,9 @@ const FINISHED_NOTICE: Partial<Record<FinishStatus, [WorkflowNotice['kind'], str
 export class WorkflowRunner {
   readonly state: RunState
   readonly #execution: StepExecution
+  readonly #termination: RunTermination
+  /** Settles once the restart sweep has run. Anything that changes a run waits for it, so it can't race the sweep. */
+  reconciled: Promise<void> = Promise.resolve()
   readonly #handoffs: Handoffs
   // Ticks computing right now, and runs owed another tick because something settled meanwhile. The
   // guard means "a tick is computing", never "a step is executing".
@@ -42,6 +48,24 @@ export class WorkflowRunner {
       handoff: (run, stepName, text) => handoffs.write(run, stepName, text),
       finishRun: (runId, status, error) => this.finishRun(runId, status, error),
     })
+    this.#termination = new RunTermination({
+      state: this.state,
+      abortRun: (runId) => this.#execution.abortRun(runId),
+      abortStep: (runId, stepId) => this.#execution.abortStep(runId, stepId),
+      finishRun: (runId, status, error) => this.finishRun(runId, status, error),
+    })
+  }
+
+  /** Picks up the runs the last service left live. Called once, when the service starts. */
+  reconcile(): Promise<void> {
+    const services = { state: this.state, termination: this.#termination, finishRun: this.finishRun.bind(this) }
+    this.reconciled = reconcileRuns(services).then((resumed) => {
+      for (const run of resumed) {
+        this.armDeadline(run)
+        void this.tick(run.id)
+      }
+    })
+    return this.reconciled
   }
 
   /** Aborts every handler and leaves the rows for the next start to pick back up. */
@@ -64,6 +88,35 @@ export class WorkflowRunner {
     this.state.announce(runId)
     void this.tick(runId)
     return runId
+  }
+
+  cancelRun(runId: string, reason?: string): Promise<void> {
+    return this.#termination.cancel(runId, reason)
+  }
+
+  killStep(runId: string, stepId: string): Promise<void> {
+    return this.#termination.kill(runId, stepId)
+  }
+
+  retryStep(runId: string, stepId: string): RetryOutcome {
+    const result = retryStep(this.state, runId, stepId)
+    if (result.outcome !== 'retried') return result
+    this.armDeadline(this.state.run(runId)!)
+    void this.tick(runId)
+    return result
+  }
+
+  /** Cancels a worktree's live runs, before its folder goes away. */
+  async cancelWorktreeRuns(worktreeId: string, reason: string): Promise<void> {
+    for (const run of this.state.store.runsIn(['running', 'gated', 'cancelling'])) {
+      if (run.worktreeId === worktreeId) await this.cancelRun(run.id, reason)
+    }
+  }
+
+  /** Forgets a worktree's runs and their steps. */
+  async deleteWorktreeRuns(worktreeId: string): Promise<void> {
+    await this.cancelWorktreeRuns(worktreeId, 'The worktree was deleted.')
+    this.state.store.deleteRuns(worktreeId)
   }
 
   detail(runId: string): WorkflowRunDetail | undefined {
