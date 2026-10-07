@@ -4,6 +4,7 @@ import { Button, EmptyState } from '@gouda/ui/kit.tsx'
 import type { AgentCommand, RequestResolution } from '../contract/events.ts'
 import type { AgentsApi } from './api.ts'
 import { Composer } from './Composer.tsx'
+import type { Drafts } from './drafts.ts'
 import { SessionTabs } from './SessionTabs.tsx'
 import { Transcript } from './Transcript.tsx'
 import type { Transcripts } from './transcripts.ts'
@@ -12,6 +13,7 @@ import './agent.css'
 export function AgentView(props: {
   api: AgentsApi
   transcripts: Transcripts
+  drafts: Drafts
   worktreeName: string
   worktreePath: string
   sessions: Session[]
@@ -88,6 +90,8 @@ export function AgentView(props: {
               placeholder={`Tell Claude what to do in ${props.worktreeName}`}
               running={session.state === 'running'}
               commands={commands()[session.id]}
+              draft={props.drafts.get(session.id)}
+              onDraft={(text) => props.drafts.set(session.id, text)}
               disabled={session.closedAt != null}
               onSend={send}
               onInterrupt={interrupt}
