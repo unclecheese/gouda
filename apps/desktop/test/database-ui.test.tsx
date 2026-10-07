@@ -405,6 +405,35 @@ test("a refused edit shows Postgres's reason and keeps the draft", async () => {
   expect(document.querySelectorAll('.database-grid tbody tr')).toHaveLength(2)
 })
 
+test('a save that fails part way reloads the grid to what the database has, and says why', async () => {
+  const fake = await openUsers()
+  const post = fake.api.post
+  fake.api.post = async <T,>(path: string, body?: unknown) => {
+    if (path.endsWith('/update') && (body as { column: string }).column === 'email') throw new ApiError(422, 'database_error', 'value too long for type character varying(5)')
+    return post<T>(path, body)
+  }
+  fireEvent.click(gridRow(1))
+  await waitFor(() => expect(panel()).toBeTruthy())
+  type('id', '20')
+  type('email', 'a-much-longer-address@example.com')
+  fake.routes['/v1/worktrees/w1/database/rows?schema=public&name=users'] = { ...USERS, rows: [USERS.rows[0], ['20', 'bob@example.com', 'NULL']] }
+  fireEvent.click(within(panel()!).getByText('Save'))
+  expect((await screen.findByRole('alert')).textContent).toContain('value too long')
+  await waitFor(() => expect(gridRow(1).textContent).toContain('20'))
+  expect(gridRow(1).hasAttribute('data-selected')).toBe(true)
+  expect(fields().map((f) => f.value)).toEqual(['20', 'bob@example.com', 'NULL'])
+})
+
+test("a table that fails to open says why and leaves the open table selected, so Add row still targets it", async () => {
+  const fake = await openUsers()
+  fake.routes['/v1/worktrees/w1/database/rows?schema=public&name=accounts'] = new ApiError(422, 'database_error', 'permission denied for table accounts')
+  fireEvent.click(screen.getByText('accounts', { selector: '.database-table' }))
+  expect((await screen.findByRole('alert')).textContent).toContain('permission denied')
+  expect(document.querySelector('.database-table[data-selected]')!.textContent).toBe('users')
+  fireEvent.click(screen.getByText('Add row'))
+  await waitFor(() => expect(panel()!.querySelector('.database-heading')!.textContent).toBe('New row in users'))
+})
+
 test('Add row starts every column NULL and inserts only the columns given a value', async () => {
   const fake = await openUsers()
   fireEvent.click(gridRow(0))

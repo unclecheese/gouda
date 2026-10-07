@@ -138,7 +138,6 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string; proj
     const editor = scratch()
     const expectedText = editor?.text()
     batch(() => {
-      setSelected(table)
       setError(null)
       setActive(null)
       setInserting(false)
@@ -150,6 +149,7 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string; proj
       ])
       if (mine !== selection) return
       batch(() => {
+        setSelected(table)
         setResult(tableResult(page))
         setSource({ table, columns })
       })
@@ -165,48 +165,61 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string; proj
   }
   const sameKey = (a: DatabaseKey, b: DatabaseKey) => Object.keys(a).every((name) => a[name] === b[name])
 
-  /** Runs a row edit, then reloads the table's rows and reopens the row whose key `work` returns, if it's still there. */
-  const write = async (work: (table: DatabaseTable) => Promise<DatabaseKey | null>) => {
+  /**
+   * Runs a row edit, which calls `wrote` after each statement with the key of the row to reopen. Then
+   * reloads the table's rows and reopens that row, if it's still there. An edit that fails after writing
+   * something reloads too, so the grid never shows values the database no longer has.
+   */
+  const write = async (work: (table: DatabaseTable, wrote: (reopen: DatabaseKey | null) => void) => Promise<void>) => {
     const from = source()
     if (!from) return
     const mine = selection
+    const written: { reopen?: DatabaseKey | null } = {}
+    let failure: unknown = null
     setBusy(true)
     try {
-      const reopen = await work(from.table)
-      const page = await props.api.get<DatabaseRows>(`${base}/rows?${query(from.table)}`)
-      if (mine !== selection) return
-      batch(() => {
-        setError(null)
-        setInserting(false)
-        setResult(tableResult(page))
-        const index = reopen ? page.rows.findIndex((row) => sameKey(keyOf(row), reopen)) : -1
-        setActive(index < 0 ? null : index)
-      })
+      await work(from.table, (reopen) => (written.reopen = reopen))
     } catch (e) {
-      if (mine === selection) setError(messageOf(e))
+      failure = e
+    }
+    try {
+      if ('reopen' in written) {
+        const reopen = written.reopen
+        const page = await props.api.get<DatabaseRows>(`${base}/rows?${query(from.table)}`)
+        if (mine !== selection) return
+        batch(() => {
+          setInserting(false)
+          setResult(tableResult(page))
+          const index = reopen ? page.rows.findIndex((row) => sameKey(keyOf(row), reopen)) : -1
+          setActive(index < 0 ? null : index)
+        })
+      }
+    } catch (e) {
+      failure ??= e
     } finally {
       setBusy(false)
     }
+    if (mine === selection) setError(failure === null ? null : messageOf(failure))
   }
 
   const save = (row: DatabaseCell[], edits: Array<[string, DatabaseCell]>) =>
-    write(async (table) => {
+    write(async (table, wrote) => {
       const key = keyOf(row)
       for (const [column, value] of edits) {
         await props.api.post(`${base}/update`, { ...table, column, value, key: { ...key } })
         if (column in key) key[column] = value ?? ''
+        wrote({ ...key })
       }
-      return key
     })
   const insert = (values: Record<string, DatabaseCell>) =>
-    write(async (table) => {
+    write(async (table, wrote) => {
       await props.api.post(`${base}/insert`, { ...table, values })
-      return null
+      wrote(null)
     })
   const remove = (row: DatabaseCell[]) =>
-    write(async (table) => {
+    write(async (table, wrote) => {
       await props.api.post(`${base}/delete`, { ...table, key: keyOf(row) })
-      return null
+      wrote(null)
     })
 
   const run = async () => {
