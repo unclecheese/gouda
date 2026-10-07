@@ -1,0 +1,31 @@
+.context { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.context-head { display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 14px; flex: none; border-bottom: 1px solid var(--stroke-soft); }
+.context-title { font-size: 13px; font-weight: 600; color: var(--ink); }
+.context-summary { flex: 1; min-width: 0; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.context-head .g-icon-button { margin-left: auto; }
+.context-error { padding: 10px 14px 0; flex: none; }
+.context-body { flex: 1; min-height: 0; overflow-y: auto; }
+.context-body > .g-fold:first-child { border-top: 0; }
+.context-empty { padding: 14px; font-size: 12px; color: var(--faint); }
+.context-meta { display: flex; align-items: center; gap: 10px; font-size: 10.5px; color: var(--faint); white-space: nowrap; }
+.context-meta .g-meter { width: 64px; }
+
+.context-item-head { display: flex; align-items: center; gap: 6px; min-height: 26px; }
+.context-item-head .g-icon-button { width: 24px; height: 24px; }
+.context-item-toggle {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 4px;
+  border-radius: 6px; font-size: 12px; color: var(--ink-2); text-align: left; transition: background var(--ease);
+}
+.context-item-toggle:not(:disabled):hover { background: var(--surface-low); }
+.context-item-toggle:disabled { cursor: default; }
+.context-item-toggle:disabled > svg { visibility: hidden; }
+.context-item-label { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.context-item-body { display: flex; flex-direction: column; gap: 4px; padding: 2px 0 8px 21px; }
+.context-detail { font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
+
+.context-text {
+  margin: 0; font-family: var(--font-mono); font-size: 11.5px; line-height: 1.55; color: var(--ink-2);
+  white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
+}
+.context-foot { flex: none; max-height: 45%; overflow-y: auto; }
+.context-block { padding: 10px 12px; border: 1px solid var(--stroke-soft); border-radius: 8px; background: var(--surface-lowest); }

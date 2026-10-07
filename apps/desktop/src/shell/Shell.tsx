@@ -12,6 +12,8 @@ import { ArchiveDialog } from '../views/ArchiveDialog.tsx'
 import { worktreeMenu } from '../state/worktrees.ts'
 import { Agent, createAgentTranscripts } from './Agent.tsx'
 import { Changes } from './Changes.tsx'
+import { Context } from './Context.tsx'
+import { Database } from './Database.tsx'
 import { Docker, DockerTool } from './Docker.tsx'
 import { Editor } from './Editor.tsx'
 import { Notes } from './Notes.tsx'
@@ -58,6 +60,7 @@ export function Shell() {
         <MainPanel
           agent={() => <Agent transcripts={transcripts} />}
           changes={() => <Changes />}
+          context={() => <Context />}
           editor={() => <Editor />}
           notes={() => <Notes />}
           pullRequest={() => <PullRequest />}
@@ -65,6 +68,7 @@ export function Shell() {
           archive={() => <ArchiveView />}
           docker={() => <Docker />}
           dockerTool={() => <DockerTool />}
+          database={() => <Database />}
           usage={() => <UsageMeter limits={app.limits()} />}
           onResumeSession={setResuming}
         />

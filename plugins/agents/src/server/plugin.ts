@@ -2,7 +2,7 @@ import { conflict, notFound } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { ExternalSession } from '../contract/external.ts'
 import { listClaudeSessions } from './claude-sessions.ts'
-import type { ContextProvider } from './context.ts'
+import { ContextSections, type ContextSection } from './context.ts'
 import { claudeLaunch, type AcpLaunch } from './harness.ts'
 import { AgentRuntime } from './runtime.ts'
 import { SessionStore } from './store.ts'
@@ -12,32 +12,27 @@ export type AgentsPluginOptions = {
   launch?: () => AcpLaunch
   /** Replaces reading Claude Code's own sessions, for tests. */
   listClaudeSessions?: (cwd: string) => Promise<ExternalSession[]>
-  /** Asked for text to append to Claude's system prompt whenever a session starts or resumes. */
-  context?: ContextProvider[]
+  /** What Claude is told about a worktree, appended to its system prompt whenever a session starts or resumes. */
+  sections?: ContextSection[]
 }
 
 export function agentsPlugin(options: AgentsPluginOptions = {}): ServerPlugin {
   return {
     id: 'agents',
     init(ctx) {
+      const sections = new ContextSections(options.sections ?? [])
+      const contextOf = (worktreeId: string, include?: string) => {
+        const worktree = ctx.worktrees.get(worktreeId)
+        const project = ctx.projects.get(worktree.projectId)
+        return sections.assemble(worktree, project.githubRepo ?? project.name, sections.include(include))
+      }
       const store = new SessionStore(ctx.dataDir)
       const runtime = new AgentRuntime({
         store,
         events: ctx.events,
         env: ctx.env,
         cwdFor: (worktreeId) => ctx.worktrees.get(worktreeId).path,
-        contextFor: async (worktreeId) => {
-          const worktree = ctx.worktrees.get(worktreeId)
-          const parts = await Promise.all((options.context ?? []).map(async (provide) => {
-            try {
-              return await provide(worktree)
-            } catch (error) {
-              console.error(error)
-              return null
-            }
-          }))
-          return parts.filter((part) => part?.trim()).join('\n\n') || null
-        },
+        contextFor: async (worktreeId) => (await contextOf(worktreeId)).block || null,
         launch: options.launch ?? (() => claudeLaunch(ctx.env, ctx.settings.get().claudePath)),
       })
       ctx.onArchive((worktree) => runtime.stopWorktree(worktree.id))
@@ -59,6 +54,7 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): ServerPlugin {
         const { open, sessions } = await resumable(c.req.param('id'))
         return c.json(sessions.filter((s) => !open.has(s.id)))
       })
+      app.get('/v1/worktrees/:id/context', async (c) => c.json(await contextOf(c.req.param('id'), c.req.query('include'))))
       app.get('/v1/sessions', (c) => c.json(runtime.list(c.req.query('worktreeId'))))
       app.get('/v1/usage/limits', (c) => c.json(runtime.limits()))
       app.get('/v1/sessions/running', (c) => c.json({ count: runtime.list().filter((s) => s.state === 'running' || s.state === 'needs_input').length }))

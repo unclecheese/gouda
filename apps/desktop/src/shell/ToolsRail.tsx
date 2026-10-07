@@ -11,9 +11,9 @@ export const TOOLS: Tool[] = [
   { id: 'changes', icon: 'changes', label: 'Changes', ready: true },
   { id: 'notes', icon: 'notes', label: 'Notes', ready: true },
   { id: 'docker', icon: 'docker', label: 'Docker', ready: true, hidden: (app) => !app.docker(app.worktree()?.id)?.total },
-  { id: 'context', icon: 'context', label: 'Context', ready: false },
+  { id: 'context', icon: 'context', label: 'Context', ready: true },
   { id: 'editor', icon: 'editor', label: 'Editor', ready: true },
-  { id: 'database', icon: 'database', label: 'Database', ready: false },
+  { id: 'database', icon: 'database', label: 'Database', ready: true, hidden: (app) => !app.database(app.worktree()?.id) },
   { id: 'api', icon: 'api', label: 'API', ready: false },
   { id: 'terminal', icon: 'terminal', label: 'Terminal', ready: true },
 ]

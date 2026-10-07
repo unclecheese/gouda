@@ -10,6 +10,7 @@ import { restoreWorktree } from '../state/worktrees.ts'
 export type MainSlots = {
   agent: () => JSX.Element
   changes: () => JSX.Element
+  context: () => JSX.Element
   editor: () => JSX.Element
   notes: () => JSX.Element
   pullRequest: () => JSX.Element
@@ -17,6 +18,7 @@ export type MainSlots = {
   archive: () => JSX.Element
   docker: () => JSX.Element
   dockerTool: () => JSX.Element
+  database: () => JSX.Element
   usage: () => JSX.Element
   onResumeSession(worktree: Worktree): void
 }
@@ -111,9 +113,11 @@ export function MainPanel(props: MainSlots) {
                 <Match when={tool().id === 'agent'}>{props.agent()}</Match>
                 <Match when={tool().id === 'pr'}>{props.pullRequest()}</Match>
                 <Match when={tool().id === 'changes'}>{props.changes()}</Match>
+                <Match when={tool().id === 'context'}>{props.context()}</Match>
                 <Match when={tool().id === 'editor'}>{props.editor()}</Match>
                 <Match when={tool().id === 'terminal'}>{props.terminal()}</Match>
                 <Match when={tool().id === 'docker'}>{props.dockerTool()}</Match>
+                <Match when={tool().id === 'database'}>{props.database()}</Match>
               </Switch>
             </>
           )}
