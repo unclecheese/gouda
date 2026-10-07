@@ -147,6 +147,10 @@
 .usage-segments { display: flex; gap: 2px; }
 .usage-segments span { width: 4px; height: 10px; border-radius: 1px; background: var(--stroke); }
 .usage-segments span[data-on] { background: var(--accent); }
+.usage[data-status="allowed_warning"] .usage-segments span[data-on] { background: var(--warn); }
+.usage[data-status="allowed_warning"] .strong { color: var(--warn-ink); }
+.usage[data-status="rejected"] .usage-segments span[data-on] { background: var(--bad); }
+.usage[data-status="rejected"] .strong { color: var(--bad); }
 .muted { color: var(--faint); }
 .strong { font-weight: 600; }
 

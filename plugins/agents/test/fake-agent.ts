@@ -138,6 +138,12 @@ class FakeAgent implements acp.Agent {
         case 'crash':
           process.exit(3)
           break
+        case 'limit': {
+          const [status, utilization] = rest
+          const rateLimit = { status, rateLimitType: 'five_hour', resetsAt: 1_900_000_000, ...(utilization ? { utilization: Number(utilization) } : {}) }
+          await this.#update(sessionId, { sessionUpdate: 'usage_update', used: 1000, size: 200_000, _meta: { '_claude/rateLimit': rateLimit } } as acp.SessionNotification['update'])
+          break
+        }
         case 'history':
           await this.#say(sessionId, `seen ${this.#sessions[sessionId]}`, 'm4')
           break

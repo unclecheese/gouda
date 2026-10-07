@@ -13,7 +13,6 @@ export type MainSlots = {
   terminal: () => JSX.Element
   archive: () => JSX.Element
   usage: () => JSX.Element
-  onNewSession(): void
   onResumeSession(worktree: Worktree): void
 }
 
@@ -90,9 +89,6 @@ export function MainPanel(props: MainSlots) {
                     <PillAction icon="refresh" title="Restart (coming soon)" disabled />
                   </Pill>
                   {props.usage()}
-                  <Button variant="filled" icon="plus" title="New session (⌘T)" disabled={worktree().provisioning != null || worktree().archivedAt != null} onClick={() => props.onNewSession()}>
-                    new
-                  </Button>
                 </div>
               </div>
               <Switch fallback={<ComingSoon icon={tool().icon} title={tool().label} />}>

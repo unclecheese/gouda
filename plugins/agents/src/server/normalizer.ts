@@ -1,6 +1,7 @@
 // Ported from acorn's acpNormalizer (plugins/agents/src/server/drivers/acpNormalizer.ts @ 4311a678e),
 // trimmed to what Gouda's transcript renders: no subagent roster, web activity or config options.
 import type { CreateElicitationRequest, CreateElicitationResponse, RequestPermissionRequest, SessionUpdate, ToolCallContent, ToolCallLocation } from '@agentclientprotocol/sdk'
+import type { PlanLimit } from '../contract/limits.ts'
 import type { AgentEvent, AgentPermissionOption, AgentToolCall } from '../contract/events.ts'
 import { formElicitationResponse, normalizeFormElicitation } from './formElicitation.ts'
 import { diffHunks, hunksText } from './patchText.ts'
@@ -104,6 +105,21 @@ function acpFileChanges(blocks: readonly ToolCallContent[], locations: readonly 
   })
 }
 
+const LIMIT_STATUSES = new Set(['allowed', 'allowed_warning', 'rejected'])
+
+/** Claude's rate-limit info rides on usage updates: utilization is a 0–1 fraction and resetsAt is in epoch seconds. */
+function planLimit(raw: unknown): Omit<PlanLimit, 'at'> | null {
+  if (!raw || typeof raw !== 'object') return null
+  const info = raw as { status?: unknown; rateLimitType?: unknown; utilization?: unknown; resetsAt?: unknown }
+  if (typeof info.status !== 'string' || !LIMIT_STATUSES.has(info.status)) return null
+  return {
+    window: typeof info.rateLimitType === 'string' ? info.rateLimitType : 'unknown',
+    status: info.status as PlanLimit['status'],
+    utilization: typeof info.utilization === 'number' ? Math.round(info.utilization * 100) : null,
+    resetsAt: typeof info.resetsAt === 'number' ? info.resetsAt * 1000 : null,
+  }
+}
+
 export function normalizeAcpUpdate(update: SessionUpdate): AgentEvent[] {
   switch (update.sessionUpdate) {
     case 'user_message_chunk':
@@ -148,11 +164,16 @@ export function normalizeAcpUpdate(update: SessionUpdate): AgentEvent[] {
     }
     case 'plan':
       return [{ type: 'plan', entries: update.entries.map((entry, index) => ({ id: `plan-${index}`, text: entry.content, status: entry.status })) }]
-    case 'usage_update':
-      return [{
-        type: 'usage',
-        usage: { contextUsed: update.used, contextSize: update.size, cost: update.cost ? { amount: update.cost.amount, currency: update.cost.currency } : undefined },
-      }]
+    case 'usage_update': {
+      const limit = planLimit(update._meta?.['_claude/rateLimit'])
+      return [
+        {
+          type: 'usage',
+          usage: { contextUsed: update.used, contextSize: update.size, cost: update.cost ? { amount: update.cost.amount, currency: update.cost.currency } : undefined },
+        },
+        ...(limit ? [{ type: 'plan_limit', limit } as const] : []),
+      ]
+    }
     case 'session_info_update':
       return update.title ? [{ type: 'session_title', title: update.title }] : []
     default:

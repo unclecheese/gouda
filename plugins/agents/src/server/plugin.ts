@@ -45,6 +45,7 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): ServerPlugin {
         return c.json(sessions.filter((s) => !open.has(s.id)))
       })
       app.get('/v1/sessions', (c) => c.json(runtime.list(c.req.query('worktreeId'))))
+      app.get('/v1/usage/limits', (c) => c.json(runtime.limits()))
       app.get('/v1/sessions/running', (c) => c.json({ count: runtime.list().filter((s) => s.state === 'running' || s.state === 'needs_input').length }))
       app.post('/v1/worktrees/:id/sessions', async (c) => {
         const worktree = ctx.worktrees.get(c.req.param('id'))

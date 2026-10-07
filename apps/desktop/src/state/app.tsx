@@ -2,6 +2,7 @@ import { createContext, createMemo, createSignal, onCleanup, useContext, type Pa
 import { createStore, reconcile } from 'solid-js/store'
 import type { GitStatus, Project, PullRequest, Session, SessionState, Settings, Worktree } from '@gouda/protocol/domain.ts'
 import { mergeStates } from '@gouda/core/agent-state.ts'
+import type { PlanLimit } from '@gouda/plugin-agents/contract/limits.ts'
 import type { Toast } from '@gouda/ui/kit.tsx'
 import type { ApiClient } from '../api/client.ts'
 import { playNeedsInputChime } from './chime.ts'
@@ -69,6 +70,8 @@ function createApp(api: ApiClient) {
   void refresh()
   const [settings, setSettings] = createSignal<Settings | null>(null)
   api.get<Settings>('/v1/settings').then(setSettings, fail)
+  const [limits, setLimits] = createSignal<PlanLimit[]>([])
+  api.get<PlanLimit[]>('/v1/usage/limits').then(setLimits, fail)
   const unsubscribers = [
     api.on('projects:changed', () => void loadProjects().catch(fail)),
     api.on('worktrees:changed', () => void loadWorktrees().catch(fail)),
@@ -80,6 +83,7 @@ function createApp(api: ApiClient) {
       else setData('sessions', data.sessions.length, session)
     }),
     api.on('settings:changed', (next: Settings) => setSettings(next)),
+    api.on('agents:limits', (next: PlanLimit[]) => setLimits(next)),
     api.on('agents:sessions-changed', () => void loadSessions().catch(fail)),
     api.on('git:status', (payload: { worktreeId: string; status: GitStatus }) => setData('git', payload.worktreeId, payload.status)),
     api.on('github:prs', (prs: Record<string, PullRequest>) => setData('prs', reconcile(prs))),
@@ -102,6 +106,7 @@ function createApp(api: ApiClient) {
     fail,
     refresh,
     settings,
+    limits,
     sessionsFor,
     session,
     stateOf,

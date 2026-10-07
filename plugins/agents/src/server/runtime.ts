@@ -1,6 +1,7 @@
 import type { Session, SessionState } from '@gouda/protocol/domain.ts'
 import type { EventBus } from '@gouda/server/events.ts'
 import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
+import type { PlanLimit } from '../contract/limits.ts'
 import type { AgentEvent, AgentEventRecord, AgentToolCall } from '../contract/events.ts'
 import { startAcpSession, type DriverSession } from './acp-session.ts'
 import type { AcpLaunch } from './harness.ts'
@@ -44,6 +45,10 @@ export class AgentRuntime {
 
   list(worktreeId?: string): Session[] {
     return this.#deps.store.list(worktreeId)
+  }
+
+  limits(): PlanLimit[] {
+    return this.#deps.store.limits()
   }
 
   transcript(sessionId: string): AgentEventRecord[] {
@@ -222,6 +227,9 @@ export class AgentRuntime {
       }
       case 'usage':
         this.#deps.events.publish('agents:usage', { sessionId, usage: event.usage })
+        return
+      case 'plan_limit':
+        this.#deps.events.publish('agents:limits', this.#deps.store.recordLimit(event.limit))
         return
       case 'turn_completed':
         return

@@ -9,7 +9,6 @@ import { ProjectSettingsDialog } from '../views/ProjectSettingsDialog.tsx'
 import { ResumeSessionDialog } from '../views/ResumeSessionDialog.tsx'
 import { ArchiveView } from '../views/ArchiveView.tsx'
 import { worktreeMenu } from '../state/worktrees.ts'
-import { newSession } from '../state/sessions.ts'
 import { Agent, createAgentTranscripts } from './Agent.tsx'
 import { Changes } from './Changes.tsx'
 import { Terminal } from './Terminal.tsx'
@@ -55,8 +54,7 @@ export function Shell() {
           changes={() => <Changes />}
           terminal={() => <Terminal />}
           archive={() => <ArchiveView />}
-          usage={() => <UsageMeter percent={null} title="Usage (coming soon)" />}
-          onNewSession={() => void newSession(app)}
+          usage={() => <UsageMeter limits={app.limits()} />}
           onResumeSession={setResuming}
         />
         <ToolsRail />

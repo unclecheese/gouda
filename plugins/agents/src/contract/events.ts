@@ -1,3 +1,4 @@
+import type { PlanLimit } from './limits.ts'
 // Normalized transcript events, a trimmed copy of acorn's AgentNormalizedEvent
 // (plugins/agents/src/contract/wire.ts @ 4311a678e).
 
@@ -42,6 +43,7 @@ export type AgentEvent =
   | { type: 'tool'; tool: AgentToolCall }
   | { type: 'plan'; entries: AgentPlanEntry[] }
   | { type: 'usage'; usage: AgentUsage }
+  | { type: 'plan_limit'; limit: Omit<PlanLimit, 'at'> }
   | { type: 'request'; requestId: string; kind: AgentRequestKind; title: string; detail?: string; options?: AgentPermissionOption[]; questions?: AgentQuestion[]; resolution?: unknown }
   | { type: 'request_resolved'; requestId: string; resolution: unknown }
   | { type: 'file_change'; path: string; patch: string; changeId: string; snippet?: boolean }

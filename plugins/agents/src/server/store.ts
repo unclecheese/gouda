@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { Session, SessionState } from '@gouda/protocol/domain.ts'
 import { openDatabase, type Database, type Row } from '@gouda/server/db.ts'
 import type { AgentEvent, AgentEventRecord } from '../contract/events.ts'
+import type { PlanLimit } from '../contract/limits.ts'
 
 const MIGRATIONS = [
   `CREATE TABLE sessions (
@@ -24,6 +25,7 @@ const MIGRATIONS = [
     PRIMARY KEY (session_id, seq)
   );`,
   `ALTER TABLE sessions ADD COLUMN title_locked INTEGER NOT NULL DEFAULT 0;`,
+  `CREATE TABLE plan_limits (window TEXT PRIMARY KEY, payload TEXT NOT NULL);`,
 ]
 
 const toSession = (row: Row): Session => ({
@@ -43,6 +45,19 @@ export class SessionStore {
 
   constructor(dataDir: string) {
     this.db = openDatabase(dataDir, 'agents.sqlite', MIGRATIONS)
+  }
+
+  limits(): PlanLimit[] {
+    return this.db.all<{ payload: string }>('SELECT payload FROM plan_limits ORDER BY window').map((r) => JSON.parse(r.payload))
+  }
+
+  /** Records a reading. One without a utilization keeps the last known figure while the window hasn't reset. */
+  recordLimit(reading: Omit<PlanLimit, 'at'>): PlanLimit[] {
+    const previous = this.limits().find((l) => l.window === reading.window)
+    const utilization = reading.utilization ?? (previous && previous.resetsAt === reading.resetsAt ? previous.utilization : null)
+    const limit: PlanLimit = { ...reading, utilization, at: Date.now() }
+    this.db.run('INSERT INTO plan_limits (window, payload) VALUES (?, ?) ON CONFLICT(window) DO UPDATE SET payload = excluded.payload', limit.window, JSON.stringify(limit))
+    return this.limits()
   }
 
   list(worktreeId?: string): Session[] {
