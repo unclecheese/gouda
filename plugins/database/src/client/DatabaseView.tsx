@@ -25,7 +25,7 @@ import {
   type DatabaseTable,
 } from '../contract.ts'
 import { relation } from '../sql.ts'
-import { savedQueryLabel, type DatabaseApi } from './api.ts'
+import { matchingQueries, savedQueryLabel, type DatabaseApi } from './api.ts'
 import { sqlCompletions } from './completions.ts'
 import { GenerateSqlDialog } from './GenerateSqlDialog.tsx'
 import { RowDetail } from './RowDetail.tsx'
@@ -323,7 +323,7 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string; proj
           icon="history"
           placeholder="Filter saved queries…"
           emptyText="No saved queries. Use Save to keep the one in the editor."
-          results={(query) => savedQueries().filter((q) => `${q.name}\n${q.notes}`.toLowerCase().includes(query.trim().toLowerCase()))}
+          results={(filter) => matchingQueries(savedQueries(), filter)}
           rowLabel={savedQueryLabel}
           onSelect={loadQuery}
           onRemove={(query) => void deleteQuery(query)}
