@@ -44,7 +44,7 @@ export function EditorView(props: {
 }) {
   const base = `/v1/worktrees/${props.worktreeId}/editor`
   const query = (path: string) => `?path=${encodeURIComponent(path)}`
-  const { pool, viewStates } = editorSession(props.api, props.worktreeId)
+  const { pool, viewStates, expanded } = editorSession(props.api, props.worktreeId)
   const [missing, setMissing] = createSignal(false)
   const [tabs, setTabs] = createSignal<OpenTabs>(readTabs(props.worktreeId))
   const [documents, setDocuments] = createSignal<Record<string, CodeDocument>>(
@@ -248,6 +248,7 @@ export function EditorView(props: {
             <FileTree
               ref={(handle) => (tree = handle)}
               list={list}
+              expanded={expanded}
               selected={active()}
               reveal={reveal()}
               onOpen={(path) => update(openTab(tabs(), path, true))}

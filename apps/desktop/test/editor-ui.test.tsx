@@ -5,7 +5,7 @@ import type { LineMarkers } from '@gouda/plugin-editor/contract/markers.ts'
 import { markedLines } from '@gouda/plugin-editor/client/line-markers.ts'
 import { codeEditor } from '@gouda/ui/code-editor/testing.ts'
 import { ApiError } from '../src/api/client.ts'
-import { E, list, listing, mountEditor, mountShell, openFile, read, row, tree, writes } from './editor-support.tsx'
+import { E, list, listing, mountEditor, mountShell, openFile, openTool, read, row, tree, writes } from './editor-support.tsx'
 
 const menu = vi.hoisted(() => ({ handler: null as ((event: { payload: string }) => void) | null }))
 vi.mock('@tauri-apps/api/event', () => ({
@@ -441,4 +441,15 @@ test('a git status change leaves an edited file without markers until it is save
   await new Promise((resolve) => setTimeout(resolve, 20))
   expect(marked()).toEqual([])
   expect(reads(fake.calls, markers('README.md', text3))).toHaveLength(1)
+})
+
+test('open folders stay open across a tool switch', async () => {
+  await mountEditor(files)
+  fireEvent.click(await waitFor(() => row('src')))
+  await waitFor(() => expect(row('a.ts')).toBeTruthy())
+  await openTool('Notes')
+  await waitFor(() => expect(screen.queryByRole('region', { name: 'Files' })).toBeNull())
+  await openTool('Editor')
+  await waitFor(() => expect(row('a.ts')).toBeTruthy())
+  expect(row('src').getAttribute('aria-expanded')).toBe('true')
 })
