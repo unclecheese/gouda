@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { ChangedFile } from '../contract/changes.ts'
-import { diffLines, expandGap, sections, splitPath, statusLetter, withGaps } from './model.ts'
+import { diffLines, expandGap, firstChangedLine, sections, splitPath, statusLetter, withGaps } from './model.ts'
 
 const file = (path: string, staged: ChangedFile['staged'], unstaged: ChangedFile['unstaged']): ChangedFile => ({ path, staged, unstaged, additions: 0, deletions: 0 })
 
@@ -62,4 +62,11 @@ test('gaps mark the lines a diff leaves out, and expand from the full text', () 
   ])
   expect(expandGap({ kind: 'gap', from: 11, to: null, oldFrom: 10 }, text).map((l) => l.kind === 'context' && l.old)).toEqual([10, 11])
   expect(withGaps(diffLines(''))).toEqual([])
+})
+
+test('the first changed line is the first added line, or where the first deletion was', () => {
+  expect(firstChangedLine(diffLines(['@@ -3,3 +3,3 @@', ' three', '-four', '+4', ' five'].join('\n')))).toBe(4)
+  expect(firstChangedLine(diffLines(['@@ -3,3 +3,2 @@', ' three', '-four', ' five', '@@ -9 +8,2 @@', '+eight'].join('\n')))).toBe(4)
+  expect(firstChangedLine(diffLines(['@@ -1,2 +0,0 @@', '-one', '-two'].join('\n')))).toBe(1)
+  expect(firstChangedLine(diffLines(''))).toBeUndefined()
 })
