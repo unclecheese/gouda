@@ -16,7 +16,8 @@
 // Session ids starting `ext-` stand for sessions started outside Gouda: loading one replays a short
 // history, the way Claude Code replays a resumed session.
 //
-// Each new or loaded session's `_meta` is appended to starts.jsonl in FAKE_AGENT_STATE.
+// Each new or loaded session's `_meta` is appended to starts.jsonl in FAKE_AGENT_STATE, and each
+// prompt's text to prompts.jsonl.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Readable, Writable } from 'node:stream'
@@ -28,6 +29,8 @@ const load = (): Record<string, number> => (statePath && existsSync(statePath) ?
 const save = (sessions: Record<string, number>) => statePath && writeFileSync(statePath, JSON.stringify(sessions))
 const recordStart = (method: 'new' | 'load', meta: unknown) =>
   stateDir && appendFileSync(join(stateDir, 'starts.jsonl'), `${JSON.stringify({ method, meta: meta ?? null })}\n`)
+const recordPrompt = (sessionId: string, text: string) =>
+  stateDir && appendFileSync(join(stateDir, 'prompts.jsonl'), `${JSON.stringify({ sessionId, text })}\n`)
 
 class FakeAgent implements acp.Agent {
   readonly #conn: acp.AgentSideConnection
@@ -80,6 +83,7 @@ class FakeAgent implements acp.Agent {
   async prompt(params: acp.PromptRequest): Promise<acp.PromptResponse> {
     const { sessionId } = params
     const text = params.prompt.map((b) => (b.type === 'text' ? b.text : '')).join('').trim()
+    recordPrompt(sessionId, text)
     this.#sessions[sessionId] = (this.#sessions[sessionId] ?? 0) + 1
     save(this.#sessions)
     const turn = new AbortController()

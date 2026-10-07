@@ -26,14 +26,9 @@ export async function bootWithAgents(options: {
 } = {}) {
   const agentState = options.agentState ?? (await mkdtemp(join(tmpdir(), 'gouda-fake-agent-')))
   const fake = { launch: () => ({ file: process.execPath, args: [FAKE_AGENT], env: { FAKE_AGENT_STATE: agentState, ...options.agentEnv } }) }
-  const svc = await bootService({
-    dataDir: options.dataDir,
-    plugins: [
-      agentsPlugin({ ...(options.launch ?? fake), listClaudeSessions: async () => options.claudeSessions ?? [], sections: options.sections }),
-      ...(options.plugins ?? []),
-    ],
-  })
-  return { svc, agentState }
+  const agents = agentsPlugin({ ...(options.launch ?? fake), listClaudeSessions: async () => options.claudeSessions ?? [], sections: options.sections })
+  const svc = await bootService({ dataDir: options.dataDir, plugins: [agents, ...(options.plugins ?? [])] })
+  return { svc, agentState, agents }
 }
 
 export type SessionStart = { method: 'new' | 'load'; meta: { systemPrompt?: { append?: string } } | null }
@@ -46,6 +41,13 @@ export const sessionStarts = (agentState: string): SessionStart[] => {
   const file = join(agentState, 'starts.jsonl')
   if (!existsSync(file)) return []
   return readFileSync(file, 'utf8').split('\n').slice(0, -1).map((line) => JSON.parse(line) as SessionStart)
+}
+
+/** Every prompt the fake agent was sent, in order, with the agent's own id for the session it went to. */
+export const promptsReceived = (agentState: string): { sessionId: string; text: string }[] => {
+  const file = join(agentState, 'prompts.jsonl')
+  if (!existsSync(file)) return []
+  return readFileSync(file, 'utf8').split('\n').slice(0, -1).map((line) => JSON.parse(line) as { sessionId: string; text: string })
 }
 
 export async function primaryWorktree(svc: TestService): Promise<Worktree> {
