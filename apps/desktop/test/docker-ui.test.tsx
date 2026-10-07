@@ -1,8 +1,9 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import type { Project, Worktree } from '@gouda/protocol/domain.ts'
 import type { DockerContainerSummary } from '@gouda/plugin-docker/contract.ts'
 import { StaticServiceProvider } from '../src/api/service.tsx'
+import { App } from '../src/App.tsx'
 import { AppProvider } from '../src/state/app.tsx'
 import { Shell } from '../src/shell/Shell.tsx'
 import { fakeApi } from './fake-api.ts'
@@ -104,4 +105,108 @@ test('the list reloads when containers change', async () => {
   fake.emit('docker:changed', { scopes: ['images'] })
   fake.emit('docker:changed', { scopes: ['containers'] })
   await waitFor(() => expect(rowNames()).toEqual(['web', 'worker']))
+})
+
+const rowFor = (name: string) => [...document.querySelectorAll<HTMLElement>('.docker-row')].find((r) => r.querySelector('.docker-row-name')?.textContent === name)!
+const SETTINGS = { claudePath: null, createWorktreeCommand: null, removeWorktreeCommand: null, needsInputSound: null, dockerConfirmDestructive: null, dockerShowStopped: null }
+
+test('container rows start, stop and remove, arming before a remove', async () => {
+  const fake = mount({
+    '/v1/docker/info': INFO,
+    '/v1/docker/containers': [box('web'), box('idle', { state: 'exited', status: 'Exited (0) 1 hour ago' })],
+  })
+  await openDocker()
+  await waitFor(() => expect(rowFor('web')).toBeTruthy())
+  fireEvent.click(within(rowFor('web')).getByTitle('Stop'))
+  fireEvent.click(within(rowFor('idle')).getByTitle('Start'))
+  await waitFor(() => expect(fake.calls).toContainEqual({ method: 'POST', path: '/v1/docker/containers/idle-id/action', body: { action: 'start' } }))
+  expect(fake.calls).toContainEqual({ method: 'POST', path: '/v1/docker/containers/web-id/action', body: { action: 'stop' } })
+  const remove = within(rowFor('web')).getByTitle('Remove container')
+  fireEvent.click(remove)
+  expect(remove.textContent).toBe('Remove container?')
+  expect(fake.calls.some((c) => c.path.endsWith('/remove'))).toBe(false)
+  fireEvent.click(remove)
+  await waitFor(() => expect(fake.calls).toContainEqual({ method: 'POST', path: '/v1/docker/containers/web-id/remove', body: { force: true } }))
+  fireEvent.click(within(rowFor('idle')).getByTitle('Remove container'))
+  fireEvent.click(within(rowFor('idle')).getByTitle('Remove container'))
+  await waitFor(() => expect(fake.calls).toContainEqual({ method: 'POST', path: '/v1/docker/containers/idle-id/remove', body: { force: false } }))
+})
+
+test('with asking twice switched off, destructive actions act on the first press', async () => {
+  const fake = mount({ '/v1/settings': { ...SETTINGS, dockerConfirmDestructive: false }, '/v1/docker/info': INFO, '/v1/docker/containers': [box('web')] })
+  await openDocker()
+  await waitFor(() => expect(rowFor('web')).toBeTruthy())
+  fireEvent.click(within(rowFor('web')).getByTitle('Remove container'))
+  await waitFor(() => expect(fake.calls).toContainEqual({ method: 'POST', path: '/v1/docker/containers/web-id/remove', body: { force: true } }))
+})
+
+test('project rows stop, start and remove the whole project', async () => {
+  const fake = mount({
+    '/v1/docker/info': INFO,
+    '/v1/docker/containers': [
+      box('shop-web-1', { composeProject: 'shop', composeService: 'web' }),
+      box('old-db-1', { composeProject: 'old', composeService: 'db', state: 'exited', status: 'Exited (0) 1 day ago' }),
+    ],
+  })
+  await openDocker()
+  await waitFor(() => expect(rowFor('shop')).toBeTruthy())
+  fireEvent.click(within(rowFor('shop')).getByTitle('Stop project'))
+  fireEvent.click(within(rowFor('old')).getByTitle('Start project'))
+  const remove = within(rowFor('shop')).getByTitle('Remove this project. Its containers and networks go. Volumes stay.')
+  fireEvent.click(remove)
+  expect(remove.textContent).toBe('Remove project?')
+  fireEvent.click(remove)
+  await waitFor(() => expect(fake.calls).toContainEqual({ method: 'POST', path: '/v1/docker/compose/action', body: { project: 'shop', action: 'down' } }))
+  expect(fake.calls).toContainEqual({ method: 'POST', path: '/v1/docker/compose/action', body: { project: 'shop', action: 'stop' } })
+  expect(fake.calls).toContainEqual({ method: 'POST', path: '/v1/docker/compose/action', body: { project: 'old', action: 'start' } })
+})
+
+test('projects whose worktree is gone are left over, and can all be removed', async () => {
+  const fake = mount({
+    '/v1/docker/info': INFO,
+    '/v1/docker/containers': [
+      box('a-web-1', { composeProject: 'a', composeService: 'web', workingDirMissing: true }),
+      box('b-web-1', { composeProject: 'b', composeService: 'web', workingDirMissing: true, state: 'exited' }),
+      box('c-web-1', { composeProject: 'c', composeService: 'web', workingDirMissing: false }),
+    ],
+  })
+  await openDocker()
+  await waitFor(() => expect(rowFor('a')).toBeTruthy())
+  expect(within(rowFor('a')).getByText('Left over').title).toBe('Its worktree was deleted')
+  expect(within(rowFor('c')).queryByText('Left over')).toBeNull()
+  expect(screen.getByText('2 projects left over from deleted worktrees')).toBeTruthy()
+  fireEvent.click(screen.getByText('Remove them'))
+  fireEvent.click(screen.getByText('Remove stale projects?'))
+  await waitFor(() => expect(fake.calls.filter((c) => c.path === '/v1/docker/compose/action').map((c) => c.body)).toEqual([
+    { project: 'a', action: 'down' },
+    { project: 'b', action: 'down' },
+  ]))
+})
+
+test('stopped containers can be left out', async () => {
+  mount({
+    '/v1/settings': { ...SETTINGS, dockerShowStopped: false },
+    '/v1/docker/info': INFO,
+    '/v1/docker/containers': [box('web'), box('idle', { state: 'exited' })],
+  })
+  await openDocker()
+  await waitFor(() => expect(rowNames()).toEqual(['web']))
+  expect(screen.queryByText('Stopped')).toBeNull()
+})
+
+test('Settings has the Docker switches and the engine status', async () => {
+  const fake = fakeApi({
+    '/v1/projects': [project], '/v1/worktrees': [worktree], '/v1/git/status': {}, '/v1/github/prs': {},
+    '/v1/sessions': [], '/v1/sessions/running': { count: 0 }, '/v1/github/account': { connected: false }, '/v1/docker/info': INFO,
+  })
+  render(() => <StaticServiceProvider client={fake.api}><App /></StaticServiceProvider>)
+  await screen.findByText('main', { selector: '.wt-name' })
+  fireEvent.keyDown(window, { key: ',', metaKey: true })
+  expect(await screen.findByText('Docker engine: Running, version 29.1.0 (orbstack)')).toBeTruthy()
+  const ask = screen.getByLabelText('Ask twice before destructive actions') as HTMLInputElement
+  expect(ask.checked).toBe(true)
+  fireEvent.click(ask)
+  fireEvent.click(screen.getByLabelText('Show stopped containers in the Docker list'))
+  await waitFor(() => expect(fake.calls).toContainEqual({ method: 'PATCH', path: '/v1/settings', body: { dockerShowStopped: false } }))
+  expect(fake.calls).toContainEqual({ method: 'PATCH', path: '/v1/settings', body: { dockerConfirmDestructive: false } })
 })

@@ -3,8 +3,8 @@ import type { Database } from './db.ts'
 import type { EventBus } from './events.ts'
 import { badRequest } from './http.ts'
 
-const KEYS = ['claudePath', 'createWorktreeCommand', 'removeWorktreeCommand', 'needsInputSound'] as const satisfies Array<keyof Settings>
-const BOOLEANS: ReadonlySet<string> = new Set(['needsInputSound'])
+const KEYS = ['claudePath', 'createWorktreeCommand', 'removeWorktreeCommand', 'needsInputSound', 'dockerConfirmDestructive', 'dockerShowStopped'] as const satisfies Array<keyof Settings>
+const BOOLEANS: ReadonlySet<string> = new Set(['needsInputSound', 'dockerConfirmDestructive', 'dockerShowStopped'])
 
 export class SettingsStore {
   readonly #db: Database

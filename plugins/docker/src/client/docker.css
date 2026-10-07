@@ -27,3 +27,6 @@
 .docker-row-actions { flex: none; display: none; align-items: center; gap: 2px; }
 .docker-row:hover .docker-row-actions, .docker-row[data-selected] .docker-row-actions, .docker-row:focus-within .docker-row-actions { display: flex; }
 .docker-row-actions .g-icon-button { width: 22px; height: 22px; }
+.docker-row-actions .g-button { height: 22px; padding: 0 6px; font-size: 11px; }
+.docker-row-actions .g-button[data-variant='quiet'] { background: transparent; }
+.docker-banner .g-button { height: 24px; }

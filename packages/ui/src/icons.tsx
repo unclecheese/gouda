@@ -38,6 +38,8 @@ const ICONS = {
   alert: [{ tag: 'circle', cx: 12, cy: 12, r: 10 }, { tag: 'line', x1: 12, x2: 12, y1: 8, y2: 12 }, { tag: 'line', x1: 12, x2: 12.01, y1: 16, y2: 16 }],
   loader: ['M21 12a9 9 0 1 1-6.219-8.56'],
   minus: ['M5 12h14'],
+  play: ['M6 3l14 9-14 9z'],
+  square: [{ tag: 'rect', width: 14, height: 14, x: 5, y: 5, rx: 2 }],
   'git-commit': [{ tag: 'circle', cx: 12, cy: 12, r: 3 }, { tag: 'line', x1: 3, x2: 9, y1: 12, y2: 12 }, { tag: 'line', x1: 15, x2: 21, y1: 12, y2: 12 }],
 } satisfies Record<string, Shape[]>
 

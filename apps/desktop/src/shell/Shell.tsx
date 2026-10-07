@@ -14,6 +14,7 @@ import { Changes } from './Changes.tsx'
 import { Terminal } from './Terminal.tsx'
 import { GitHubSettings } from '@gouda/plugin-github/client/GitHubSettings.tsx'
 import { DockerSection } from '@gouda/plugin-docker/client/DockerSection.tsx'
+import { DockerStatus } from '@gouda/plugin-docker/client/DockerStatus.tsx'
 import { openExternal } from '../state/dialogs.ts'
 import { Footer } from './Footer.tsx'
 import { MainPanel } from './MainPanel.tsx'
@@ -55,7 +56,7 @@ export function Shell() {
           changes={() => <Changes />}
           terminal={() => <Terminal />}
           archive={() => <ArchiveView />}
-          docker={() => <DockerSection api={app.api} />}
+          docker={() => <DockerSection api={app.api} prefs={{ get confirmDestructive() { return app.settings()?.dockerConfirmDestructive !== false }, get showStopped() { return app.settings()?.dockerShowStopped !== false } }} />}
           usage={() => <UsageMeter limits={app.limits()} />}
           onResumeSession={setResuming}
         />
@@ -72,7 +73,10 @@ export function Shell() {
       </Show>
       <Show when={resuming()}>{(worktree) => <ResumeSessionDialog worktree={worktree()} onClose={() => setResuming(null)} />}</Show>
       <Show when={app.ui.settingsOpen}>
-        <SettingsDialog github={() => <GitHubSettings api={app.api} onOpen={(url) => void openExternal(url).catch(app.fail)} onError={app.fail} />} />
+        <SettingsDialog
+          github={() => <GitHubSettings api={app.api} onOpen={(url) => void openExternal(url).catch(app.fail)} onError={app.fail} />}
+          docker={() => <DockerStatus api={app.api} />}
+        />
       </Show>
     </div>
   )

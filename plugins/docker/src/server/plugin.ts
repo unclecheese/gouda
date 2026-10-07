@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
-import { HttpError } from '@gouda/server/http.ts'
+import { badRequest, HttpError } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
-import type { DockerChanged, DockerContainerSummary } from '../contract.ts'
+import { DOCKER_COMPOSE_ACTIONS, DOCKER_CONTAINER_ACTIONS, isDockerRef, type DockerChanged, type DockerComposeAction, type DockerContainerAction, type DockerContainerSummary } from '../contract.ts'
 import { DockerCli, DockerCliError } from './cli.ts'
 import { DockerService } from './docker-service.ts'
 
@@ -19,6 +19,21 @@ export function toHttpError(error: unknown): never {
     throw new HttpError(422, 'docker_failed', error.message)
   }
   throw error
+}
+
+const ref = (value: string): string => {
+  if (!isDockerRef(value)) throw badRequest('bad_request', `${value} isn't a docker reference.`)
+  return value
+}
+
+const body = async (req: { json(): Promise<unknown> }): Promise<Record<string, unknown>> => {
+  const value = await req.json().catch(() => ({}))
+  return value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
+}
+
+const oneOf = <T extends string>(allowed: readonly T[], value: unknown): T => {
+  if (!allowed.includes(value as T)) throw badRequest('bad_request', `Expected one of ${allowed.join(', ')}.`)
+  return value as T
 }
 
 const run = <T>(work: () => Promise<T>): Promise<T> => work().catch(toHttpError)
@@ -45,6 +60,28 @@ export function dockerPlugin(options: DockerPluginOptions = {}): ServerPlugin {
       const { app } = ctx
       app.get('/v1/docker/info', async (c) => c.json(await docker.info()))
       app.get('/v1/docker/containers', async (c) => c.json(await run(async () => withMissingDirs(await docker.containers()))))
+      app.post('/v1/docker/containers/:ref/action', async (c) => {
+        const target = ref(c.req.param('ref'))
+        const action = oneOf<DockerContainerAction>(DOCKER_CONTAINER_ACTIONS, (await body(c.req)).action)
+        await run(() => cli.run([action, target], { timeout: 60_000 }))
+        docker.invalidate('containers')
+        return c.json({ ok: true })
+      })
+      app.post('/v1/docker/containers/:ref/remove', async (c) => {
+        const target = ref(c.req.param('ref'))
+        const force = (await body(c.req)).force === true
+        await run(() => cli.run(force ? ['rm', '-f', target] : ['rm', target], { timeout: 60_000 }))
+        docker.invalidate('containers')
+        return c.json({ ok: true })
+      })
+      app.post('/v1/docker/compose/action', async (c) => {
+        const input = await body(c.req)
+        const project = ref(typeof input.project === 'string' ? input.project : '')
+        const action = oneOf<DockerComposeAction>(DOCKER_COMPOSE_ACTIONS, input.action)
+        await run(() => cli.run(['compose', '-p', project, action], { timeout: 180_000 }))
+        docker.invalidate('containers')
+        return c.json({ ok: true })
+      })
     },
   }
 }

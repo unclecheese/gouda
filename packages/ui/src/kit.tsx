@@ -305,3 +305,7 @@ export function Alert(props: ParentProps<{ tone?: 'danger' | 'warn'; action?: JS
     </div>
   )
 }
+
+export function Badge(props: ParentProps<{ tone?: 'ok' | 'warn' | 'danger' | 'neutral'; title?: string }>) {
+  return <span class="g-badge" data-tone={props.tone ?? 'neutral'} title={props.title}>{props.children}</span>
+}

@@ -6,7 +6,7 @@ afterEach(async () => svc?.close())
 
 test('settings start empty and can be patched', async () => {
   svc = await bootService()
-  expect((await svc.get('/v1/settings')).body).toEqual({ claudePath: null, createWorktreeCommand: null, removeWorktreeCommand: null, needsInputSound: null })
+  expect((await svc.get('/v1/settings')).body).toEqual({ claudePath: null, createWorktreeCommand: null, removeWorktreeCommand: null, needsInputSound: null, dockerConfirmDestructive: null, dockerShowStopped: null })
   const res = await svc.patch('/v1/settings', { claudePath: '/opt/claude', createWorktreeCommand: '  wt add {branch} ' })
   expect(res.body).toMatchObject({ claudePath: '/opt/claude', createWorktreeCommand: 'wt add {branch}', removeWorktreeCommand: null })
 })
@@ -16,6 +16,12 @@ test('the needs-input chime can be switched off, and only takes a boolean', asyn
   expect((await svc.patch('/v1/settings', { needsInputSound: false })).body.needsInputSound).toBe(false)
   expect((await svc.patch('/v1/settings', { needsInputSound: 'off' })).status).toBe(400)
   expect((await svc.patch('/v1/settings', { needsInputSound: null })).body.needsInputSound).toBeNull()
+})
+
+test('the Docker switches take booleans and persist', async () => {
+  svc = await bootService()
+  expect((await svc.patch('/v1/settings', { dockerConfirmDestructive: false, dockerShowStopped: false })).body).toMatchObject({ dockerConfirmDestructive: false, dockerShowStopped: false })
+  expect((await svc.patch('/v1/settings', { dockerShowStopped: 'no' })).status).toBe(400)
 })
 
 test('blank values clear a setting', async () => {
