@@ -28,6 +28,7 @@ export function CodeEditor(props: {
 }) {
   let parent!: HTMLDivElement
   let view: EditorView | undefined
+  let shown: CodeDocument | undefined
   const own = (): Extension => [EditorView.contentAttributes.of({ 'aria-label': props.label }), props.extensions ?? []]
 
   const leave = (view: EditorView, document: CodeDocument) => {
@@ -51,12 +52,13 @@ export function CodeEditor(props: {
       mounted.setState(document.attach(mounted))
       mounted.dispatch({ effects: hostExtensions.reconfigure(own()) })
       restore(mounted, document)
+      shown = document
     }))
     createEffect(on(own, (extensions) => mounted.dispatch({ effects: hostExtensions.reconfigure(extensions) }), { defer: true }))
   })
   onCleanup(() => {
     if (!view) return
-    leave(view, props.document)
+    if (shown) leave(view, shown)
     view.destroy()
   })
 
