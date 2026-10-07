@@ -472,6 +472,9 @@ importers:
 
   plugins/terminal:
     dependencies:
+      '@gouda/plugin-workflows':
+        specifier: workspace:*
+        version: link:../workflows
       '@gouda/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
