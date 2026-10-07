@@ -124,7 +124,7 @@ test('a blank query finds nothing and a missing one is refused', async () => {
 
 test('a search that runs too long is a timeout, and ripgrep is killed even if it ignores SIGTERM', async () => {
   const rg = hangingRipgrep()
-  const { search } = await setup({ ripgrep: rg.script, searchTimeoutMs: 1000 })
+  const { search } = await setup({ ripgrep: rg.script, searchTimeoutMs: 3000 })
   expect(await svc.post(search, { query: 'needle' })).toMatchObject({ status: 504, body: { error: 'timeout' } })
   expect(rg.alive(await rg.started())).toBe(false)
 })
