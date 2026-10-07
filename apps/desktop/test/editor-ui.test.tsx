@@ -202,6 +202,19 @@ test('closing a tab waits for its save', async () => {
   expect(screen.getByText('No file open')).toBeTruthy()
 })
 
+test('an edit made while closing is saved too, and then the tab closes', async () => {
+  let finish!: (saved: unknown) => void
+  const fake = await mountEditor({ ...files, [`PUT ${E}/file`]: new Promise((resolve) => (finish = resolve)) })
+  await openFile('README.md')
+  codeEditor().type('x', 0)
+  fireEvent.click(closeButton('README.md'))
+  await waitFor(() => expect(writes(fake.calls)).toHaveLength(1))
+  codeEditor().type('y', 0)
+  finish({ revision: 'r1' })
+  await waitFor(() => expect(tabNames()).toEqual([]))
+  expect(writes(fake.calls).map((c) => c.body)).toEqual([{ path: 'README.md', content: 'x# Alpha\n' }, { path: 'README.md', content: 'yx# Alpha\n' }])
+})
+
 test('a tab whose save fails stays open, comes to the front and says why', async () => {
   await mountEditor({ ...files, [`PUT ${E}/file`]: new ApiError(500, 'internal', 'Disk full.') })
   await openFile('README.md')

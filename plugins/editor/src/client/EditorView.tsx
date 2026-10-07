@@ -167,14 +167,15 @@ export function EditorView(props: {
     if (path && !image() && !documents()[path]) void load(path)
   }
 
+  // Saves before closing, again for any edit made while it saved. A failed save keeps the tab, in front, saying why.
   const close = async (path: string) => {
     const document = pool.get(path)
     try {
-      await document?.flush()
+      do await document?.flush()
+      while (document?.dirty() && !document.held())
     } catch {
       return setTabs((current) => ({ ...current, active: path }))
     }
-    if (document?.dirty() && !document.held()) return
     update(closeTab(tabs(), path))
   }
 
