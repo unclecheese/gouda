@@ -224,3 +224,91 @@ test('selecting a container shows its detail beside the list', async () => {
   expect(await screen.findByText('web:latest · Up 6 hours (healthy)')).toBeTruthy()
   expect(rowFor('web').hasAttribute('data-selected')).toBe(true)
 })
+
+const OBJECTS = {
+  '/v1/docker/info': INFO,
+  '/v1/docker/containers': [],
+  '/v1/docker/images': [
+    { id: 'img1', repository: 'postgres', tag: '16', size: '432MB', createdAt: null, containers: 2 },
+    { id: 'img2', repository: 'redis', tag: '7', size: '40MB', createdAt: null, containers: null },
+  ],
+  '/v1/docker/volumes': [
+    { name: 'shop_pgdata', driver: 'local', mountpoint: '/var/lib/docker/volumes/shop_pgdata/_data', composeProject: 'shop', anonymous: false },
+    { name: 'abcdef1234567890abcdef', driver: 'local', mountpoint: '/m', composeProject: null, anonymous: true },
+  ],
+  '/v1/docker/networks': [
+    { id: 'n1', name: 'bridge', driver: 'bridge', scope: 'local', internal: false },
+    { id: 'n2', name: 'shop_default', driver: 'bridge', scope: 'local', internal: true },
+  ],
+  'POST /v1/docker/prune': { reclaimed: '1.21GB' },
+}
+
+const openTab = async (label: string) => {
+  await openDocker()
+  fireEvent.click(await screen.findByText(label, { selector: '.g-tab' }))
+}
+
+test('Images list repo, tag, size and use; they load when the tab opens', async () => {
+  const fake = mount(OBJECTS)
+  await openDocker()
+  await screen.findByText('No containers.')
+  expect(fake.calls.some((c) => c.path === '/v1/docker/images')).toBe(false)
+  fireEvent.click(screen.getByText('Images', { selector: '.g-tab' }))
+  await waitFor(() => expect(rowFor('postgres:16')).toBeTruthy())
+  expect(within(rowFor('postgres:16')).getByText('432MB · in use (2)')).toBeTruthy()
+  expect(within(rowFor('redis:7')).getByText('40MB')).toBeTruthy()
+  expect(screen.getByText('2 images')).toBeTruthy()
+  expect(screen.queryByText('Choose a container')).toBeNull()
+  const remove = within(rowFor('postgres:16')).getByTitle('Remove image')
+  fireEvent.click(remove)
+  fireEvent.click(remove)
+  await waitFor(() => expect(fake.calls).toContainEqual({ method: 'POST', path: '/v1/docker/images/img1/remove', body: { force: false } }))
+})
+
+test('Remove unused prunes after confirming and says what it freed', async () => {
+  const fake = mount(OBJECTS)
+  await openTab('Volumes')
+  const prune = await screen.findByTitle('Runs docker volume prune')
+  fireEvent.click(prune)
+  expect(prune.textContent).toBe('Remove unused volumes?')
+  fireEvent.click(prune)
+  expect(await screen.findByText('Freed 1.21GB')).toBeTruthy()
+  expect(fake.calls).toContainEqual({ method: 'POST', path: '/v1/docker/prune', body: { kind: 'volumes' } })
+})
+
+test('Volumes show their project or driver, and anonymous ones by a short id', async () => {
+  const fake = mount(OBJECTS)
+  await openTab('Volumes')
+  await waitFor(() => expect(rowFor('shop_pgdata')).toBeTruthy())
+  expect(rowFor('shop_pgdata').title).toBe('/var/lib/docker/volumes/shop_pgdata/_data')
+  expect(within(rowFor('shop_pgdata')).getByText('shop')).toBeTruthy()
+  expect(within(rowFor('abcdef123456… (anonymous)')).getByText('local')).toBeTruthy()
+  const remove = within(rowFor('shop_pgdata')).getByTitle('Remove volume (deletes its data)')
+  fireEvent.click(remove)
+  expect(remove.textContent).toBe('Remove volume?')
+  fireEvent.click(remove)
+  await waitFor(() => expect(fake.calls).toContainEqual({ method: 'POST', path: '/v1/docker/volumes/shop_pgdata/remove', body: { force: false } }))
+})
+
+test('Networks show their driver, and the built-in ones have no remove', async () => {
+  const fake = mount(OBJECTS)
+  await openTab('Networks')
+  await waitFor(() => expect(rowFor('shop_default')).toBeTruthy())
+  expect(within(rowFor('shop_default')).getByText('bridge · internal')).toBeTruthy()
+  expect(within(rowFor('bridge')).queryByTitle('Remove network')).toBeNull()
+  fireEvent.click(within(rowFor('shop_default')).getByTitle('Remove network'))
+  fireEvent.click(within(rowFor('shop_default')).getByTitle('Remove network'))
+  await waitFor(() => expect(fake.calls).toContainEqual({ method: 'POST', path: '/v1/docker/networks/n2/remove', body: {} }))
+})
+
+test('an object list reloads on its own scope', async () => {
+  const fake = mount(OBJECTS)
+  await openTab('Images')
+  await waitFor(() => expect(rowFor('postgres:16')).toBeTruthy())
+  fake.routes['/v1/docker/images'] = []
+  fake.emit('docker:changed', { scopes: ['volumes'] })
+  await new Promise((r) => setTimeout(r, 50))
+  expect(rowFor('postgres:16')).toBeTruthy()
+  fake.emit('docker:changed', { scopes: ['images'] })
+  expect(await screen.findByText('No images.')).toBeTruthy()
+})

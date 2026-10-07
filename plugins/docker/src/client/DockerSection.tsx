@@ -1,9 +1,11 @@
-import { createMemo, createSignal, For, Match, Show, Switch, type JSX } from 'solid-js'
+import { createMemo, createSignal, For, Match, Show, Switch } from 'solid-js'
 import { Alert, Badge, Button, ConfirmButton, EmptyState, Icon, IconButton, Label, StatusDot, Tabs } from '@gouda/ui/kit.tsx'
 import { isActive, type DockerComposeAction, type DockerContainerSummary } from '../contract.ts'
 import { errorText, type DockerApi } from './api.ts'
 import { containerTone, filterContainers, groupContainers, shortStatus, type Group } from './model.ts'
 import { ContainerDetail } from './ContainerDetail.tsx'
+import { ImagesTab, NetworksTab, VolumesTab } from './ObjectTabs.tsx'
+import { Row } from './Row.tsx'
 import { createDockerList } from './store.ts'
 import './docker.css'
 
@@ -158,7 +160,7 @@ export function DockerSection(props: { api: DockerApi; prefs: DockerPrefs; onNot
       >
         <div class="docker-body">
           <div class="docker-list">
-            <Tabs tabs={TABS} active={tab()} onChange={setTab} label="Docker objects" />
+            <Tabs tabs={TABS} active={tab()} onChange={(id) => { setTab(id); setActionError('') }} label="Docker objects" />
             <Show when={actionError()}>{(error) => <div class="docker-alert"><Alert>{error()}</Alert></div>}</Show>
             <Switch>
               <Match when={tab() === 'containers'}>
@@ -185,6 +187,9 @@ export function DockerSection(props: { api: DockerApi; prefs: DockerPrefs; onNot
                   </Show>
                 </div>
               </Match>
+              <Match when={tab() === 'images'}><ImagesTab api={props.api} skipConfirm={skipConfirm()} onError={setActionError} /></Match>
+              <Match when={tab() === 'volumes'}><VolumesTab api={props.api} skipConfirm={skipConfirm()} onError={setActionError} /></Match>
+              <Match when={tab() === 'networks'}><NetworksTab api={props.api} skipConfirm={skipConfirm()} onError={setActionError} /></Match>
             </Switch>
           </div>
           <div class="docker-detail">
@@ -196,40 +201,6 @@ export function DockerSection(props: { api: DockerApi; prefs: DockerPrefs; onNot
           </div>
         </div>
       </Show>
-    </div>
-  )
-}
-
-export function Row(props: {
-  depth: number
-  title?: string
-  leading?: JSX.Element
-  meta?: JSX.Element
-  actions?: JSX.Element
-  selected?: boolean
-  onClick?(): void
-  children: JSX.Element
-}) {
-  return (
-    <div
-      class="docker-row"
-      data-depth={props.depth}
-      data-selected={props.selected ? '' : undefined}
-      role={props.onClick ? 'button' : undefined}
-      tabIndex={props.onClick ? 0 : undefined}
-      title={props.title}
-      onClick={() => props.onClick?.()}
-      onKeyDown={(e) => {
-        if (props.onClick && (e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
-          e.preventDefault()
-          props.onClick()
-        }
-      }}
-    >
-      {props.leading}
-      <span class="docker-row-name">{props.children}</span>
-      <span class="docker-row-meta">{props.meta}</span>
-      <Show when={props.actions}><span class="docker-row-actions" onClick={(e) => e.stopPropagation()}>{props.actions}</span></Show>
     </div>
   )
 }

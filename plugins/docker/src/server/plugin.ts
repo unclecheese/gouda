@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { badRequest, HttpError } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import { pty } from '@gouda/plugin-terminal/server/pty.ts'
-import { DOCKER_COMPOSE_ACTIONS, DOCKER_CONTAINER_ACTIONS, EXEC_SHELL, isDockerRef, type DockerChanged, type DockerComposeAction, type DockerContainerAction, type DockerContainerSummary } from '../contract.ts'
+import { BUILTIN_NETWORKS, DOCKER_COMPOSE_ACTIONS, DOCKER_CONTAINER_ACTIONS, DOCKER_PRUNE_KINDS, EXEC_SHELL, isDockerRef, type DockerPruneKind, type DockerChanged, type DockerComposeAction, type DockerContainerAction, type DockerContainerSummary } from '../contract.ts'
 import { DockerCli, DockerCliError } from './cli.ts'
 import { DockerService } from './docker-service.ts'
 import { parseInspectOutput } from './parse.ts'
@@ -98,6 +98,39 @@ export function dockerPlugin(options: DockerPluginOptions = {}): ServerPlugin {
         await run(() => cli.run(['compose', '-p', project, action], { timeout: 180_000 }))
         docker.invalidate('containers')
         return c.json({ ok: true })
+      })
+      app.get('/v1/docker/images', async (c) => c.json(await run(() => docker.images())))
+      app.post('/v1/docker/images/:ref/remove', async (c) => {
+        const target = ref(c.req.param('ref'))
+        const force = (await body(c.req)).force === true
+        await run(() => cli.run(force ? ['rmi', '-f', target] : ['rmi', target], { timeout: 60_000 }))
+        docker.invalidate('images')
+        return c.json({ ok: true })
+      })
+      app.get('/v1/docker/volumes', async (c) => c.json(await run(() => docker.volumes())))
+      app.post('/v1/docker/volumes/:ref/remove', async (c) => {
+        const target = ref(c.req.param('ref'))
+        const force = (await body(c.req)).force === true
+        await run(() => cli.run(force ? ['volume', 'rm', '-f', target] : ['volume', 'rm', target], { timeout: 60_000 }))
+        docker.invalidate('volumes')
+        return c.json({ ok: true })
+      })
+      app.get('/v1/docker/networks', async (c) => c.json(await run(() => docker.networks())))
+      app.post('/v1/docker/networks/:ref/remove', async (c) => {
+        const target = ref(c.req.param('ref'))
+        const network = (await run(() => docker.networks())).find((n) => n.id === target || n.name === target)
+        if (BUILTIN_NETWORKS.has(target) || (network && BUILTIN_NETWORKS.has(network.name))) {
+          throw badRequest('builtin_network', "Docker's built-in networks can't be removed.")
+        }
+        await run(() => cli.run(['network', 'rm', target], { timeout: 60_000 }))
+        docker.invalidate('networks')
+        return c.json({ ok: true })
+      })
+      app.post('/v1/docker/prune', async (c) => {
+        const kind = oneOf<DockerPruneKind>(DOCKER_PRUNE_KINDS, (await body(c.req)).kind)
+        const out = await run(() => cli.run([kind === 'builder' ? 'builder' : kind.replace(/s$/, ''), 'prune', '-f'], { timeout: 300_000 }))
+        docker.invalidate(kind === 'builder' ? 'images' : kind)
+        return c.json({ reclaimed: /total reclaimed space:\s*(.+)/i.exec(out)?.[1]?.trim() ?? '0B' })
       })
     },
   }

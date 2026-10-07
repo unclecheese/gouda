@@ -1,7 +1,7 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
-import type { DockerContainerSummary, DockerInfo, DockerScope } from '../contract.ts'
+import type { DockerContainerSummary, DockerImage, DockerInfo, DockerNetwork, DockerScope, DockerVolume } from '../contract.ts'
 import { DockerCliError, type DockerCli } from './cli.ts'
-import { eventScope, parseJsonLines, parsePsOutput } from './parse.ts'
+import { eventScope, parseImagesOutput, parseJsonLines, parseNetworksOutput, parsePsOutput, parseVolumesOutput } from './parse.ts'
 
 const INFO_TTL_MS = 10_000
 /** A backstop: the events watcher invalidates lists as soon as something changes. */
@@ -70,6 +70,18 @@ export class DockerService {
 
   containers(): Promise<DockerContainerSummary[]> {
     return this.cached('containers', async () => parsePsOutput(await this.#cli.run(['ps', '-a', '--format', '{{json .}}'])))
+  }
+
+  images(): Promise<DockerImage[]> {
+    return this.cached('images', async () => parseImagesOutput(await this.#cli.run(['images', '--format', '{{json .}}'])))
+  }
+
+  volumes(): Promise<DockerVolume[]> {
+    return this.cached('volumes', async () => parseVolumesOutput(await this.#cli.run(['volume', 'ls', '--format', '{{json .}}'])))
+  }
+
+  networks(): Promise<DockerNetwork[]> {
+    return this.cached('networks', async () => parseNetworksOutput(await this.#cli.run(['network', 'ls', '--format', '{{json .}}'])))
   }
 
   /** Mutations dirty the cache straight away; the watcher confirms shortly after, but may lag. */
