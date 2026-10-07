@@ -449,3 +449,45 @@ test('a CRLF file is hashed with its own line endings', async () => {
   await openFile('README.md')
   await waitFor(() => expect(marked()).toEqual([2]))
 })
+
+const status = { branch: 'checkout', dirty: false, modified: 0, untracked: 0, ahead: 1, behind: 0, upstream: null }
+
+test('pull request and uncommitted lines get lanes of their own', async () => {
+  await mountEditor({
+    ...files,
+    [read('README.md')]: { text: text3 },
+    [markers('README.md', text3)]: {
+      revision: sha(text3),
+      markers: [{ kind: 'uncommitted', ranges: [{ from: 2, to: 3 }] }, { kind: 'pull-request', ranges: [{ from: 1, to: 2 }] }],
+    } satisfies LineMarkers,
+  })
+  await openFile('README.md')
+  await waitFor(() => expect(markedLines(codeEditor().view.state).map(({ kinds }) => kinds)).toEqual([['pull-request'], ['pull-request', 'uncommitted'], ['uncommitted']]))
+  const titles = [...document.querySelectorAll<HTMLElement>('.cm-line-markers .cm-gutterElement:not([style*="hidden"]) .cm-line-marker')].map((m) => m.title)
+  expect(titles).toEqual(['Pull request', 'Pull request, Uncommitted', 'Uncommitted'])
+  expect(bars().map((bar) => bar.dataset.kind)).toEqual(['pull-request', 'pull-request', 'uncommitted', 'uncommitted'])
+})
+
+test("a git status change in the worktree asks for the open file's markers again", async () => {
+  const fake = await mountEditor({ ...files, [read('README.md')]: { text: text3 }, [markers('README.md', text3)]: uncommitted(text3, [1, 3]) })
+  await openFile('README.md')
+  await waitFor(() => expect(marked()).toEqual([1, 2, 3]))
+  fake.routes[markers('README.md', text3)] = { revision: sha(text3), markers: [{ kind: 'pull-request', ranges: [{ from: 2, to: 2 }] }] } satisfies LineMarkers
+  fake.emit('git:status', { worktreeId: 'other', status })
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(reads(fake.calls, markers('README.md', text3))).toHaveLength(1)
+  fake.emit('git:status', { worktreeId: 'w1', status })
+  await waitFor(() => expect(marked()).toEqual([2]))
+  expect(reads(fake.calls, markers('README.md', text3))).toHaveLength(2)
+})
+
+test('a git status change leaves an edited file without markers until it is saved', async () => {
+  const fake = await mountEditor({ ...files, [read('README.md')]: { text: text3 }, [markers('README.md', text3)]: uncommitted(text3, [1, 1]) })
+  await openFile('README.md')
+  await waitFor(() => expect(marked()).toEqual([1]))
+  codeEditor().type('x', 0)
+  fake.emit('git:status', { worktreeId: 'w1', status })
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(marked()).toEqual([])
+  expect(reads(fake.calls, markers('README.md', text3))).toHaveLength(1)
+})

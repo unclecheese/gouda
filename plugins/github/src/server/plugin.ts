@@ -1,6 +1,8 @@
 import { join } from 'node:path'
 import type { PullRequest, Worktree } from '@gouda/protocol/domain.ts'
 import type { ContextSection } from '@gouda/plugin-agents/server/context.ts'
+import type { LineRange } from '@gouda/plugin-editor/contract/markers.ts'
+import type { LineMarkerProvider } from '@gouda/plugin-editor/server/plugin.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { DevicePoll } from '../contract.ts'
 import { AccountStore } from './account.ts'
@@ -8,6 +10,7 @@ import { GitHubClient, GitHubUnauthorized } from './client.ts'
 import { BlobStore } from './blobs.ts'
 import { pullRequestSection, type ContextPull } from './context.ts'
 import { openGitHubDatabase } from './db.ts'
+import { pullRequestRanges, type PullPatch } from './line-markers.ts'
 import { PrMirror } from './mirror.ts'
 import { filesResource, PullService } from './pulls.ts'
 import { actionsRoutes, pullRoutes, repoRoutes } from './routes.ts'
@@ -29,13 +32,17 @@ export type GitHubPluginOptions = {
 export type GitHubPlugin = ServerPlugin & {
   /** The worktree's pull request, as a section of what Claude is told. */
   contextSection: ContextSection
+  /** The lines of a worktree's file that its pull request changes, as Editor gutter markers. */
+  lineMarkers: LineMarkerProvider
 }
 
 export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
   let pullFor: ((worktree: Worktree) => ContextPull | null) | null = null
+  let markersFor: ((worktree: Worktree, path: string) => Promise<LineRange[]>) | null = null
   return {
     id: 'github',
     contextSection: pullRequestSection((worktree) => pullFor?.(worktree) ?? null),
+    lineMarkers: { kind: 'pull-request', ranges: async (worktree, path) => (await markersFor?.(worktree, path)) ?? [] },
     init(ctx) {
       const client = new GitHubClient({
         apiBase: options.apiBase ?? 'https://api.github.com',
@@ -61,6 +68,14 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
           files: mirror.files(repo, link.number, filesResource(repo, link.number))?.files.map((file) => file.path) ?? [],
         }
       }
+      const patchFor = async (worktree: Worktree, path: string): Promise<PullPatch | null> => {
+        const link = links.all()[worktree.id]
+        const repo = ctx.projects.get(worktree.projectId).githubRepo?.toLowerCase()
+        if (!link || !repo) return null
+        const [detail, files] = await Promise.all([pulls.detail(repo, link.number), pulls.files(repo, link.number)])
+        return { headSha: detail.pull?.headSha ?? null, patch: files.files.find((file) => file.path === path)?.patch ?? null }
+      }
+      markersFor = async (worktree, path) => pullRequestRanges(ctx.git, worktree, path, await patchFor(worktree, path))
       const announce = () => ctx.events.publish('github:account', accounts.account())
 
       const disconnect = () => {
@@ -137,6 +152,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         offWorktrees()
         await Promise.all([syncing, ...discovering, pulls.drain()])
         pullFor = null
+        markersFor = null
         db.close()
       })
 
