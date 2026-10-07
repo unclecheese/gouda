@@ -1,13 +1,15 @@
 import type { Text } from '@codemirror/state'
-import { batch, createEffect, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js'
+import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js'
 import { CodeEditor } from '@gouda/ui/code-editor/CodeEditor.tsx'
 import type { CodeDocument } from '@gouda/ui/code-editor/document.ts'
-import { EmptyState, Icon, Label } from '@gouda/ui/kit.tsx'
+import { Alert, EmptyState, Icon, IconButton, Label } from '@gouda/ui/kit.tsx'
 import type { EditorFile, EditorListing, EditorSaved } from '../contract/editor.ts'
 import type { LineMarkers } from '../contract/markers.ts'
 import type { EditorApi } from './api.ts'
+import { EditorTerminal } from './EditorTerminal.tsx'
 import { FileTree } from './FileTree.tsx'
 import { lineMarkersEffect, lineMarkersExtension } from './line-markers.ts'
+import { readEditorMode, writeEditorMode } from './mode.ts'
 import { editorSession, onCloseTab } from './session.ts'
 import { closeTab, openTab, pinTab, readTabs, writeTabs, type OpenTabs } from './tabs.ts'
 import './editor.css'
@@ -103,6 +105,33 @@ export function EditorView(props: { api: EditorApi; worktreeId: string }) {
   }
 
   createEffect(on(active, (path) => path && void load(path)))
+
+  const [mode, setMode] = createSignal(readEditorMode())
+  // The file whose `$EDITOR` last exited, and its status. It stays in the code editor until the reader asks again.
+  const [quit, setQuit] = createSignal<{ path: string; code: number } | null>(null)
+  const [editing, setEditing] = createSignal<string | null>(null)
+  const wantsTerminal = createMemo(() => (mode() === 'terminal' && active() !== quit()?.path ? active() : null))
+  const toggleMode = () => {
+    const next = mode() === 'terminal' ? 'graphical' : 'terminal'
+    writeEditorMode(next)
+    batch(() => {
+      setQuit(null)
+      setMode(next)
+    })
+  }
+  createEffect(on(active, () => setQuit(null), { defer: true }))
+  // `$EDITOR` works on the file on disk, so unsaved text is saved before it starts, and the file is read again once it stops.
+  createEffect(on(wantsTerminal, async (path) => {
+    setEditing(null)
+    const pending = path ? pool.get(path) : undefined
+    await pending?.flush().catch(() => {})
+    if (path && wantsTerminal() === path && !pending?.dirty()) setEditing(path)
+  }))
+  createEffect(on(editing, (_, previous) => {
+    if (!previous) return
+    loaded.delete(previous)
+    void load(previous)
+  }))
   createEffect(() => {
     const edited = document()
     if (edited?.dirty()) setTabs((current) => pinTab(current, edited.key))
@@ -158,30 +187,52 @@ export function EditorView(props: { api: EditorApi; worktreeId: string }) {
                   </div>
                 )}
               </For>
+              <div class="editor-tab-actions">
+                <IconButton
+                  icon="terminal"
+                  title={'Edit in your terminal editor\nUses $EDITOR'}
+                  aria-label="Edit in your terminal editor"
+                  aria-pressed={mode() === 'terminal'}
+                  active={mode() === 'terminal'}
+                  size={13}
+                  onClick={toggleMode}
+                />
+              </div>
             </div>
           </Show>
+          <Show when={quit()?.code}>
+            {(code) => <div class="editor-alert"><Alert>Your editor exited with status {code()}.</Alert></div>}
+          </Show>
           <Show
-            when={document()}
+            when={editing()}
+            keyed
             fallback={
               <Show
-                when={failure()?.path === active() && failure()}
-                fallback={<EmptyState icon="editor" title="No file open" body="Pick a file from the tree to edit it." />}
+                when={document()}
+                fallback={
+                  <Show
+                    when={failure()?.path === active() && failure()}
+                    fallback={<EmptyState icon="editor" title="No file open" body="Pick a file from the tree to edit it." />}
+                  >
+                    {(failed) => <EmptyState icon="alert" title={`Can't open ${failed().path}`} body={failed().reason} />}
+                  </Show>
+                }
               >
-                {(failed) => <EmptyState icon="alert" title={`Can't open ${failed().path}`} body={failed().reason} />}
+                {(doc) => (
+                  <>
+                    <div class="editor-head">
+                      <span class="editor-path" title={doc().key}>{doc().key}</span>
+                      <Show when={doc().error()} fallback={<span class="editor-state">{doc().saving() ? 'Saving…' : doc().dirty() ? 'Edited' : ''}</span>}>
+                        {(error) => <span class="editor-state" data-error="" role="alert">Couldn't save: {error()}</span>}
+                      </Show>
+                    </div>
+                    <CodeEditor document={doc()} extensions={lineMarkersExtension} label={`Contents of ${doc().key}`} viewState={viewStates} />
+                  </>
+                )}
               </Show>
             }
           >
-            {(doc) => (
-              <>
-                <div class="editor-head">
-                  <span class="editor-path" title={doc().key}>{doc().key}</span>
-                  <Show when={doc().error()} fallback={<span class="editor-state">{doc().saving() ? 'Saving…' : doc().dirty() ? 'Edited' : ''}</span>}>
-                    {(error) => <span class="editor-state" data-error="" role="alert">Couldn't save: {error()}</span>}
-                  </Show>
-                </div>
-                <CodeEditor document={doc()} extensions={lineMarkersExtension} label={`Contents of ${doc().key}`} viewState={viewStates} />
-              </>
-            )}
+            {(path) => <EditorTerminal api={props.api} worktreeId={props.worktreeId} path={path} onExit={(code) => setQuit({ path, code })} />}
           </Show>
         </div>
       </div>
