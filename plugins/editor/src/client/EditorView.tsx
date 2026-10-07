@@ -1,15 +1,16 @@
-import { EditorState, type Text } from '@codemirror/state'
+import type { Text } from '@codemirror/state'
 import { EditorView as CodeMirrorView } from '@codemirror/view'
-import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js'
-import { CodeEditor } from '@gouda/ui/code-editor/CodeEditor.tsx'
+import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from 'solid-js'
 import type { CodeDocument } from '@gouda/ui/code-editor/document.ts'
-import { Alert, Button, EmptyState, Icon, IconButton, Tabs } from '@gouda/ui/kit.tsx'
+import { Alert, EmptyState, IconButton, Tabs } from '@gouda/ui/kit.tsx'
 import { ApiError, messageOf } from '@gouda/ui/errors.ts'
 import type { EditorFile, EditorListing, EditorSaved } from '../contract/editor.ts'
 import { imageType } from '../contract/image.ts'
 import type { LineMarkers } from '../contract/markers.ts'
 import type { EditorApi, EditorRequest } from './api.ts'
+import { DocumentPane } from './DocumentPane.tsx'
 import { EditorActions } from './EditorActions.tsx'
+import { EditorTabs } from './EditorTabs.tsx'
 import { EditorTerminal } from './EditorTerminal.tsx'
 import { FileTree, type FileTreeHandle, type RevealRequest } from './FileTree.tsx'
 import { ImagePreview } from './ImagePreview.tsx'
@@ -23,8 +24,6 @@ import { readStored, writeStored } from './storage.ts'
 import { closeTab, openTab, pinTab, readTabs, writeTabs, type OpenTabs } from './tabs.ts'
 import './editor.css'
 
-const basename = (path: string) => path.slice(path.lastIndexOf('/') + 1)
-const readOnly = [EditorState.readOnly.of(true), CodeMirrorView.editable.of(false)]
 
 const sha256 = async (text: string) => {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
@@ -289,37 +288,13 @@ export function EditorView(props: {
         </div>
         <div class="editor-main">
           <Show when={tabs().files.length}>
-            <div class="tabstrip editor-tabs" role="tablist" aria-label="Open files">
-              <For each={tabs().files}>
-                {(tab) => (
-                  <div
-                    class="tab"
-                    role="tab"
-                    aria-label={basename(tab.path)}
-                    aria-selected={active() === tab.path}
-                    data-active={active() === tab.path ? '' : undefined}
-                    data-preview={tab.ephemeral ? '' : undefined}
-                    title={tab.path}
-                    onClick={() => update(openTab(tabs(), tab.path, true))}
-                    onDblClick={() => update(pinTab(tabs(), tab.path))}
-                    onAuxClick={(e) => e.button === 1 && void close(tab.path)}
-                  >
-                    <span class="tab-name">{basename(tab.path)}</span>
-                    <Show when={documents()[tab.path]?.dirty()}>
-                      <span class="tab-dot" data-state="dirty" role="img" aria-label="Unsaved changes" />
-                    </Show>
-                    <button
-                      type="button"
-                      class="tab-close"
-                      aria-label={`Close ${basename(tab.path)}`}
-                      title="Close (⌘W)"
-                      onClick={(e) => { e.stopPropagation(); void close(tab.path) }}
-                    >
-                      <Icon name="x" size={10} stroke={2.4} />
-                    </button>
-                  </div>
-                )}
-              </For>
+            <EditorTabs
+              tabs={tabs()}
+              documents={documents()}
+              onShow={(path) => update(openTab(tabs(), path, true))}
+              onPin={(path) => update(pinTab(tabs(), path))}
+              onClose={(path) => void close(path)}
+            >
               <Show when={active()}>
                 {(path) => (
                   <EditorActions
@@ -345,7 +320,7 @@ export function EditorView(props: {
                   </EditorActions>
                 )}
               </Show>
-            </div>
+            </EditorTabs>
           </Show>
           <Show when={quit()?.code}>
             {(code) => <div class="editor-alert"><Alert>{code() < 0 ? 'Your editor was stopped.' : `Your editor exited with status ${code()}.`}</Alert></div>}
@@ -369,37 +344,7 @@ export function EditorView(props: {
                 }
               >
                 {(doc) => (
-                  <>
-                    <div class="editor-head">
-                      <span class="editor-path" title={doc().key}>{doc().key}</span>
-                      <Show when={doc().error()} fallback={
-                        <Show when={unreadable()[doc().key]} fallback={<span class="editor-state">{doc().saving() ? 'Saving…' : doc().dirty() ? 'Edited' : ''}</span>}>
-                          {(reason) => <span class="editor-state" data-error="" role="status">Read-only: {reason()}</span>}
-                        </Show>
-                      }>
-                        {(error) => <span class="editor-state" data-error="" role="alert">Couldn't save: {error()}</span>}
-                      </Show>
-                    </div>
-                    <Show when={doc().held()}>
-                      <div class="editor-recovered">
-                        <Alert
-                          tone="warn"
-                          actions={<>
-                            <Button onClick={() => void doc().save().catch(() => {})}>Save</Button>
-                            <Button variant="quiet" onClick={() => doc().revert()}>Discard</Button>
-                          </>}
-                        >
-                          Unsaved changes from before Gouda closed. They aren't on disk until you save them.
-                        </Alert>
-                      </div>
-                    </Show>
-                    <CodeEditor
-                      document={doc()}
-                      extensions={[lineMarkersExtension, recovery, unreadable()[doc().key] ? readOnly : []]}
-                      label={`Contents of ${doc().key}`}
-                      viewState={viewStates}
-                    />
-                  </>
+                  <DocumentPane document={doc()} unreadable={unreadable()[doc().key]} extensions={[lineMarkersExtension, recovery]} viewState={viewStates} />
                 )}
               </Show>
             }
