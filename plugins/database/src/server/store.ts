@@ -40,15 +40,13 @@ const MIGRATIONS: string[] = [
   );`,
 ]
 
-export const openDatabaseStore = (dataDir: string): Database => openDatabase(dataDir, 'database.sqlite', MIGRATIONS)
-
 type SettingsRow = { url_command: string; schema_source: DatabaseSchemaSource; schema_script: string; schema_file: string; schema_notes: string }
 
-export function readSettings(db: Database, projectId: string): DatabaseSettings {
-  const row = db.get<SettingsRow>('SELECT * FROM project_settings WHERE project_id = ?', projectId)
-  if (!row) return { ...DEFAULT_DATABASE_SETTINGS }
-  return { urlCommand: row.url_command, schemaSource: row.schema_source, schemaScript: row.schema_script, schemaFile: row.schema_file, schemaNotes: row.schema_notes }
-}
+type SavedQueryRow = { id: string; name: string; notes: string; sql: string; created_at: number; updated_at: number }
+
+const savedQueryOf = (row: SavedQueryRow): DatabaseSavedQuery => ({
+  id: row.id, name: row.name, notes: row.notes, sql: row.sql, createdAt: row.created_at, updatedAt: row.updated_at,
+})
 
 const TEXT_CAPS = { urlCommand: 4000, schemaScript: 4000, schemaFile: 1000, schemaNotes: 8000 } as const
 const SOURCES: readonly DatabaseSchemaSource[] = ['live', 'script', 'file']
@@ -73,38 +71,6 @@ export function patchSettings(current: DatabaseSettings, input: unknown): Databa
   return next
 }
 
-export function writeSettings(db: Database, projectId: string, settings: DatabaseSettings): void {
-  db.run(
-    `INSERT INTO project_settings (project_id, url_command, schema_source, schema_script, schema_file, schema_notes, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT (project_id) DO UPDATE SET url_command = excluded.url_command, schema_source = excluded.schema_source,
-       schema_script = excluded.schema_script, schema_file = excluded.schema_file, schema_notes = excluded.schema_notes, updated_at = excluded.updated_at`,
-    projectId, settings.urlCommand, settings.schemaSource, settings.schemaScript, settings.schemaFile, settings.schemaNotes, Date.now(),
-  )
-}
-
-export const forgetSettings = (db: Database, projectId: string): void => db.run('DELETE FROM project_settings WHERE project_id = ?', projectId)
-
-export const readScratch = (db: Database, worktreeId: string): string =>
-  db.get<{ sql: string }>('SELECT sql FROM scratch WHERE worktree_id = ?', worktreeId)?.sql ?? ''
-
-export const writeScratch = (db: Database, worktreeId: string, sql: string): void =>
-  db.run(
-    'INSERT INTO scratch (worktree_id, sql, updated_at) VALUES (?, ?, ?) ON CONFLICT (worktree_id) DO UPDATE SET sql = excluded.sql, updated_at = excluded.updated_at',
-    worktreeId, sql, Date.now(),
-  )
-
-export const forgetScratch = (db: Database, worktreeId: string): void => db.run('DELETE FROM scratch WHERE worktree_id = ?', worktreeId)
-
-type SavedQueryRow = { id: string; name: string; notes: string; sql: string; created_at: number; updated_at: number }
-
-const savedQueryOf = (row: SavedQueryRow): DatabaseSavedQuery => ({
-  id: row.id, name: row.name, notes: row.notes, sql: row.sql, createdAt: row.created_at, updatedAt: row.updated_at,
-})
-
-export const listSavedQueries = (db: Database, projectId: string): DatabaseSavedQuery[] =>
-  db.all<SavedQueryRow>('SELECT * FROM saved_queries WHERE project_id = ? ORDER BY name COLLATE NOCASE, name', projectId).map(savedQueryOf)
-
 /** The query to save, trimmed. Blank or oversized input is refused, never truncated. */
 export function saveQueryInput(input: Record<string, unknown>): DatabaseSaveQuery {
   const { name, notes, sql } = input
@@ -118,22 +84,73 @@ export function saveQueryInput(input: Record<string, unknown>): DatabaseSaveQuer
   return query
 }
 
-/** Saves the query under its name in the project, overwriting the one already there. */
-export function saveQuery(db: Database, projectId: string, query: DatabaseSaveQuery): DatabaseSavedQuery {
-  const now = Date.now()
-  db.run(
-    `INSERT INTO saved_queries (id, project_id, name, notes, sql, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT (project_id, name) DO UPDATE SET notes = excluded.notes, sql = excluded.sql, updated_at = excluded.updated_at`,
-    randomUUID(), projectId, query.name, query.notes, query.sql, now, now,
-  )
-  return savedQueryOf(db.get<SavedQueryRow>('SELECT * FROM saved_queries WHERE project_id = ? AND name = ?', projectId, query.name)!)
-}
+/** The Database tool's own SQLite file: each project's settings and saved queries, and each worktree's scratch query. */
+export class DatabaseStore {
+  readonly db: Database
 
-/** Deletes the project's query with this id. False when the project has no such query. */
-export function deleteSavedQuery(db: Database, projectId: string, id: string): boolean {
-  if (!db.get('SELECT id FROM saved_queries WHERE project_id = ? AND id = ?', projectId, id)) return false
-  db.run('DELETE FROM saved_queries WHERE project_id = ? AND id = ?', projectId, id)
-  return true
-}
+  constructor(dataDir: string) {
+    this.db = openDatabase(dataDir, 'database.sqlite', MIGRATIONS)
+  }
 
-export const forgetSavedQueries = (db: Database, projectId: string): void => db.run('DELETE FROM saved_queries WHERE project_id = ?', projectId)
+  settings(projectId: string): DatabaseSettings {
+    const row = this.db.get<SettingsRow>('SELECT * FROM project_settings WHERE project_id = ?', projectId)
+    if (!row) return { ...DEFAULT_DATABASE_SETTINGS }
+    return { urlCommand: row.url_command, schemaSource: row.schema_source, schemaScript: row.schema_script, schemaFile: row.schema_file, schemaNotes: row.schema_notes }
+  }
+
+  writeSettings(projectId: string, settings: DatabaseSettings): void {
+    this.db.run(
+      `INSERT INTO project_settings (project_id, url_command, schema_source, schema_script, schema_file, schema_notes, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (project_id) DO UPDATE SET url_command = excluded.url_command, schema_source = excluded.schema_source,
+         schema_script = excluded.schema_script, schema_file = excluded.schema_file, schema_notes = excluded.schema_notes, updated_at = excluded.updated_at`,
+      projectId, settings.urlCommand, settings.schemaSource, settings.schemaScript, settings.schemaFile, settings.schemaNotes, Date.now(),
+    )
+  }
+
+  scratch(worktreeId: string): string {
+    return this.db.get<{ sql: string }>('SELECT sql FROM scratch WHERE worktree_id = ?', worktreeId)?.sql ?? ''
+  }
+
+  writeScratch(worktreeId: string, sql: string): void {
+    this.db.run(
+      'INSERT INTO scratch (worktree_id, sql, updated_at) VALUES (?, ?, ?) ON CONFLICT (worktree_id) DO UPDATE SET sql = excluded.sql, updated_at = excluded.updated_at',
+      worktreeId, sql, Date.now(),
+    )
+  }
+
+  savedQueries(projectId: string): DatabaseSavedQuery[] {
+    return this.db.all<SavedQueryRow>('SELECT * FROM saved_queries WHERE project_id = ? ORDER BY name COLLATE NOCASE, name', projectId).map(savedQueryOf)
+  }
+
+  /** Saves the query under its name in the project, overwriting the one already there. */
+  saveQuery(projectId: string, query: DatabaseSaveQuery): DatabaseSavedQuery {
+    const now = Date.now()
+    this.db.run(
+      `INSERT INTO saved_queries (id, project_id, name, notes, sql, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (project_id, name) DO UPDATE SET notes = excluded.notes, sql = excluded.sql, updated_at = excluded.updated_at`,
+      randomUUID(), projectId, query.name, query.notes, query.sql, now, now,
+    )
+    return savedQueryOf(this.db.get<SavedQueryRow>('SELECT * FROM saved_queries WHERE project_id = ? AND name = ?', projectId, query.name)!)
+  }
+
+  /** Deletes the project's query with this id. False when the project has no such query. */
+  deleteSavedQuery(projectId: string, id: string): boolean {
+    if (!this.db.get('SELECT id FROM saved_queries WHERE project_id = ? AND id = ?', projectId, id)) return false
+    this.db.run('DELETE FROM saved_queries WHERE project_id = ? AND id = ?', projectId, id)
+    return true
+  }
+
+  forgetProject(projectId: string): void {
+    this.db.run('DELETE FROM project_settings WHERE project_id = ?', projectId)
+    this.db.run('DELETE FROM saved_queries WHERE project_id = ?', projectId)
+  }
+
+  forgetWorktree(worktreeId: string): void {
+    this.db.run('DELETE FROM scratch WHERE worktree_id = ?', worktreeId)
+  }
+
+  close(): void {
+    this.db.close()
+  }
+}
