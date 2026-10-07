@@ -166,19 +166,6 @@ export class PrMirror {
     })
     return [...before].sort().join('\n') !== [...logins].sort().join('\n')
   }
-
-  /** Everyone who has written on this repo's mirrored pulls, for the reviewer picker. */
-  participants(repo: string): string[] {
-    const rows = this.#db.all<{ login: string | null }>(
-      `SELECT author AS login FROM pull_requests WHERE repo = ?1
-       UNION SELECT author FROM pr_reviews WHERE repo = ?1
-       UNION SELECT author FROM pr_comments WHERE repo = ?1
-       UNION SELECT author FROM pr_threads WHERE repo = ?1
-       UNION SELECT login FROM pr_review_requests WHERE repo = ?1`,
-      repo,
-    )
-    return rows.flatMap((r) => (r.login ? [r.login] : [])).sort((a, b) => a.localeCompare(b))
-  }
 }
 
 const str = (v: unknown) => (v == null ? null : String(v))

@@ -1,7 +1,7 @@
 import { exec } from '@gouda/server/exec.ts'
 import { badRequest } from '@gouda/server/http.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
-import type { PullConflicts, RunJob } from '../contract.ts'
+import type { Label, PullConflicts, RunJob } from '../contract.ts'
 import { failure, ghError, notLoaded } from './errors.ts'
 import type { PullService } from './pulls.ts'
 
@@ -107,6 +107,41 @@ export function pullRoutes(ctx: ServiceContext, pulls: PullService): void {
     })
   }
 
+  const text = async (c: RouteContext, field: string) => {
+    const value = (await bodyOf(c))[field]
+    if (typeof value !== 'string' || !value.trim()) throw badRequest(`empty_${field}`, `A ${field} is required.`)
+    return value.trim()
+  }
+  const setLabels = async (repo: string, number: number, res: Response) => {
+    const labels = ((await res.json()) as Label[]).map((l) => ({ name: l.name, color: l.color ?? null }))
+    pulls.mirror.replaceLabels(repo, number, labels)
+    return done(repo, number, labels)
+  }
+  app.post(`${base}/labels`, async (c) => {
+    const name = await text(c, 'name')
+    const { repo, number, token } = await writeTarget(pulls, c)
+    return c.json(await setLabels(repo, number, await pulls.client.restOk(token, `/repos/${repo}/issues/${number}/labels`, { method: 'POST', body: { labels: [name] } })))
+  })
+  app.delete(`${base}/labels/:name`, async (c) => {
+    const { repo, number, token } = await writeTarget(pulls, c)
+    return c.json(await setLabels(repo, number, await pulls.client.restOk(token, `/repos/${repo}/issues/${number}/labels/${encodeURIComponent(c.req.param('name'))}`, { method: 'DELETE' })))
+  })
+
+  const setReviewers = async (repo: string, number: number, res: Response) => {
+    const logins = ((await res.json()) as { requested_reviewers?: Array<{ login: string }> }).requested_reviewers?.map((u) => u.login) ?? []
+    pulls.mirror.replaceReviewers(repo, number, logins)
+    return done(repo, number, logins)
+  }
+  app.post(`${base}/requested-reviewers`, async (c) => {
+    const login = await text(c, 'login')
+    const { repo, number, token } = await writeTarget(pulls, c)
+    return c.json(await setReviewers(repo, number, await pulls.client.restOk(token, `/repos/${repo}/pulls/${number}/requested_reviewers`, { method: 'POST', body: { reviewers: [login] } })))
+  })
+  app.delete(`${base}/requested-reviewers/:login`, async (c) => {
+    const { repo, number, token } = await writeTarget(pulls, c)
+    return c.json(await setReviewers(repo, number, await pulls.client.restOk(token, `/repos/${repo}/pulls/${number}/requested_reviewers`, { method: 'DELETE', body: { reviewers: [c.req.param('login')] } })))
+  })
+
   app.get(`${base}/conflicts`, async (c) => {
     const { repo, number } = pullOf(c)
     const unavailable: PullConflicts = { available: false, files: [] }
@@ -165,5 +200,25 @@ export function actionsRoutes(ctx: ServiceContext, pulls: PullService): void {
   app.post(`${base}/runs/:runId/rerun`, async (c) => {
     await pulls.client.restOk(await pulls.token(), `/repos/${repoOf(c)}/actions/runs/${idOf(c, 'runId')}/rerun-failed-jobs`, { method: 'POST' })
     return c.json({ ok: true })
+  })
+}
+
+/** Repo-wide lists the label and reviewer pickers choose from. */
+export function repoRoutes(ctx: ServiceContext, pulls: PullService): void {
+  const { app } = ctx
+  const base = '/v1/github/repos/:owner/:repo'
+  app.get(`${base}/labels`, async (c) => {
+    const res = await pulls.client.restOk(await pulls.token(), `/repos/${c.req.param('owner')}/${c.req.param('repo')}/labels?per_page=100`)
+    const labels = ((await res.json()) as Label[]).map((l) => ({ name: l.name, color: l.color ?? null }))
+    return c.json(labels.sort((a, b) => a.name.localeCompare(b.name)))
+  })
+  app.get(`${base}/mentionable`, async (c) => {
+    const data = await pulls.client.graphql<{ repository?: { mentionableUsers?: { nodes?: Array<{ login: string } | null> } } | null }>(
+      await pulls.token(),
+      'query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) { mentionableUsers(first: 100) { nodes { login } } } }',
+      { owner: c.req.param('owner'), repo: c.req.param('repo') },
+    )
+    const logins = (data?.repository?.mentionableUsers?.nodes ?? []).flatMap((n) => (n?.login ? [n.login] : []))
+    return c.json(logins.sort((a, b) => a.localeCompare(b)))
   })
 }

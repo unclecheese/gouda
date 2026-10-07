@@ -351,3 +351,48 @@ export function Alert(props: ParentProps<{ tone?: 'warn' | 'danger'; title?: str
     </div>
   )
 }
+
+/** A button that opens a filterable list; picking a row closes it. */
+export function Picker<T>(props: {
+  label: string
+  placeholder: string
+  emptyText: string
+  results(query: string): T[]
+  rowLabel(item: T): string
+  leading?(item: T): JSX.Element
+  onOpen?(): void
+  onSelect(item: T): void
+}) {
+  const [open, setOpen] = createSignal(false)
+  const [query, setQuery] = createSignal('')
+  let ref: HTMLDivElement | undefined
+  const close = () => {
+    setOpen(false)
+    setQuery('')
+  }
+  const onDown = (event: MouseEvent) => {
+    if (ref && !ref.contains(event.target as Node)) close()
+  }
+  onMount(() => window.addEventListener('mousedown', onDown, true))
+  onCleanup(() => window.removeEventListener('mousedown', onDown, true))
+  return (
+    <div class="g-picker" ref={ref}>
+      <Button variant="quiet" icon="plus" onClick={() => (open() ? close() : (setOpen(true), props.onOpen?.()))}>{props.label}</Button>
+      <Show when={open()}>
+        <div class="g-picker-pop" onKeyDown={(e) => e.key === 'Escape' && close()}>
+          <TextInput autofocus placeholder={props.placeholder} aria-label={props.placeholder} value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
+          <div class="g-picker-list" role="listbox">
+            <For each={props.results(query())} fallback={<div class="g-picker-empty">{props.emptyText}</div>}>
+              {(item) => (
+                <button type="button" role="option" class="g-menu-item" onClick={() => { close(); props.onSelect(item) }}>
+                  {props.leading?.(item)}
+                  {props.rowLabel(item)}
+                </button>
+              )}
+            </For>
+          </div>
+        </div>
+      </Show>
+    </div>
+  )
+}

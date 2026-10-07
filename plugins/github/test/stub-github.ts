@@ -108,6 +108,7 @@ export async function stubGitHub() {
     changedFiles: new Map<string, number>(),
     blobs: new Map<string, string>(),
     labels: new Map<string, Array<{ name: string; color: string }>>(),
+    mentionable: new Map<string, string[]>(),
     jobs: new Map<number, StubJob[]>(),
     logs: new Map<number, string>(),
     pageSize: 100,
@@ -162,6 +163,10 @@ export async function stubGitHub() {
           },
         },
       })
+    }
+    if (query.includes('mentionableUsers')) {
+      const logins = state.mentionable.get(`${variables.owner}/${variables.repo}`) ?? []
+      return send(res, 200, { data: { repository: { mentionableUsers: { nodes: logins.map((login) => ({ login })) } } } })
     }
     if (query.startsWith('query Page')) {
       const field = /page: (\w+)\(/.exec(query)![1]!
