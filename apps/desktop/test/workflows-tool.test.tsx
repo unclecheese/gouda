@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test } from 'vitest'
-import type { Project, Worktree } from '@gouda/protocol/domain.ts'
+import type { Project, Session, Worktree } from '@gouda/protocol/domain.ts'
+import type { AgentEventRecord } from '@gouda/plugin-agents/contract/events.ts'
 import type { WorkflowCatalog, WorkflowRun, WorkflowRunDetail, WorkflowStep } from '@gouda/plugin-workflows/contract.ts'
 import { forgetRuns } from '@gouda/plugin-workflows/client/view-state.ts'
 import { StaticServiceProvider } from '../src/api/service.tsx'
@@ -37,8 +38,8 @@ const catalog: WorkflowCatalog = {
   kinds: [{ id: 'terminal:command', pluginId: 'terminal', describe: { label: 'Run a command', description: '', icon: 'terminal', fields: [], output: { description: '' } } }],
 }
 
-function mount(routes: Record<string, unknown>) {
-  localStorage.setItem('gouda.ui', JSON.stringify({ tool: 'workflows', worktreeByProject: { p1: 'w1' } }))
+function mount(routes: Record<string, unknown>, tool = 'workflows') {
+  localStorage.setItem('gouda.ui', JSON.stringify({ tool, worktreeByProject: { p1: 'w1' } }))
   const fake = fakeApi({
     '/v1/projects': [project], '/v1/worktrees': [worktree], '/v1/git/status': {}, '/v1/github/prs': {},
     '/v1/sessions': [], '/v1/sessions/running': { count: 0 }, '/v1/workflows/catalog': catalog,
@@ -146,4 +147,71 @@ test('choosing a step shows its detail, and a step that has no body of its own s
   await waitFor(() => expect(document.querySelector('.workflows-step-name')!.textContent).toBe('Step lint'))
   expect(screen.getByLabelText('Command output').textContent).toBe('clean')
   expect(list('Workflow steps')[0]!.hasAttribute('data-selected')).toBe(true)
+})
+
+const session = (id: string, extra: Partial<Session> = {}): Session => ({
+  id, worktreeId: 'w1', title: `session ${id}`, harness: 'claude', acpSessionId: null, state: 'idle', order: 0, createdAt: started, closedAt: null, ...extra,
+})
+const said = (sessionId: string, seq: number, text: string): AgentEventRecord => ({ sessionId, seq, event: { type: 'assistant_message', text }, at: started })
+
+test('an agent step shows its Claude session live, and opens it in the Agent tool', async () => {
+  const live = run('r2', 'Ship it', { status: 'running' })
+  const fake = mount({
+    '/v1/workflow-runs/worktrees': ['w1'],
+    '/v1/worktrees/w1/workflow-runs': [live],
+    '/v1/workflow-runs/r2': detail(live, [step('plan', { kind: 'agent', status: 'running' })]),
+    '/v1/sessions': [
+      session('s1', { title: 'Plan · Ship it', state: 'running', order: 0, origin: { kind: 'workflow', runId: 'r2', stepId: 'plan' } }),
+      session('mine', { order: 1 }),
+    ],
+    '/v1/sessions/s1/events': [{ sessionId: 's1', seq: 1, event: { type: 'user_message', text: 'Plan the release' }, at: started }, said('s1', 2, 'Reading the changelog.')],
+    '/v1/sessions/s1/commands': [],
+    '/v1/sessions/mine/commands': [],
+    '/v1/sessions/mine/events': [],
+  })
+  const body = await waitFor(() => {
+    const found = document.querySelector<HTMLElement>('.workflows-agent')
+    expect(found).toBeTruthy()
+    return found!
+  })
+  expect(within(body).getByText('Plan · Ship it')).toBeTruthy()
+  await waitFor(() => expect(within(body).getByText('Reading the changelog.')).toBeTruthy())
+  expect(within(body).getByText('Plan the release')).toBeTruthy()
+
+  fake.emit('agents:event', said('s1', 3, 'The plan is ready.'))
+  await waitFor(() => expect(within(body).getByText('The plan is ready.')).toBeTruthy())
+
+  fireEvent.click(within(body).getByText('Open in Agent'))
+  await waitFor(() => expect(document.querySelector('.tool[title="Agent"]')!.hasAttribute('data-active')).toBe(true))
+  const selected = document.querySelector('.tabstrip .tab[aria-selected="true"]')!
+  expect(selected.querySelector('.tab-name')!.textContent).toBe('Plan · Ship it')
+})
+
+test('a workflow session’s tab is badged, and the badge opens the run it belongs to', async () => {
+  const newer = run('r2', 'Nightly', { createdAt: Date.now() - 10_000 })
+  const older = run('r1', 'Ship it')
+  mount({
+    '/v1/workflow-runs/worktrees': ['w1'],
+    '/v1/worktrees/w1/workflow-runs': [newer, older],
+    '/v1/workflow-runs/r1': detail(older, [step('plan', { runId: 'r1', kind: 'agent', status: 'done', sessionId: 's1', result: 'Shipped.' })]),
+    '/v1/workflow-runs/r2': detail(newer, []),
+    '/v1/sessions': [
+      session('mine', { order: 0 }),
+      session('s1', { title: 'Plan · Ship it', order: 1, origin: { kind: 'workflow', runId: 'r1', stepId: 'plan' } }),
+    ],
+    '/v1/sessions/s1/events': [],
+    '/v1/sessions/s1/commands': [],
+    '/v1/sessions/mine/commands': [],
+    '/v1/sessions/mine/events': [],
+  }, 'agent')
+  await waitFor(() => expect(document.querySelectorAll('.tabstrip .tab')).toHaveLength(2))
+  const [mine, workflow] = [...document.querySelectorAll<HTMLElement>('.tabstrip .tab')]
+  expect(mine!.querySelector('.tab-badge')).toBeNull()
+  expect(workflow!.querySelector('.tab-badge')!.textContent!.trim()).toBe('Workflow')
+
+  fireEvent.click(workflow!.querySelector('.tab-badge')!)
+  await waitFor(() => expect(tool()?.hasAttribute('data-active')).toBe(true))
+  await waitFor(() => expect(list('Workflow runs')[1]!.hasAttribute('data-selected')).toBe(true))
+  await waitFor(() => expect(names('Workflow steps')).toEqual(['Step plan']))
+  expect(document.querySelector('.tabstrip .tab[aria-selected="true"]')).toBeNull()
 })

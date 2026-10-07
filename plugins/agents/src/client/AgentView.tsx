@@ -21,6 +21,7 @@ export function AgentView(props: {
   onSelect(id: string): void
   onNew(): void
   onClose(id: string): void
+  onOpenOrigin?(session: Session): void
   onError(error: unknown): void
 }) {
   const active = createMemo(() => props.sessions.find((s) => s.id === props.activeId) ?? props.sessions[0] ?? null)
@@ -72,7 +73,7 @@ export function AgentView(props: {
 
   return (
     <div class="agent">
-      <SessionTabs sessions={props.sessions} activeId={active()?.id ?? null} onSelect={props.onSelect} onNew={props.onNew} onClose={props.onClose} onRename={rename} />
+      <SessionTabs sessions={props.sessions} activeId={active()?.id ?? null} onSelect={props.onSelect} onNew={props.onNew} onClose={props.onClose} onRename={rename} onOpenOrigin={props.onOpenOrigin} />
       <Show
         when={active()}
         keyed

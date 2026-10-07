@@ -72,7 +72,7 @@ export function Shell() {
           dockerTool={() => <DockerTool />}
           database={() => <Database />}
           workflows={() => <Workflows />}
-          workflowsTool={() => <WorkflowsTool />}
+          workflowsTool={() => <WorkflowsTool transcripts={transcripts} />}
           usage={() => <UsageMeter limits={app.limits()} />}
           onResumeSession={setResuming}
         />

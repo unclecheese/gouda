@@ -13,6 +13,7 @@ import { isWorkflowStepEvent } from '../step-events.ts'
 import { errorText, type WorkflowsApi } from './api.ts'
 import { ago, kindLabel, runElapsed, statusLabel, statusTone, stepElapsed } from './run-display.ts'
 import { StepDetail } from './StepDetail.tsx'
+import type { StepSessions } from './steps/bodies.ts'
 import { rememberedRun, rememberRun } from './view-state.ts'
 import './workflows.css'
 
@@ -28,7 +29,7 @@ function defaultStep(steps: readonly WorkflowStep[]): WorkflowStep | undefined {
 }
 
 /** A worktree's Workflows tool: its runs newest first, the selected run's steps, and one step's detail. */
-export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; onError(error: unknown): void }) {
+export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; sessions?: StepSessions; onError(error: unknown): void }) {
   const [runs, setRuns] = createSignal<WorkflowRun[] | null>(null)
   const [selectedRunId, setSelectedRunId] = createSignal<string | null>(null)
   const [detail, setDetail] = createSignal<WorkflowRunDetail | null>(null)
@@ -168,7 +169,7 @@ export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; on
       </div>
       <div class="workflows-tool-detail">
         <Show when={detail()} fallback={<EmptyState icon="workflows" title="No run selected" body="Start one from the Workflows section." />}>
-          {(current) => <StepDetail run={current()} step={step()} tail={tails()[step()?.stepId ?? ''] ?? ''} now={now()} kindLabel={labelFor} />}
+          {(current) => <StepDetail run={current()} step={step()} tail={tails()[step()?.stepId ?? ''] ?? ''} now={now()} kindLabel={labelFor} sessions={props.sessions} />}
         </Show>
       </div>
     </div>
