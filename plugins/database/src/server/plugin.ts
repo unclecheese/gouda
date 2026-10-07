@@ -3,10 +3,12 @@ import type { Worktree } from '@gouda/protocol/domain.ts'
 import { badRequest, conflict, HttpError } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import {
+  MAX_COMPLETIONS,
   MAX_ROWS,
   MAX_SCRATCH_BYTES,
   type DatabaseAvailability,
   type DatabaseColumn,
+  type DatabaseCompletions,
   type DatabaseConnection,
   type DatabaseQueryResult,
   type DatabaseRows,
@@ -16,6 +18,7 @@ import {
   type DatabaseTable,
   type DatabaseWrite,
 } from '../contract.ts'
+import { completeSql } from './completions.ts'
 import { connectionUrl, hasConnectionSource } from './connection-url.ts'
 import { cellOf, column, deleteStatement, insertStatement, keyOf, primaryKey, qid, updateStatement, valuesOf, type Statement } from './edits.ts'
 import { DatabaseEngine, type CatalogTable } from './engine.ts'
@@ -35,6 +38,11 @@ function toHttpError(error: unknown): never {
 }
 
 const tooLarge = (sql: string): boolean => Buffer.byteLength(sql) > MAX_SCRATCH_BYTES
+
+const isPosition = (value: unknown): value is { line: number; column: number } => {
+  const { line, column } = (value ?? {}) as Record<string, unknown>
+  return Number.isInteger(line) && Number.isInteger(column) && (line as number) >= 1 && (column as number) >= 1
+}
 
 const run = <T>(work: () => Promise<T>): Promise<T> => work().catch(toHttpError)
 
@@ -148,6 +156,20 @@ export function databasePlugin(): ServerPlugin {
         if (tooLarge(sql)) throw new HttpError(413, 'scratch_too_large', 'The query is over 2 MiB, so it was not saved.')
         writeScratch(store, id, sql)
         return c.json({ ok: true })
+      })
+      app.post('/v1/worktrees/:id/database/completions', async (c) => {
+        const { id } = ctx.worktrees.get(c.req.param('id'))
+        const { text, position } = await bodyOf(c)
+        if (typeof text !== 'string' || !isPosition(position)) throw badRequest('invalid_completion_request', 'Completions need the text and a 1-based line and column.')
+        if (tooLarge(text)) throw new HttpError(413, 'query_too_large', 'The query is over 2 MiB.')
+        let tables: CatalogTable[]
+        try {
+          tables = await engine.catalog(id)
+        } catch {
+          // Typing before the tool has connected is normal, so no catalog means no items rather than an error.
+          return c.json({ items: [] } satisfies DatabaseCompletions)
+        }
+        return c.json({ items: completeSql(text, position, tables).slice(0, MAX_COMPLETIONS) } satisfies DatabaseCompletions)
       })
       app.get('/v1/worktrees/:id/database/tables', async (c) => {
         const { id } = ctx.worktrees.get(c.req.param('id'))
