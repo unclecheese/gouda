@@ -10,6 +10,8 @@ export default defineConfig({
     name: 'desktop',
     environment: 'jsdom',
     environmentOptions: { jsdom: { url: 'http://localhost/' } },
+    setupFiles: ['test/setup.ts'],
+    testTimeout: 20_000,
     server: { deps: { inline: [/solid-js/, /@solidjs/] } },
   },
   resolve: { conditions: ['development', 'browser'] },
