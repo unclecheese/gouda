@@ -4,6 +4,9 @@ export type EditorEntry = { name: string; dir: boolean }
 /** A directory's children, folders first, without `.git` or `node_modules`. */
 export type EditorListing = { entries: EditorEntry[] }
 
+/** Every file git tracks, plus untracked files it doesn't ignore, in git's order. */
+export type EditorFiles = { files: string[] }
+
 export type EditorFile = { text: string }
 
 /** The body of `PUT …/editor/file`. */
