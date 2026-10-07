@@ -21,6 +21,7 @@
     "@gouda/plugin-github": "workspace:*",
     "@gouda/plugin-notes": "workspace:*",
     "@gouda/plugin-terminal": "workspace:*",
+    "@gouda/plugin-workflows": "workspace:*",
     "@gouda/protocol": "workspace:*",
     "@gouda/ui": "workspace:*",
     "@tauri-apps/api": "^2.9.0",

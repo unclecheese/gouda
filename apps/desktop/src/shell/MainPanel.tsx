@@ -19,11 +19,12 @@ export type MainSlots = {
   docker: () => JSX.Element
   dockerTool: () => JSX.Element
   database: () => JSX.Element
+  workflows: () => JSX.Element
   usage: () => JSX.Element
   onResumeSession(worktree: Worktree): void
 }
 
-const SECTION_TITLES = { github: 'GitHub', docker: 'Docker', workflows: 'Workflows' } as const
+const SECTION_TITLES = { github: 'GitHub' } as const
 
 export function MainPanel(props: MainSlots) {
   const app = useApp()
@@ -43,10 +44,11 @@ export function MainPanel(props: MainSlots) {
       <Switch>
         <Match when={app.ui.section === 'archive'}>{props.archive()}</Match>
         <Match when={app.ui.section === 'docker'}>{props.docker()}</Match>
+        <Match when={app.ui.section === 'workflows'}>{props.workflows()}</Match>
         <Match when={app.ui.section}>
           {(section) => (
             <ComingSoon
-              icon={section() as 'github' | 'docker' | 'workflows'}
+              icon={section() as 'github'}
               title={SECTION_TITLES[section() as keyof typeof SECTION_TITLES]}
             />
           )}

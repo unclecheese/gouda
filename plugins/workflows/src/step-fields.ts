@@ -1,0 +1,66 @@
+// How the built-in kinds describe themselves, and where each of their fields lands. A contributed
+// kind's fields all land in `with`; a built-in kind's are named fields on the step itself.
+import type { StepField, StepKindDescription } from './contract.ts'
+
+const PROMPT_FIELD: StepField = { id: 'prompt', label: 'Prompt', type: 'prompt', required: true }
+// The plain agent step is the one kind whose prompt is optional, because `inputs = "append"` puts
+// every incoming edge's output after it.
+const OPTIONAL_PROMPT_FIELD: StepField = { ...PROMPT_FIELD, required: false, hint: 'Optional when the step appends its upstream outputs.' }
+
+export const BUILTIN_STEP_DESCRIPTIONS: Readonly<Record<string, StepKindDescription>> = {
+  agent: {
+    label: 'Ask an agent',
+    description: 'Run one agent turn and hand its answer to the steps that wait on it.',
+    icon: 'agent',
+    runsAgent: true,
+    fields: [
+      OPTIONAL_PROMPT_FIELD,
+      { id: 'schema', label: 'Result schema', type: 'textarea', hint: 'JSON Schema. The agent ends its turn with a matching JSON block.' },
+    ],
+    output: { description: 'The structured result if the step declared a schema, the final text otherwise.' },
+  },
+  decide: {
+    label: 'Ask AI to decide',
+    description: 'Ask an agent for one verdict and take the branch it names.',
+    icon: 'git-branch',
+    runsAgent: true,
+    fields: [
+      PROMPT_FIELD,
+      { id: 'schema', label: 'Result schema', type: 'textarea', hint: 'JSON Schema. Defaults to one string field called verdict.' },
+    ],
+    output: { description: 'The verdict, and whatever else the schema asked for.' },
+  },
+  'gate-human': {
+    label: 'Wait for a person',
+    description: 'Park the run until somebody approves it. An autonomous run passes straight through.',
+    icon: 'bell',
+    fields: [],
+    output: { description: 'The approval outcome.' },
+  },
+  'gate-policy': {
+    label: 'Check a policy',
+    description: 'Ask a policy for a verdict and fail the run when it says no.',
+    icon: 'check',
+    fields: [{ id: 'policy', label: 'Policy', type: 'select', required: true, hint: 'The policies Gouda offers, from the catalog.' }],
+    output: { description: 'Whether the policy passed, and its detail when it did not.' },
+  },
+  'ci-loop': {
+    label: 'Fix the checks',
+    description: 'Re-run an agent until the pull request’s checks go green, or the iteration ceiling stops it.',
+    icon: 'refresh',
+    runsAgent: true,
+    fields: [
+      { ...PROMPT_FIELD, required: false },
+      { id: 'maxIterations', label: 'Iteration ceiling', type: 'number', min: 1, max: 8, hint: 'Defaults to 3. Never more than 8.' },
+    ],
+    output: { description: 'Whether the checks went green, and how many iterations it took.' },
+  },
+}
+
+export const fieldHome = (kind: string, fieldId: string): 'step' | 'with' =>
+  BUILTIN_STEP_DESCRIPTIONS[kind]?.fields.some((field) => field.id === fieldId) ? 'step' : 'with'
+
+/** A field's value, wherever it lives. */
+export function readStepField(step: { with?: Record<string, unknown> }, kind: string, fieldId: string): unknown {
+  return fieldHome(kind, fieldId) === 'with' ? step.with?.[fieldId] : (step as Record<string, unknown>)[fieldId]
+}

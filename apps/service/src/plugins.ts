@@ -7,10 +7,11 @@ import { editorPlugin } from '@gouda/plugin-editor/server/plugin.ts'
 import { githubPlugin } from '@gouda/plugin-github/server/plugin.ts'
 import { notesPlugin } from '@gouda/plugin-notes/server/plugin.ts'
 import { terminalPlugin } from '@gouda/plugin-terminal/server/plugin.ts'
+import { workflowsPlugin } from '@gouda/plugin-workflows/server/plugin.ts'
 
 export const plugins = (): ServerPlugin[] => {
   const notes = notesPlugin()
   const github = githubPlugin()
   const terminal = terminalPlugin()
-  return [agentsPlugin({ sections: [github.contextSection, notes.contextSection] }), changesPlugin(), terminal, github, notes, dockerPlugin(), editorPlugin({ markers: [github.lineMarkers], terminals: terminal.terminals }), databasePlugin()]
+  return [agentsPlugin({ sections: [github.contextSection, notes.contextSection] }), changesPlugin(), terminal, github, notes, dockerPlugin(), editorPlugin({ markers: [github.lineMarkers], terminals: terminal.terminals }), databasePlugin(), workflowsPlugin()]
 }
