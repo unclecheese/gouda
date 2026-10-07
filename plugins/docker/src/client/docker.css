@@ -54,3 +54,6 @@
 .docker-log-line { white-space: pre-wrap; overflow-wrap: anywhere; }
 .docker-log-line[data-match] { background: var(--warn-soft); }
 .docker-log-line[data-current] { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
+.docker-meter { display: inline-flex; align-items: center; gap: 10px; }
+.docker-exec { flex: 1; min-height: 0; padding: 10px 0 6px 14px; overflow: hidden; background: var(--surface); }
+.docker-exec .xterm { height: 100%; }

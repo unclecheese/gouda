@@ -1,7 +1,8 @@
 import { existsSync } from 'node:fs'
 import { badRequest, HttpError } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
-import { DOCKER_COMPOSE_ACTIONS, DOCKER_CONTAINER_ACTIONS, isDockerRef, type DockerChanged, type DockerComposeAction, type DockerContainerAction, type DockerContainerSummary } from '../contract.ts'
+import { pty } from '@gouda/plugin-terminal/server/pty.ts'
+import { DOCKER_COMPOSE_ACTIONS, DOCKER_CONTAINER_ACTIONS, EXEC_SHELL, isDockerRef, type DockerChanged, type DockerComposeAction, type DockerContainerAction, type DockerContainerSummary } from '../contract.ts'
 import { DockerCli, DockerCliError } from './cli.ts'
 import { DockerService } from './docker-service.ts'
 import { parseInspectOutput } from './parse.ts'
@@ -60,7 +61,12 @@ export function dockerPlugin(options: DockerPluginOptions = {}): ServerPlugin {
       const docker = new DockerService(cli, (scopes) => ctx.events.publish('docker:changed', { scopes } satisfies DockerChanged))
       ctx.onClose(() => docker.dispose())
       const streams = new SharedStreams(docker)
-      ctx.onSocket(/^\/v1\/docker\/socket$/, (ws) => serveSocket(ws, { streams }))
+      const exec = (target: string, cols: number, rows: number) => {
+        const file = cli.file()
+        if (!file) throw new DockerCliError('not_installed', 'The docker command was not found on your PATH.')
+        return pty().spawn(file, ['exec', '-it', target, 'sh', '-c', EXEC_SHELL], { name: 'xterm-256color', cols, rows, env: cli.env })
+      }
+      ctx.onSocket(/^\/v1\/docker\/socket$/, (ws) => serveSocket(ws, { streams, exec }))
 
       const { app } = ctx
       app.get('/v1/docker/info', async (c) => c.json(await docker.info()))

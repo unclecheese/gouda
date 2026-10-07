@@ -336,3 +336,13 @@ export function Chip(props: ButtonAttrs & { selected?: boolean; leading?: JSX.El
     </button>
   )
 }
+
+/** A 0–1 fill that warns past 70% and turns red past 90%. */
+export function Meter(props: { value: number; label: string }) {
+  const value = () => Math.max(0, Math.min(1, props.value || 0))
+  return (
+    <span class="g-meter" role="meter" aria-label={props.label} aria-valuemin={0} aria-valuemax={1} aria-valuenow={value()} data-level={value() > 0.9 ? 'high' : value() > 0.7 ? 'warn' : undefined}>
+      <span class="g-meter-fill" style={{ width: `${value() * 100}%` }} />
+    </span>
+  )
+}

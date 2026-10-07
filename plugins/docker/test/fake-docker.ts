@@ -189,7 +189,7 @@ async function main() {
     case 'exec': {
       const c = mustFind(state, rest[1]!)
       if (c.state !== 'running') fail(`Error response from daemon: container ${c.id} is not running`)
-      out('fake-shell$ ')
+      out(`fake-shell ${process.stdout.columns}x${process.stdout.rows}$ `)
       const rl = createInterface({ input: process.stdin })
       for await (const line of rl) {
         if (line.trim() === 'exit') process.exit(0)

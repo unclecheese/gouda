@@ -5,6 +5,10 @@ import { ContainerDetail } from '@gouda/plugin-docker/client/ContainerDetail.tsx
 import { fakeApi } from './fake-api.ts'
 import { FakeSocket } from './fake-socket.ts'
 
+vi.mock('@gouda/plugin-docker/client/ExecTerminal.tsx', () => ({
+  ExecTerminal: (props: { container: string }) => <div data-testid="exec">{props.container}</div>,
+}))
+
 beforeEach(() => FakeSocket.install())
 afterEach(() => {
   cleanup()
@@ -20,11 +24,11 @@ const detail = (name: string, extra: Partial<DockerContainerDetail> = {}): Docke
   networks: ['shop_default'], imageId: 'sha256:abc', ...extra,
 })
 
-function mount(target: string, routes: Record<string, unknown>, extra: { worktreeId?: string } = {}) {
+function mount(target: string, routes: Record<string, unknown>, extra: { worktreeId?: string; onOpenShell?: (command: string, title: string) => void } = {}) {
   const fake = fakeApi(routes)
   const onNotify = vi.fn()
   const onRemoved = vi.fn()
-  const view = render(() => <ContainerDetail api={fake.api} target={target} worktreeId={extra.worktreeId} onNotify={onNotify} onRemoved={onRemoved} />)
+  const view = render(() => <ContainerDetail api={fake.api} target={target} worktreeId={extra.worktreeId} onOpenShell={extra.onOpenShell} onNotify={onNotify} onRemoved={onRemoved} />)
   return { ...fake, onNotify, onRemoved, view }
 }
 
@@ -126,4 +130,60 @@ test('each container remembers its tab, Follow and find', async () => {
   await screen.findByText('db5')
   expect((screen.getByPlaceholderText('Find in logs') as HTMLInputElement).value).toBe('needle')
   expect((screen.getByLabelText('Follow') as HTMLInputElement).checked).toBe(false)
+})
+
+test('Stats show live CPU, memory, I/O and PIDs', async () => {
+  mount('db7', { '/v1/docker/containers/db7/inspect': detail('db7') })
+  await screen.findByText('db7')
+  fireEvent.click(screen.getByText('Stats'))
+  expect(screen.getByText('Reading stats…')).toBeTruthy()
+  await waitFor(() => expect(FakeSocket.last().sent).toEqual([{ channel: 'docker:stats:attach', id: 'db7' }]))
+  FakeSocket.last().receive({ channel: 'docker:stats', id: 'db7', sample: { cpuPercent: 42.25, memPercent: 12.5, memUsage: '24.5MiB / 7.751GiB', netIO: '1.2kB / 800B', blockIO: '0B / 0B', pids: 9 } })
+  expect(await screen.findByText('42.3%')).toBeTruthy()
+  expect(fact('Memory')).toBe('24.5MiB / 7.751GiB (12.5%)')
+  expect(fact('Network I/O')).toBe('1.2kB / 800B')
+  expect(fact('Block I/O')).toBe('0B / 0B')
+  expect(fact('PIDs')).toBe('9')
+  expect(screen.getByRole('meter', { name: 'CPU' }).getAttribute('aria-valuenow')).toBe('0.4225')
+  FakeSocket.last().receive({ channel: 'docker:stream-end', id: 'db7', kind: 'stats' })
+  fireEvent.click(screen.getByText('Info'))
+  fireEvent.click(screen.getByText('Stats'))
+  await waitFor(() => expect(FakeSocket.last().sent.at(-1)).toEqual({ channel: 'docker:stats:attach', id: 'db7' }))
+})
+
+test('Stats say when the container is not running, or the stream stopped', async () => {
+  mount('db8', { '/v1/docker/containers/db8/inspect': detail('db8', { state: 'exited' }) })
+  await screen.findByText('db8')
+  fireEvent.click(screen.getByText('Stats'))
+  expect(screen.getByText("The container isn't running.")).toBeTruthy()
+  await waitFor(() => expect(FakeSocket.last().sent.length).toBe(1))
+  FakeSocket.last().receive({ channel: 'docker:stream-end', id: 'db8', kind: 'stats' })
+  expect(await screen.findByText('Stats stopped. The container may have stopped.')).toBeTruthy()
+})
+
+test('the Terminal tab is offered only while running', async () => {
+  mount('db9', { '/v1/docker/containers/db9/inspect': detail('db9') })
+  await screen.findByText('db9')
+  fireEvent.click(screen.getByText('Terminal', { selector: '.g-tab' }))
+  expect((await screen.findByTestId('exec')).textContent).toBe('db9-id')
+  cleanup()
+  mount('db10', { '/v1/docker/containers/db10/inspect': detail('db10', { state: 'exited' }) })
+  await screen.findByText('db10')
+  expect(screen.queryByText('Terminal', { selector: '.g-tab' })).toBeNull()
+})
+
+test('outside a worktree the shell command is copied; inside one it opens a terminal', async () => {
+  const writeText = vi.fn(async () => {})
+  vi.stubGlobal('navigator', { clipboard: { writeText } })
+  const first = mount('db11', { '/v1/docker/containers/db11/inspect': detail('db11') })
+  await screen.findByText('db11')
+  fireEvent.click(screen.getByTitle('Copy shell command'))
+  expect(writeText).toHaveBeenCalledWith("docker exec -it db11 sh -c 'command -v bash >/dev/null && exec bash || exec sh'")
+  expect(first.onNotify).toHaveBeenCalledWith('Copied the shell command')
+  cleanup()
+  const onOpenShell = vi.fn()
+  mount('db12', { '/v1/docker/containers/db12/inspect': detail('db12') }, { worktreeId: 'w1', onOpenShell })
+  await screen.findByText('db12')
+  fireEvent.click(screen.getByTitle('Open shell'))
+  expect(onOpenShell).toHaveBeenCalledWith("docker exec -it db12 sh -c 'command -v bash >/dev/null && exec bash || exec sh'", 'docker: db12')
 })

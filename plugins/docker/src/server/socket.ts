@@ -1,9 +1,11 @@
+import type { IPty } from 'node-pty'
 import type { RawData, WebSocket } from 'ws'
 import { isDockerRef, type DockerClientFrame, type DockerServerFrame } from '../contract.ts'
 import type { SharedStreams, Subscription } from './shared-streams.ts'
 
 export const MAX_EXEC_ID_CHARS = 128
 export const MAX_INPUT_BYTES = 64 * 1024
+export const MAX_EXECS_PER_CONNECTION = 8
 
 const execId = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= MAX_EXEC_ID_CHARS
 const dimension = (value: unknown): value is number | undefined => value === undefined || (typeof value === 'number' && Number.isInteger(value))
@@ -38,9 +40,16 @@ export function parseFrame(raw: RawData, binary: boolean): DockerClientFrame | n
   }
 }
 
-/** One renderer connection: its log and stats subscriptions, all torn down when it closes. */
-export function serveSocket(ws: WebSocket, deps: { streams: SharedStreams }): void {
+const clamp = (value: number, min: number, max: number, fallback: number) => Math.max(min, Math.min(max, value || fallback))
+export const execCols = (cols: number) => clamp(cols, 2, 500, 80)
+export const execRows = (rows: number) => clamp(rows, 2, 300, 24)
+
+export type ExecSpawner = (ref: string, cols: number, rows: number) => IPty
+
+/** One renderer connection: its log and stats subscriptions and exec sessions, all torn down when it closes. */
+export function serveSocket(ws: WebSocket, deps: { streams: SharedStreams; exec: ExecSpawner }): void {
   const subscriptions = new Map<string, Subscription>()
+  const execs = new Map<string, IPty>()
   const send = (frame: DockerServerFrame) => {
     if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(frame))
   }
@@ -66,11 +75,40 @@ export function serveSocket(ws: WebSocket, deps: { streams: SharedStreams }): vo
           if (handle.active) subscriptions.set(key, handle)
           return
         }
+        case 'docker:exec:open': {
+          const { execId } = frame
+          if (execs.has(execId) || execs.size >= MAX_EXECS_PER_CONNECTION) return
+          let pty: IPty
+          try {
+            pty = deps.exec(frame.ref, execCols(frame.cols), execRows(frame.rows))
+          } catch {
+            return send({ channel: 'docker:exec:exit', execId })
+          }
+          execs.set(execId, pty)
+          pty.onData((data) => send({ channel: 'docker:exec:out', execId, data }))
+          pty.onExit(() => {
+            execs.delete(execId)
+            send({ channel: 'docker:exec:exit', execId })
+          })
+          return
+        }
+        case 'docker:exec:in':
+          return execs.get(frame.execId)?.write(frame.data)
+        case 'docker:exec:resize':
+          return execs.get(frame.execId)?.resize(execCols(frame.cols), execRows(frame.rows))
+        case 'docker:exec:kill':
+          return execs.get(frame.execId)?.kill()
       }
     } catch {}
   })
   ws.on('close', () => {
     for (const handle of subscriptions.values()) handle.stop()
     subscriptions.clear()
+    for (const pty of execs.values()) {
+      try {
+        pty.kill()
+      } catch {}
+    }
+    execs.clear()
   })
 }

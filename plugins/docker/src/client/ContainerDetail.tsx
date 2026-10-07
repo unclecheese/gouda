@@ -1,9 +1,11 @@
 import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch } from 'solid-js'
-import { Alert, Button, Chip, ConfirmButton, Facts, IconButton, StatusDot, Tabs, type Fact } from '@gouda/ui/kit.tsx'
-import type { DockerChanged, DockerContainerAction, DockerContainerDetail, DockerPort } from '../contract.ts'
+import { Alert, Button, Chip, ConfirmButton, Facts, IconButton, Meter, StatusDot, Tabs, type Fact } from '@gouda/ui/kit.tsx'
+import { execCommand, type DockerChanged, type DockerContainerAction, type DockerContainerDetail, type DockerPort, type DockerStatsSample } from '../contract.ts'
 import { errorText, type DockerApi } from './api.ts'
+import { ExecTerminal } from './ExecTerminal.tsx'
 import { logBuffer, type LogBuffer } from './logs.ts'
 import { containerTone } from './model.ts'
+import { dockerSocket } from './socket.ts'
 import { detailState, rememberDetail, type DetailTab } from './view-state.ts'
 
 const MAX_MATCHES = 5000
@@ -18,9 +20,11 @@ export type ContainerDetailProps = {
   worktreeId?: string
   onRemoved?(): void
   onNotify(message: string): void
+  /** Opens a Gouda terminal running `command`; only offered inside a worktree. */
+  onOpenShell?(command: string, title: string): void
 }
 
-/** One container: its controls and the Info and Logs tabs. Shared by the Docker section and the Docker tool. */
+/** One container: its controls and the Info, Logs, Stats and Terminal tabs. Shared by the Docker section and the Docker tool. */
 export function ContainerDetail(props: ContainerDetailProps) {
   const saved = () => detailState(props.worktreeId, props.target)
   const [detail, setDetail] = createSignal<DockerContainerDetail | null>(null)
@@ -71,7 +75,10 @@ export function ContainerDetail(props: ContainerDetailProps) {
   const tabs = () => [
     { id: 'info' as const, label: 'Info' },
     { id: 'logs' as const, label: 'Logs' },
+    { id: 'stats' as const, label: 'Stats' },
+    ...(running() ? [{ id: 'terminal' as const, label: 'Terminal' }] : []),
   ]
+  const shown = () => (tab() === 'terminal' && !running() ? 'info' : tab())
 
   const act = async (work: () => Promise<unknown>, after?: () => void) => {
     setBusy(true)
@@ -95,6 +102,24 @@ export function ContainerDetail(props: ContainerDetailProps) {
     void navigator.clipboard?.writeText(url)
     props.onNotify(`Copied ${url}`)
   }
+
+  const shell = (name: string) => {
+    if (props.worktreeId && props.onOpenShell) return props.onOpenShell(execCommand(name), `docker: ${name}`)
+    void navigator.clipboard?.writeText(execCommand(name))
+    props.onNotify('Copied the shell command')
+  }
+
+  const [stats, setStats] = createSignal<DockerStatsSample | null>(null)
+  const [statsEnded, setStatsEnded] = createSignal(false)
+  createEffect(on(() => (tab() === 'stats' ? props.target : null), (target) => {
+    setStats(null)
+    setStatsEnded(false)
+    if (!target) return
+    onCleanup(dockerSocket(props.api).attach('stats', target, (event) => {
+      if (event.kind === 'stats') setStats(event.sample)
+      else if (event.kind === 'end') setStatsEnded(true)
+    }))
+  }))
 
   const [log, setLog] = createSignal<LogBuffer | null>(null)
   createEffect(on(() => (tab() === 'logs' ? props.target : null), (target) => setLog(target ? logBuffer(props.api, target) : null)))
@@ -173,18 +198,21 @@ export function ContainerDetail(props: ContainerDetailProps) {
                 <Show when={running()} fallback={<Button disabled={busy()} onClick={() => void action('start')}>Start</Button>}>
                   <Button disabled={busy()} onClick={() => void action('stop')}>Stop</Button>
                   <Button disabled={busy()} onClick={() => void action('restart')}>Restart</Button>
+                  <Show when={props.worktreeId && props.onOpenShell} fallback={<Button title="Copy shell command" onClick={() => shell(d().name)}>Copy exec</Button>}>
+                    <Button icon="terminal" title="Open shell" onClick={() => shell(d().name)}>Terminal</Button>
+                  </Show>
                 </Show>
                 <ConfirmButton icon="trash" confirmLabel="Remove container?" disabled={busy()} onConfirm={() => void remove()}>Remove</ConfirmButton>
               </div>
               <div class="docker-subline">{d().image} · {d().status}{d().health ? ` · ${d().health}` : ''}</div>
               <Show when={error()}>{(text) => <div class="docker-alert"><Alert>{text()}</Alert></div>}</Show>
             </div>
-            <Tabs tabs={tabs()} active={tab()} onChange={(id) => { setTab(id); remember() }} label="Container detail" />
+            <Tabs tabs={tabs()} active={shown()} onChange={(id) => { setTab(id); remember() }} label="Container detail" />
             <Switch>
-              <Match when={tab() === 'info'}>
+              <Match when={shown() === 'info'}>
                 <div class="docker-info"><Facts items={facts(d())} /></div>
               </Match>
-              <Match when={tab() === 'logs'}>
+              <Match when={shown() === 'logs'}>
                 <div class="docker-findbar">
                   <input
                     class="g-input"
@@ -219,6 +247,29 @@ export function ContainerDetail(props: ContainerDetailProps) {
                   <Button variant="quiet" title="Clear the log. New lines keep coming in." onClick={() => log()?.clear()}>Clear</Button>
                 </div>
                 <LogView lines={lines()} follow={follow()} matches={matches()} current={current()} label={`${d().name} logs`} />
+              </Match>
+              <Match when={shown() === 'stats'}>
+                <Show
+                  when={stats()}
+                  fallback={<p class="docker-empty">{statsEnded() ? 'Stats stopped. The container may have stopped.' : running() ? 'Reading stats…' : "The container isn't running."}</p>}
+                >
+                  {(s) => (
+                    <div class="docker-info">
+                      <Facts
+                        items={[
+                          { label: 'CPU', value: <span class="docker-meter"><Meter label="CPU" value={s().cpuPercent / 100} />{s().cpuPercent.toFixed(1)}%</span> },
+                          { label: 'Memory', value: <span class="docker-meter"><Meter label="Memory" value={s().memPercent / 100} />{s().memUsage} ({s().memPercent.toFixed(1)}%)</span> },
+                          { label: 'Network I/O', value: s().netIO, mono: true },
+                          { label: 'Block I/O', value: s().blockIO, mono: true },
+                          { label: 'PIDs', value: String(s().pids) },
+                        ]}
+                      />
+                    </div>
+                  )}
+                </Show>
+              </Match>
+              <Match when={shown() === 'terminal'}>
+                <Show when={d().id} keyed>{(id) => <ExecTerminal api={props.api} container={id} />}</Show>
               </Match>
             </Switch>
           </>
