@@ -1,18 +1,11 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
+import { cleanup, fireEvent, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import type { Project, Worktree } from '@gouda/protocol/domain.ts'
 import { createHash } from 'node:crypto'
-import type { EditorListing } from '@gouda/plugin-editor/contract/editor.ts'
 import type { LineMarkers } from '@gouda/plugin-editor/contract/markers.ts'
 import { markedLines } from '@gouda/plugin-editor/client/line-markers.ts'
 import { codeEditor } from '@gouda/ui/code-editor/testing.ts'
 import { ApiError } from '../src/api/client.ts'
-import { StaticServiceProvider } from '../src/api/service.tsx'
-import { App } from '../src/App.tsx'
-import { AppProvider } from '../src/state/app.tsx'
-import { Shell } from '../src/shell/Shell.tsx'
-import { fakeApi } from './fake-api.ts'
-import './memory-storage.ts'
+import { E, list, listing, mountEditor, mountShell, openFile, read, row, tree, writes } from './editor-support.tsx'
 
 const menu = vi.hoisted(() => ({ handler: null as ((event: { payload: string }) => void) | null }))
 vi.mock('@tauri-apps/api/event', () => ({
@@ -32,23 +25,12 @@ afterEach(() => {
   delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
 })
 
-const E = '/v1/worktrees/w1/editor'
-const list = (path: string) => `${E}/list?path=${encodeURIComponent(path)}`
-const read = (path: string) => `${E}/read?path=${encodeURIComponent(path)}`
 const sha = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex')
 const markers = (path: string, text: string) => `${E}/line-markers?path=${encodeURIComponent(path)}&revision=${sha(text)}`
 const uncommitted = (text: string, ...ranges: Array<[number, number]>): LineMarkers => ({
   revision: sha(text),
   markers: [{ kind: 'uncommitted', ranges: ranges.map(([from, to]) => ({ from, to })) }],
 })
-const listing = (...entries: Array<[string, boolean?]>): EditorListing => ({ entries: entries.map(([name, dir]) => ({ name, dir: dir ?? false })) })
-
-const project: Project = {
-  id: 'p1', name: 'Alpha', slug: 'alpha', repoPath: '/code/alpha', colour: '#ff9357', label: null, iconPath: null, iconBackground: false, githubRepo: null, defaultBranch: 'main', postCreateCommand: null, order: 0, createdAt: 0,
-}
-const worktree: Worktree = {
-  id: 'w1', projectId: 'p1', name: 'checkout', branch: 'checkout', path: '/code/alpha', isPrimary: true, archivedAt: null, prNumber: null, provisioning: null, order: 0, createdAt: 0,
-}
 
 const files = {
   [list('')]: listing(['src', true], ['README.md']),
@@ -58,41 +40,10 @@ const files = {
   [read('src/b.ts')]: { text: 'export const b = 2\n' },
 }
 
-function mount(routes: Record<string, unknown> = files, options: { app?: boolean } = {}) {
-  const fake = fakeApi({
-    '/v1/projects': [project], '/v1/worktrees': [worktree], '/v1/git/status': {}, '/v1/github/prs': {},
-    '/v1/sessions': [], '/v1/sessions/running': { count: 0 },
-    '/v1/worktrees/w1/notes': [], '/v1/projects/p1/notes': [], '/v1/notes': [],
-    ...routes,
-  })
-  render(() => (
-    <StaticServiceProvider client={fake.api}>
-      {options.app ? <App /> : <AppProvider api={fake.api}><Shell /></AppProvider>}
-    </StaticServiceProvider>
-  ))
-  return fake
-}
-
-/** Mounts the shell and opens the Editor from the tools rail. */
-async function mountEditor(routes: Record<string, unknown> = files) {
-  const fake = mount(routes)
-  await waitFor(() => expect(screen.getByTitle('Editor').hasAttribute('disabled')).toBe(false))
-  fireEvent.click(screen.getByTitle('Editor'))
-  return fake
-}
-
-const tree = () => within(screen.getByRole('region', { name: 'Files' }))
-const row = (name: string) => tree().getByRole('button', { name })
-const writes = (calls: Array<{ method: string; path: string; body?: unknown }>) => calls.filter((c) => c.method === 'PUT')
 const reads = (calls: Array<{ method: string; path: string }>, path: string) => calls.filter((c) => c.path === path)
 
-async function openFile(path: string) {
-  fireEvent.click(await waitFor(() => row(path.split('/').pop()!)))
-  await waitFor(() => expect(screen.getByRole('textbox', { name: `Contents of ${path}` })).toBeTruthy())
-}
-
 test('the tree lists the worktree root and opens a folder only when asked', async () => {
-  const fake = await mountEditor()
+  const fake = await mountEditor(files)
   await waitFor(() => expect(row('README.md')).toBeTruthy())
   expect(tree().getAllByRole('button').map((b) => b.textContent)).toEqual(['src', 'README.md'])
   expect(reads(fake.calls, list('src'))).toEqual([])
@@ -107,7 +58,7 @@ test('the tree lists the worktree root and opens a folder only when asked', asyn
 })
 
 test('clicking a file opens it in the code editor', async () => {
-  await mountEditor()
+  await mountEditor(files)
   fireEvent.click(await waitFor(() => row('src')))
   await openFile('src/a.ts')
   expect(codeEditor().text()).toBe('export const a = 1\n')
@@ -116,7 +67,7 @@ test('clicking a file opens it in the code editor', async () => {
 })
 
 test('an edit autosaves after 1.5s, with the path and the full text', async () => {
-  const fake = await mountEditor()
+  const fake = await mountEditor(files)
   await openFile('README.md')
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
   codeEditor().type('Hello ', 2)
@@ -129,7 +80,7 @@ test('an edit autosaves after 1.5s, with the path and the full text', async () =
 })
 
 test('⌘S saves straight away, and so does leaving the editor', async () => {
-  const fake = await mountEditor()
+  const fake = await mountEditor(files)
   await openFile('README.md')
   codeEditor().type('!', 0)
   codeEditor().save()
@@ -141,7 +92,7 @@ test('⌘S saves straight away, and so does leaving the editor', async () => {
 })
 
 test('opening another file saves the one being left, and switching tools saves too', async () => {
-  const fake = await mountEditor()
+  const fake = await mountEditor(files)
   await openFile('README.md')
   codeEditor().type('1', 0)
   fireEvent.click(row('src'))
@@ -177,7 +128,7 @@ test("a worktree whose folder is missing says it can't find the files", async ()
 
 test('⌘⇧E opens the Editor from the native menu', async () => {
   Object.assign(window, { __TAURI_INTERNALS__: {} })
-  mount(files, { app: true })
+  mountShell(files, { app: true })
   await waitFor(() => expect(menu.handler).not.toBeNull())
   await waitFor(() => expect(document.querySelector('.main-title')).toBeTruthy())
   menu.handler!({ payload: 'editor' })
@@ -185,7 +136,7 @@ test('⌘⇧E opens the Editor from the native menu', async () => {
 })
 
 test('⌘⇧E opens the Editor in a plain browser', async () => {
-  mount(files, { app: true })
+  mountShell(files, { app: true })
   await waitFor(() => expect(document.querySelector('.main-title')).toBeTruthy())
   fireEvent.keyDown(window, { key: 'E', metaKey: true, shiftKey: true })
   await waitFor(() => expect(row('README.md')).toBeTruthy())
@@ -199,7 +150,7 @@ const dirtyDot = (name: string) => within(tab(name)).queryByRole('img', { name: 
 const closeButton = (name: string) => screen.getByRole('button', { name: `Close ${name}` })
 
 test('a click previews a file in an italic tab, and the next preview takes its place', async () => {
-  await mountEditor()
+  await mountEditor(files)
   await openFile('README.md')
   expect(tabNames()).toEqual(['README.md'])
   expect(isPreview('README.md')).toBe(true)
@@ -210,7 +161,7 @@ test('a click previews a file in an italic tab, and the next preview takes its p
 })
 
 test('a double click in the tree or on the tab pins a preview, and so does an edit', async () => {
-  await mountEditor()
+  await mountEditor(files)
   await openFile('README.md')
   fireEvent.dblClick(row('README.md'))
   expect(isPreview('README.md')).toBe(false)
@@ -228,7 +179,7 @@ test('a double click in the tree or on the tab pins a preview, and so does an ed
 })
 
 test('the dirty dot shows an unsaved edit and clears when undo gets back to the saved text', async () => {
-  await mountEditor()
+  await mountEditor(files)
   await openFile('README.md')
   expect(dirtyDot('README.md')).toBeNull()
   codeEditor().type('x', 0)
@@ -265,7 +216,7 @@ test('a tab whose save fails stays open, comes to the front and says why', async
 })
 
 test('the open tabs and the active one come back after a remount, and after a reload', async () => {
-  await mountEditor()
+  await mountEditor(files)
   await openFile('README.md')
   fireEvent.dblClick(row('README.md'))
   fireEvent.click(row('src'))
@@ -279,14 +230,14 @@ test('the open tabs and the active one come back after a remount, and after a re
   expect(codeEditor().text()).toBe('export const a = 1\n')
 
   cleanup()
-  const fake = await mountEditor()
+  const fake = await mountEditor(files)
   await waitFor(() => expect(tabNames()).toEqual(['README.md', 'a.ts']))
   await waitFor(() => expect(codeEditor().text()).toBe('export const a = 1\n'))
   expect(reads(fake.calls, read('README.md'))).toEqual([])
 })
 
 test('closing and reopening a file keeps its undo history', async () => {
-  const fake = await mountEditor()
+  const fake = await mountEditor(files)
   await openFile('README.md')
   codeEditor().type('x', 0)
   codeEditor().save()
@@ -301,7 +252,7 @@ test('closing and reopening a file keeps its undo history', async () => {
 })
 
 test('a reopened file puts the selection back where it was, clamped to the text on disk', async () => {
-  const fake = await mountEditor()
+  const fake = await mountEditor(files)
   await openFile('README.md')
   codeEditor().select(3, 5)
   fireEvent.click(closeButton('README.md'))
@@ -332,7 +283,7 @@ test('saved tabs are capped at 32 KiB, dropping the oldest and keeping the activ
 })
 
 test('⌘W closes the active tab only while the Editor has focus', async () => {
-  mount(files, { app: true })
+  mountShell(files, { app: true })
   await waitFor(() => expect(screen.getByTitle('Editor').hasAttribute('disabled')).toBe(false))
   fireEvent.click(screen.getByTitle('Editor'))
   await openFile('README.md')
@@ -349,7 +300,7 @@ test('⌘W closes the active tab only while the Editor has focus', async () => {
 
 test('⌘W from the native menu closes the focused Editor tab', async () => {
   Object.assign(window, { __TAURI_INTERNALS__: {} })
-  mount(files, { app: true })
+  mountShell(files, { app: true })
   await waitFor(() => expect(menu.handler).not.toBeNull())
   menu.handler!({ payload: 'editor' })
   await openFile('README.md')

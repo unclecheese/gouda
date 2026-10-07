@@ -1,14 +1,8 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
+import { cleanup, fireEvent, screen, waitFor } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import type { Project, Worktree } from '@gouda/protocol/domain.ts'
-import type { EditorListing } from '@gouda/plugin-editor/contract/editor.ts'
 import type { Terminal } from '@gouda/plugin-terminal/contract.ts'
 import { codeEditor } from '@gouda/ui/code-editor/testing.ts'
-import { StaticServiceProvider } from '../src/api/service.tsx'
-import { AppProvider } from '../src/state/app.tsx'
-import { Shell } from '../src/shell/Shell.tsx'
-import { fakeApi } from './fake-api.ts'
-import './memory-storage.ts'
+import { E, list, listing, mountEditor, openFile, read, tree } from './editor-support.tsx'
 
 const xterm = vi.hoisted(() => ({ exit: null as ((code: number) => void) | null }))
 vi.mock('@gouda/plugin-terminal/client/XtermPane.tsx', () => ({
@@ -25,46 +19,20 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
-const E = '/v1/worktrees/w1/editor'
-const list = (path: string) => `${E}/list?path=${encodeURIComponent(path)}`
-const read = (path: string) => `${E}/read?path=${encodeURIComponent(path)}`
-const listing = (...names: string[]): EditorListing => ({ entries: names.map((name) => ({ name, dir: false })) })
 const terminal = (id: string, path: string): Terminal => ({ id, worktreeId: 'w1', title: `Editing ${path}`, exited: false, createdAt: 0 })
 
-const project: Project = {
-  id: 'p1', name: 'Alpha', slug: 'alpha', repoPath: '/code/alpha', colour: '#ff9357', label: null, iconPath: null, iconBackground: false, githubRepo: null, defaultBranch: 'main', postCreateCommand: null, order: 0, createdAt: 0,
-}
-const worktree: Worktree = {
-  id: 'w1', projectId: 'p1', name: 'checkout', branch: 'checkout', path: '/code/alpha', isPrimary: true, archivedAt: null, prNumber: null, provisioning: null, order: 0, createdAt: 0,
-}
-
-async function mountEditor() {
-  const fake = fakeApi({
-    '/v1/projects': [project], '/v1/worktrees': [worktree], '/v1/git/status': {}, '/v1/github/prs': {},
-    '/v1/sessions': [], '/v1/sessions/running': { count: 0 },
-    '/v1/worktrees/w1/notes': [], '/v1/projects/p1/notes': [], '/v1/notes': [],
-    [list('')]: listing('a.ts', 'b.ts'),
-    [read('a.ts')]: { text: 'const a = 1\n' },
-    [read('b.ts')]: { text: 'const b = 2\n' },
-    [`POST ${E}/terminal`]: terminal('t1', 'a.ts'),
-  })
-  render(() => <StaticServiceProvider client={fake.api}><AppProvider api={fake.api}><Shell /></AppProvider></StaticServiceProvider>)
-  await waitFor(() => expect(screen.getByTitle('Editor').hasAttribute('disabled')).toBe(false))
-  fireEvent.click(screen.getByTitle('Editor'))
-  return fake
+const files = {
+  [list('')]: listing(['a.ts'], ['b.ts']),
+  [read('a.ts')]: { text: 'const a = 1\n' },
+  [read('b.ts')]: { text: 'const b = 2\n' },
+  [`POST ${E}/terminal`]: terminal('t1', 'a.ts'),
 }
 
-const tree = () => within(screen.getByRole('region', { name: 'Files' }))
 const toggle = () => screen.getByRole('button', { name: 'Edit in your terminal editor' })
 const opens = (calls: Array<{ method: string; path: string; body?: unknown }>) => calls.filter((c) => c.method === 'POST' && c.path === `${E}/terminal`)
 
-async function openFile(name: string) {
-  fireEvent.click(await waitFor(() => tree().getByRole('button', { name })))
-  await waitFor(() => expect(screen.getByRole('textbox', { name: `Contents of ${name}` })).toBeTruthy())
-}
-
 test('the toggle opens the active file in $EDITOR in a terminal', async () => {
-  const fake = await mountEditor()
+  const fake = await mountEditor(files)
   await openFile('a.ts')
   expect(toggle().getAttribute('title')).toContain('Uses $EDITOR')
   expect(toggle().getAttribute('aria-pressed')).toBe('false')
@@ -79,7 +47,7 @@ test('the toggle opens the active file in $EDITOR in a terminal', async () => {
 
 test('in terminal mode, opening a file opens it in $EDITOR', async () => {
   localStorage.setItem('gouda.editor.mode', 'terminal')
-  const fake = await mountEditor()
+  const fake = await mountEditor(files)
   fireEvent.click(await waitFor(() => tree().getByRole('button', { name: 'b.ts' })))
   await screen.findByTestId('xterm')
   expect(screen.getByText('Editing b.ts')).toBeTruthy()
@@ -87,7 +55,7 @@ test('in terminal mode, opening a file opens it in $EDITOR', async () => {
 })
 
 test('unsaved text is saved before $EDITOR opens the file', async () => {
-  const fake = await mountEditor()
+  const fake = await mountEditor(files)
   await openFile('a.ts')
   codeEditor().type('// mine\n', 0)
   fireEvent.click(toggle())
@@ -98,7 +66,7 @@ test('unsaved text is saved before $EDITOR opens the file', async () => {
 })
 
 test("when $EDITOR exits, its terminal closes and the file is read again", async () => {
-  const fake = await mountEditor()
+  const fake = await mountEditor(files)
   await openFile('a.ts')
   fireEvent.click(toggle())
   await screen.findByTestId('xterm')
@@ -111,7 +79,7 @@ test("when $EDITOR exits, its terminal closes and the file is read again", async
 })
 
 test('a non-zero exit says so, until the reader moves on', async () => {
-  await mountEditor()
+  await mountEditor(files)
   await openFile('a.ts')
   fireEvent.click(toggle())
   await screen.findByTestId('xterm')
@@ -126,7 +94,7 @@ test('a non-zero exit says so, until the reader moves on', async () => {
 })
 
 test('switching back to the code editor closes the terminal and reads the file again', async () => {
-  const fake = await mountEditor()
+  const fake = await mountEditor(files)
   await openFile('a.ts')
   fireEvent.click(toggle())
   await screen.findByTestId('xterm')
@@ -138,7 +106,7 @@ test('switching back to the code editor closes the terminal and reads the file a
 })
 
 test("a terminal that can't open says why", async () => {
-  const fake = await mountEditor()
+  const fake = await mountEditor(files)
   fake.routes[`POST ${E}/terminal`] = new Error('Terminals aren’t available.')
   await openFile('a.ts')
   fireEvent.click(toggle())

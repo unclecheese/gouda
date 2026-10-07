@@ -1,13 +1,9 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
+import { cleanup, fireEvent, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import type { Project, Worktree } from '@gouda/protocol/domain.ts'
-import type { EditorFiles, EditorListing } from '@gouda/plugin-editor/contract/editor.ts'
+import type { EditorFiles } from '@gouda/plugin-editor/contract/editor.ts'
 import { codeEditor } from '@gouda/ui/code-editor/testing.ts'
 import { ApiError } from '../src/api/client.ts'
-import { StaticServiceProvider } from '../src/api/service.tsx'
-import { App } from '../src/App.tsx'
-import { fakeApi } from './fake-api.ts'
-import './memory-storage.ts'
+import { E, list, listing, mountShell, read, worktree } from './editor-support.tsx'
 
 const menu = vi.hoisted(() => ({ handler: null as ((event: { payload: string }) => void) | null }))
 vi.mock('@tauri-apps/api/event', () => ({
@@ -26,19 +22,7 @@ afterEach(() => {
   delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
 })
 
-const E = '/v1/worktrees/w1/editor'
 const FILES = `${E}/files`
-const list = (path: string) => `${E}/list?path=${encodeURIComponent(path)}`
-const read = (path: string) => `${E}/read?path=${encodeURIComponent(path)}`
-const listing = (...entries: Array<[string, boolean?]>): EditorListing => ({ entries: entries.map(([name, dir]) => ({ name, dir: dir ?? false })) })
-
-const project: Project = {
-  id: 'p1', name: 'Alpha', slug: 'alpha', repoPath: '/code/alpha', colour: '#ff9357', label: null, iconPath: null, iconBackground: false, githubRepo: null, defaultBranch: 'main', postCreateCommand: null, order: 0, createdAt: 0,
-}
-const worktree: Worktree = {
-  id: 'w1', projectId: 'p1', name: 'checkout', branch: 'checkout', path: '/code/alpha', isPrimary: true, archivedAt: null, prNumber: null, provisioning: null, order: 0, createdAt: 0,
-}
-
 const routes = {
   [FILES]: { files: ['README.md', 'src/app.ts', 'src/client/App.tsx', 'docs/apple.md'] } satisfies EditorFiles,
   [list('')]: listing(['docs', true], ['src', true], ['README.md']),
@@ -47,16 +31,7 @@ const routes = {
   [read('src/app.ts')]: { text: 'export const app = 1\n' },
 }
 
-function mount(given: Record<string, unknown> = routes) {
-  const fake = fakeApi({
-    '/v1/projects': [project], '/v1/worktrees': [worktree], '/v1/git/status': {}, '/v1/github/prs': {},
-    '/v1/sessions': [], '/v1/sessions/running': { count: 0 },
-    '/v1/worktrees/w1/notes': [], '/v1/projects/p1/notes': [], '/v1/notes': [],
-    ...given,
-  })
-  render(() => <StaticServiceProvider client={fake.api}><App /></StaticServiceProvider>)
-  return fake
-}
+const mount = (given: Record<string, unknown> = routes) => mountShell(given, { app: true })
 
 async function goToFile() {
   await waitFor(() => expect(document.querySelector('.main-title')).toBeTruthy())
