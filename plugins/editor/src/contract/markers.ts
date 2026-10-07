@@ -1,5 +1,5 @@
 /** What a gutter marker says about a line. */
-export type LineMarkerKind = 'uncommitted'
+export type LineMarkerKind = 'pull-request' | 'uncommitted'
 
 /** Inclusive, 1-based line numbers in the file as it is on disk. */
 export type LineRange = { from: number; to: number }

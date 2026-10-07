@@ -4,9 +4,11 @@ import { CodeEditor } from '@gouda/ui/code-editor/CodeEditor.tsx'
 import type { CodeDocument } from '@gouda/ui/code-editor/document.ts'
 import { EmptyState, Icon, Tabs } from '@gouda/ui/kit.tsx'
 import type { EditorFile, EditorListing, EditorSaved } from '../contract/editor.ts'
+import { imageType } from '../contract/image.ts'
 import type { LineMarkers } from '../contract/markers.ts'
 import type { EditorApi, EditorRequest } from './api.ts'
 import { FileTree } from './FileTree.tsx'
+import { ImagePreview } from './ImagePreview.tsx'
 import { lineMarkersEffect, lineMarkersExtension } from './line-markers.ts'
 import { SearchPanel } from './SearchPanel.tsx'
 import { editorSession, onCloseTab } from './session.ts'
@@ -50,6 +52,10 @@ export function EditorView(props: {
   let searchPanel!: HTMLDivElement
 
   const active = () => tabs().active
+  const image = () => {
+    const path = active()
+    return path && imageType(path) ? path : null
+  }
   const document = () => {
     const path = active()
     return path ? documents()[path] : undefined
@@ -71,10 +77,17 @@ export function EditorView(props: {
     doc.dispatch({ effects: lineMarkersEffect(answer.revision === revision ? answer.markers : []) })
   }
 
+  // A commit moves the uncommitted and pull request lines without touching the file.
+  const [gitMoved, setGitMoved] = createSignal(0)
+  onCleanup(props.api.on('git:status', (payload: { worktreeId: string }) => {
+    if (payload.worktreeId === props.worktreeId) setGitMoved((n) => n + 1)
+  }))
+
   // Markers belong to the text on disk, so they're asked for whenever the document is clean against a new saved text.
   createEffect(() => {
     const doc = document()
     if (!doc) return
+    gitMoved()
     const saved = doc.saved()
     if (!doc.dirty() && !doc.saving()) void showMarkers(doc, saved)
   })
@@ -119,7 +132,7 @@ export function EditorView(props: {
     update(openTab(tabs(), path, true))
   }
 
-  createEffect(on(active, (path) => path && void load(path)))
+  createEffect(on(active, (path) => path && !image() && void load(path)))
   createEffect(() => {
     const doc = document()
     const target = reveal()
@@ -196,12 +209,15 @@ export function EditorView(props: {
               </For>
             </div>
           </Show>
+          <Show when={image()} keyed>
+            {(path) => <ImagePreview api={props.api} worktreeId={props.worktreeId} path={path} />}
+          </Show>
           <Show
             when={document()}
             fallback={
               <Show
                 when={failure()?.path === active() && failure()}
-                fallback={<EmptyState icon="editor" title="No file open" body="Pick a file from the tree to edit it." />}
+                fallback={!image() && <EmptyState icon="editor" title="No file open" body="Pick a file from the tree to edit it." />}
               >
                 {(failed) => <EmptyState icon="alert" title={`Can't open ${failed().path}`} body={failed().reason} />}
               </Show>
