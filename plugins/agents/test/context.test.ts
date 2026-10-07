@@ -285,12 +285,12 @@ const sendContext = async (svc: TestService, sessionId: string) => svc.post(`/v1
 const contextReplies = (events: AgentEvent[]) =>
   events.filter((e): e is Extract<AgentEvent, { type: 'assistant_message' }> => e.type === 'assistant_message' && e.text.startsWith('unknown: # Worktree:'))
 
-test('sending context to an idle session prompts it with the block and a trailer', async () => {
-  const { svc } = await boot([section('notes'), section('pr', { defaultIncluded: false })])
+test('sending context to an idle session prompts it with the block and a trailer, and says which sections went', async () => {
+  const { svc } = await boot([section('notes'), section('pr', { defaultIncluded: false }), section('empty', { items: () => [] })])
   const worktree = await primaryWorktree(svc)
   const session = await newSession(svc, worktree)
   const res = await sendContext(svc, session.id)
-  expect(res).toEqual({ status: 200, body: { queued: false } })
+  expect(res).toEqual({ status: 200, body: { queued: false, sections: { notes: '## notes\n- notes one' } } })
   await waitFor(async () => contextReplies(await transcript(svc, session.id)).length === 1)
   const text = `${heading(worktree)}\n\n## notes\n- notes one\n\n${TRAILER}`
   const events = await transcript(svc, session.id)
@@ -304,7 +304,7 @@ test('context sent while Claude is mid-turn is queued and delivered when the tur
   const session = await newSession(svc, worktree)
   await prompt(svc, session.id, 'permission')
   await waitForState(svc, session.id, 'needs_input')
-  expect(await sendContext(svc, session.id)).toEqual({ status: 200, body: { queued: true } })
+  expect(await sendContext(svc, session.id)).toEqual({ status: 200, body: { queued: true, sections: { notes: '## notes\n- notes one' } } })
   expect((await transcript(svc, session.id)).filter((e) => e.type === 'user_message')).toHaveLength(1)
 
   const request = (await transcript(svc, session.id)).find((e): e is Extract<AgentEvent, { type: 'request' }> => e.type === 'request')!
@@ -323,7 +323,7 @@ test('interrupting a turn drops the context queued behind it', async () => {
   const session = await newSession(svc, await primaryWorktree(svc))
   await prompt(svc, session.id, 'wait')
   await waitForState(svc, session.id, 'running')
-  expect((await sendContext(svc, session.id)).body).toEqual({ queued: true })
+  expect((await sendContext(svc, session.id)).body).toMatchObject({ queued: true })
   await svc.post(`/v1/sessions/${session.id}/cancel`)
   await waitFor(async () => (await transcript(svc, session.id)).some((e) => e.type === 'turn_completed'))
   await waitForState(svc, session.id, 'idle')
@@ -336,7 +336,7 @@ test('a turn that fails drops the context queued behind it', async () => {
   const session = await newSession(svc, await primaryWorktree(svc))
   await prompt(svc, session.id, 'doomed')
   await waitForState(svc, session.id, 'needs_input')
-  expect((await sendContext(svc, session.id)).body).toEqual({ queued: true })
+  expect((await sendContext(svc, session.id)).body).toMatchObject({ queued: true })
   const request = (await transcript(svc, session.id)).find((e): e is Extract<AgentEvent, { type: 'request' }> => e.type === 'request')!
   await svc.post(`/v1/sessions/${session.id}/requests/${request.requestId}`, { optionId: 'allow' })
   await waitForState(svc, session.id, 'error')

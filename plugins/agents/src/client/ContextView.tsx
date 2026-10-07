@@ -2,12 +2,10 @@ import { createSignal, For, Index, onCleanup, Show } from 'solid-js'
 import type { Session } from '@gouda/protocol/domain.ts'
 import { Alert, Badge, Button, Fold, Icon, IconButton, Meter } from '@gouda/ui/kit.tsx'
 import { messageOf } from '@gouda/ui/errors.ts'
-import { bytesOf, type ContextItem, type ContextJump, type ContextSectionState, type WorktreeContext } from '../contract/context.ts'
+import { bytesOf, sentSections, type ContextItem, type ContextJump, type ContextSectionState, type ContextSent, type WorktreeContext } from '../contract/context.ts'
 import type { AgentsApi } from './api.ts'
-import { pickTarget, pillText, recordSent, sentSections, syncStatus, targetFor } from './contextSync.ts'
+import { pickTarget, pillText, plural, recordSent, syncStatus, targetFor } from './contextSync.ts'
 import './context.css'
-
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 /** Bytes, and roughly how many tokens they cost: `68 B · ~17 tok`, `2.1 KB · ~525 tok`. */
 export function formatSize(bytes: number): string {
@@ -30,7 +28,7 @@ const capOf = ({ budget }: ContextSectionState) => (budget.maxBytesPerItem == nu
 export function ContextView(props: {
   api: AgentsApi
   worktreeId: string
-  /** The worktree's running sessions, any of which can be sent the block. */
+  /** The worktree's sessions, any of which can be sent the block. Sending to an idle one starts it. */
   sessions: Session[]
   /** Channels whose events can change a section, so the tool reads the context again. */
   watch: string[]
@@ -91,14 +89,14 @@ export function ContextView(props: {
 
   const send = async () => {
     const session = target()
-    if (!session) return setError('No session is running in this worktree.')
+    if (!session) return
     setSending(true)
     try {
       const current = await load()
       if (!current) return
       if (!current.block) return setError('Nothing selected.')
-      const { queued } = await props.api.post<{ queued: boolean }>(`/v1/sessions/${session.id}/context`)
-      recordSent(session.id, sentSections(current))
+      const { queued, sections } = await props.api.post<ContextSent>(`/v1/sessions/${session.id}/context`)
+      recordSent(session.id, sections)
       props.onNotify(queued ? 'Queued. It goes to Claude when it is free.' : 'Sent.')
     } catch (err) {
       setError(messageOf(err))
@@ -188,7 +186,7 @@ export function ContextView(props: {
               <pre class="context-text context-block">{ctx().block}</pre>
             </Fold>
             <div class="context-send">
-              <Show when={target()}>
+              <Show when={target()} fallback={<span class="context-no-session">No session is running in this worktree.</span>}>
                 {(session) => (
                   <select class="g-select" aria-label="Session" value={session().id} onChange={(e) => pickTarget(props.worktreeId, e.currentTarget.value)}>
                     <For each={props.sessions}>{(s) => <option value={s.id}>{s.title}</option>}</For>
@@ -196,7 +194,7 @@ export function ContextView(props: {
                 )}
               </Show>
               <Show when={status()}>{(sync) => <Badge tone={sync().kind === 'stale' ? 'warn' : 'neutral'}>{pillText(sync(), now())}</Badge>}</Show>
-              <Button variant="filled" disabled={sending()} onClick={() => void send()}>Send context</Button>
+              <Button variant="filled" disabled={sending() || !target()} onClick={() => void send()}>Send context</Button>
             </div>
           </div>
         )}

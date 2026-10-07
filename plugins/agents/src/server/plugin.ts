@@ -1,5 +1,6 @@
 import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
+import { sentSections, type ContextSent } from '../contract/context.ts'
 import type { ExternalSession } from '../contract/external.ts'
 import { listClaudeSessions } from './claude-sessions.ts'
 import { CONTEXT_TRAILER, ContextSections, type ContextSection } from './context.ts'
@@ -90,9 +91,10 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): ServerPlugin {
       app.post('/v1/sessions/:id/context', async (c) => {
         const session = store.get(c.req.param('id'))
         if (!session) throw notFound('Session')
-        const { block } = await contextOf(session.worktreeId)
-        if (!block) throw badRequest('nothing_selected', 'Nothing selected.')
-        return c.json(runtime.send(session.id, `${block}\n\n${CONTEXT_TRAILER}`))
+        const context = await contextOf(session.worktreeId)
+        if (!context.block) throw badRequest('nothing_selected', 'Nothing selected.')
+        const { queued } = runtime.send(session.id, `${context.block}\n\n${CONTEXT_TRAILER}`)
+        return c.json({ queued, sections: sentSections(context) } satisfies ContextSent)
       })
       app.post('/v1/sessions/:id/cancel', async (c) => {
         await runtime.cancel(c.req.param('id'))
