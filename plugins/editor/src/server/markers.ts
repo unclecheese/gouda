@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import type { BigIntStats } from 'node:fs'
 import { open, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { parseHunkHeader, type DiffHunk } from '@gouda/core/diff-hunk.ts'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import type { Git } from '@gouda/server/git.ts'
 import type { LineMarkerKind, LineMarkers, LineMarkerSet, LineRange } from '../contract/markers.ts'
@@ -15,18 +16,9 @@ export type LineMarkerProvider = {
   ranges(worktree: Worktree, path: string): Promise<LineRange[]>
 }
 
-export type DiffHunk = { oldStart: number; oldLines: number; newStart: number; newLines: number }
-
-const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm
-
 /** The hunk coordinates of a unified diff. */
 export function diffHunks(patch: string): DiffHunk[] {
-  return [...patch.matchAll(HUNK)].map((match) => ({
-    oldStart: Number(match[1]),
-    oldLines: match[2] === undefined ? 1 : Number(match[2]),
-    newStart: Number(match[3]),
-    newLines: match[4] === undefined ? 1 : Number(match[4]),
-  }))
+  return patch.split('\n').flatMap((line) => parseHunkHeader(line) ?? [])
 }
 
 /** Sorted, with overlapping and adjacent ranges joined. */
@@ -54,8 +46,8 @@ export function addedLineRanges(patch: string): LineRange[] {
   const added: LineRange[] = []
   let line = 0
   for (const row of patch.split('\n')) {
-    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(row)
-    if (hunk) line = Number(hunk[1])
+    const hunk = parseHunkHeader(row)
+    if (hunk) line = hunk.newStart
     else if (!line || row.startsWith('-') || row.startsWith('\\')) continue
     else if (row.startsWith('+')) added.push({ from: line, to: line++ })
     else line++
@@ -95,6 +87,33 @@ export function translateLineRanges(ranges: readonly LineRange[], patch: string)
   }
   carry(source.at(-1)!.to)
   return normalizeRanges(out)
+}
+
+/**
+ * Where line `line` of a file's old side sits on the new side of a zero-context diff. A line in a
+ * changed block lands on the block's first line, and a deleted line on the line that followed it.
+ */
+export function translateLine(line: number, patch: string): number {
+  const carried = translateLineRanges([{ from: line, to: line }], patch)[0]
+  if (carried) return carried.from
+  const deletion = diffHunks(patch).find((h) => h.newLines === 0 && line >= h.oldStart && line < h.oldStart + h.oldLines)
+  return deletion ? deletion.newStart + 1 : line
+}
+
+/**
+ * `line` of the file at `path` as numbered at commit `from`, or in the index, carried onto the file on
+ * disk. A commit git doesn't have can't be followed, so the line stays as it is.
+ */
+export async function workingLine(git: Git, worktree: Worktree, path: string, line: number, from: string): Promise<number> {
+  const cwd = worktree.path
+  const base: string[] = []
+  if (from !== 'index') {
+    const commit = await git.tryRun(cwd, ['rev-parse', '--verify', '--quiet', `${from}^{commit}`])
+    if (!commit) return line
+    base.push(commit)
+  }
+  const patch = await git.run(cwd, ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--unified=0', ...base, '--', `:(literal)${path}`])
+  return translateLine(line, patch)
 }
 
 const wholeFile = async (abs: string): Promise<LineRange[]> => {
