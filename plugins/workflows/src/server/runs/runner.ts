@@ -3,7 +3,8 @@ import type { LoadedWorkflow, WorkflowDef, WorkflowNotice, WorkflowRunDetail, Wo
 import { workflowEdges } from '../definition.ts'
 import type { StepKindEntry } from '../kinds.ts'
 import { StepExecution, type FinishStatus } from '../steps/execution.ts'
-import type { WorkflowStore } from '../store.ts'
+import type { RunRecord, WorkflowStore } from '../store.ts'
+import type { Handoffs } from './handoffs.ts'
 import { reconcileRuns } from './recovery.ts'
 import { retryStep, type RetryOutcome } from './retry.ts'
 import { RunState, TERMINAL_RUN, TERMINAL_STEP } from './state.ts'
@@ -28,19 +29,23 @@ export class WorkflowRunner {
   readonly #termination: RunTermination
   /** Settles once the restart sweep has run. Anything that changes a run waits for it, so it can't race the sweep. */
   reconciled: Promise<void> = Promise.resolve()
+  readonly #handoffs: Handoffs
   // Ticks computing right now, and runs owed another tick because something settled meanwhile. The
   // guard means "a tick is computing", never "a step is executing".
   readonly #ticking = new Set<string>()
   readonly #owed = new Set<string>()
   // Claimed before the row says running, so a tick that lands while a step is starting can't start it twice.
   readonly #starting = new Set<string>()
+  readonly #deadlines = new Map<string, ReturnType<typeof setTimeout>>()
   #stopping = false
 
-  constructor(store: WorkflowStore, events: EventBus, kinds: ReadonlyMap<string, StepKindEntry>) {
+  constructor(store: WorkflowStore, events: EventBus, kinds: ReadonlyMap<string, StepKindEntry>, handoffs: Handoffs) {
     this.state = new RunState(store, events)
+    this.#handoffs = handoffs
     this.#execution = new StepExecution({
       state: this.state,
       kind: (kind) => kinds.get(kind),
+      handoff: (run, stepName, text) => handoffs.write(run, stepName, text),
       finishRun: (runId, status, error) => this.finishRun(runId, status, error),
     })
     this.#termination = new RunTermination({
@@ -53,8 +58,12 @@ export class WorkflowRunner {
 
   /** Picks up the runs the last service left live. Called once, when the service starts. */
   reconcile(): Promise<void> {
-    this.reconciled = reconcileRuns(this.state, this.#termination).then((resumed) => {
-      for (const runId of resumed) void this.tick(runId)
+    const services = { state: this.state, termination: this.#termination, finishRun: this.finishRun.bind(this) }
+    this.reconciled = reconcileRuns(services).then((resumed) => {
+      for (const run of resumed) {
+        this.armDeadline(run)
+        void this.tick(run.id)
+      }
     })
     return this.reconciled
   }
@@ -66,12 +75,16 @@ export class WorkflowRunner {
     this.#ticking.clear()
     this.#owed.clear()
     this.#starting.clear()
+    for (const timer of this.#deadlines.values()) clearTimeout(timer)
+    this.#deadlines.clear()
   }
 
   /** Starts a run of the workflow on the worktree. The definition is frozen into the run as it is now. */
   start(worktreeId: string, workflow: LoadedWorkflow, inputs: Record<string, WorkflowValue>): string {
     const { id: workflowId, layer: _layer, file: _file, ...def } = workflow
-    const runId = this.state.store.createRun({ worktreeId, workflowId, def: def satisfies WorkflowDef, inputs, deadlineAt: null })
+    const deadlineAt = def.maxWallTimeMs == null ? null : Date.now() + def.maxWallTimeMs
+    const runId = this.state.store.createRun({ worktreeId, workflowId, def: def satisfies WorkflowDef, inputs, deadlineAt })
+    this.armDeadline({ id: runId, deadlineAt })
     this.state.announce(runId)
     void this.tick(runId)
     return runId
@@ -87,7 +100,9 @@ export class WorkflowRunner {
 
   retryStep(runId: string, stepId: string): RetryOutcome {
     const result = retryStep(this.state, runId, stepId)
-    if (result.outcome === 'retried') void this.tick(runId)
+    if (result.outcome !== 'retried') return result
+    this.armDeadline(this.state.run(runId)!)
+    void this.tick(runId)
     return result
   }
 
@@ -164,6 +179,17 @@ export class WorkflowRunner {
     }
   }
 
+  /** Stops the run at a limit when its wall time runs out, whatever it is doing then. */
+  armDeadline(run: Pick<RunRecord, 'id' | 'deadlineAt'>): void {
+    clearTimeout(this.#deadlines.get(run.id))
+    this.#deadlines.delete(run.id)
+    if (run.deadlineAt == null || this.#stopping) return
+    this.#deadlines.set(run.id, setTimeout(() => {
+      this.#deadlines.delete(run.id)
+      void this.finishRun(run.id, 'safety-rail', 'Safety rail: workflow deadline exhausted.')
+    }, Math.max(0, run.deadlineAt - Date.now())))
+  }
+
   /**
    * Answers a waiting gate. The step leaves `waiting-gate` in the same write that checks it is still
    * there, so of two answers only the first counts. Rejecting fails the run.
@@ -185,10 +211,13 @@ export class WorkflowRunner {
   }
 
   async finishRun(runId: string, status: FinishStatus, error?: string): Promise<void> {
+    clearTimeout(this.#deadlines.get(runId))
+    this.#deadlines.delete(runId)
     const run = this.state.run(runId)
     if (!run || TERMINAL_RUN.has(run.status)) return
     if (status !== 'done') this.#stopActiveWork(runId, error ?? 'The run stopped.')
     this.state.setRun(runId, { status, error: error ?? null })
+    await this.#handoffs.finish(run)
     const notice = FINISHED_NOTICE[status]
     if (notice) this.state.notify({ worktreeId: run.worktreeId, runId, kind: notice[0], message: `${run.name} ${notice[1]}` })
   }

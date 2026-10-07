@@ -164,12 +164,12 @@ test('runs list per worktree and across worktrees, newest first, and one reads b
 
 test('starting refuses an unknown workflow, an unreadable one and an archived worktree', async () => {
   const { svc, worktree, project } = await boot()
-  write(worktree.path, 'broken', 'format_version = 1\nname = "Broken"\n[[steps]]\nid = "a"\nkind = "fan-out"\n')
+  write(worktree.path, 'broken', 'format_version = 1\nname = "Broken"\n[[steps]]\nid = "a"\nafter = ["a"]\n')
 
   expect((await svc.post(`/v1/worktrees/${worktree.id}/workflow-runs`, {})).status).toBe(400)
   expect((await svc.post(`/v1/worktrees/${worktree.id}/workflow-runs`, { workflowId: 'repo:missing' })).status).toBe(404)
   const unreadable = await svc.post(`/v1/worktrees/${worktree.id}/workflow-runs`, { workflowId: 'repo:broken' })
-  expect(unreadable).toEqual({ status: 400, body: { error: 'workflow_unreadable', message: "step 'a' has unknown kind 'fan-out'" } })
+  expect(unreadable).toEqual({ status: 400, body: { error: 'workflow_unreadable', message: "step 'a' waits on itself" } })
 
   const feature = await createWorktree(svc, project, { name: 'feature' })
   write(feature.path, 'ok', `format_version = 1\nname = "Ok"\n${step('a', 'say = "x"')}`)
@@ -179,14 +179,92 @@ test('starting refuses an unknown workflow, an unreadable one and an archived wo
   expect(archived.status).toBe(409)
 })
 
-test('a step whose kind has no handler fails the run with the reason', async () => {
+const INPUTS = `
+[[inputs]]
+name = "issue"
+label = "Issue"
+required = true
+
+[[inputs]]
+name = "focus"
+default = "anything"
+
+[[inputs]]
+name = "tries"
+schema_json = '{"type":"number"}'
+default_json = "2"
+
+[[inputs]]
+name = "env"
+schema_json = '{"type":"string","enum":["staging","production"]}'
+
+[[inputs]]
+name = "dry"
+schema_json = '{"type":"boolean"}'
+`
+
+test('starting fills defaults, freezes the inputs into the run and renders them into each step', async () => {
+  const { svc, worktree, log } = await boot()
+  write(worktree.path, 'fix', `format_version = 1\nname = "Fix"\n${INPUTS}
+${step('plan', 'say = "Plan for ${inputs.issue} (${inputs.focus}, ${inputs.tries} tries, ${inputs.env})"')}
+${step('apply', 'say = "Apply: ${steps.plan.output}; dry ${inputs.dry}"\ndelayMs = 5')}`)
+
+  const res = await svc.post(`/v1/worktrees/${worktree.id}/workflow-runs`, { workflowId: 'repo:fix', inputs: { issue: 'It crashes', dry: true } })
+  expect(res.status).toBe(201)
+  const started = res.body as WorkflowRunDetail
+  expect(started.inputs).toEqual({ issue: 'It crashes', focus: 'anything', tries: 2, dry: true })
+
+  write(worktree.path, 'fix', `format_version = 1\nname = "Fix"\n${step('plan', 'say = "edited"')}`)
+  const run = await settled(svc, started.id)
+  expect(run.status).toBe('done')
+  expect(run.inputs).toEqual(started.inputs)
+  expect(run.steps.map((s) => [s.stepId, s.result])).toEqual([
+    ['plan', 'Plan for It crashes (anything, 2 tries, )'],
+    ['apply', 'Apply: Plan for It crashes (anything, 2 tries, ); dry true'],
+  ])
+  expect(run.steps[1]!.inputs).toEqual({ with: { say: 'Apply: Plan for It crashes (anything, 2 tries, ); dry true', delayMs: 5 } })
+  expect(log).toContain('start apply after plan=Plan for It crashes (anything, 2 tries, )')
+})
+
+test('starting refuses a missing required input, an undeclared one and a value of the wrong type, before any run exists', async () => {
+  const { svc, worktree, log } = await boot()
+  write(worktree.path, 'fix', `format_version = 1\nname = "Fix"\n${INPUTS}\n${step('plan', 'say = "${inputs.issue}"')}`)
+  const refuse = (inputs: unknown) => svc.post(`/v1/worktrees/${worktree.id}/workflow-runs`, { workflowId: 'repo:fix', inputs })
+
+  expect(await refuse({})).toEqual({ status: 400, body: { error: 'invalid_inputs', message: "workflow 'Fix' needs a value for input 'issue'" } })
+  expect(await refuse({ issue: 'x', branch: 'main' })).toEqual({ status: 400, body: { error: 'invalid_inputs', message: "workflow 'Fix' has no input 'branch'" } })
+  expect(await refuse({ issue: 'x', tries: 'three', env: 'dev' })).toEqual({
+    status: 400,
+    body: { error: 'invalid_inputs', message: "input 'tries' must be a number\ninput 'env' must be one of staging, production" },
+  })
+  expect((await refuse(['x'])).body).toEqual({ error: 'invalid_body', message: 'Inputs must be an object.' })
+
+  expect((await svc.get(`/v1/worktrees/${worktree.id}/workflow-runs`)).body).toEqual([])
+  expect(log).toEqual([])
+})
+
+test('a step whose kind isn’t available lists normally, but starting it is refused, naming the kind', async () => {
   const { svc, worktree } = await boot()
   write(worktree.path, 'ask', 'format_version = 1\nname = "Ask"\n[[steps]]\nid = "plan"\nname = "Plan"\nprompt = "Plan it"\n')
+  write(worktree.path, 'fetch', `format_version = 1\nname = "Fetch"\n${step('a', 'say = "x"')}[[steps]]\nid = "get"\nname = "Get"\nkind = "http:request"\n`)
+  write(worktree.path, 'spread', 'format_version = 1\nname = "Spread"\n[[steps]]\nid = "a"\nname = "Spread"\nkind = "fan-out"\n')
+  write(worktree.path, 'ship', 'format_version = 1\nname = "Ship"\n[[steps]]\nid = "ci"\nname = "CI"\nkind = "gate-policy"\npolicy = "checks-green"\n')
 
-  const run = await settled(svc, (await start(svc, worktree, 'repo:ask')).id)
-  expect(run.status).toBe('failed')
-  expect(run.error).toBe("Step 'Plan' has unknown kind 'agent'.")
-  expect(run.steps.map((s) => [s.status, s.error])).toEqual([['failed', "Step 'Plan' has unknown kind 'agent'."]])
+  const { workflows, errors } = (await svc.get(`/v1/worktrees/${worktree.id}/workflows`)).body as WorkflowListing
+  expect(workflows.map((w) => w.id)).toEqual(['repo:ask', 'repo:fetch', 'repo:ship', 'repo:spread'])
+  expect(errors).toEqual([])
+
+  const refused = async (workflowId: string) => {
+    const res = await svc.post(`/v1/worktrees/${worktree.id}/workflow-runs`, { workflowId })
+    expect(res.status).toBe(409)
+    expect(res.body).toMatchObject({ error: 'step_kind_unavailable' })
+    return (res.body as { message: string }).message
+  }
+  expect(await refused('repo:ask')).toBe("Step 'Plan' cannot run. Workflow step 'agent' is not available.")
+  expect(await refused('repo:fetch')).toBe("Step 'Get' cannot run. Plugin 'http' does not provide workflow step 'http:request'.")
+  expect(await refused('repo:spread')).toBe("Step 'Spread' has unknown kind 'fan-out'.")
+  expect(await refused('repo:ship')).toBe("Step 'CI' cannot run. Workflow step 'gate-policy' is not available.")
+  expect((await svc.get(`/v1/worktrees/${worktree.id}/workflow-runs`)).body).toEqual([])
 })
 
 test('the catalog lists every kind with its description, and the host checks a contributed kind’s fields', async () => {
@@ -202,12 +280,8 @@ test('the catalog lists every kind with its description, and the host checks a c
   ])
 
   write(worktree.path, 'checked', `format_version = 1\nname = "Checked"\n${step('a', 'delayMs = 5000')}`)
-  write(worktree.path, 'gone', 'format_version = 1\nname = "Gone"\n[[steps]]\nid = "a"\nkind = "http:request"\n')
   const { errors } = (await svc.get(`/v1/worktrees/${worktree.id}/workflows`)).body as WorkflowListing
-  expect(errors.map((e) => [e.id, e.message])).toEqual([
-    ['repo:checked', "step 'Step a' delay must be between 0 and 1000"],
-    ['repo:gone', "step 'a' cannot run. Plugin 'http' does not provide workflow step 'http:request'."],
-  ])
+  expect(errors.map((e) => [e.id, e.message])).toEqual([['repo:checked', "step 'Step a' delay must be between 0 and 1000"]])
 })
 
 test('a contribution is refused without a plugin prefix, twice, or with an incomplete description', () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { WorkflowDef, WorkflowStepDef } from '../contract.ts'
-import { validateWorkflow, workflowEdges } from './definition.ts'
+import { resolveWorkflowInputs, validateWorkflow, workflowEdges } from './definition.ts'
 import { builtinStepKinds, validationCatalog } from './kinds.ts'
 
 const catalog = validationCatalog(builtinStepKinds())
@@ -17,13 +17,8 @@ const check = (def: Draft) => validateWorkflow({
 }, catalog)
 
 describe('a definition', () => {
-  it('names the plugin that must provide a qualified kind', () => {
-    expect(check({ name: 'w', steps: [{ name: 'send', kind: 'mail:send' }] }))
-      .toContain("step 'send' cannot run. Plugin 'mail' does not provide workflow step 'mail:send'.")
-  })
-
-  it('flags an unknown bare kind', () => {
-    expect(check({ name: 'w', steps: [{ name: 'spread', kind: 'fan-out' }] })).toEqual(["step 'spread' has unknown kind 'fan-out'"])
+  it('leaves a kind the service lacks for starting to refuse', () => {
+    expect(check({ name: 'w', steps: [{ name: 'send', kind: 'mail:send', with: { to: 'x' } }, { name: 'spread', kind: 'fan-out' }] })).toEqual([])
   })
 
   it('reports a definition with no steps', () => {
@@ -139,6 +134,46 @@ describe('inputs', () => {
       "input 'tries' default must be a number",
       "input 'env' default must be one of staging",
     ])
+  })
+})
+
+describe('the values a run starts with', () => {
+  it('fills a default, keeps a supplied value, and refuses what it cannot resolve', () => {
+    const def: WorkflowDef = {
+      formatVersion: 1,
+      name: 'w',
+      inputs: [{ name: 'issue', required: true }, { name: 'focus', default: 'anything' }],
+      steps: [{ id: 'a', name: 'a' }],
+    }
+    expect(resolveWorkflowInputs(def, { issue: 'It crashes' })).toEqual({ issue: 'It crashes', focus: 'anything' })
+    expect(() => resolveWorkflowInputs(def, {})).toThrow("needs a value for input 'issue'")
+    expect(() => resolveWorkflowInputs(def, { issue: '  ' })).toThrow("needs a value for input 'issue'")
+    expect(() => resolveWorkflowInputs(def, { issue: 'x', other: 'y' })).toThrow("has no input 'other'")
+  })
+
+  it('holds a value to its schema, and leaves an optional input without a default out', () => {
+    const def: WorkflowDef = {
+      formatVersion: 1,
+      name: 'w',
+      inputs: [
+        { name: 'tries', schema: { type: 'number' }, default: 3 },
+        { name: 'dry', schema: { type: 'boolean' }, default: false },
+        { name: 'env', schema: { type: 'string', enum: ['staging', 'production'] }, required: true },
+        { name: 'note', schema: { type: 'string' } },
+      ],
+      steps: [{ id: 'a', name: 'a' }],
+    }
+    expect(resolveWorkflowInputs(def, { env: 'staging' })).toEqual({ tries: 3, dry: false, env: 'staging' })
+    expect(resolveWorkflowInputs(def, { env: 'production', tries: 5, dry: true, note: 'hi' })).toEqual({ tries: 5, dry: true, env: 'production', note: 'hi' })
+    expect(() => resolveWorkflowInputs(def, { env: 'staging', tries: '12px' })).toThrow("input 'tries' must be a number")
+    expect(() => resolveWorkflowInputs(def, { env: 'staging', dry: 'yes' })).toThrow("input 'dry' must be a boolean")
+    expect(() => resolveWorkflowInputs(def, { env: 'dev' })).toThrow("input 'env' must be one of staging, production")
+    expect(() => resolveWorkflowInputs(def, { env: 'staging', note: { nested: true } })).toThrow("input 'note' must be a string")
+  })
+
+  it('lists every problem at once', () => {
+    const def: WorkflowDef = { formatVersion: 1, name: 'w', inputs: [{ name: 'issue', required: true }], steps: [{ id: 'a', name: 'a' }] }
+    expect(() => resolveWorkflowInputs(def, { stray: 1 })).toThrow("workflow 'w' has no input 'stray'\nworkflow 'w' needs a value for input 'issue'")
   })
 })
 

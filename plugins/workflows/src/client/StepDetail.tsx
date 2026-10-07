@@ -4,7 +4,7 @@ import { Alert, Button, EmptyState, StatusDot } from '@gouda/ui/kit.tsx'
 import type { WorkflowRunDetail, WorkflowStep } from '../contract.ts'
 import type { WorkflowsApi } from './api.ts'
 import { statusLabel, statusTone, stepElapsed } from './run-display.ts'
-import { stepBody } from './steps/bodies.ts'
+import { stepBody, type StepSessions } from './steps/bodies.ts'
 
 /** What a stopped step's error is headed with: its status as a sentence. */
 const STOPPED_TITLE: Record<string, string> = {
@@ -25,6 +25,7 @@ type StepDetailProps = {
   error: string | null
   onKill(stepId: string): void
   onRetry(stepId: string): void
+  sessions?: StepSessions
   onError(error: unknown): void
 }
 
@@ -53,7 +54,7 @@ export function StepDetail(props: StepDetailProps) {
             {(title) => <div class="workflows-step-alert"><Alert title={title()}>{step().error}</Alert></div>}
           </Show>
           <div class="workflows-step-body">
-            <Dynamic component={stepBody(step().kind)} api={props.api} run={props.run} step={step()} tail={props.tail} onError={props.onError} />
+            <Dynamic component={stepBody(step().kind)} api={props.api} run={props.run} step={step()} tail={props.tail} sessions={props.sessions} onError={props.onError} />
           </div>
         </div>
       )}

@@ -39,6 +39,9 @@ catalogs:
     solid-js:
       specifier: ^1.9.13
       version: 1.9.15
+    zod:
+      specifier: ^4.4.3
+      version: 4.6.5
 
 importers:
 
@@ -270,6 +273,9 @@ importers:
       solid-js:
         specifier: 'catalog:'
         version: 1.9.15
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.5
     devDependencies:
       '@types/diff':
         specifier: ^8.0.0
@@ -310,6 +316,9 @@ importers:
       '@gouda/plugin-editor':
         specifier: workspace:*
         version: link:../editor
+      '@gouda/plugin-workflows':
+        specifier: workspace:*
+        version: link:../workflows
       '@gouda/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
@@ -430,6 +439,9 @@ importers:
       '@gouda/plugin-editor':
         specifier: workspace:*
         version: link:../editor
+      '@gouda/plugin-workflows':
+        specifier: workspace:*
+        version: link:../workflows
       '@gouda/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
@@ -506,6 +518,12 @@ importers:
 
   plugins/workflows:
     dependencies:
+      '@gouda/plugin-agents':
+        specifier: workspace:*
+        version: link:../agents
+      '@gouda/plugin-notes':
+        specifier: workspace:*
+        version: link:../notes
       '@gouda/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol

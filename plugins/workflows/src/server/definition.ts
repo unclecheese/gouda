@@ -9,9 +9,9 @@ import type {
 } from '../contract.ts'
 import { readStepField } from '../step-fields.ts'
 
-const TEMPLATE_RE = /\$\{steps\.([^}]+)\.output\}/g
+export const TEMPLATE_RE = /\$\{steps\.([^}]+)\.output\}/g
 const STEP_TEMPLATE_TOKEN_RE = /\$\{steps\.[^}]*\}/g
-const INPUT_RE = /\$\{inputs\.([^}]+)\}/g
+export const INPUT_RE = /\$\{inputs\.([^}]+)\}/g
 const INPUT_TOKEN_RE = /\$\{inputs\.[^}]*\}/g
 const INPUT_NAME_RE = /^[A-Za-z][A-Za-z0-9_]*$/
 const STEP_ID_RE = /^[A-Za-z0-9][A-Za-z0-9:_-]*$/
@@ -70,10 +70,10 @@ function findCycle(edges: ReadonlyMap<string, string[]>): string[] | null {
   return null
 }
 
+// A kind the service lacks isn't checked here: the workflow still lists, and starting it is refused.
 export type WorkflowValidationCatalog = {
-  stepKinds: ReadonlySet<string>
   policies: ReadonlySet<string>
-  /** A kind's description, for the host-applied field checks below. Absent for a kind that has none. */
+  /** A kind's description, for the host-applied field checks below. Absent for a kind the service lacks. */
   describeStepKind?: (kind: string) => StepKindDescription | undefined
   validateStepKind?: (kind: string, step: WorkflowStepDef, context: StepValidationContext) => string[]
 }
@@ -119,6 +119,16 @@ export function inputValueProblem(value: WorkflowValue, schema: WorkflowInputSch
   if (typeof value !== schema.type) return `must be a ${schema.type}`
   if (schema.enum && !schema.enum.includes(value as string | number | boolean)) return `must be one of ${schema.enum.join(', ')}`
   return null
+}
+
+/** A definition, or the values a run is started with, that can't be used. `message` lists every problem, one per line. */
+export class WorkflowValidationError extends Error {
+  readonly problems: string[]
+
+  constructor(problems: string[]) {
+    super(problems.join('\n'))
+    this.problems = problems
+  }
 }
 
 const positiveInteger = (value: unknown): boolean => Number.isSafeInteger(value) && (value as number) > 0
@@ -220,12 +230,6 @@ export function validateWorkflow(def: WorkflowDef, catalog: WorkflowValidationCa
     const kind = step.kind ?? 'agent'
     const label = `step '${step.name || index + 1}'`
     const described = catalog.describeStepKind?.(kind)
-    if (!catalog.stepKinds.has(kind)) {
-      const pluginId = stepKindPluginId(kind)
-      errors.push(pluginId
-        ? `${label} cannot run. Plugin '${pluginId}' does not provide workflow step '${kind}'.`
-        : `${label} has unknown kind '${kind}'`)
-    }
     if (step.timeoutMs != null && !positiveInteger(step.timeoutMs)) errors.push(`${label} timeout_ms must be a positive integer`)
     // The description's own checks first, and the kind's validator only when they pass: the
     // contract a validator relies on is "the shape is already right".
@@ -234,7 +238,7 @@ export function validateWorkflow(def: WorkflowDef, catalog: WorkflowValidationCa
     if (!fieldErrors.length) {
       errors.push(...(catalog.validateStepKind?.(kind, step, { label, index, indexes, stepAt, policies: catalog.policies, after, precedes }) ?? []))
     }
-    if (step.inputs != null && !described?.runsAgent) errors.push(`${label} is a '${kind}' step, which cannot take inputs`)
+    if (step.inputs != null && described && !described.runsAgent) errors.push(`${label} is a '${kind}' step, which cannot take inputs`)
     const strings = templatedStrings(step)
     for (const expression of strings.flatMap(invalidTemplateExpressions)) {
       errors.push(`${label} has invalid template expression '${expression}'`)
@@ -250,4 +254,33 @@ export function validateWorkflow(def: WorkflowDef, catalog: WorkflowValidationCa
     }
   }
   return errors
+}
+
+/**
+ * The values a run starts with: the declared default unless the caller supplied one. Refuses a
+ * missing required input, a value of the wrong type and a name the definition does not declare, so
+ * a bad start is a refusal rather than a prompt with a hole in it.
+ */
+export function resolveWorkflowInputs(def: WorkflowDef, supplied: Record<string, unknown> | undefined): Record<string, WorkflowValue> {
+  const declared = def.inputs ?? []
+  const problems: string[] = []
+  for (const name of Object.keys(supplied ?? {})) {
+    if (!declared.some((input) => input.name === name)) problems.push(`workflow '${def.name}' has no input '${name}'`)
+  }
+  const resolved: Record<string, WorkflowValue> = {}
+  for (const input of declared) {
+    const value = supplied && Object.hasOwn(supplied, input.name) ? supplied[input.name] : input.default
+    if (value === undefined || value === null || (typeof value === 'string' && !value.trim())) {
+      if (input.required) {
+        problems.push(`workflow '${def.name}' needs a value for input '${input.name}'`)
+        continue
+      }
+      if (value == null) continue
+    }
+    const problem = inputValueProblem(value as WorkflowValue, input.schema ?? { type: 'string' })
+    if (problem) problems.push(`input '${input.name}' ${problem}`)
+    else resolved[input.name] = value as WorkflowValue
+  }
+  if (problems.length) throw new WorkflowValidationError(problems)
+  return resolved
 }

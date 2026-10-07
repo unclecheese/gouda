@@ -3,6 +3,7 @@ import { AgentView } from '@gouda/plugin-agents/client/AgentView.tsx'
 import { createTranscripts } from '@gouda/plugin-agents/client/transcripts.ts'
 import { useApp } from '../state/app.tsx'
 import { closeSession, newSession } from '../state/sessions.ts'
+import { openWorkflowRun } from './Workflows.tsx'
 
 export function createAgentTranscripts() {
   const app = useApp()
@@ -27,6 +28,7 @@ export function Agent(props: { transcripts: ReturnType<typeof createTranscripts>
           onSelect={(id) => app.setUi('sessionByWorktree', worktree().id, id)}
           onNew={() => void newSession(app)}
           onClose={(id) => void closeSession(app, id)}
+          onOpenOrigin={(session) => session.origin && openWorkflowRun(app, session.worktreeId, session.origin.runId)}
           onError={app.fail}
         />
       )}

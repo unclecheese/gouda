@@ -1,5 +1,6 @@
 import type { WorkflowStep, WorkflowStepDef, WorkflowValue } from '../../contract.ts'
 import type { RunRecord } from '../store.ts'
+import { renderTemplate, renderWith } from '../templates.ts'
 
 /** A step's output as text: its structured value when it has one, its result otherwise. */
 export function stepOutput(row: Pick<WorkflowStep, 'result' | 'structured'>): string {
@@ -22,5 +23,12 @@ export function prepareStep(run: RunRecord, def: WorkflowStepDef, rows: readonly
     const row = rows.find((candidate) => candidate.stepId === id)
     return row?.status === 'done' ? [{ id, name: row.name, output: stepOutput(row) }] : []
   })
-  return { def, renderedPrompt: def.prompt ?? '', inputs: run.inputs, upstream }
+  const steps = rows.map((row) => ({ stepId: row.stepId, status: row.status, output: stepOutput(row) }))
+  const rendered = renderWith(def.with, steps, run.inputs)
+  return {
+    def: rendered ? { ...def, with: rendered } : def,
+    renderedPrompt: renderTemplate(def.prompt, steps, run.inputs),
+    inputs: run.inputs,
+    upstream,
+  }
 }

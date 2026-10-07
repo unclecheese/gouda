@@ -16,6 +16,7 @@
     "@codemirror/state": "catalog:",
     "@codemirror/view": "catalog:",
     "@gouda/plugin-editor": "workspace:*",
+    "@gouda/plugin-workflows": "workspace:*",
     "@gouda/protocol": "workspace:*",
     "@gouda/server": "workspace:*",
     "@gouda/ui": "workspace:*",

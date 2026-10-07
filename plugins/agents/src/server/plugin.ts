@@ -2,6 +2,7 @@ import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import { sentSections, type ContextSent } from '../contract/context.ts'
 import type { ExternalSession } from '../contract/external.ts'
+import type { ExecuteTurn } from '../contract/turns.ts'
 import { listClaudeSessions } from './claude-sessions.ts'
 import { CONTEXT_TRAILER, ContextSections, type ContextSection } from './context.ts'
 import { claudeLaunch, type AcpLaunch } from './harness.ts'
@@ -17,9 +18,19 @@ export type AgentsPluginOptions = {
   sections?: ContextSection[]
 }
 
-export function agentsPlugin(options: AgentsPluginOptions = {}): ServerPlugin {
+export type AgentsPlugin = ServerPlugin & {
+  /** Runs one Claude turn in a worktree and resolves when it ends. For other plugins, once the service has started. */
+  executeTurn: ExecuteTurn
+}
+
+export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
+  let started: AgentRuntime | null = null
   return {
     id: 'agents',
+    executeTurn: async (request) => {
+      if (!started) throw new Error('The agents plugin has not started.')
+      return started.executeTurn(request)
+    },
     init(ctx) {
       const sections = new ContextSections(options.sections ?? [])
       const store = new SessionStore(ctx.dataDir)
@@ -36,6 +47,7 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): ServerPlugin {
         contextFor: async (worktreeId) => (await contextOf(worktreeId)).block || null,
         launch: options.launch ?? (() => claudeLaunch(ctx.env, ctx.settings.get().claudePath)),
       })
+      started = runtime
       ctx.onArchive((worktree) => runtime.stopWorktree(worktree.id))
       ctx.onDelete((worktree) => runtime.deleteWorktree(worktree.id))
       ctx.onClose(async () => {

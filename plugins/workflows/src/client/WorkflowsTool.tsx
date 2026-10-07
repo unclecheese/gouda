@@ -9,10 +9,12 @@ import type {
   WorkflowStepChanged,
   WorkflowStepEventMessage,
 } from '../contract.ts'
+import { orderSteps } from '../graph-order.ts'
 import { isWorkflowStepEvent } from '../step-events.ts'
 import { errorText, type WorkflowsApi } from './api.ts'
 import { ago, isLiveRun, kindLabel, runElapsed, statusLabel, statusTone, stepElapsed } from './run-display.ts'
 import { StepDetail } from './StepDetail.tsx'
+import type { StepSessions } from './steps/bodies.ts'
 import { rememberedRun, rememberRun } from './view-state.ts'
 import './workflows.css'
 
@@ -28,7 +30,7 @@ function defaultStep(steps: readonly WorkflowStep[]): WorkflowStep | undefined {
 }
 
 /** A worktree's Workflows tool: its runs newest first, the selected run's steps, and one step's detail. */
-export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; onError(error: unknown): void }) {
+export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; sessions?: StepSessions; onError(error: unknown): void }) {
   const [runs, setRuns] = createSignal<WorkflowRun[] | null>(null)
   const [selectedRunId, setSelectedRunId] = createSignal<string | null>(null)
   const [detail, setDetail] = createSignal<WorkflowRunDetail | null>(null)
@@ -106,7 +108,12 @@ export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; on
 
   const selectedRun = createMemo(() => runs()?.find((run) => run.id === selectedRunId()))
   const steps = () => detail()?.steps ?? []
-  const step = createMemo(() => steps().find((candidate) => candidate.stepId === chosenStepId()) ?? defaultStep(steps()))
+  const rows = createMemo(() => {
+    const current = detail()
+    return current ? orderSteps(current.def, current.steps) : []
+  })
+  const stepName = (stepId: string) => steps().find((candidate) => candidate.stepId === stepId)?.name ?? stepId
+  const step = createMemo(() => steps().find((candidate) => candidate.stepId === chosenStepId()) ?? defaultStep(rows().map((row) => row.step)))
   createEffect(on(() => step()?.stepId, () => setActionError(null), { defer: true }))
 
   /** Cancel, kill or retry on the selected run. The events that follow redraw it; a refusal shows beside the step. */
@@ -152,22 +159,24 @@ export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; on
             <Show when={detail()}>
               <div class="workflows-heading">Steps <span class="workflows-count">{steps().length}</span></div>
               <ul class="workflows-rows workflows-steps" aria-label="Workflow steps">
-                <For each={steps()}>
-                  {(candidate) => (
+                <For each={rows()}>
+                  {(row) => (
                     <li
                       class="workflows-row"
                       role="button"
                       tabindex="0"
-                      title={labelFor(candidate.kind)}
-                      data-selected={candidate.stepId === step()?.stepId ? '' : undefined}
-                      onClick={() => setChosenStepId(candidate.stepId)}
-                      onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && setChosenStepId(candidate.stepId)}
+                      style={{ '--depth': String(row.depth) }}
+                      title={row.parents.length > 1 ? `Waits on ${row.parents.map(stepName).join(', ')}` : labelFor(row.step.kind)}
+                      data-selected={row.step.stepId === step()?.stepId ? '' : undefined}
+                      onClick={() => setChosenStepId(row.step.stepId)}
+                      onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && setChosenStepId(row.step.stepId)}
                     >
-                      <StatusDot tone={statusTone(candidate.status)} />
-                      <span class="workflows-row-name">{candidate.name}</span>
+                      <StatusDot tone={statusTone(row.step.status)} />
+                      <span class="workflows-row-name">{row.step.name}</span>
                       <span class="workflows-row-meta">
-                        <Show when={candidate.status !== 'done'}><span class="workflows-status">{statusLabel(candidate.status)}</span></Show>
-                        <span>{stepElapsed(candidate, now())}</span>
+                        <Show when={row.parents.length > 1}><span class="workflows-join">{`⇐ ${row.parents.length}`}</span></Show>
+                        <Show when={row.step.status !== 'done'}><span class="workflows-status">{statusLabel(row.step.status)}</span></Show>
+                        <span>{stepElapsed(row.step, now())}</span>
                       </span>
                     </li>
                   )}
@@ -203,6 +212,7 @@ export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; on
               error={actionError()}
               onKill={(stepId) => void act('kill', stepId)}
               onRetry={(stepId) => void act('retry', stepId)}
+              sessions={props.sessions}
               onError={props.onError}
             />
           )}

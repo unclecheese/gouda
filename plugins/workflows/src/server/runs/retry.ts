@@ -20,7 +20,8 @@ export function retryStep(state: RunState, runId: string, stepId: string, now = 
   if (!RETRYABLE_STEP.has(step.status)) return { outcome: 'refused', error: `Select a failed step to retry; this step is ${step.status}.` }
   if (run.deadlineAt != null && run.deadlineAt <= now) return { outcome: 'refused', error: 'The original workflow deadline has expired. Start a fresh run.' }
 
-  state.setStep(step.id, { status: 'pending', error: null })
+  // A fresh allowance of iterations, in the same session, for a step that loops.
+  state.setStep(step.id, { status: 'pending', error: null, iteration: 0 })
   const revived = unreachableSteps(run.def, new Set([stepId]))
   for (const row of rows) {
     if (row.id === step.id) continue

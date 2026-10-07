@@ -1,16 +1,30 @@
 import { homedir } from 'node:os'
+import type { AgentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { StepKindContribution } from '../contract.ts'
 import { builtinStepKinds, registerStepKind } from './kinds.ts'
 import { runActionRoutes } from './run-actions.ts'
 import { workflowRoutes } from './routes.ts'
+import { handoffNotes, type HandoffNotes } from './runs/handoffs.ts'
 import { WorkflowRunner } from './runs/runner.ts'
+import { agentStep } from './steps/agent.ts'
+import { ciLoopStep } from './steps/ci-loop.ts'
+import { decideStep } from './steps/decide.ts'
 import { humanGate } from './steps/gate.ts'
+import { policyStep, type ChecksSource } from './steps/policy.ts'
 import { WorkflowStore } from './store.ts'
 
 export type WorkflowsPluginOptions = {
   /** The folder whose `.gouda/workflows` holds personal workflows. Defaults to the home folder. */
   home?: string
+  /** The github plugin's checks, which `gate-policy` and `ci-loop` read. Without it, those kinds can't run. */
+  github?: ChecksSource
+  /** How long `ci-loop` waits between reads of checks that are still running. */
+  checksPollMs?: number
+  /** Runs the steps that ask Claude. Without it, a workflow with one can be listed but not run. */
+  agents?: Pick<AgentsPlugin, 'executeTurn'>
+  /** Where each run's handoff note is kept. Without it, runs keep no handoff note. */
+  notes?: HandoffNotes
 }
 
 export type WorkflowsPlugin = ServerPlugin & {
@@ -19,13 +33,18 @@ export type WorkflowsPlugin = ServerPlugin & {
 }
 
 export function workflowsPlugin(options: WorkflowsPluginOptions = {}): WorkflowsPlugin {
-  const kinds = builtinStepKinds({ 'gate-human': humanGate })
+  const kinds = builtinStepKinds({
+    'gate-human': humanGate,
+    ...(options.github ? { 'gate-policy': policyStep(options.github) } : {}),
+    ...(options.agents ? { agent: agentStep(options.agents), decide: decideStep(options.agents) } : {}),
+    ...(options.github && options.agents ? { 'ci-loop': ciLoopStep(options.github, options.agents, { pollMs: options.checksPollMs }) } : {}),
+  })
   return {
     id: 'workflows',
     register: (id, contribution) => registerStepKind(kinds, id, contribution),
     init(ctx) {
       const store = new WorkflowStore(ctx.dataDir)
-      const runner = new WorkflowRunner(store, ctx.events, kinds)
+      const runner = new WorkflowRunner(store, ctx.events, kinds, handoffNotes(options.notes))
       ctx.onClose(() => {
         runner.stop()
         store.close()

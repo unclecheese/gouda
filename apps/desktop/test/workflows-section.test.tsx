@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import type { Project, Worktree } from '@gouda/protocol/domain.ts'
-import type { LoadedWorkflow, WorkflowListing, WorkflowRun, WorkflowRunDetail } from '@gouda/plugin-workflows/contract.ts'
+import type { LoadedWorkflow, WorkflowInput, WorkflowListing, WorkflowRun, WorkflowRunDetail } from '@gouda/plugin-workflows/contract.ts'
 import { forgetRuns } from '@gouda/plugin-workflows/client/view-state.ts'
 import { StaticServiceProvider } from '../src/api/service.tsx'
 import { AppProvider } from '../src/state/app.tsx'
@@ -124,7 +124,11 @@ test('Run… starts the workflow on the selected worktree and opens its run in t
   expect(document.querySelector('.tool[title="Workflows"]')).toBeNull()
 
   fireEvent.click(within(rows()[0]!).getByText('Run…'))
+  const dialog = await screen.findByRole('dialog', { name: 'Run Review a PR' })
+  expect(within(dialog).getByText('This workflow needs no inputs.')).toBeTruthy()
+  fireEvent.click(within(dialog).getByText('Run'))
   await waitFor(() => expect(fake.calls).toContainEqual({ method: 'POST', path: '/v1/worktrees/w1/workflow-runs', body: { workflowId: 'repo:review' } }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   await waitFor(() => expect(document.querySelector('.tool[title="Workflows"]')?.hasAttribute('data-active')).toBe(true))
   const selected = await waitFor(() => document.querySelector<HTMLElement>('[aria-label="Workflow runs"] [data-selected]')!)
   expect(selected.textContent).toContain('Review a PR')
@@ -138,8 +142,97 @@ test('a refused start shows why and stays on the section', async () => {
   await openWorkflows()
   await waitFor(() => expect(rows()).toHaveLength(1))
   fireEvent.click(within(rows()[0]!).getByText('Run…'))
-  expect(await screen.findByText('That worktree is archived or still being created.')).toBeTruthy()
+  fireEvent.click(within(await screen.findByRole('dialog')).getByText('Run'))
+  const dialog = screen.getByRole('dialog', { name: 'Run Review a PR' })
+  expect(await within(dialog).findByText('That worktree is archived or still being created.')).toBeTruthy()
   expect(screen.getByText('A workflow is a list of steps Gouda runs for you in a worktree.')).toBeTruthy()
+  expect(document.querySelector('.tool[title="Workflows"]')).toBeNull()
+})
+
+const withInputs = (inputs: WorkflowInput[]): LoadedWorkflow => ({ ...workflow('fix', 'Fix a bug', 'repo'), inputs })
+
+test('the start dialog draws a typed field per input, filled with its default, and sends typed values', async () => {
+  const fake = mount({
+    '/v1/worktrees/w1/workflows': {
+      workflows: [withInputs([
+        { name: 'issue', label: 'Issue', description: 'What is broken.', required: true },
+        { name: 'tries', label: 'Tries', schema: { type: 'number' }, default: 2 },
+        { name: 'env', label: 'Environment', schema: { type: 'string', enum: ['staging', 'production'] }, default: 'staging' },
+        { name: 'dry', label: 'Dry run', schema: { type: 'boolean' } },
+        { name: 'note', schema: { type: 'string' } },
+      ])],
+      errors: [],
+    } satisfies WorkflowListing,
+    'POST /v1/worktrees/w1/workflow-runs': detail(run('r9', 'Fix a bug', { status: 'running' })),
+    '/v1/worktrees/w1/workflow-runs': [run('r9', 'Fix a bug', { status: 'running' })],
+    '/v1/workflow-runs/r9': detail(run('r9', 'Fix a bug', { status: 'running' })),
+  })
+  await openWorkflows()
+  await waitFor(() => expect(rows()).toHaveLength(1))
+  fireEvent.click(within(rows()[0]!).getByText('Run…'))
+  const dialog = await screen.findByRole('dialog', { name: 'Run Fix a bug' })
+
+  expect([...dialog.querySelectorAll('.g-label, .g-check')].map((el) => el.textContent)).toEqual(['Issue *', 'Tries', 'Environment', 'Dry run', 'note'])
+  expect(within(dialog).getByText('What is broken.')).toBeTruthy()
+  expect(within(dialog).getByLabelText<HTMLInputElement>('Tries').value).toBe('2')
+  const env = within(dialog).getByLabelText<HTMLSelectElement>('Environment')
+  expect([...env.options].map((option) => option.textContent)).toEqual(['staging', 'production'])
+  expect(env.selectedOptions[0]!.textContent).toBe('staging')
+
+  fireEvent.input(within(dialog).getByLabelText('Issue'), { target: { value: 'It crashes' } })
+  fireEvent.input(within(dialog).getByLabelText('Tries'), { target: { value: '5' } })
+  fireEvent.change(env, { target: { value: '1' } })
+  fireEvent.click(within(dialog).getByLabelText('Dry run'))
+  fireEvent.click(within(dialog).getByText('Run'))
+
+  await waitFor(() => expect(fake.calls).toContainEqual({
+    method: 'POST',
+    path: '/v1/worktrees/w1/workflow-runs',
+    body: { workflowId: 'repo:fix', inputs: { issue: 'It crashes', tries: 5, env: 'production', dry: true } },
+  }))
+  await waitFor(() => expect(document.querySelector('.tool[title="Workflows"]')?.hasAttribute('data-active')).toBe(true))
+})
+
+test('the start dialog holds Run back until required inputs are filled and numbers parse', async () => {
+  const fake = mount({
+    '/v1/worktrees/w1/workflows': {
+      workflows: [withInputs([
+        { name: 'issue', label: 'Issue', required: true },
+        { name: 'tries', label: 'Tries', schema: { type: 'number' } },
+        { name: 'env', label: 'Environment', schema: { type: 'string', enum: ['staging', 'production'] }, required: true },
+      ])],
+      errors: [],
+    } satisfies WorkflowListing,
+  })
+  await openWorkflows()
+  await waitFor(() => expect(rows()).toHaveLength(1))
+  fireEvent.click(within(rows()[0]!).getByText('Run…'))
+  const dialog = await screen.findByRole('dialog', { name: 'Run Fix a bug' })
+  const runButton = () => within(dialog).getByText('Run').closest('button')!
+  expect(runButton().disabled).toBe(true)
+  expect(within(dialog).queryByText('A value is required.')).toBeNull()
+
+  const issue = within(dialog).getByLabelText('Issue')
+  fireEvent.input(issue, { target: { value: 'x' } })
+  fireEvent.input(issue, { target: { value: ' ' } })
+  expect(within(dialog).getByText('A value is required.')).toBeTruthy()
+  fireEvent.input(issue, { target: { value: 'It crashes' } })
+  expect(within(dialog).queryByText('A value is required.')).toBeNull()
+
+  const env = within(dialog).getByLabelText<HTMLSelectElement>('Environment')
+  expect(env.selectedOptions[0]!.textContent).toBe('Choose…')
+  fireEvent.change(env, { target: { value: '0' } })
+  expect(runButton().disabled).toBe(false)
+
+  fireEvent.input(within(dialog).getByLabelText('Tries'), { target: { value: 'three' } })
+  expect(within(dialog).getByText('Enter a number.')).toBeTruthy()
+  expect(runButton().disabled).toBe(true)
+  fireEvent.input(within(dialog).getByLabelText('Tries'), { target: { value: '' } })
+  expect(runButton().disabled).toBe(false)
+
+  fireEvent.click(within(dialog).getByText('Cancel'))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(fake.calls.some((call) => call.method === 'POST')).toBe(false)
 })
 
 test('recent runs across worktrees are listed, and one opens on its worktree', async () => {

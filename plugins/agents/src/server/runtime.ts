@@ -3,10 +3,12 @@ import type { EventBus } from '@gouda/server/events.ts'
 import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
 import type { PlanLimit } from '../contract/limits.ts'
 import type { AgentCommand, AgentEvent, AgentEventRecord, AgentToolCall } from '../contract/events.ts'
+import type { TurnRequest, TurnResult, TurnStatus } from '../contract/turns.ts'
 import { startAcpSession, type DriverSession } from './acp-session.ts'
 import type { AcpLaunch } from './harness.ts'
 import { HarnessUnavailable } from './harness.ts'
-import type { SessionStore } from './store.ts'
+import { continuationPrompt, MAX_CONTINUATIONS, parseStructuredResult, turnText, validResultSchema } from './result-contract.ts'
+import type { NewSession, SessionStore } from './store.ts'
 
 type Live = {
   driver: DriverSession | null
@@ -35,12 +37,22 @@ export type RuntimeDeps = {
   env: NodeJS.ProcessEnv
 }
 
+const REFUSED = "Claude declined this request. Rephrase the step's prompt."
+const NO_REPLY = 'Claude ended its turn without a reply.'
+const NO_RESULT = 'Claude ended its turn without a fenced `json` block matching the schema.'
+const BAD_SCHEMA = "The schema isn't one Claude's reply can be checked against."
+
+const ended = (sessionId: string, status: TurnStatus, fields: Partial<Omit<TurnResult, 'status' | 'sessionId'>> = {}): TurnResult =>
+  ({ status, text: '', structured: null, sessionId, ...fields })
+
 const defined = <T extends object>(value: T): Partial<T> =>
   Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined && v !== '')) as Partial<T>
 
 export class AgentRuntime {
   readonly #deps: RuntimeDeps
   readonly #live = new Map<string, Live>()
+  /** Whoever is waiting on a session's turn through `executeTurn`, told about each row it writes. */
+  readonly #observers = new Map<string, (record: AgentEventRecord) => void>()
 
   constructor(deps: RuntimeDeps) {
     this.#deps = deps
@@ -66,7 +78,7 @@ export class AgentRuntime {
   }
 
   /** Starts a session, or picks up a Claude Code session started elsewhere and replays its history. */
-  create(worktreeId: string, from?: { acpSessionId: string; title: string }): Session {
+  create(worktreeId: string, from?: NewSession): Session {
     const session = this.#deps.store.insert(worktreeId, from)
     this.#publishSession(session)
     void this.#ensureDriver(session.id).catch(() => undefined)
@@ -83,6 +95,83 @@ export class AgentRuntime {
 
   /** Starts a turn and returns once it's under way; the reply streams over events. */
   prompt(sessionId: string, text: string): void {
+    void this.#start(sessionId, text)
+  }
+
+  /**
+   * Runs one turn and waits for it to end, in a new session tagged with where it came from or in the
+   * one given. A turn that ends without the reply asked for is told to carry on, up to twice. Resolves
+   * with how the turn ended rather than throwing.
+   */
+  async executeTurn(request: TurnRequest): Promise<TurnResult> {
+    let sessionId = request.sessionId ?? ''
+    if (request.schema && !validResultSchema(request.schema)) return ended(sessionId, 'error', { error: BAD_SCHEMA })
+    let turn: Promise<void>
+    let from: number
+    try {
+      const block = await this.#deps.contextFor(request.worktreeId)
+      const session = request.sessionId ? this.#reopen(request.sessionId, request.worktreeId) : this.create(request.worktreeId, { title: request.title, origin: request.origin })
+      sessionId = session.id
+      from = this.#lastSeq(sessionId)
+      if (request.onEvent) this.#observers.set(sessionId, request.onEvent)
+      turn = this.#start(sessionId, turnText(request.prompt, request.schema, request.context ?? [], block))
+    } catch (error) {
+      this.#observers.delete(sessionId)
+      return ended(sessionId, 'error', { error: error instanceof Error ? error.message : String(error) })
+    }
+    const cancel = () => void this.cancel(sessionId).catch(() => undefined)
+    request.signal.addEventListener('abort', cancel, { once: true })
+    if (request.signal.aborted) cancel()
+    try {
+      for (let reminders = 0; ; reminders++) {
+        await turn
+        const result = this.#turnResult(sessionId, from, request)
+        if (result.status !== 'malformed' || reminders === MAX_CONTINUATIONS || request.signal.aborted) return result
+        from = this.#lastSeq(sessionId)
+        try {
+          turn = this.#start(sessionId, continuationPrompt(request.schema))
+        } catch {
+          // A prompt someone queued in the session took the turn first.
+          return result
+        }
+      }
+    } finally {
+      request.signal.removeEventListener('abort', cancel)
+      this.#observers.delete(sessionId)
+    }
+  }
+
+  #lastSeq(sessionId: string): number {
+    return this.#deps.store.events(sessionId).at(-1)?.seq ?? 0
+  }
+
+  /** How the turn after `from` ended, from the rows it wrote. A prompt queued behind it starts the next turn straight away. */
+  #turnResult(sessionId: string, from: number, request: TurnRequest): TurnResult {
+    let text = ''
+    let stopReason: string | undefined
+    let failure: string | undefined
+    for (const { seq, event } of this.#deps.store.events(sessionId)) {
+      if (seq <= from) continue
+      if (event.type === 'assistant_message') text = event.text
+      else if (event.type === 'error') failure = event.message
+      else if (event.type === 'turn_completed') {
+        stopReason = event.stopReason
+        break
+      }
+    }
+    if (request.signal.aborted || stopReason === 'cancelled') return ended(sessionId, 'cancelled', { text })
+    if (failure) return ended(sessionId, 'error', { text, error: failure })
+    // A declined turn has nothing to read, and telling Claude to carry on would only ask again.
+    if (stopReason === 'refusal') return ended(sessionId, 'refused', { text, error: REFUSED })
+    text = text.trim()
+    if (!text) return ended(sessionId, 'malformed', { error: NO_REPLY })
+    const structured = parseStructuredResult(text, request.schema)
+    if (request.schema && structured == null) return ended(sessionId, 'malformed', { text, error: NO_RESULT })
+    return ended(sessionId, 'ok', { text, structured })
+  }
+
+  /** Validates and starts a turn, returning the turn itself to whoever wants to wait on it. */
+  #start(sessionId: string, text: string): Promise<void> {
     const session = this.#session(sessionId)
     if (session.closedAt != null) throw conflict('session_closed', 'That session is closed.')
     if (!text.trim()) throw badRequest('empty_prompt', 'Say something first.')
@@ -95,7 +184,7 @@ export class AgentRuntime {
     live.message = null
     this.#write(sessionId, { type: 'user_message', text })
     this.#recompute(sessionId)
-    void this.#runTurn(sessionId, text)
+    return this.#runTurn(sessionId, text)
   }
 
   /** Prompts the session now, or after the current turn when Claude is busy. */
@@ -154,6 +243,16 @@ export class AgentRuntime {
     await Promise.all([...this.#live.keys()].map((id) => this.#stop(id)))
   }
 
+  /** A session to take another turn: it must be the worktree's, and closing it doesn't end it for good. */
+  #reopen(sessionId: string, worktreeId: string): Session {
+    const session = this.#session(sessionId)
+    if (session.worktreeId !== worktreeId) throw conflict('session_elsewhere', 'That session belongs to another worktree.')
+    if (session.closedAt == null) return session
+    const reopened = this.#deps.store.update(sessionId, { closedAt: null })
+    this.#publishSession(reopened)
+    return reopened
+  }
+
   #session(id: string): Session {
     const session = this.#deps.store.get(id)
     if (!session) throw notFound('Session')
@@ -209,7 +308,8 @@ export class AgentRuntime {
         cwd: this.#deps.cwdFor(session.worktreeId),
         env: this.#deps.env,
         acpSessionId: session.acpSessionId,
-        systemPrompt: await this.#deps.contextFor(session.worktreeId),
+        // A workflow's turns carry the worktree's context themselves, so its sessions don't repeat it here.
+        systemPrompt: session.origin ? null : await this.#deps.contextFor(session.worktreeId),
         replay: session.acpSessionId != null && this.#deps.store.events(sessionId).length === 0,
         onEvent: (event) => this.#onEvent(sessionId, event),
         onClosed: (error) => {
@@ -337,12 +437,14 @@ export class AgentRuntime {
   #write(sessionId: string, event: AgentEvent): AgentEventRecord {
     const record = this.#deps.store.append(sessionId, event)
     this.#deps.events.publish('agents:event', record)
+    this.#observers.get(sessionId)?.(record)
     return record
   }
 
   #rewrite(record: AgentEventRecord): void {
     this.#deps.store.rewrite(record)
     this.#deps.events.publish('agents:event', record)
+    this.#observers.get(record.sessionId)?.(record)
   }
 
   #recompute(sessionId: string): void {

@@ -10,13 +10,23 @@
 //   fail             the turn fails with an error
 //   doomed           asks for permission, then the turn fails whatever the answer
 //   title <text>     sets the session title
-//   crash            the process closes its output mid-turn, then exits a moment later, the way a dying agent does
+//   crash            the process closes its output mid-turn, then exits a moment later, the way a dying agent does.
+//                    The commands announcement goes out after the output has closed, as it can for a session that
+//                    crashes straight after starting, and must not change how the process exits
 //   history          says how many prompts this session has seen (survives a restart via FAKE_AGENT_STATE)
+//   json <value>     ends its reply with <value> in a fenced json block
+//   nojson           replies without a json block, and still has none when told to carry on
+//   slowjson <value> replies without a json block, then gives <value> in one when told to carry on
+//   refuse           declines the request
+//
+// Only the first line of an echo or json argument counts, so material sent after the prompt doesn't come back.
+// A prompt starting "Your turn ended" is a caller telling Claude to carry on.
 //
 // Session ids starting `ext-` stand for sessions started outside Gouda: loading one replays a short
 // history, the way Claude Code replays a resumed session.
 //
-// Each new or loaded session's `_meta` is appended to starts.jsonl in FAKE_AGENT_STATE.
+// Each new or loaded session's `_meta` is appended to starts.jsonl in FAKE_AGENT_STATE, and each
+// prompt's text to prompts.jsonl.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Readable, Writable } from 'node:stream'
@@ -28,11 +38,15 @@ const load = (): Record<string, number> => (statePath && existsSync(statePath) ?
 const save = (sessions: Record<string, number>) => statePath && writeFileSync(statePath, JSON.stringify(sessions))
 const recordStart = (method: 'new' | 'load', meta: unknown) =>
   stateDir && appendFileSync(join(stateDir, 'starts.jsonl'), `${JSON.stringify({ method, meta: meta ?? null })}\n`)
+const recordPrompt = (sessionId: string, text: string) =>
+  stateDir && appendFileSync(join(stateDir, 'prompts.jsonl'), `${JSON.stringify({ sessionId, text })}\n`)
 
 class FakeAgent implements acp.Agent {
   readonly #conn: acp.AgentSideConnection
   readonly #sessions = load()
   readonly #turns = new Map<string, AbortController>()
+  /** What a `slowjson` session gives when told to carry on. */
+  readonly #later = new Map<string, string>()
 
   constructor(conn: acp.AgentSideConnection) {
     this.#conn = conn
@@ -80,18 +94,27 @@ class FakeAgent implements acp.Agent {
   async prompt(params: acp.PromptRequest): Promise<acp.PromptResponse> {
     const { sessionId } = params
     const text = params.prompt.map((b) => (b.type === 'text' ? b.text : '')).join('').trim()
+    recordPrompt(sessionId, text)
     this.#sessions[sessionId] = (this.#sessions[sessionId] ?? 0) + 1
     save(this.#sessions)
     const turn = new AbortController()
     this.#turns.set(sessionId, turn)
     try {
-      const [command, ...rest] = text.split(' ')
-      const arg = rest.join(' ')
+      const command = text.split(/\s/, 1)[0]!
+      const arg = text.slice(command.length + 1)
+      const rest = arg.split(' ')
+      const value = arg.split('\n', 1)[0]!
+      if (text.startsWith('Your turn ended')) {
+        const later = this.#later.get(sessionId)
+        this.#later.delete(sessionId)
+        await this.#say(sessionId, later ? fenced(later) : 'Nothing to show yet.', 'm5')
+        return { stopReason: 'end_turn' }
+      }
       switch (command) {
         case 'echo': {
-          const mid = Math.ceil(arg.length / 2)
-          await this.#say(sessionId, arg.slice(0, mid), 'm1')
-          await this.#say(sessionId, arg.slice(mid), 'm1')
+          const mid = Math.ceil(value.length / 2)
+          await this.#say(sessionId, value.slice(0, mid), 'm1')
+          await this.#say(sessionId, value.slice(mid), 'm1')
           break
         }
         case 'tool':
@@ -151,7 +174,10 @@ class FakeAgent implements acp.Agent {
           await this.#update(sessionId, { sessionUpdate: 'session_info_update', title: arg })
           break
         case 'crash':
-          process.stdout.end(() => setTimeout(() => process.exit(3), 300))
+          process.stdout.end(() => {
+            this.#announceCommands(sessionId)
+            setTimeout(() => process.exit(3), 300)
+          })
           await new Promise(() => undefined)
           break
         case 'limit': {
@@ -160,6 +186,19 @@ class FakeAgent implements acp.Agent {
           await this.#update(sessionId, { sessionUpdate: 'usage_update', used: 1000, size: 200_000, _meta: { '_claude/rateLimit': rateLimit } } as acp.SessionNotification['update'])
           break
         }
+        case 'json':
+          await this.#say(sessionId, fenced(value), 'm5')
+          break
+        case 'nojson':
+          await this.#say(sessionId, 'Still working on it.', 'm5')
+          break
+        case 'slowjson':
+          this.#later.set(sessionId, value)
+          await this.#say(sessionId, 'Still working on it.', 'm5')
+          break
+        case 'refuse':
+          await this.#say(sessionId, 'I can’t help with that.', 'm5')
+          return { stopReason: 'refusal' }
         case 'history':
           await this.#say(sessionId, `seen ${this.#sessions[sessionId]}`, 'm4')
           break
@@ -172,6 +211,8 @@ class FakeAgent implements acp.Agent {
     }
   }
 
+  // Nobody waits on the announcement, so a client that has gone away by the time it's sent must not
+  // turn it into an unhandled rejection.
   #announceCommands(sessionId: string): void {
     setTimeout(() => void this.#update(sessionId, {
       sessionUpdate: 'available_commands_update',
@@ -179,7 +220,7 @@ class FakeAgent implements acp.Agent {
         { name: 'review', description: 'Review the current branch', input: { hint: '[base]' } },
         { name: 'tdd', description: 'Test-driven development', input: null },
       ],
-    }), 0)
+    }).catch(() => undefined), 0)
   }
 
   #update(sessionId: string, update: acp.SessionNotification['update']): Promise<void> {
@@ -190,6 +231,8 @@ class FakeAgent implements acp.Agent {
     return this.#update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text }, messageId } as acp.SessionNotification['update'])
   }
 }
+
+const fenced = (value: string) => `Here is the result.\n\n\`\`\`json\n${value}\n\`\`\``
 
 const stream = acp.ndJsonStream(Writable.toWeb(process.stdout) as WritableStream<Uint8Array>, Readable.toWeb(process.stdin) as unknown as ReadableStream<Uint8Array>)
 new acp.AgentSideConnection((conn) => new FakeAgent(conn), stream)

@@ -1,28 +1,31 @@
-import type { StepHandlerContext, StepHandlerOutcome, WorkflowStep, WorkflowStepDef } from '../../contract.ts'
-import { stepKindPluginId } from '../definition.ts'
-import type { StepKindEntry } from '../kinds.ts'
+import type { StepHandler, StepHandlerContext, StepHandlerOutcome, WorkflowStep, WorkflowStepDef } from '../../contract.ts'
+import { stepUnavailable, type StepKindEntry } from '../kinds.ts'
 import type { RunState } from '../runs/state.ts'
 import { runSummary, type RunRecord } from '../store.ts'
-import { prepareStep } from './prepare.ts'
+import { untakenSteps } from '../runs/graph.ts'
+import { Semaphore } from '../runs/semaphore.ts'
+import { chosenBranch, unmatchedVerdict } from './decide.ts'
+import { prepareStep, type PreparedStep } from './prepare.ts'
+
+/** How many steps run at once across the service. A workflow's `max_concurrency` can only lower it. */
+export const MAX_CONCURRENT_STEPS = 4
+
+// Gates wait on a person or on CI rather than on this machine, so they take no slot.
+const SLOTLESS_KINDS = new Set(['gate-human', 'gate-policy'])
 
 export type FinishStatus = 'done' | 'completed-with-failures' | 'failed' | 'safety-rail' | 'cancelled'
 
 type ExecutionServices = {
   state: RunState
   kind(kind: string): StepKindEntry | undefined
+  handoff(run: RunRecord, stepName: string, text: string): Promise<void>
   finishRun(runId: string, status: FinishStatus, error?: string): Promise<void>
-}
-
-const unavailable = (def: WorkflowStepDef, kind: string): string => {
-  const pluginId = stepKindPluginId(kind)
-  return pluginId
-    ? `Step '${def.name}' cannot run. Plugin '${pluginId}' does not provide workflow step '${kind}'.`
-    : `Step '${def.name}' has unknown kind '${kind}'.`
 }
 
 /** Runs one step and records its outcome. The runner keeps the graph and the run's lifecycle. */
 export class StepExecution {
   readonly #active = new Map<string, Map<string, AbortController>>()
+  readonly #slots = new Semaphore(MAX_CONCURRENT_STEPS)
   readonly #services: ExecutionServices
   #stopping = false
 
@@ -58,10 +61,11 @@ export class StepExecution {
 
   async execute(run: RunRecord, step: WorkflowStep, def: WorkflowStepDef, rows: readonly WorkflowStep[], edges: ReadonlyMap<string, string[]>): Promise<void> {
     const { state } = this.#services
+    // Starting a run refuses a kind the service lacks, so this is a run picked back up without the plugin it needs.
     const kind = def.kind ?? 'agent'
     const handler = this.#services.kind(kind)?.handler
     if (!handler) {
-      const error = unavailable(def, kind)
+      const error = stepUnavailable(def, this.#services.kind) ?? 'The step could not start.'
       state.setStep(step.id, { status: 'failed', error })
       await this.#services.finishRun(run.id, 'failed', error)
       return
@@ -77,6 +81,25 @@ export class StepExecution {
     }
     const controller = new AbortController()
     this.#register(run.id, step.stepId, controller)
+    let outcome: StepHandlerOutcome | undefined
+    try {
+      const work = () => this.#run(run, step, prepared, handler, controller)
+      outcome = SLOTLESS_KINDS.has(kind)
+        ? await work()
+        : await this.#slots.use(controller.signal, work, { key: run.id, limit: run.def.maxConcurrency ?? MAX_CONCURRENT_STEPS })
+    } catch {
+      // Stopped while it waited for a slot. It never started, so it stays pending.
+    } finally {
+      this.#unregister(run.id, step.stepId)
+    }
+    // Shutting down leaves the rows as they are, for the next start to pick back up.
+    if (this.#stopping || !outcome) return
+    await this.#persist(run, step, def, outcome)
+  }
+
+  async #run(run: RunRecord, step: WorkflowStep, prepared: PreparedStep, handler: StepHandler, controller: AbortController): Promise<StepHandlerOutcome> {
+    const { state } = this.#services
+    if (run.deadlineAt != null && run.deadlineAt <= Date.now()) return { status: 'safety-rail', error: 'Workflow wall-time budget exhausted.' }
     const inputs = {
       ...(prepared.renderedPrompt ? { prompt: prepared.renderedPrompt } : {}),
       ...(prepared.def.with ? { with: prepared.def.with } : {}),
@@ -91,7 +114,14 @@ export class StepExecution {
       inputs: prepared.inputs,
       upstream: prepared.upstream,
       emit: ({ event }) => state.emit(run.id, step.stepId, event),
+      checkpoint: (progress) => state.setStep(step.id, progress),
     }
+    const { timeoutMs } = prepared.def
+    let timedOut = false
+    const timer = timeoutMs == null ? undefined : setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, timeoutMs)
     let outcome: StepHandlerOutcome
     try {
       outcome = await handler(context)
@@ -100,11 +130,9 @@ export class StepExecution {
         ? { status: 'cancelled', error: 'Step cancelled.' }
         : { status: 'failed', error: error instanceof Error ? error.message : 'Step handler failed.' }
     } finally {
-      this.#unregister(run.id, step.stepId)
+      clearTimeout(timer)
     }
-    // Shutting down leaves the rows as they are, for the next start to pick back up.
-    if (this.#stopping) return
-    await this.#persist(run, step, def, outcome)
+    return timedOut ? { status: 'safety-rail', error: `Wall-time budget exhausted after ${timeoutMs}ms.` } : outcome
   }
 
   async #persist(run: RunRecord, step: WorkflowStep, def: WorkflowStepDef, outcome: StepHandlerOutcome): Promise<void> {
@@ -134,6 +162,20 @@ export class StepExecution {
       await this.#services.finishRun(run.id, outcome.status, `Step '${def.name}': ${outcome.error}`)
       return
     }
+    const taken = def.branches ? chosenBranch(def, outcome.structured) : undefined
+    if (def.branches && !taken) {
+      const error = unmatchedVerdict(def, outcome.structured)
+      state.setStep(step.id, { ...patch, status: 'failed', error })
+      await this.#services.finishRun(run.id, 'failed', error)
+      return
+    }
     state.setStep(step.id, { ...patch, status: 'done' })
+    // With no await since the done write, so no tick sees the decision settled and its branches all pending.
+    if (taken) {
+      const rows = state.steps(run.id)
+      const untaken = untakenSteps(current.def, def, taken, rows)
+      for (const row of rows) if (untaken.has(row.stepId)) state.setStep(row.id, { status: 'skipped' })
+    }
+    if (outcome.handoff) await this.#services.handoff(run, def.name, outcome.handoff)
   }
 }

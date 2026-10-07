@@ -55,3 +55,12 @@ test('a retry is refused for a step that has not failed, a live or finished run,
   const done = runWith([step('a')], 'done', { a: 'failed' })
   expect(retryStep(done.state, done.runId, 'a')).toEqual({ outcome: 'refused', error: 'A done run cannot be retried.' })
 })
+
+test('a retried step that loops starts a fresh allowance of iterations in the same session', () => {
+  const { state, runId } = runWith([step('fix')], 'failed', { fix: 'safety-rail' })
+  const row = state.steps(runId)[0]!
+  state.setStep(row.id, { iteration: 3, sessionId: 's1' })
+  state.setRun(runId, { status: 'safety-rail' })
+  expect(retryStep(state, runId, 'fix')).toEqual({ outcome: 'retried' })
+  expect(state.steps(runId)[0]).toMatchObject({ status: 'pending', iteration: 0, sessionId: 's1' })
+})

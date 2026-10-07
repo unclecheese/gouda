@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test } from 'vitest'
-import type { Project, Worktree } from '@gouda/protocol/domain.ts'
+import type { Project, Session, Worktree } from '@gouda/protocol/domain.ts'
+import type { AgentEventRecord } from '@gouda/plugin-agents/contract/events.ts'
 import type { WorkflowCatalog, WorkflowRun, WorkflowRunDetail, WorkflowStep } from '@gouda/plugin-workflows/contract.ts'
 import { forgetRuns } from '@gouda/plugin-workflows/client/view-state.ts'
 import { StaticServiceProvider } from '../src/api/service.tsx'
@@ -37,8 +38,8 @@ const catalog: WorkflowCatalog = {
   kinds: [{ id: 'terminal:command', pluginId: 'terminal', describe: { label: 'Run a command', description: '', icon: 'terminal', fields: [], output: { description: '' } } }],
 }
 
-function mount(routes: Record<string, unknown>) {
-  localStorage.setItem('gouda.ui', JSON.stringify({ tool: 'workflows', worktreeByProject: { p1: 'w1' } }))
+function mount(routes: Record<string, unknown>, tool = 'workflows') {
+  localStorage.setItem('gouda.ui', JSON.stringify({ tool, worktreeByProject: { p1: 'w1' } }))
   const fake = fakeApi({
     '/v1/projects': [project], '/v1/worktrees': [worktree], '/v1/git/status': {}, '/v1/github/prs': {},
     '/v1/sessions': [], '/v1/sessions/running': { count: 0 }, '/v1/workflows/catalog': catalog,
@@ -146,4 +147,210 @@ test('choosing a step shows its detail, and a step that has no body of its own s
   await waitFor(() => expect(document.querySelector('.workflows-step-name')!.textContent).toBe('Step lint'))
   expect(screen.getByLabelText('Command output').textContent).toBe('clean')
   expect(list('Workflow steps')[0]!.hasAttribute('data-selected')).toBe(true)
+})
+
+test('a run’s steps list in graph order, with a join indented and saying what it waits on', async () => {
+  const done = run('r2', 'Release')
+  const def = {
+    formatVersion: 1 as const, name: 'Release', steps: [
+      { id: 'build', name: 'Step build', after: [] },
+      { id: 'lint', name: 'Step lint', after: [] },
+      { id: 'package', name: 'Step package', after: ['build'] },
+      { id: 'ship', name: 'Step ship', after: ['package', 'lint'] },
+    ],
+  }
+  mount({
+    '/v1/workflow-runs/worktrees': ['w1'],
+    '/v1/worktrees/w1/workflow-runs': [done],
+    '/v1/workflow-runs/r2': {
+      ...detail(done, ['build', 'lint', 'package', 'ship'].map((id, idx) => step(id, { idx, status: 'done' }))),
+      def,
+    },
+  })
+  await waitFor(() => expect(names('Workflow steps')).toEqual(['Step build', 'Step package', 'Step lint', 'Step ship']))
+  const ship = list('Workflow steps')[3]!
+  expect(ship.title).toBe('Waits on Step package, Step lint')
+  expect(ship.querySelector('.workflows-join')!.textContent).toBe('⇐ 2')
+  expect(ship.style.getPropertyValue('--depth')).toBe('1')
+  expect(list('Workflow steps')[1]!.style.getPropertyValue('--depth')).toBe('0')
+  expect(list('Workflow steps')[1]!.title).toBe('Run a command')
+})
+
+test('a run stopped at a limit says so, on the step that hit it and in the footer', async () => {
+  const stopped = run('r2', 'Slow', { status: 'safety-rail', error: "Step 'Step test': Wall-time budget exhausted after 50ms." })
+  mount({
+    '/v1/workflow-runs/worktrees': ['w1'],
+    '/v1/worktrees/w1/workflow-runs': [stopped],
+    '/v1/workflow-runs/r2': detail(stopped, [
+      step('test', { status: 'safety-rail', error: 'Wall-time budget exhausted after 50ms.' }),
+      step('deploy', { idx: 1 }),
+    ]),
+  })
+  await waitFor(() => expect(metas('Workflow steps')[0]).toMatch(/^Stopped at a limit/))
+  expect(document.querySelector('.workflows-step-name')!.textContent).toBe('Step test')
+  expect(screen.getByText('This step stopped at a limit')).toBeTruthy()
+  expect(screen.getByText('Wall-time budget exhausted after 50ms.')).toBeTruthy()
+  expect(document.querySelector('.workflows-footer')!.textContent).toMatch(/^Stopped at a limit/)
+})
+
+const session = (id: string, extra: Partial<Session> = {}): Session => ({
+  id, worktreeId: 'w1', title: `session ${id}`, harness: 'claude', acpSessionId: null, state: 'idle', order: 0, createdAt: started, closedAt: null, ...extra,
+})
+const said = (sessionId: string, seq: number, text: string): AgentEventRecord => ({ sessionId, seq, event: { type: 'assistant_message', text }, at: started })
+
+test('an agent step shows its Claude session live, and opens it in the Agent tool', async () => {
+  const live = run('r2', 'Ship it', { status: 'running' })
+  const fake = mount({
+    '/v1/workflow-runs/worktrees': ['w1'],
+    '/v1/worktrees/w1/workflow-runs': [live],
+    '/v1/workflow-runs/r2': detail(live, [step('plan', { kind: 'agent', status: 'running' })]),
+    '/v1/sessions': [
+      session('s1', { title: 'Plan · Ship it', state: 'running', order: 0, origin: { kind: 'workflow', runId: 'r2', stepId: 'plan' } }),
+      session('mine', { order: 1 }),
+    ],
+    '/v1/sessions/s1/events': [{ sessionId: 's1', seq: 1, event: { type: 'user_message', text: 'Plan the release' }, at: started }, said('s1', 2, 'Reading the changelog.')],
+    '/v1/sessions/s1/commands': [],
+    '/v1/sessions/mine/commands': [],
+    '/v1/sessions/mine/events': [],
+  })
+  const body = await waitFor(() => {
+    const found = document.querySelector<HTMLElement>('.workflows-agent')
+    expect(found).toBeTruthy()
+    return found!
+  })
+  expect(within(body).getByText('Plan · Ship it')).toBeTruthy()
+  await waitFor(() => expect(within(body).getByText('Reading the changelog.')).toBeTruthy())
+  expect(within(body).getByText('Plan the release')).toBeTruthy()
+
+  fake.emit('agents:event', said('s1', 3, 'The plan is ready.'))
+  await waitFor(() => expect(within(body).getByText('The plan is ready.')).toBeTruthy())
+
+  fireEvent.click(within(body).getByText('Open in Agent'))
+  await waitFor(() => expect(document.querySelector('.tool[title="Agent"]')!.hasAttribute('data-active')).toBe(true))
+  const selected = document.querySelector('.tabstrip .tab[aria-selected="true"]')!
+  expect(selected.querySelector('.tab-name')!.textContent).toBe('Plan · Ship it')
+})
+
+test('a decision’s untaken branch reads Skipped, and the decision shows the session that chose', async () => {
+  const done = run('r2', 'Triage')
+  const def = {
+    formatVersion: 1 as const, name: 'Triage', steps: [
+      { id: 'route', name: 'Step route', kind: 'decide', after: [], branches: { ship: 'ship', fix: 'fix' } },
+      { id: 'ship', name: 'Step ship', after: ['route'] },
+      { id: 'fix', name: 'Step fix', after: ['route'] },
+    ],
+  }
+  mount({
+    '/v1/workflow-runs/worktrees': ['w1'],
+    '/v1/worktrees/w1/workflow-runs': [done],
+    '/v1/workflow-runs/r2': {
+      ...detail(done, [
+        step('route', { kind: 'decide', status: 'done', sessionId: 's1', structured: { verdict: 'fix' }, updatedAt: started + 9_000 }),
+        step('ship', { idx: 1, kind: 'agent', status: 'skipped' }),
+        step('fix', { idx: 2, kind: 'agent', status: 'done', updatedAt: started + 30_000 }),
+      ]),
+      def,
+    },
+    '/v1/sessions': [session('s1', { title: 'Step route · Triage', origin: { kind: 'workflow', runId: 'r2', stepId: 'route' } })],
+    '/v1/sessions/s1/events': [said('s1', 1, 'Fix it first.')],
+    '/v1/sessions/s1/commands': [],
+  })
+  await waitFor(() => expect(names('Workflow steps')).toEqual(['Step route', 'Step ship', 'Step fix']))
+  expect(metas('Workflow steps')).toEqual(['9s', 'Skipped', '30s'])
+  expect(list('Workflow steps')[0]!.title).toBe('Ask AI to decide')
+
+  fireEvent.click(list('Workflow steps')[0]!)
+  const body = await waitFor(() => {
+    const found = document.querySelector<HTMLElement>('.workflows-agent')
+    expect(found).toBeTruthy()
+    return found!
+  })
+  expect(within(body).getByText('Step route · Triage')).toBeTruthy()
+  await waitFor(() => expect(within(body).getByText('Fix it first.')).toBeTruthy())
+})
+
+test('a ci-loop step shows the Claude session its fixes run in', async () => {
+  const live = run('r2', 'Ship it', { status: 'running' })
+  mount({
+    '/v1/workflow-runs/worktrees': ['w1'],
+    '/v1/worktrees/w1/workflow-runs': [live],
+    '/v1/workflow-runs/r2': detail(live, [step('fix', { kind: 'ci-loop', status: 'running', iteration: 2, sessionId: 's1' })]),
+    '/v1/sessions': [session('s1', { title: 'Fix the checks · Ship it', state: 'running', origin: { kind: 'workflow', runId: 'r2', stepId: 'fix' } })],
+    '/v1/sessions/s1/events': [said('s1', 1, 'Fixing the failing test.')],
+    '/v1/sessions/s1/commands': [],
+  })
+  const body = await waitFor(() => {
+    const found = document.querySelector<HTMLElement>('.workflows-agent')
+    expect(found).toBeTruthy()
+    return found!
+  })
+  expect(within(body).getByText('Fix the checks · Ship it')).toBeTruthy()
+  await waitFor(() => expect(within(body).getByText('Fixing the failing test.')).toBeTruthy())
+})
+
+test('a workflow session’s tab is badged, and the badge opens the run it belongs to', async () => {
+  const newer = run('r2', 'Nightly', { createdAt: Date.now() - 10_000 })
+  const older = run('r1', 'Ship it')
+  mount({
+    '/v1/workflow-runs/worktrees': ['w1'],
+    '/v1/worktrees/w1/workflow-runs': [newer, older],
+    '/v1/workflow-runs/r1': detail(older, [step('plan', { runId: 'r1', kind: 'agent', status: 'done', sessionId: 's1', result: 'Shipped.' })]),
+    '/v1/workflow-runs/r2': detail(newer, []),
+    '/v1/sessions': [
+      session('mine', { order: 0 }),
+      session('s1', { title: 'Plan · Ship it', order: 1, origin: { kind: 'workflow', runId: 'r1', stepId: 'plan' } }),
+    ],
+    '/v1/sessions/s1/events': [],
+    '/v1/sessions/s1/commands': [],
+    '/v1/sessions/mine/commands': [],
+    '/v1/sessions/mine/events': [],
+  }, 'agent')
+  await waitFor(() => expect(document.querySelectorAll('.tabstrip .tab')).toHaveLength(2))
+  const [mine, workflow] = [...document.querySelectorAll<HTMLElement>('.tabstrip .tab')]
+  expect(mine!.querySelector('.tab-badge')).toBeNull()
+  expect(workflow!.querySelector('.tab-badge')!.textContent!.trim()).toBe('Workflow')
+
+  fireEvent.click(workflow!.querySelector('.tab-badge')!)
+  await waitFor(() => expect(tool()?.hasAttribute('data-active')).toBe(true))
+  await waitFor(() => expect(list('Workflow runs')[1]!.hasAttribute('data-selected')).toBe(true))
+  await waitFor(() => expect(names('Workflow steps')).toEqual(['Step plan']))
+  expect(document.querySelector('.tabstrip .tab[aria-selected="true"]')).toBeNull()
+})
+
+test('a query step shows the SQL it ran and its rows as a table', async () => {
+  const done = run('r2', 'Report')
+  mount({
+    '/v1/workflow-runs/worktrees': ['w1'],
+    '/v1/worktrees/w1/workflow-runs': [done],
+    '/v1/workflow-runs/r2': detail(done, [step('orders', {
+      kind: 'database:query',
+      status: 'done',
+      structured: { sql: 'SELECT id, email FROM orders', columns: ['id', 'email'], rows: [['1', 'a@x.io'], ['2', null]], rowCount: 2, truncated: false },
+    })]),
+  })
+  const table = await screen.findByRole('table', { name: 'Query rows' })
+  expect([...table.querySelectorAll('th')].map((th) => th.textContent)).toEqual(['id', 'email'])
+  expect([...table.querySelectorAll('tbody tr')].map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent))).toEqual([['1', 'a@x.io'], ['2', 'NULL']])
+  expect(table.querySelector('td[data-null]')!.textContent).toBe('NULL')
+  expect(screen.getByLabelText('SQL').textContent).toBe('SELECT id, email FROM orders')
+  expect(document.querySelector('.workflows-query .g-facts')!.textContent).toBe('Rows2')
+})
+
+test('a capped query says the cap cut it, and a failed generate step still shows the SQL Claude wrote', async () => {
+  const done = run('r2', 'Report', { status: 'failed' })
+  mount({
+    '/v1/workflow-runs/worktrees': ['w1'],
+    '/v1/worktrees/w1/workflow-runs': [done],
+    '/v1/workflow-runs/r2': detail(done, [
+      step('capped', { kind: 'database:query', status: 'done', structured: { sql: 'SELECT id FROM orders', columns: ['id'], rows: [['1'], ['2']], rowCount: null, truncated: true } }),
+      step('written', { idx: 1, kind: 'database:generate', status: 'failed', error: 'cannot execute DELETE in a read-only transaction', structured: { sql: 'DELETE FROM orders' } }),
+    ]),
+  })
+  await waitFor(() => expect(document.querySelector('.workflows-step-name')?.textContent).toBe('Step written'))
+  expect(screen.getByLabelText('SQL').textContent).toBe('DELETE FROM orders')
+  expect(screen.queryByRole('table', { name: 'Query rows' })).toBeNull()
+
+  fireEvent.click(list('Workflow steps')[0]!)
+  await waitFor(() => expect(document.querySelector('.workflows-query .g-facts')?.textContent).toBe('RowsThe first 2; the cap cut the rest'))
+  expect(screen.getAllByRole('row')).toHaveLength(3)
 })

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { Session, SessionState } from '@gouda/protocol/domain.ts'
+import type { Session, SessionOrigin, SessionState } from '@gouda/protocol/domain.ts'
 import { openDatabase, type Database, type Row } from '@gouda/server/db.ts'
 import type { AgentCommand, AgentEvent, AgentEventRecord } from '../contract/events.ts'
 import type { PlanLimit } from '../contract/limits.ts'
@@ -28,7 +28,11 @@ const MIGRATIONS = [
   `CREATE TABLE plan_limits (window TEXT PRIMARY KEY, payload TEXT NOT NULL);`,
   `ALTER TABLE sessions ADD COLUMN commands TEXT;`,
   `CREATE TABLE context_selection (worktree_id TEXT PRIMARY KEY, selection TEXT NOT NULL);`,
+  `ALTER TABLE sessions ADD COLUMN origin TEXT;`,
 ]
+
+/** How a session starts: fresh, picked up from a Claude Code session started elsewhere, or for a workflow step. */
+export type NewSession = { acpSessionId?: string; title?: string; origin?: SessionOrigin }
 
 const toSession = (row: Row): Session => ({
   id: row.id as string,
@@ -40,6 +44,7 @@ const toSession = (row: Row): Session => ({
   order: row.sort as number,
   createdAt: row.created_at as number,
   closedAt: (row.closed_at as number | null) ?? null,
+  ...(row.origin ? { origin: JSON.parse(row.origin as string) as SessionOrigin } : {}),
 })
 
 export class SessionStore {
@@ -96,13 +101,15 @@ export class SessionStore {
     return row ? toSession(row) : undefined
   }
 
-  insert(worktreeId: string, from?: { acpSessionId: string; title: string }): Session {
+  /** A workflow step's session keeps the title it was given, the way a renamed one does. */
+  insert(worktreeId: string, from: NewSession = {}): Session {
     const id = randomUUID()
     const count = this.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sessions WHERE worktree_id = ?', worktreeId)?.n ?? 0
     const order = this.db.get<{ n: number }>('SELECT COALESCE(MAX(sort), -1) + 1 AS n FROM sessions WHERE worktree_id = ?', worktreeId)?.n ?? 0
     this.db.run(
-      'INSERT INTO sessions (id, worktree_id, title, harness, acp_session_id, state, sort, created_at, closed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)',
-      id, worktreeId, from?.title ?? `session ${count + 1}`, 'claude', from?.acpSessionId ?? null, 'idle', order, Date.now(),
+      'INSERT INTO sessions (id, worktree_id, title, harness, acp_session_id, state, sort, created_at, closed_at, title_locked, origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)',
+      id, worktreeId, from.title ?? `session ${count + 1}`, 'claude', from.acpSessionId ?? null, 'idle', order, Date.now(),
+      from.origin ? 1 : 0, from.origin ? JSON.stringify(from.origin) : null,
     )
     return this.get(id)!
   }

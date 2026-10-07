@@ -3,7 +3,7 @@ import { badRequest } from '@gouda/server/http.ts'
 import { MAX_GENERATE_EXAMPLES, MAX_GENERATE_PROMPT, type DatabaseGenerate, type DatabaseSavedQuery } from '../contract.ts'
 
 /** One request to Claude: the system prompt carrying the schema, the user's description, and the worktree to run in. */
-export type SqlRequest = { system: string; prompt: string; cwd: string }
+export type SqlRequest = { system: string; prompt: string; cwd: string; signal?: AbortSignal }
 
 /** Claude's reply to a request. The plugin strips any code fences from it. */
 export type SqlGenerator = (request: SqlRequest) => Promise<string>
@@ -58,13 +58,15 @@ export function stripSqlFences(text: string): string {
  * uses the user's Claude login.
  */
 export function claudeSqlGenerator(env: NodeJS.ProcessEnv, claudePath: () => string | null): SqlGenerator {
-  return async ({ system, prompt, cwd }) => {
+  return async ({ system, prompt, cwd, signal }) => {
     const configured = claudePath()
     const executable = findOnPath(configured || 'claude', env)
     if (configured && !executable) throw new Error(`The Claude CLI at ${configured} wasn't found. Check the path in Settings.`)
     const { query } = await import('@anthropic-ai/claude-agent-sdk')
     const abortController = new AbortController()
     const timer = setTimeout(() => abortController.abort(), GENERATE_TIMEOUT_MS)
+    const cancel = () => abortController.abort()
+    signal?.addEventListener('abort', cancel, { once: true })
     try {
       const messages = query({
         prompt,
@@ -87,10 +89,12 @@ export function claudeSqlGenerator(env: NodeJS.ProcessEnv, claudePath: () => str
       }
       throw new Error("Claude couldn't answer.")
     } catch (error) {
+      if (signal?.aborted) throw new Error('Cancelled.')
       if (abortController.signal.aborted) throw new Error('Claude took too long to answer.')
       throw error
     } finally {
       clearTimeout(timer)
+      signal?.removeEventListener('abort', cancel)
     }
   }
 }

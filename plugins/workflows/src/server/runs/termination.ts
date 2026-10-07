@@ -39,13 +39,4 @@ export class RunTermination {
     state.setStep(step.id, { status: 'cancelled', error: 'Step killed by user.' })
     await this.#services.finishRun(runId, 'cancelled', `Step '${step.name}' was killed.`)
   }
-
-  /** Stops the run at a limit. Interrupted steps are cancelled; ones that never started stay pending. */
-  async safetyRail(runId: string, reason: string): Promise<void> {
-    const { state } = this.#services
-    const run = state.run(runId)
-    if (!run || TERMINAL_RUN.has(run.status)) return
-    if (run.status !== 'cancelling') state.setRun(runId, { status: 'cancelling', error: reason })
-    await this.#services.finishRun(runId, 'safety-rail', reason)
-  }
 }
