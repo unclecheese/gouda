@@ -1,0 +1,57 @@
+import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
+import type { ServiceContext } from '@gouda/server/service.ts'
+import type { StartWorkflowRun, WorkflowListing, WorkflowValue } from '../contract.ts'
+import { loadWorkflowFiles } from './files.ts'
+import { validationCatalog, workflowCatalog, type StepKindEntry } from './kinds.ts'
+import type { WorkflowRunner } from './runs/runner.ts'
+
+const RECENT_RUNS = 20
+const MAX_RECENT_RUNS = 100
+
+export type WorkflowRoutesOptions = {
+  kinds: ReadonlyMap<string, StepKindEntry>
+  runner: WorkflowRunner
+  home: string
+}
+
+export function workflowRoutes(ctx: ServiceContext, { kinds, runner, home }: WorkflowRoutesOptions): void {
+  const { app } = ctx
+  const listing = (path: string): WorkflowListing => loadWorkflowFiles(path, home, validationCatalog(kinds))
+
+  app.get('/v1/workflows/catalog', (c) => c.json(workflowCatalog(kinds)))
+
+  app.get('/v1/worktrees/:id/workflows', (c) => c.json(listing(ctx.worktrees.get(c.req.param('id')).path)))
+
+  app.post('/v1/worktrees/:id/workflow-runs', async (c) => {
+    const worktree = ctx.worktrees.get(c.req.param('id'))
+    const body = (await c.req.json().catch(() => ({}))) as Partial<StartWorkflowRun>
+    if (typeof body.workflowId !== 'string' || !body.workflowId) throw badRequest('invalid_body', 'Say which workflow to run.')
+    if (worktree.archivedAt != null || worktree.provisioning) throw conflict('worktree_unavailable', 'That worktree is archived or still being created.')
+    const { workflows, errors } = listing(worktree.path)
+    const workflow = workflows.find((candidate) => candidate.id === body.workflowId)
+    if (!workflow) {
+      const unreadable = errors.find((candidate) => candidate.id === body.workflowId)
+      if (unreadable) throw badRequest('workflow_unreadable', unreadable.message)
+      throw notFound('Workflow')
+    }
+    const inputs = (body.inputs && typeof body.inputs === 'object' ? body.inputs : {}) as Record<string, WorkflowValue>
+    const runId = runner.start(worktree.id, workflow, inputs)
+    return c.json(runner.detail(runId), 201)
+  })
+
+  app.get('/v1/worktrees/:id/workflow-runs', (c) => c.json(runner.state.store.runs(ctx.worktrees.get(c.req.param('id')).id)))
+
+  app.get('/v1/workflow-runs', (c) => {
+    const limit = Number(c.req.query('limit') ?? RECENT_RUNS)
+    return c.json(runner.state.store.recent(Number.isSafeInteger(limit) ? Math.min(Math.max(limit, 1), MAX_RECENT_RUNS) : RECENT_RUNS))
+  })
+
+  // Which worktrees have runs at all, so the renderer knows where to show the Workflows tool.
+  app.get('/v1/workflow-runs/worktrees', (c) => c.json(runner.state.store.worktreesWithRuns()))
+
+  app.get('/v1/workflow-runs/:id', (c) => {
+    const detail = runner.detail(c.req.param('id'))
+    if (!detail) throw notFound('Run')
+    return c.json(detail)
+  })
+}

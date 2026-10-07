@@ -1,0 +1,26 @@
+import type { WorkflowStep, WorkflowStepDef, WorkflowValue } from '../../contract.ts'
+import type { RunRecord } from '../store.ts'
+
+/** A step's output as text: its structured value when it has one, its result otherwise. */
+export function stepOutput(row: Pick<WorkflowStep, 'result' | 'structured'>): string {
+  if (row.structured != null) return typeof row.structured === 'string' ? row.structured : JSON.stringify(row.structured)
+  if (row.result == null) return ''
+  return typeof row.result === 'string' ? row.result : JSON.stringify(row.result)
+}
+
+/** What a handler is given besides the run and its signal. */
+export type PreparedStep = {
+  def: WorkflowStepDef
+  renderedPrompt: string
+  inputs: Readonly<Record<string, WorkflowValue>>
+  upstream: { id: string; name: string; output: string }[]
+}
+
+/** Everything a step reads from the run before its handler starts. Throws with the reason when the step can't start. */
+export function prepareStep(run: RunRecord, def: WorkflowStepDef, rows: readonly WorkflowStep[], edges: ReadonlyMap<string, string[]>): PreparedStep {
+  const upstream = (edges.get(def.id) ?? []).flatMap((id) => {
+    const row = rows.find((candidate) => candidate.stepId === id)
+    return row?.status === 'done' ? [{ id, name: row.name, output: stepOutput(row) }] : []
+  })
+  return { def, renderedPrompt: def.prompt ?? '', inputs: run.inputs, upstream }
+}

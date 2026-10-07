@@ -1,0 +1,126 @@
+import type { EventBus } from '@gouda/server/events.ts'
+import type { LoadedWorkflow, WorkflowDef, WorkflowRunDetail, WorkflowValue } from '../../contract.ts'
+import { workflowEdges } from '../definition.ts'
+import type { StepKindEntry } from '../kinds.ts'
+import { StepExecution, type FinishStatus } from '../steps/execution.ts'
+import type { WorkflowStore } from '../store.ts'
+import { RunState, TERMINAL_RUN, TERMINAL_STEP } from './state.ts'
+
+/**
+ * Runs workflows over the store. There is no loop held open: `tick` starts whatever is ready and
+ * returns, and every step that settles ticks its run again. The rows are the checkpoint.
+ */
+export class WorkflowRunner {
+  readonly state: RunState
+  readonly #execution: StepExecution
+  // Ticks computing right now, and runs owed another tick because something settled meanwhile. The
+  // guard means "a tick is computing", never "a step is executing".
+  readonly #ticking = new Set<string>()
+  readonly #owed = new Set<string>()
+  // Claimed before the row says running, so a tick that lands while a step is starting can't start it twice.
+  readonly #starting = new Set<string>()
+  #stopping = false
+
+  constructor(store: WorkflowStore, events: EventBus, kinds: ReadonlyMap<string, StepKindEntry>) {
+    this.state = new RunState(store, events)
+    this.#execution = new StepExecution({
+      state: this.state,
+      kind: (kind) => kinds.get(kind),
+      finishRun: (runId, status, error) => this.finishRun(runId, status, error),
+    })
+  }
+
+  /** Aborts every handler and leaves the rows for the next start to pick back up. */
+  stop(): void {
+    this.#stopping = true
+    this.#execution.stop()
+    this.#ticking.clear()
+    this.#owed.clear()
+    this.#starting.clear()
+  }
+
+  /** Starts a run of the workflow on the worktree. The definition is frozen into the run as it is now. */
+  start(worktreeId: string, workflow: LoadedWorkflow, inputs: Record<string, WorkflowValue>): string {
+    const { id: workflowId, layer: _layer, file: _file, ...def } = workflow
+    const runId = this.state.store.createRun({ worktreeId, workflowId, def: def satisfies WorkflowDef, inputs, deadlineAt: null })
+    this.state.announce(runId)
+    void this.tick(runId)
+    return runId
+  }
+
+  detail(runId: string): WorkflowRunDetail | undefined {
+    const run = this.state.run(runId)
+    return run && { ...run, steps: this.state.steps(runId) }
+  }
+
+  /** One pass over the graph: start everything whose predecessors are settled, then return. */
+  async tick(runId: string): Promise<void> {
+    if (this.#stopping) return
+    if (this.#ticking.has(runId)) {
+      this.#owed.add(runId)
+      return
+    }
+    this.#ticking.add(runId)
+    try {
+      const run = this.state.run(runId)
+      if (!run || !['running', 'gated'].includes(run.status)) return
+      const steps = this.state.steps(runId)
+      // A failed step with the run still live means the service stopped between the two writes.
+      // Finish the halt rather than carry on past it.
+      const halted = steps.find((step) => step.status === 'failed' || step.status === 'safety-rail')
+      if (halted) {
+        await this.finishRun(runId, halted.status === 'safety-rail' ? 'safety-rail' : 'failed', halted.error ?? `Step '${halted.name}' failed.`)
+        return
+      }
+      // A skipped predecessor counts as settled: that is how a branch is not taken, and the step
+      // after the decision still has to run.
+      const edges = workflowEdges(run.def.steps)
+      const settled = new Set(steps.filter((step) => step.status === 'done' || step.status === 'skipped').map((step) => step.stepId))
+      const ready = steps.filter((step) =>
+        step.status === 'pending'
+        && !this.#starting.has(step.id)
+        && (edges.get(step.stepId) ?? []).every((id) => settled.has(id)))
+      if (!ready.length) {
+        const busy = steps.some((step) => step.status === 'running' || step.status === 'waiting-gate' || this.#starting.has(step.id))
+        if (!busy) await this.finishRun(runId, 'done')
+        return
+      }
+      const defs = new Map(run.def.steps.map((step) => [step.id, step]))
+      for (const step of ready) {
+        const def = defs.get(step.stepId)
+        if (!def) {
+          await this.finishRun(runId, 'failed', `Step '${step.name}' is not in this run's definition.`)
+          return
+        }
+        this.#starting.add(step.id)
+        void this.#execution.execute(run, step, def, steps, edges)
+          .catch((error: unknown) => {
+            this.state.setStep(step.id, { status: 'failed', error: error instanceof Error ? error.message : 'Step failed.' })
+          })
+          .finally(() => {
+            this.#starting.delete(step.id)
+            void this.tick(runId)
+          })
+      }
+    } finally {
+      this.#ticking.delete(runId)
+      if (this.#owed.delete(runId) && !this.#stopping) void this.tick(runId)
+    }
+  }
+
+  async finishRun(runId: string, status: FinishStatus, error?: string): Promise<void> {
+    const run = this.state.run(runId)
+    if (!run || TERMINAL_RUN.has(run.status)) return
+    if (status !== 'done') this.#stopActiveWork(runId, error ?? 'The run stopped.')
+    this.state.setRun(runId, { status, error: error ?? null })
+  }
+
+  /** Stops whatever is still in flight. Pending steps stay pending: they never started, and a retry
+   *  can tell them apart from interrupted work. */
+  #stopActiveWork(runId: string, reason: string): void {
+    this.#execution.abortRun(runId)
+    for (const step of this.state.steps(runId)) {
+      if (!TERMINAL_STEP.has(step.status) && step.status !== 'pending') this.state.setStep(step.id, { status: 'cancelled', error: reason })
+    }
+  }
+}

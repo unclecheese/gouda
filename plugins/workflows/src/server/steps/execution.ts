@@ -1,0 +1,138 @@
+import type { StepHandlerContext, StepHandlerOutcome, WorkflowStep, WorkflowStepDef } from '../../contract.ts'
+import { stepKindPluginId } from '../definition.ts'
+import type { StepKindEntry } from '../kinds.ts'
+import type { RunState } from '../runs/state.ts'
+import { runSummary, type RunRecord } from '../store.ts'
+import { prepareStep } from './prepare.ts'
+
+export type FinishStatus = 'done' | 'completed-with-failures' | 'failed' | 'safety-rail' | 'cancelled'
+
+type ExecutionServices = {
+  state: RunState
+  kind(kind: string): StepKindEntry | undefined
+  finishRun(runId: string, status: FinishStatus, error?: string): Promise<void>
+}
+
+const unavailable = (def: WorkflowStepDef, kind: string): string => {
+  const pluginId = stepKindPluginId(kind)
+  return pluginId
+    ? `Step '${def.name}' cannot run. Plugin '${pluginId}' does not provide workflow step '${kind}'.`
+    : `Step '${def.name}' has unknown kind '${kind}'.`
+}
+
+/** Runs one step and records its outcome. The runner keeps the graph and the run's lifecycle. */
+export class StepExecution {
+  readonly #active = new Map<string, Map<string, AbortController>>()
+  readonly #services: ExecutionServices
+  #stopping = false
+
+  constructor(services: ExecutionServices) {
+    this.#services = services
+  }
+
+  stop(): void {
+    this.#stopping = true
+    for (const handlers of this.#active.values()) for (const controller of handlers.values()) controller.abort()
+    this.#active.clear()
+  }
+
+  abortRun(runId: string): void {
+    for (const controller of this.#active.get(runId)?.values() ?? []) controller.abort()
+  }
+
+  abortStep(runId: string, stepId: string): void {
+    this.#active.get(runId)?.get(stepId)?.abort()
+  }
+
+  #register(runId: string, stepId: string, controller: AbortController): void {
+    const handlers = this.#active.get(runId) ?? new Map<string, AbortController>()
+    handlers.set(stepId, controller)
+    this.#active.set(runId, handlers)
+  }
+
+  #unregister(runId: string, stepId: string): void {
+    const handlers = this.#active.get(runId)
+    handlers?.delete(stepId)
+    if (!handlers?.size) this.#active.delete(runId)
+  }
+
+  async execute(run: RunRecord, step: WorkflowStep, def: WorkflowStepDef, rows: readonly WorkflowStep[], edges: ReadonlyMap<string, string[]>): Promise<void> {
+    const { state } = this.#services
+    const kind = def.kind ?? 'agent'
+    const handler = this.#services.kind(kind)?.handler
+    if (!handler) {
+      const error = unavailable(def, kind)
+      state.setStep(step.id, { status: 'failed', error })
+      await this.#services.finishRun(run.id, 'failed', error)
+      return
+    }
+    let prepared
+    try {
+      prepared = prepareStep(run, def, rows, edges)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'The step could not start.'
+      state.setStep(step.id, { status: 'failed', error: message })
+      await this.#services.finishRun(run.id, 'failed', `Step '${def.name}': ${message}`)
+      return
+    }
+    const controller = new AbortController()
+    this.#register(run.id, step.stepId, controller)
+    const inputs = {
+      ...(prepared.renderedPrompt ? { prompt: prepared.renderedPrompt } : {}),
+      ...(prepared.def.with ? { with: prepared.def.with } : {}),
+    }
+    state.setStep(step.id, { status: 'running', error: null, ...(Object.keys(inputs).length ? { inputs } : {}) })
+    const context: StepHandlerContext = {
+      run: runSummary(run),
+      step: { ...step, status: 'running' },
+      def: prepared.def,
+      renderedPrompt: prepared.renderedPrompt,
+      signal: controller.signal,
+      inputs: prepared.inputs,
+      upstream: prepared.upstream,
+      emit: ({ event }) => state.emit(run.id, step.stepId, event),
+    }
+    let outcome: StepHandlerOutcome
+    try {
+      outcome = await handler(context)
+    } catch (error) {
+      outcome = controller.signal.aborted
+        ? { status: 'cancelled', error: 'Step cancelled.' }
+        : { status: 'failed', error: error instanceof Error ? error.message : 'Step handler failed.' }
+    } finally {
+      this.#unregister(run.id, step.stepId)
+    }
+    // Shutting down leaves the rows as they are, for the next start to pick back up.
+    if (this.#stopping) return
+    await this.#persist(run, step, def, outcome)
+  }
+
+  async #persist(run: RunRecord, step: WorkflowStep, def: WorkflowStepDef, outcome: StepHandlerOutcome): Promise<void> {
+    const { state } = this.#services
+    const current = state.run(run.id)
+    const row = state.steps(run.id).find((candidate) => candidate.id === step.id)
+    if (!current || current.status === 'cancelling' || current.status === 'cancelled' || row?.status === 'cancelled') return
+    if (outcome.status === 'waiting-gate') {
+      state.setStep(step.id, { status: 'waiting-gate', ...(outcome.inputs !== undefined ? { inputs: outcome.inputs } : {}) })
+      state.setRun(run.id, { status: 'gated' })
+      return
+    }
+    if (outcome.status === 'cancelled') {
+      state.setStep(step.id, { status: 'cancelled', error: outcome.error ?? 'Step cancelled.' })
+      await this.#services.finishRun(run.id, 'cancelled', outcome.error ?? `Step '${def.name}' cancelled.`)
+      return
+    }
+    const patch = {
+      ...(outcome.inputs !== undefined ? { inputs: outcome.inputs } : {}),
+      ...(outcome.result !== undefined ? { result: outcome.result } : {}),
+      ...(outcome.structured !== undefined ? { structured: outcome.structured } : {}),
+      ...(outcome.sessionId !== undefined ? { sessionId: outcome.sessionId } : {}),
+    }
+    if (outcome.status === 'failed' || outcome.status === 'safety-rail') {
+      state.setStep(step.id, { ...patch, status: outcome.status, error: outcome.error })
+      await this.#services.finishRun(run.id, outcome.status, `Step '${def.name}': ${outcome.error}`)
+      return
+    }
+    state.setStep(step.id, { ...patch, status: 'done' })
+  }
+}

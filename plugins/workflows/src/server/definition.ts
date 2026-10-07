@@ -151,7 +151,7 @@ function fieldProblems(label: string, step: WorkflowStepDef, kind: string, field
 }
 
 /** A qualified kind names the plugin that contributes it. */
-const stepKindPluginId = (kind: string): string | undefined => {
+export const stepKindPluginId = (kind: string): string | undefined => {
   const separator = kind.indexOf(':')
   return separator > 0 ? kind.slice(0, separator) : undefined
 }

@@ -1,9 +1,13 @@
+import type { WorkflowsPlugin } from '@gouda/plugin-workflows/server/plugin.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import { Terminals } from './terminals.ts'
+import { commandStep, type CommandStepServices } from './workflow-steps.ts'
 
 export type TerminalPluginOptions = {
   /** Overrides the login shell, for tests. */
   shell?: string
+  /** Where `terminal:command` is offered as a workflow step. */
+  workflows?: Pick<WorkflowsPlugin, 'register'>
 }
 
 export type TerminalPlugin = ServerPlugin & {
@@ -13,10 +17,13 @@ export type TerminalPlugin = ServerPlugin & {
 
 export function terminalPlugin(options: TerminalPluginOptions = {}): TerminalPlugin {
   let shared: Terminals | null = null
+  let stepServices: CommandStepServices | null = null
+  options.workflows?.register('terminal:command', commandStep(() => stepServices))
   return {
     id: 'terminal',
     terminals: () => shared,
     init(ctx) {
+      stepServices = { worktrees: ctx.worktrees, env: ctx.env }
       const terminals = new Terminals({ events: ctx.events, env: ctx.env, shell: options.shell })
       shared = terminals
       ctx.onArchive((worktree) => terminals.closeWorktree(worktree.id))

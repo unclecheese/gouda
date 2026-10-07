@@ -1,13 +1,17 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import type { Project, Worktree } from '@gouda/protocol/domain.ts'
-import type { LoadedWorkflow, WorkflowListing } from '@gouda/plugin-workflows/contract.ts'
+import type { LoadedWorkflow, WorkflowListing, WorkflowRun, WorkflowRunDetail } from '@gouda/plugin-workflows/contract.ts'
+import { forgetRuns } from '@gouda/plugin-workflows/client/view-state.ts'
 import { StaticServiceProvider } from '../src/api/service.tsx'
 import { AppProvider } from '../src/state/app.tsx'
 import { Shell } from '../src/shell/Shell.tsx'
 import { fakeApi } from './fake-api.ts'
 
-beforeEach(() => globalThis.localStorage?.clear?.())
+beforeEach(() => {
+  globalThis.localStorage?.clear?.()
+  forgetRuns()
+})
 afterEach(cleanup)
 
 const project: Project = {
@@ -26,6 +30,7 @@ function mount(routes: Record<string, unknown>, worktrees: Worktree[] = [worktre
   const fake = fakeApi({
     '/v1/projects': [project], '/v1/worktrees': worktrees, '/v1/git/status': {}, '/v1/github/prs': {},
     '/v1/sessions': [], '/v1/sessions/running': { count: 0 },
+    '/v1/workflow-runs?limit=10': [], '/v1/workflow-runs/worktrees': [], '/v1/workflows/catalog': { kinds: [] },
     ...routes,
   })
   render(() => (
@@ -95,4 +100,79 @@ test('a failed read shows the error, and Refresh reads again', async () => {
   fireEvent.click(screen.getByTitle('Refresh'))
   await waitFor(() => expect(rows()).toHaveLength(1))
   expect(screen.queryByText('The service is unreachable.')).toBeNull()
+})
+
+const run = (id: string, name: string, extra: Partial<WorkflowRun> = {}): WorkflowRun => ({
+  id, worktreeId: 'w1', workflowId: 'repo:review', name, status: 'done', posture: 'gated', error: null, createdAt: Date.now() - 120_000, updatedAt: Date.now() - 60_000, ...extra,
+})
+const detail = (summary: WorkflowRun): WorkflowRunDetail => ({
+  ...summary, def: { formatVersion: 1, name: summary.name, steps: [] }, inputs: {}, deadlineAt: null, steps: [],
+})
+const feature: Worktree = { ...worktree, id: 'w2', name: 'feature', branch: 'feature', path: '/code/feature', isPrimary: false }
+
+test('Run… starts the workflow on the selected worktree and opens its run in the Workflows tool', async () => {
+  const started = run('r9', 'Review a PR', { status: 'running' })
+  const fake = mount({
+    '/v1/worktrees/w1/workflows': { workflows: [workflow('review', 'Review a PR', 'repo', 2)], errors: [] } satisfies WorkflowListing,
+    'POST /v1/worktrees/w1/workflow-runs': detail(started),
+    '/v1/worktrees/w1/workflow-runs': [started, run('r1', 'Older')],
+    '/v1/workflow-runs/r9': detail(started),
+    '/v1/workflow-runs/r1': detail(run('r1', 'Older')),
+  })
+  await openWorkflows()
+  await waitFor(() => expect(rows()).toHaveLength(1))
+  expect(document.querySelector('.tool[title="Workflows"]')).toBeNull()
+
+  fireEvent.click(within(rows()[0]!).getByText('Run…'))
+  await waitFor(() => expect(fake.calls).toContainEqual({ method: 'POST', path: '/v1/worktrees/w1/workflow-runs', body: { workflowId: 'repo:review' } }))
+  await waitFor(() => expect(document.querySelector('.tool[title="Workflows"]')?.hasAttribute('data-active')).toBe(true))
+  const selected = await waitFor(() => document.querySelector<HTMLElement>('[aria-label="Workflow runs"] [data-selected]')!)
+  expect(selected.textContent).toContain('Review a PR')
+})
+
+test('a refused start shows why and stays on the section', async () => {
+  mount({
+    '/v1/worktrees/w1/workflows': { workflows: [workflow('review', 'Review a PR', 'repo')], errors: [] } satisfies WorkflowListing,
+    'POST /v1/worktrees/w1/workflow-runs': new Error('That worktree is archived or still being created.'),
+  })
+  await openWorkflows()
+  await waitFor(() => expect(rows()).toHaveLength(1))
+  fireEvent.click(within(rows()[0]!).getByText('Run…'))
+  expect(await screen.findByText('That worktree is archived or still being created.')).toBeTruthy()
+  expect(screen.getByText('A workflow is a list of steps Gouda runs for you in a worktree.')).toBeTruthy()
+})
+
+test('recent runs across worktrees are listed, and one opens on its worktree', async () => {
+  const elsewhere = run('r2', 'Ship it', { worktreeId: 'w2', status: 'failed', createdAt: Date.now() - 30_000 })
+  const fake = mount({
+    '/v1/worktrees/w1/workflows': { workflows: [], errors: [] } satisfies WorkflowListing,
+    '/v1/workflow-runs?limit=10': [elsewhere, run('r1', 'Review a PR')],
+    '/v1/workflow-runs/worktrees': ['w1', 'w2'],
+    '/v1/worktrees/w2/workflows': { workflows: [], errors: [] } satisfies WorkflowListing,
+    '/v1/worktrees/w2/workflow-runs': [elsewhere],
+    '/v1/workflow-runs/r2': detail(elsewhere),
+  }, [worktree, feature])
+  await openWorkflows()
+  const recent = await waitFor(() => {
+    const list = [...document.querySelectorAll<HTMLElement>('[aria-label="Recent runs"] .workflows-row')]
+    expect(list).toHaveLength(2)
+    return list
+  })
+  expect(recent.map((row) => row.querySelector('.workflows-row-name')!.textContent)).toEqual(['Ship it', 'Review a PR'])
+  expect(recent[0]!.querySelector('.workflows-row-meta')!.textContent).toBe('featureFailednow')
+  expect(recent[1]!.querySelector('.workflows-row-meta')!.textContent).toBe('mainDone2m ago')
+
+  fireEvent.click(recent[0]!)
+  await waitFor(() => expect(document.querySelector('.tool[title="Workflows"]')?.hasAttribute('data-active')).toBe(true))
+  expect(document.querySelector('.main-title')!.textContent).toBe('feature')
+  await waitFor(() => expect(fake.calls.some((call) => call.path === '/v1/workflow-runs/r2')).toBe(true))
+})
+
+test('recent runs refresh when a run changes, and say so when they can’t load', async () => {
+  const fake = mount({ '/v1/worktrees/w1/workflows': { workflows: [], errors: [] } satisfies WorkflowListing, '/v1/workflow-runs?limit=10': new Error('down') })
+  await openWorkflows()
+  expect(await screen.findByText("Couldn't load recent runs.")).toBeTruthy()
+  fake.routes['/v1/workflow-runs?limit=10'] = [run('r1', 'Review a PR')]
+  fake.emit('workflows:run-changed', { worktreeId: 'w1', runId: 'r1', status: 'running' })
+  await waitFor(() => expect(document.querySelectorAll('[aria-label="Recent runs"] .workflows-row')).toHaveLength(1))
 })

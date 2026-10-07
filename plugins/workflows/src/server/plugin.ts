@@ -1,25 +1,34 @@
 import { homedir } from 'node:os'
 import type { ServerPlugin } from '@gouda/server/service.ts'
-import type { WorkflowListing } from '../contract.ts'
-import { loadWorkflowFiles } from './files.ts'
-import { builtinStepKinds, validationCatalog } from './kinds.ts'
+import type { StepKindContribution } from '../contract.ts'
+import { builtinStepKinds, registerStepKind } from './kinds.ts'
+import { workflowRoutes } from './routes.ts'
+import { WorkflowRunner } from './runs/runner.ts'
+import { WorkflowStore } from './store.ts'
 
 export type WorkflowsPluginOptions = {
   /** The folder whose `.gouda/workflows` holds personal workflows. Defaults to the home folder. */
   home?: string
 }
 
-export function workflowsPlugin(options: WorkflowsPluginOptions = {}): ServerPlugin {
+export type WorkflowsPlugin = ServerPlugin & {
+  /** Adds another plugin's step kind. Its id is `<pluginId>:<entryId>`, the way a workflow file names it. */
+  register(id: string, contribution: StepKindContribution): void
+}
+
+export function workflowsPlugin(options: WorkflowsPluginOptions = {}): WorkflowsPlugin {
   const kinds = builtinStepKinds()
   return {
     id: 'workflows',
+    register: (id, contribution) => registerStepKind(kinds, id, contribution),
     init(ctx) {
-      const home = options.home ?? homedir()
-
-      ctx.app.get('/v1/worktrees/:id/workflows', (c) => {
-        const worktree = ctx.worktrees.get(c.req.param('id'))
-        return c.json(loadWorkflowFiles(worktree.path, home, validationCatalog(kinds)) satisfies WorkflowListing)
+      const store = new WorkflowStore(ctx.dataDir)
+      const runner = new WorkflowRunner(store, ctx.events, kinds)
+      ctx.onClose(() => {
+        runner.stop()
+        store.close()
       })
+      workflowRoutes(ctx, { kinds, runner, home: options.home ?? homedir() })
     },
   }
 }

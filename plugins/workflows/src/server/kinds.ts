@@ -1,11 +1,12 @@
-import type { StepKindDescription, StepValidator } from '../contract.ts'
+import type { StepHandler, StepKindContribution, StepKindDescription, StepValidator, WorkflowCatalog } from '../contract.ts'
 import { BUILTIN_STEP_DESCRIPTIONS } from '../step-fields.ts'
-import type { WorkflowValidationCatalog } from './definition.ts'
+import { stepKindPluginId, type WorkflowValidationCatalog } from './definition.ts'
 
 export const BUILTIN_STEP_KINDS = ['agent', 'decide', 'gate-human', 'gate-policy', 'ci-loop'] as const
+export type BuiltinStepKind = (typeof BUILTIN_STEP_KINDS)[number]
 export const BUILTIN_POLICIES = ['checks-green'] as const
 
-export const BUILTIN_STEP_VALIDATORS: Partial<Record<(typeof BUILTIN_STEP_KINDS)[number], StepValidator>> = {
+export const BUILTIN_STEP_VALIDATORS: Partial<Record<BuiltinStepKind, StepValidator>> = {
   'gate-policy': (step, { label, policies }) => {
     if (!step.policy) return [`${label} has no policy`]
     return policies.has(step.policy) ? [] : [`${label} names unknown policy '${step.policy}'`]
@@ -23,11 +24,59 @@ export const BUILTIN_STEP_VALIDATORS: Partial<Record<(typeof BUILTIN_STEP_KINDS)
   },
 }
 
-/** What a kind brings to definition checks: its description and, optionally, a validator. */
-export type StepKindEntry = { describe: StepKindDescription; validate?: StepValidator }
+/** What a kind brings: its description, optionally a validator, and the handler that runs it. A kind
+ *  without a handler can be checked but not run. */
+export type StepKindEntry = { describe: StepKindDescription; validate?: StepValidator; handler?: StepHandler }
 
-export const builtinStepKinds = (): Map<string, StepKindEntry> =>
-  new Map(BUILTIN_STEP_KINDS.map((kind) => [kind, { describe: BUILTIN_STEP_DESCRIPTIONS[kind]!, validate: BUILTIN_STEP_VALIDATORS[kind] }]))
+export const builtinStepKinds = (handlers: Partial<Record<BuiltinStepKind, StepHandler>> = {}): Map<string, StepKindEntry> =>
+  new Map(BUILTIN_STEP_KINDS.map((kind) => [kind, { describe: BUILTIN_STEP_DESCRIPTIONS[kind]!, validate: BUILTIN_STEP_VALIDATORS[kind], handler: handlers[kind] }]))
+
+const FIELD_TYPES = new Set(['text', 'textarea', 'number', 'boolean', 'select', 'prompt'])
+
+/** What is wrong with a contribution's shape, checked when it is registered. */
+export function stepKindContributionProblems(value: unknown): string[] {
+  if (!value || typeof value !== 'object') return ['contribution must be an object']
+  const contribution = value as Partial<StepKindContribution>
+  const description = contribution.describe as Partial<StepKindDescription> | undefined
+  const problems: string[] = []
+  if (typeof contribution.handler !== 'function') problems.push('handler must be a function')
+  if (contribution.validate !== undefined && typeof contribution.validate !== 'function') problems.push('validate must be a function')
+  if (!description || typeof description !== 'object') return [...problems, 'describe is required']
+  for (const field of ['label', 'icon', 'description'] as const) {
+    if (typeof description[field] !== 'string' || !description[field].trim()) problems.push(`describe.${field} is required`)
+  }
+  if (!Array.isArray(description.fields)) problems.push('describe.fields must be an array')
+  else {
+    const ids = new Set<string>()
+    description.fields.forEach((field, index) => {
+      if (!field || typeof field !== 'object' || typeof field.id !== 'string' || !field.id.trim()
+        || typeof field.label !== 'string' || !field.label.trim() || !FIELD_TYPES.has(field.type)) {
+        problems.push(`describe.fields[${index}] needs an id, label, and supported type`)
+      } else if (ids.has(field.id)) problems.push(`describe.fields has duplicate id '${field.id}'`)
+      else ids.add(field.id)
+    })
+  }
+  if (!description.output || typeof description.output.description !== 'string' || !description.output.description.trim()) {
+    problems.push('describe.output.description is required')
+  }
+  return problems
+}
+
+/**
+ * Adds another plugin's kind. Its id names the plugin, `<pluginId>:<entryId>`, so a workflow file
+ * says which plugin runs the step and two plugins can't shadow each other.
+ */
+export function registerStepKind(kinds: Map<string, StepKindEntry>, id: string, contribution: StepKindContribution): void {
+  if (!stepKindPluginId(id) || id.endsWith(':')) throw new Error(`Step kind '${id}' needs a plugin prefix, as in 'terminal:command'.`)
+  if (kinds.has(id)) throw new Error(`Step kind '${id}' is already registered.`)
+  const problems = stepKindContributionProblems(contribution)
+  if (problems.length) throw new Error(`Step kind '${id}' can't be registered: ${problems.join('; ')}`)
+  kinds.set(id, { describe: contribution.describe, validate: contribution.validate, handler: contribution.handler })
+}
+
+export const workflowCatalog = (kinds: ReadonlyMap<string, StepKindEntry>): WorkflowCatalog => ({
+  kinds: [...kinds].map(([id, entry]) => ({ id, pluginId: stepKindPluginId(id) ?? null, describe: entry.describe })),
+})
 
 /** The catalog a definition is checked against: every kind the service knows, and its policies. */
 export function validationCatalog(kinds: ReadonlyMap<string, StepKindEntry>): WorkflowValidationCatalog {
