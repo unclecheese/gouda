@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from 'solid-js'
 import { Badge, IconButton, TextInput } from '@gouda/ui/kit.tsx'
+import { messageOf } from '@gouda/ui/errors.ts'
 import type { SearchHit, SearchOptions, SearchResult } from '../contract/search.ts'
 import type { EditorApi } from './api.ts'
 
@@ -46,7 +47,7 @@ export function SearchPanel(props: { api: EditorApi; worktreeId: string; active:
         (cause: unknown) => {
           if (own.signal.aborted) return
           setResult(null)
-          setError(cause instanceof Error ? cause.message : String(cause))
+          setError(messageOf(cause))
         },
       )
       .finally(() => !own.signal.aborted && setSearching(false))

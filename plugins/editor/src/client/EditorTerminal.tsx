@@ -3,6 +3,7 @@ import { XtermPane } from '@gouda/plugin-terminal/client/XtermPane.tsx'
 import '@gouda/plugin-terminal/client/terminal.css'
 import type { Terminal } from '@gouda/plugin-terminal/contract.ts'
 import { EmptyState } from '@gouda/ui/kit.tsx'
+import { messageOf } from '@gouda/ui/errors.ts'
 import type { EditorApi } from './api.ts'
 
 /** The reader's `$EDITOR` on one file, in a terminal that lives as long as this component. */
@@ -14,7 +15,7 @@ export function EditorTerminal(props: { api: EditorApi; worktreeId: string; path
 
   props.api.post<Terminal>(`/v1/worktrees/${props.worktreeId}/editor/terminal`, { path: props.path }).then(
     (opened) => (disposed ? close(opened) : setTerminal(opened)),
-    (error: unknown) => setFailure(error instanceof Error ? error.message : String(error)),
+    (error: unknown) => setFailure(messageOf(error)),
   )
   onCleanup(() => {
     disposed = true

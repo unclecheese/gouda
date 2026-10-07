@@ -4,6 +4,7 @@ import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMo
 import { CodeEditor } from '@gouda/ui/code-editor/CodeEditor.tsx'
 import type { CodeDocument } from '@gouda/ui/code-editor/document.ts'
 import { Alert, Button, EmptyState, Icon, IconButton, Tabs } from '@gouda/ui/kit.tsx'
+import { messageOf } from '@gouda/ui/errors.ts'
 import type { EditorFile, EditorListing, EditorSaved } from '../contract/editor.ts'
 import { imageType } from '../contract/image.ts'
 import type { LineMarkers } from '../contract/markers.ts'
@@ -21,7 +22,6 @@ import { editorSession, onCloseTab } from './session.ts'
 import { closeTab, openTab, pinTab, readTabs, writeTabs, type OpenTabs } from './tabs.ts'
 import './editor.css'
 
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const basename = (path: string) => path.slice(path.lastIndexOf('/') + 1)
 const readOnly = [EditorState.readOnly.of(true), CodeMirrorView.editable.of(false)]
 
@@ -136,8 +136,8 @@ export function EditorView(props: {
       setDocuments((current) => ({ ...current, [path]: document }))
     } catch (error) {
       const document = pool.get(path)
-      if (!document) return setFailure({ path, reason: message(error) })
-      readable(path, message(error))
+      if (!document) return setFailure({ path, reason: messageOf(error) })
+      readable(path, messageOf(error))
       setDocuments((current) => ({ ...current, [path]: document }))
     }
   }
@@ -147,7 +147,7 @@ export function EditorView(props: {
     for (const document of Object.values(documents())) {
       reloadClean(document, () => read(document.key)).then(
         () => readable(document.key, null),
-        (error: unknown) => readable(document.key, message(error)),
+        (error: unknown) => readable(document.key, messageOf(error)),
       )
     }
     const path = active()

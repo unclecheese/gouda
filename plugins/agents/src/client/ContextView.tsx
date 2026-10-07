@@ -1,6 +1,7 @@
 import { createSignal, For, Index, onCleanup, Show } from 'solid-js'
 import type { Session } from '@gouda/protocol/domain.ts'
 import { Alert, Badge, Button, Fold, Icon, IconButton, Meter } from '@gouda/ui/kit.tsx'
+import { messageOf } from '@gouda/ui/errors.ts'
 import { bytesOf, type ContextItem, type ContextJump, type ContextSectionState, type WorktreeContext } from '../contract/context.ts'
 import type { AgentsApi } from './api.ts'
 import { pickTarget, pillText, recordSent, sentSections, syncStatus, targetFor } from './contextSync.ts'
@@ -55,7 +56,7 @@ export function ContextView(props: {
       setError(null)
       return next
     } catch (err) {
-      if (mine === generation) setError(err instanceof Error ? err.message : String(err))
+      if (mine === generation) setError(messageOf(err))
       return null
     }
   }
@@ -77,7 +78,7 @@ export function ContextView(props: {
     } catch (err) {
       if (mine !== generation) return
       setContext(before)
-      setError(err instanceof Error ? err.message : String(err))
+      setError(messageOf(err))
     }
   }
 
@@ -100,7 +101,7 @@ export function ContextView(props: {
       recordSent(session.id, sentSections(current))
       props.onNotify(queued ? 'Queued. It goes to Claude when it is free.' : 'Sent.')
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(messageOf(err))
     } finally {
       setSending(false)
     }

@@ -1,6 +1,7 @@
 import { createEffect, createSignal, For, on, Show } from 'solid-js'
 import { createStore } from 'solid-js/store'
 import { Alert, Button, Icon, Spinner } from '@gouda/ui/kit.tsx'
+import { messageOf } from '@gouda/ui/errors.ts'
 import type { EditorEntry, EditorListing } from '../contract/editor.ts'
 
 type Listing = { entries: EditorEntry[] | null; error: string | null }
@@ -41,7 +42,7 @@ export function FileTree(props: {
       const { entries } = await props.list(dir)
       if (asked.get(dir) === ask) setListings(dir, { entries, error: null })
     } catch (error) {
-      if (asked.get(dir) === ask) setListings(dir, 'error', error instanceof Error ? error.message : String(error))
+      if (asked.get(dir) === ask) setListings(dir, 'error', messageOf(error))
     }
   }
   const toggle = (dir: string) => {

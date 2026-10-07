@@ -2,6 +2,7 @@ import { basicSetup } from 'codemirror'
 import { Compartment, EditorState, Prec, type Extension, type Text, type TransactionSpec } from '@codemirror/state'
 import { EditorView, keymap } from '@codemirror/view'
 import { createSignal, type Accessor } from 'solid-js'
+import { messageOf } from '../errors.ts'
 import { languageFor } from './language.ts'
 import { codeTheme } from './theme.ts'
 
@@ -153,7 +154,7 @@ export class CodeDocument {
         this.#setError(null)
       },
       (error: unknown) => {
-        this.#setError(error instanceof Error ? error.message : String(error))
+        this.#setError(messageOf(error))
         throw error
       },
     ).finally(() => {

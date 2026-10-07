@@ -9,8 +9,6 @@ export type DatabaseApi = {
   on(channel: string, handler: (payload: any, channel: string) => void): () => void
 }
 
-export const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error))
-
 /** The slice of the renderer's API client the Database section of Project settings needs. */
 export type DatabaseSettingsApi = {
   get<T>(path: string): Promise<T>

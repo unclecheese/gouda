@@ -4,6 +4,7 @@ import { batch, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import { CodeEditor } from '@gouda/ui/code-editor/CodeEditor.tsx'
 import { CodeDocument } from '@gouda/ui/code-editor/document.ts'
 import { Alert, Badge, Button, EmptyState, IconButton, Picker } from '@gouda/ui/kit.tsx'
+import { messageOf } from '@gouda/ui/errors.ts'
 import {
   MAX_ROWS,
   tableLabel,
@@ -23,7 +24,7 @@ import {
   type DatabaseScratch,
   type DatabaseTable,
 } from '../contract.ts'
-import { errorText, savedQueryLabel, type DatabaseApi } from './api.ts'
+import { savedQueryLabel, type DatabaseApi } from './api.ts'
 import { sqlCompletions } from './completions.ts'
 import { GenerateSqlDialog } from './GenerateSqlDialog.tsx'
 import { RowDetail } from './RowDetail.tsx'
@@ -111,7 +112,7 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string; proj
       await loadTables()
     } catch (e) {
       if (mine !== connection) return
-      setError(errorText(e))
+      setError(messageOf(e))
       if (status() === 'connecting') setStatus('failed')
     }
   }
@@ -121,7 +122,7 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string; proj
       const { sql } = await props.api.get<DatabaseScratch>(`${base}/scratch`)
       setScratch(new CodeDocument('scratch', { text: sql, path: 'scratch.sql', save: (text) => props.api.put(`${base}/scratch`, { sql: text }) }))
     } catch (e) {
-      setScratchError(errorText(e))
+      setScratchError(messageOf(e))
     }
   }
 
@@ -149,7 +150,7 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string; proj
       })
       editor?.replace(`SELECT * FROM ${qid(table.schema)}.${qid(table.name)} LIMIT ${MAX_ROWS};`, { expectedText })
     } catch (e) {
-      if (mine === selection) setError(errorText(e))
+      if (mine === selection) setError(messageOf(e))
     }
   }
 
@@ -177,7 +178,7 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string; proj
         setActive(index < 0 ? null : index)
       })
     } catch (e) {
-      if (mine === selection) setError(errorText(e))
+      if (mine === selection) setError(messageOf(e))
     } finally {
       setBusy(false)
     }
@@ -222,7 +223,7 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string; proj
         setError(null)
       })
     } catch (e) {
-      if (mine === selection) setError(errorText(e))
+      if (mine === selection) setError(messageOf(e))
     } finally {
       setRunning(false)
     }
@@ -231,7 +232,7 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string; proj
     try {
       setSavedQueries(await props.api.get<DatabaseSavedQuery[]>(`${base}/queries`))
     } catch (e) {
-      setError(errorText(e))
+      setError(messageOf(e))
     }
   }
   const saveQuery = async (query: DatabaseSaveQuery) => {
@@ -246,7 +247,7 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string; proj
     try {
       await props.api.del(`${base}/queries/${query.id}`)
     } catch (e) {
-      return setError(errorText(e))
+      return setError(messageOf(e))
     }
     if (loadedName() === query.name) setLoadedName('')
     await loadSavedQueries()
@@ -273,7 +274,7 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string; proj
     if (payload.projectId === props.projectId) void loadSavedQueries()
   }))
   onCleanup(props.api.on('database:schema-changed', (payload: DatabaseSchemaChanged) => {
-    if (payload.worktreeId === props.worktreeId && status() === 'connected') void loadTables().catch((e: unknown) => setError(errorText(e)))
+    if (payload.worktreeId === props.worktreeId && status() === 'connected') void loadTables().catch((e: unknown) => setError(messageOf(e)))
   }))
   onCleanup(() => {
     connection++
