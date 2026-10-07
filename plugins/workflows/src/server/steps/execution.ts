@@ -114,6 +114,7 @@ export class StepExecution {
       inputs: prepared.inputs,
       upstream: prepared.upstream,
       emit: ({ event }) => state.emit(run.id, step.stepId, event),
+      checkpoint: (progress) => state.setStep(step.id, progress),
     }
     const { timeoutMs } = prepared.def
     let timedOut = false
