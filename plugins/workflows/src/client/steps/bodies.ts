@@ -2,7 +2,9 @@
 // output as JSON.
 import type { Component } from 'solid-js'
 import type { WorkflowRunDetail, WorkflowStep } from '../../contract.ts'
+import type { WorkflowsApi } from '../api.ts'
 import { CommandBody } from './CommandBody.tsx'
+import { GateBody } from './GateBody.tsx'
 import { OutputBody } from './OutputBody.tsx'
 
 export type StepBodyProps = {
@@ -10,10 +12,13 @@ export type StepBodyProps = {
   step: WorkflowStep
   /** The streamed stdout and stderr the step has emitted since the tool started watching it. */
   tail: string
+  api: WorkflowsApi
+  onError(error: unknown): void
 }
 
 const BODIES: Record<string, Component<StepBodyProps>> = {
   'terminal:command': CommandBody,
+  'gate-human': GateBody,
 }
 
 export const stepBody = (kind: string): Component<StepBodyProps> => BODIES[kind] ?? OutputBody

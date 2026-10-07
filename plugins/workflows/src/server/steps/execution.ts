@@ -146,6 +146,7 @@ export class StepExecution {
     if (outcome.status === 'waiting-gate') {
       state.setStep(step.id, { status: 'waiting-gate', ...(outcome.inputs !== undefined ? { inputs: outcome.inputs } : {}) })
       state.setRun(run.id, { status: 'gated' })
+      state.notify({ worktreeId: run.worktreeId, runId: run.id, stepId: step.stepId, kind: 'gate', message: `${run.name} needs you: ${def.name}` })
       return
     }
     if (outcome.status === 'cancelled') {

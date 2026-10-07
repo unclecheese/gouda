@@ -1,5 +1,5 @@
 import type { EventBus } from '@gouda/server/events.ts'
-import type { WorkflowRunChanged, WorkflowStep, WorkflowStepChanged, WorkflowStepEventMessage, WorkflowStepStatus } from '../../contract.ts'
+import type { WorkflowNotice, WorkflowRunChanged, WorkflowStep, WorkflowStepChanged, WorkflowStepEventMessage, WorkflowStepStatus } from '../../contract.ts'
 import type { RunPatch, RunRecord, StepPatch, WorkflowStore } from '../store.ts'
 
 export const TERMINAL_RUN = new Set(['done', 'completed-with-failures', 'failed', 'safety-rail', 'cancelled'])
@@ -49,6 +49,10 @@ export class RunState {
       this.#events.publish('workflows:step-changed', { runId: before.runId, stepId: before.stepId, status: patch.status! } satisfies WorkflowStepChanged)
     }
     return true
+  }
+
+  notify(notice: WorkflowNotice): void {
+    this.#events.publish('workflows:notice', notice satisfies WorkflowNotice)
   }
 
   emit(runId: string, stepId: string, event: Record<string, unknown>): void {
