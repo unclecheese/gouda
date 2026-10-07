@@ -1,4 +1,4 @@
-import { conflict, notFound } from '@gouda/server/http.ts'
+import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { ExternalSession } from '../contract/external.ts'
 import { listClaudeSessions } from './claude-sessions.ts'
@@ -21,12 +21,12 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): ServerPlugin {
     id: 'agents',
     init(ctx) {
       const sections = new ContextSections(options.sections ?? [])
+      const store = new SessionStore(ctx.dataDir)
       const contextOf = (worktreeId: string, include?: string) => {
         const worktree = ctx.worktrees.get(worktreeId)
         const project = ctx.projects.get(worktree.projectId)
-        return sections.assemble(worktree, project.githubRepo ?? project.name, sections.include(include))
+        return sections.assemble(worktree, project.githubRepo ?? project.name, sections.include(include, store.selection(worktree.id)))
       }
-      const store = new SessionStore(ctx.dataDir)
       const runtime = new AgentRuntime({
         store,
         events: ctx.events,
@@ -55,6 +55,15 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): ServerPlugin {
         return c.json(sessions.filter((s) => !open.has(s.id)))
       })
       app.get('/v1/worktrees/:id/context', async (c) => c.json(await contextOf(c.req.param('id'), c.req.query('include'))))
+      app.put('/v1/worktrees/:id/context/selection', async (c) => {
+        const worktree = ctx.worktrees.get(c.req.param('id'))
+        const change: unknown = await c.req.json().catch(() => null)
+        if (!change || typeof change !== 'object' || Array.isArray(change) || Object.values(change).some((v) => typeof v !== 'boolean')) {
+          throw badRequest('invalid_selection', 'A selection maps section ids to true or false.')
+        }
+        store.setSelection(worktree.id, sections.curate(store.selection(worktree.id), change as Record<string, boolean>))
+        return c.json(await contextOf(worktree.id))
+      })
       app.get('/v1/sessions', (c) => c.json(runtime.list(c.req.query('worktreeId'))))
       app.get('/v1/usage/limits', (c) => c.json(runtime.limits()))
       app.get('/v1/sessions/running', (c) => c.json({ count: runtime.list().filter((s) => s.state === 'running' || s.state === 'needs_input').length }))

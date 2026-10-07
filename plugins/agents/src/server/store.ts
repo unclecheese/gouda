@@ -27,6 +27,7 @@ const MIGRATIONS = [
   `ALTER TABLE sessions ADD COLUMN title_locked INTEGER NOT NULL DEFAULT 0;`,
   `CREATE TABLE plan_limits (window TEXT PRIMARY KEY, payload TEXT NOT NULL);`,
   `ALTER TABLE sessions ADD COLUMN commands TEXT;`,
+  `CREATE TABLE context_selection (worktree_id TEXT PRIMARY KEY, selection TEXT NOT NULL);`,
 ]
 
 const toSession = (row: Row): Session => ({
@@ -68,6 +69,19 @@ export class SessionStore {
     const limit: PlanLimit = { ...reading, utilization, at: Date.now() }
     this.db.run('INSERT INTO plan_limits (window, payload) VALUES (?, ?) ON CONFLICT(window) DO UPDATE SET payload = excluded.payload', limit.window, JSON.stringify(limit))
     return this.limits()
+  }
+
+  /** Which context sections the worktree includes, or null when it has never been curated. */
+  selection(worktreeId: string): Record<string, boolean> | null {
+    const row = this.db.get<{ selection: string }>('SELECT selection FROM context_selection WHERE worktree_id = ?', worktreeId)
+    return row ? JSON.parse(row.selection) : null
+  }
+
+  setSelection(worktreeId: string, selection: Record<string, boolean>): void {
+    this.db.run(
+      'INSERT INTO context_selection (worktree_id, selection) VALUES (?, ?) ON CONFLICT(worktree_id) DO UPDATE SET selection = excluded.selection',
+      worktreeId, JSON.stringify(selection),
+    )
   }
 
   list(worktreeId?: string): Session[] {
@@ -118,6 +132,7 @@ export class SessionStore {
     this.db.transaction(() => {
       this.db.run('DELETE FROM events WHERE session_id IN (SELECT id FROM sessions WHERE worktree_id = ?)', worktreeId)
       this.db.run('DELETE FROM sessions WHERE worktree_id = ?', worktreeId)
+      this.db.run('DELETE FROM context_selection WHERE worktree_id = ?', worktreeId)
     })
   }
 

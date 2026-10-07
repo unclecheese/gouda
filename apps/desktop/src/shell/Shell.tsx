@@ -21,6 +21,7 @@ import { PullRequest } from './PullRequest.tsx'
 import { Terminal } from './Terminal.tsx'
 import { GitHubSettings } from '@gouda/plugin-github/client/GitHubSettings.tsx'
 import { DockerStatus } from '@gouda/plugin-docker/client/DockerStatus.tsx'
+import { DatabaseSettings } from '@gouda/plugin-database/client/DatabaseSettings.tsx'
 import { openExternal } from '../state/dialogs.ts'
 import { Footer } from './Footer.tsx'
 import { MainPanel } from './MainPanel.tsx'
@@ -82,7 +83,13 @@ export function Shell() {
         {(project) => <NewWorktreeDialog project={project()} onClose={() => setCreating(false)} />}
       </Show>
       <Show when={editing()}>
-        {(project) => <ProjectSettingsDialog project={app.data.projects.find((p) => p.id === project().id) ?? project()} onClose={() => setEditing(null)} />}
+        {(project) => (
+          <ProjectSettingsDialog
+            project={app.data.projects.find((p) => p.id === project().id) ?? project()}
+            onClose={() => setEditing(null)}
+            database={(register) => <DatabaseSettings api={app.api} projectId={project().id} register={register} />}
+          />
+        )}
       </Show>
       <Show when={resuming()}>{(worktree) => <ResumeSessionDialog worktree={worktree()} onClose={() => setResuming(null)} />}</Show>
       <Show when={app.ui.settingsOpen}>

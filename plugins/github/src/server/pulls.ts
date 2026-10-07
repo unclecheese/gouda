@@ -14,7 +14,7 @@ const RATE_LIMIT_BACKOFF_MS = 60_000
 export type PullDeps = { client: GitHubClient; accounts: AccountStore; mirror: PrMirror; blobs: BlobStore; events: EventBus; now: () => number }
 
 export const detailResource = (repo: string, number: number) => `pr:${repo}#${number}`
-const filesResource = (repo: string, number: number) => `files:${repo}#${number}`
+export const filesResource = (repo: string, number: number) => `files:${repo}#${number}`
 
 /**
  * Pull request reads, served from the mirror and revalidated behind it. A cold read blocks on GitHub,
