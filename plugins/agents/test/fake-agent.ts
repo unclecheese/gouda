@@ -10,7 +10,9 @@
 //   fail             the turn fails with an error
 //   doomed           asks for permission, then the turn fails whatever the answer
 //   title <text>     sets the session title
-//   crash            the process closes its output mid-turn, then exits a moment later, the way a dying agent does
+//   crash            the process closes its output mid-turn, then exits a moment later, the way a dying agent does.
+//                    The commands announcement goes out after the output has closed, as it can for a session that
+//                    crashes straight after starting, and must not change how the process exits
 //   history          says how many prompts this session has seen (survives a restart via FAKE_AGENT_STATE)
 //
 // Session ids starting `ext-` stand for sessions started outside Gouda: loading one replays a short
@@ -155,7 +157,10 @@ class FakeAgent implements acp.Agent {
           await this.#update(sessionId, { sessionUpdate: 'session_info_update', title: arg })
           break
         case 'crash':
-          process.stdout.end(() => setTimeout(() => process.exit(3), 300))
+          process.stdout.end(() => {
+            this.#announceCommands(sessionId)
+            setTimeout(() => process.exit(3), 300)
+          })
           await new Promise(() => undefined)
           break
         case 'limit': {
@@ -176,6 +181,8 @@ class FakeAgent implements acp.Agent {
     }
   }
 
+  // Nobody waits on the announcement, so a client that has gone away by the time it's sent must not
+  // turn it into an unhandled rejection.
   #announceCommands(sessionId: string): void {
     setTimeout(() => void this.#update(sessionId, {
       sessionUpdate: 'available_commands_update',
@@ -183,7 +190,7 @@ class FakeAgent implements acp.Agent {
         { name: 'review', description: 'Review the current branch', input: { hint: '[base]' } },
         { name: 'tdd', description: 'Test-driven development', input: null },
       ],
-    }), 0)
+    }).catch(() => undefined), 0)
   }
 
   #update(sessionId: string, update: acp.SessionNotification['update']): Promise<void> {
