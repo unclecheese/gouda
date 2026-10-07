@@ -187,6 +187,11 @@ describe('the agent-only fields', () => {
       .toEqual(["step 'ok?' is a 'gate-human' step, which cannot take inputs"])
   })
 
+  it('refuses an inputs mode on a ci-loop, whose turns only ever read the failing checks', () => {
+    expect(check({ name: 'w', steps: [{ name: 'fix', kind: 'ci-loop', inputs: 'append' }] }))
+      .toEqual(["step 'fix' is a 'ci-loop' step, which cannot take inputs"])
+  })
+
   it('accepts the inputs mode on an agent step', () => {
     expect(check({ name: 'w', steps: [{ name: 'a', inputs: 'none' }] })).toEqual([])
   })

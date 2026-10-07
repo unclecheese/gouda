@@ -21,6 +21,8 @@ export type WorkflowsPluginOptions = {
   github?: ChecksSource
   /** How long `ci-loop` waits between reads of checks that are still running. */
   checksPollMs?: number
+  /** How long `ci-loop` waits for checks to appear, or for a fix to be pushed, before it reads on. */
+  checksGraceMs?: number
   /** Runs the steps that ask Claude, and stops their sessions when a run ends. Without it, a workflow with one can be listed but not run. */
   agents?: Pick<AgentsPlugin, 'executeTurn' | 'stopRunSessions'>
   /** Where each run's handoff note is kept. Without it, runs keep no handoff note. */
@@ -37,7 +39,7 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
     'gate-human': humanGate,
     ...(options.github ? { 'gate-policy': policyStep(options.github) } : {}),
     ...(options.agents ? { agent: agentStep(options.agents), decide: decideStep(options.agents) } : {}),
-    ...(options.github && options.agents ? { 'ci-loop': ciLoopStep(options.github, options.agents, { pollMs: options.checksPollMs }) } : {}),
+    ...(options.github && options.agents ? { 'ci-loop': ciLoopStep(options.github, options.agents, { pollMs: options.checksPollMs, graceMs: options.checksGraceMs }) } : {}),
   })
   return {
     id: 'workflows',

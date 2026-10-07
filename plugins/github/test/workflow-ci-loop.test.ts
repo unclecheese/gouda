@@ -48,7 +48,7 @@ async function setup(pulls: StubPull[] = [OPEN]) {
         launch: () => ({ file: process.execPath, args: [FAKE_AGENT], env: { FAKE_AGENT_STATE: agentState } }),
         listClaudeSessions: async () => [],
       })
-      const workflows = workflowsPlugin({ home, github, agents, checksPollMs: 10 })
+      const workflows = workflowsPlugin({ home, github, agents, checksPollMs: 10, checksGraceMs: 300 })
       workflows.register('test:halt', {
         describe: { label: 'Halt', description: 'Fails when told to.', icon: 'x', fields: [], output: { description: 'Nothing.' } },
         handler: async () => {
@@ -66,15 +66,19 @@ async function setup(pulls: StubPull[] = [OPEN]) {
   return { worktree, agentState, halt }
 }
 
-/** The pull request's checks, as `read` says each time GitHub is asked for them. */
-function checksFrom(read: () => StubContext[]) {
+/** The pull request's checks and head commit, as `read` and `head` say each time GitHub is asked for them. */
+function checksFrom(read: () => StubContext[], head: () => string = () => 'abc123') {
   const detail = stubDetail(7, { headRefName: 'main' })
   Object.defineProperty(detail, 'checks', { get: read })
+  Object.defineProperty(detail, 'headRefOid', { get: head })
   env.gh.state.details.set('acme/widgets#7', detail)
 }
 
-/** The pull request's checks: red until Claude has been sent `fixes` prompts, green from then on. */
-const greenAfter = (agentState: string, fixes: number) => checksFrom(() => (promptsReceived(agentState).length >= fixes ? GREEN : RED))
+/** A head commit that moves on with every fix Claude is sent, the way a fix that pushes moves it. */
+const pushes = (agentState: string) => () => `sha-${promptsReceived(agentState).length}`
+
+/** The pull request's checks: red until Claude has been sent `fixes` prompts, green from then on, with each fix pushed. */
+const greenAfter = (agentState: string, fixes: number) => checksFrom(() => (promptsReceived(agentState).length >= fixes ? GREEN : RED), pushes(agentState))
 
 const checkReads = () => graphqlCalls(env.gh).filter((r) => r.body.includes('pullRequest(number')).length
 
@@ -117,7 +121,7 @@ test('a ci-loop resumes the same session with the failing checks until they go g
 test('a ci-loop waits for running checks to finish, then hands Claude only those that failed', async () => {
   const { worktree, agentState } = await setup()
   let checks = RUNNING
-  checksFrom(() => (promptsReceived(agentState).length ? GREEN : checks))
+  checksFrom(() => (promptsReceived(agentState).length ? GREEN : checks), pushes(agentState))
   const before = checkReads()
   const runId = await start(worktree, CI_LOOP)
   await waitFor(async () => checkReads() >= before + 3)
@@ -187,13 +191,54 @@ test('a ci-loop honours a lower iteration ceiling', async () => {
   expect(promptsReceived(agentState)).toHaveLength(1)
 })
 
+test('a ci-loop doesn’t hand Claude the same red checks twice, and a round nothing was pushed in says the checks are unchanged', async () => {
+  const { worktree, agentState } = await setup()
+  checksFrom(() => RED)
+
+  const run = await settled(await start(worktree, `${CI_LOOP}max_iterations = 2\n`))
+
+  expect(run.status).toBe('safety-rail')
+  expect(run.steps[0]).toMatchObject({ status: 'safety-rail', iteration: 2 })
+  expect(promptsReceived(agentState).map((p) => p.text)).toEqual([
+    `echo pushed a fix\n\n${FAILING}`,
+    `echo pushed a fix\n\nThe checks are unchanged since the last fix: nothing new reached the pull request.\n\n${FAILING}`,
+  ])
+})
+
+test('a ci-loop waits for checks a pull request doesn’t have yet, and fixes them once they arrive', async () => {
+  const { worktree, agentState } = await setup()
+  let checks: StubContext[] = []
+  checksFrom(() => (promptsReceived(agentState).length ? GREEN : checks), pushes(agentState))
+  const before = checkReads()
+  const runId = await start(worktree, CI_LOOP)
+  await waitFor(async () => checkReads() >= before + 3)
+  expect(promptsReceived(agentState)).toEqual([])
+
+  checks = RED
+
+  const run = await settled(runId)
+  expect(run.steps[0]).toMatchObject({ status: 'done', result: { green: true, iterations: 1 } })
+  expect(promptsReceived(agentState).map((p) => p.text)).toEqual([`echo pushed a fix\n\n${FAILING}`])
+})
+
+test('a pull request that never gets checks reads green once the grace period is over', async () => {
+  const { worktree, agentState } = await setup()
+  checksFrom(() => [])
+
+  const run = await settled(await start(worktree, CI_LOOP))
+
+  expect(run.status).toBe('done')
+  expect(run.steps[0]).toMatchObject({ status: 'done', result: { green: true, iterations: 0 } })
+  expect(promptsReceived(agentState)).toEqual([])
+})
+
 test('a ci-loop fails when there is no pull request to fix', async () => {
   const { worktree, agentState } = await setup([])
 
   const run = await settled(await start(worktree, CI_LOOP))
 
   expect(run.status).toBe('failed')
-  expect(run.steps.map((s) => [s.status, s.error])).toEqual([['failed', 'No checks to poll (no PR?).']])
+  expect(run.steps.map((s) => [s.status, s.error])).toEqual([['failed', 'No pull request to fix.']])
   expect(promptsReceived(agentState)).toEqual([])
 })
 

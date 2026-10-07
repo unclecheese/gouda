@@ -11,6 +11,8 @@ export const BUILTIN_STEP_VALIDATORS: Partial<Record<BuiltinStepKind, StepValida
     if (!step.policy) return [`${label} has no policy`]
     return policies.has(step.policy) ? [] : [`${label} names unknown policy '${step.policy}'`]
   },
+  // Each round's turn reads the failing checks and nothing else, so there is nothing for `inputs` to choose.
+  'ci-loop': (step, { label }) => (step.inputs == null ? [] : [`${label} is a 'ci-loop' step, which cannot take inputs`]),
   decide: (step, { label, indexes, precedes }) => {
     const errors: string[] = []
     if (!step.branches || !Object.keys(step.branches).length) errors.push(`${label} has no branches`)
