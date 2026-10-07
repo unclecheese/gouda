@@ -22,7 +22,14 @@ const DDL_START = /^\s*(CREATE|ALTER|DROP|TRUNCATE|COMMENT|GRANT|REVOKE|IMPORT)\
 const SELECT_INTO = /(?<!\b(INSERT|MERGE)\s+)\bINTO\b/i
 
 // Postgres's error for several statements in an extended-protocol query, and for any other syntax error.
-const SYNTAX_ERROR = '42601'
+export const SYNTAX_ERROR = '42601'
+
+/** A driver or server failure as one sentence; a refused connection arrives as several. */
+export function errorMessage(error: unknown): string {
+  const first = error instanceof AggregateError ? error.errors[0] : error
+  const message = first instanceof Error ? first.message || (first as { code?: string }).code : String(first)
+  return message || 'The database refused the request.'
+}
 
 type Read = { fields: Array<{ name: string }>; rows: unknown[][]; rowCount: number | null; command: string; truncated: boolean }
 

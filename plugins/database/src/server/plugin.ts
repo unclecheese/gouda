@@ -26,7 +26,7 @@ import { qid, relation } from '../sql.ts'
 import { completeSql } from './completions.ts'
 import { connectionUrl, hasConnectionSource } from './connection-url.ts'
 import { cellOf, column, deleteStatement, insertStatement, keyOf, primaryKey, updateStatement, valuesOf, type Statement } from './edits.ts'
-import { DatabaseEngine, type CatalogTable } from './engine.ts'
+import { DatabaseEngine, errorMessage, type CatalogTable } from './engine.ts'
 import { claudeSqlGenerator, generateInput, stripSqlFences, systemPrompt, type SqlGenerator } from './generate.ts'
 import { readSchema } from './schema.ts'
 import { DatabaseStore, patchSettings, saveQueryInput } from './store.ts'
@@ -40,9 +40,7 @@ const bodyOf = async (c: Context): Promise<Record<string, unknown>> => {
 /** Driver and server failures reach the tool as 422s carrying Postgres's own message. */
 function toHttpError(error: unknown): never {
   if (error instanceof HttpError) throw error
-  const first = error instanceof AggregateError ? error.errors[0] : error
-  const message = first instanceof Error ? first.message || (first as { code?: string }).code : String(first)
-  throw new HttpError(422, 'database_error', message || 'The database refused the request.')
+  throw new HttpError(422, 'database_error', errorMessage(error))
 }
 
 const tooLarge = (sql: string): boolean => Buffer.byteLength(sql) > MAX_SCRATCH_BYTES

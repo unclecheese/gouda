@@ -1,11 +1,11 @@
 // `database:query` and `database:generate`, the step kinds this plugin adds to workflows. Both read
 // through the Database tool's engine, in a read-only transaction and under a lower row cap, because a
 // step's rows end up in the next step's prompt.
-import type { StepField, StepHandlerContext, StepHandlerOutcome, StepKindContribution, StepValidator } from '@gouda/plugin-workflows/contract.ts'
+import { cancelledOutcome, type StepField, type StepHandlerContext, type StepHandlerOutcome, type StepKindContribution, type StepValidator } from '@gouda/plugin-workflows/contract.ts'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import type { WorktreeStore } from '@gouda/server/worktrees.ts'
 import { connectionUrl } from './connection-url.ts'
-import type { DatabaseEngine } from './engine.ts'
+import { errorMessage, SYNTAX_ERROR, type DatabaseEngine } from './engine.ts'
 import { stripSqlFences, systemPrompt, type SqlGenerator } from './generate.ts'
 import { readSchema } from './schema.ts'
 import type { DatabaseStore } from './store.ts'
@@ -33,26 +33,23 @@ const validateQuery: StepValidator = (step, { label }) => {
 const rowCap = (value: unknown): number =>
   typeof value === 'number' && Number.isFinite(value) ? Math.max(1, Math.min(Math.floor(value), MAX_STEP_ROWS)) : MAX_STEP_ROWS
 
-// Postgres's error for several statements in an extended-protocol query.
-const SYNTAX_ERROR = '42601'
-
-/** A driver or server failure as one sentence; a refused connection arrives as several. */
+/** A failure as the step reports it. Several statements in one step get a sentence of their own. */
 const messageOf = (error: unknown): string => {
   const first = error instanceof AggregateError ? error.errors[0] : error
   if ((first as { code?: string } | undefined)?.code === SYNTAX_ERROR && /multiple commands/.test(String((first as Error).message))) return 'A query step runs one statement.'
-  const message = first instanceof Error ? first.message || (first as { code?: string }).code : String(first)
-  return message || 'The database refused the request.'
+  return errorMessage(error)
 }
 
 type Ready = { services: DatabaseStepServices; worktree: Worktree }
 
-function ready(services: () => DatabaseStepServices | null, ctx: StepHandlerContext): Ready | string {
+/** The plugin's services and the run's worktree, or why the step can't reach them. */
+function ready(services: () => DatabaseStepServices | null, ctx: StepHandlerContext): { ok: true; target: Ready } | { ok: false; error: string } {
   const current = services()
-  if (!current) return 'The database plugin is not running.'
+  if (!current) return { ok: false, error: 'The database plugin has not started.' }
   try {
-    return { services: current, worktree: current.worktrees.get(ctx.run.worktreeId) }
+    return { ok: true, target: { services: current, worktree: current.worktrees.get(ctx.run.worktreeId) } }
   } catch {
-    return 'The run has no worktree to query.'
+    return { ok: false, error: 'The run has no worktree to query.' }
   }
 }
 
@@ -72,10 +69,10 @@ async function readRows(target: Ready, ctx: StepHandlerContext, sql: string): Pr
     await connect(target)
     result = await target.services.engine.query(target.worktree.id, sql, [], { readOnly: true })
   } catch (error) {
-    if (ctx.signal.aborted) return { status: 'cancelled', error: 'Step cancelled.' }
+    if (ctx.signal.aborted) return cancelledOutcome
     return { status: 'failed', error: messageOf(error), structured: { sql } }
   }
-  if (ctx.signal.aborted) return { status: 'cancelled', error: 'Step cancelled.' }
+  if (ctx.signal.aborted) return cancelledOutcome
   const max = rowCap(config.maxRows)
   const rows = result.rows.slice(0, max)
   ctx.emit({ at: Date.now(), event: { type: 'rows', count: rows.length } })
@@ -99,8 +96,9 @@ export function queryStep(services: () => DatabaseStepServices | null): StepKind
     },
     validate: validateQuery,
     handler: async (ctx) => {
-      const target = ready(services, ctx)
-      if (typeof target === 'string') return { status: 'failed', error: target }
+      const readiness = ready(services, ctx)
+      if (!readiness.ok) return { status: 'failed', error: readiness.error }
+      const { target } = readiness
       const config = (ctx.def.with ?? {}) as QueryConfig
       const name = text(config.savedQuery)
       if (!name) return readRows(target, ctx, text(config.sql))
@@ -125,8 +123,9 @@ export function generateStep(services: () => DatabaseStepServices | null): StepK
       output: { description: 'The SQL Claude wrote, and the rows it returned.' },
     },
     handler: async (ctx) => {
-      const target = ready(services, ctx)
-      if (typeof target === 'string') return { status: 'failed', error: target }
+      const readiness = ready(services, ctx)
+      if (!readiness.ok) return { status: 'failed', error: readiness.error }
+      const { target } = readiness
       const { services: { store, env, engine, generate }, worktree } = target
       const settings = store.settings(worktree.projectId)
       let schema: string
@@ -141,7 +140,7 @@ export function generateStep(services: () => DatabaseStepServices | null): StepK
       try {
         reply = await generate({ system: systemPrompt(schema, settings.schemaNotes, []), prompt: text((ctx.def.with as GenerateConfig | undefined)?.prompt), cwd: worktree.path, signal: ctx.signal })
       } catch (error) {
-        if (ctx.signal.aborted) return { status: 'cancelled', error: 'Step cancelled.' }
+        if (ctx.signal.aborted) return cancelledOutcome
         return { status: 'failed', error: `Claude couldn't write the SQL: ${messageOf(error)}` }
       }
       const sql = stripSqlFences(reply)

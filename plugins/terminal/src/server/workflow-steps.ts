@@ -1,6 +1,6 @@
 // `terminal:command`, the step kind this plugin adds to workflows. It runs a captured child process
 // rather than a PTY: a clean stdout can't be read back out of a terminal, and nobody may be watching.
-import type { StepKindContribution, StepValidator } from '@gouda/plugin-workflows/contract.ts'
+import { cancelledOutcome, type StepKindContribution, type StepValidator } from '@gouda/plugin-workflows/contract.ts'
 import { runShell } from '@gouda/server/exec.ts'
 import type { WorktreeStore } from '@gouda/server/worktrees.ts'
 
@@ -60,7 +60,7 @@ export function commandStep(services: () => CommandStepServices | null): StepKin
       const command = typeof config.command === 'string' ? config.command : ''
       if (!command.trim()) return { status: 'failed', error: 'This step has no command.' }
       const ready = services()
-      if (!ready) return { status: 'failed', error: 'The terminal plugin is not running.' }
+      if (!ready) return { status: 'failed', error: 'The terminal plugin has not started.' }
       let cwd: string
       try {
         cwd = ready.worktrees.get(ctx.run.worktreeId).path
@@ -80,7 +80,7 @@ export function commandStep(services: () => CommandStepServices | null): StepKin
       })
       const structured = { exitCode: result.code, stdout: result.stdout, stderr: result.stderr, truncated: result.truncated }
       const data = { result: { durationMs: Date.now() - started }, structured }
-      if (result.aborted) return { status: 'cancelled', error: 'Step cancelled.' }
+      if (result.aborted) return cancelledOutcome
       if (result.timedOut) return { status: 'failed', error: `The command did not finish within ${timeoutMs}ms.`, ...data }
       // A non-zero exit fails the step unless it says otherwise. Then it's an answer, and a later step can read the code.
       if (result.code !== 0 && config.allowFailure !== true) {
