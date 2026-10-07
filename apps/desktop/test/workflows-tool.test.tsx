@@ -147,3 +147,47 @@ test('choosing a step shows its detail, and a step that has no body of its own s
   expect(screen.getByLabelText('Command output').textContent).toBe('clean')
   expect(list('Workflow steps')[0]!.hasAttribute('data-selected')).toBe(true)
 })
+
+test('a run’s steps list in graph order, with a join indented and saying what it waits on', async () => {
+  const done = run('r2', 'Release')
+  const def = {
+    formatVersion: 1 as const, name: 'Release', steps: [
+      { id: 'build', name: 'Step build', after: [] },
+      { id: 'lint', name: 'Step lint', after: [] },
+      { id: 'package', name: 'Step package', after: ['build'] },
+      { id: 'ship', name: 'Step ship', after: ['package', 'lint'] },
+    ],
+  }
+  mount({
+    '/v1/workflow-runs/worktrees': ['w1'],
+    '/v1/worktrees/w1/workflow-runs': [done],
+    '/v1/workflow-runs/r2': {
+      ...detail(done, ['build', 'lint', 'package', 'ship'].map((id, idx) => step(id, { idx, status: 'done' }))),
+      def,
+    },
+  })
+  await waitFor(() => expect(names('Workflow steps')).toEqual(['Step build', 'Step package', 'Step lint', 'Step ship']))
+  const ship = list('Workflow steps')[3]!
+  expect(ship.title).toBe('Waits on Step package, Step lint')
+  expect(ship.querySelector('.workflows-join')!.textContent).toBe('⇐ 2')
+  expect(ship.style.getPropertyValue('--depth')).toBe('1')
+  expect(list('Workflow steps')[1]!.style.getPropertyValue('--depth')).toBe('0')
+  expect(list('Workflow steps')[1]!.title).toBe('Run a command')
+})
+
+test('a run stopped at a limit says so, on the step that hit it and in the footer', async () => {
+  const stopped = run('r2', 'Slow', { status: 'safety-rail', error: "Step 'Step test': Wall-time budget exhausted after 50ms." })
+  mount({
+    '/v1/workflow-runs/worktrees': ['w1'],
+    '/v1/worktrees/w1/workflow-runs': [stopped],
+    '/v1/workflow-runs/r2': detail(stopped, [
+      step('test', { status: 'safety-rail', error: 'Wall-time budget exhausted after 50ms.' }),
+      step('deploy', { idx: 1 }),
+    ]),
+  })
+  await waitFor(() => expect(metas('Workflow steps')[0]).toMatch(/^Stopped at a limit/))
+  expect(document.querySelector('.workflows-step-name')!.textContent).toBe('Step test')
+  expect(screen.getByText('This step stopped at a limit')).toBeTruthy()
+  expect(screen.getByText('Wall-time budget exhausted after 50ms.')).toBeTruthy()
+  expect(document.querySelector('.workflows-footer')!.textContent).toMatch(/^Stopped at a limit/)
+})

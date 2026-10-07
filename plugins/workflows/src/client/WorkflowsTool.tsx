@@ -9,6 +9,7 @@ import type {
   WorkflowStepChanged,
   WorkflowStepEventMessage,
 } from '../contract.ts'
+import { orderSteps } from '../graph-order.ts'
 import { isWorkflowStepEvent } from '../step-events.ts'
 import { errorText, type WorkflowsApi } from './api.ts'
 import { ago, kindLabel, runElapsed, statusLabel, statusTone, stepElapsed } from './run-display.ts'
@@ -103,7 +104,12 @@ export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; on
 
   const selectedRun = createMemo(() => runs()?.find((run) => run.id === selectedRunId()))
   const steps = () => detail()?.steps ?? []
-  const step = createMemo(() => steps().find((candidate) => candidate.stepId === chosenStepId()) ?? defaultStep(steps()))
+  const rows = createMemo(() => {
+    const current = detail()
+    return current ? orderSteps(current.def, current.steps) : []
+  })
+  const stepName = (stepId: string) => steps().find((candidate) => candidate.stepId === stepId)?.name ?? stepId
+  const step = createMemo(() => steps().find((candidate) => candidate.stepId === chosenStepId()) ?? defaultStep(rows().map((row) => row.step)))
 
   return (
     <div class="workflows-tool">
@@ -132,22 +138,24 @@ export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; on
             <Show when={detail()}>
               <div class="workflows-heading">Steps <span class="workflows-count">{steps().length}</span></div>
               <ul class="workflows-rows workflows-steps" aria-label="Workflow steps">
-                <For each={steps()}>
-                  {(candidate) => (
+                <For each={rows()}>
+                  {(row) => (
                     <li
                       class="workflows-row"
                       role="button"
                       tabindex="0"
-                      title={labelFor(candidate.kind)}
-                      data-selected={candidate.stepId === step()?.stepId ? '' : undefined}
-                      onClick={() => setChosenStepId(candidate.stepId)}
-                      onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && setChosenStepId(candidate.stepId)}
+                      style={{ '--depth': String(row.depth) }}
+                      title={row.parents.length > 1 ? `Waits on ${row.parents.map(stepName).join(', ')}` : labelFor(row.step.kind)}
+                      data-selected={row.step.stepId === step()?.stepId ? '' : undefined}
+                      onClick={() => setChosenStepId(row.step.stepId)}
+                      onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && setChosenStepId(row.step.stepId)}
                     >
-                      <StatusDot tone={statusTone(candidate.status)} />
-                      <span class="workflows-row-name">{candidate.name}</span>
+                      <StatusDot tone={statusTone(row.step.status)} />
+                      <span class="workflows-row-name">{row.step.name}</span>
                       <span class="workflows-row-meta">
-                        <Show when={candidate.status !== 'done'}><span class="workflows-status">{statusLabel(candidate.status)}</span></Show>
-                        <span>{stepElapsed(candidate, now())}</span>
+                        <Show when={row.parents.length > 1}><span class="workflows-join">{`⇐ ${row.parents.length}`}</span></Show>
+                        <Show when={row.step.status !== 'done'}><span class="workflows-status">{statusLabel(row.step.status)}</span></Show>
+                        <span>{stepElapsed(row.step, now())}</span>
                       </span>
                     </li>
                   )}
