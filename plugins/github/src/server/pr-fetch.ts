@@ -3,7 +3,7 @@ import { failure } from './errors.ts'
 
 // One pull request's detail, fetched completely before anything is written: a single GraphQL query
 // for the scalars and the first page of every connection, then cursor continuation until each
-// connection is exhausted. Ported from acorn's prFetch.ts.
+// connection is exhausted.
 
 const PAGE_SIZE = 100
 
@@ -19,7 +19,7 @@ export type GqlCommit = {
   commit: { oid: string; messageHeadline: string; committedDate: string | null; author: { name: string | null; user: { login: string } | null } | null }
 }
 export type GqlThreadComment = { id: string; databaseId: number | null; author: GqlActor; bodyHTML: string | null; createdAt: string | null }
-type GqlThreadFields = { id: string; isResolved: boolean; path: string | null; line: number | null; originalLine: number | null; diffSide: string | null }
+type GqlThreadFields = { id: string; isResolved: boolean; path: string | null; line: number | null; diffSide: string | null }
 export type GqlThread = GqlThreadFields & { comments: GqlThreadComment[] }
 export type GqlContext =
   | {
@@ -77,7 +77,7 @@ const PULL_CONNECTIONS = {
   commits: { field: 'commits', nodes: 'commit { oid messageHeadline committedDate author { name user { login } } }', identity: (n: GqlCommit) => n.commit?.oid },
   reviewThreads: {
     field: 'reviewThreads',
-    nodes: `id isResolved path line originalLine diffSide ${page('comments', THREAD_COMMENT_NODES, false)}`,
+    nodes: `id isResolved path line diffSide ${page('comments', THREAD_COMMENT_NODES, false)}`,
     identity: (n: GqlThreadFields) => n.id,
   },
 } as const

@@ -11,12 +11,11 @@ export function Checks(props: { pull: Pull; onOpen(url: string): void }) {
   const [open, setOpen] = createSignal<OpenCheck | null>(null)
   const [rerun, setRerun] = createSignal(new Set<number>())
   const checks = () => props.pull.detail()?.checks ?? []
-  const actions = `/v1/github/repos/${props.pull.repo}/actions`
   const failed = (check: Check) => FAILED_STATUSES.has((check.status ?? '').toLowerCase())
 
   const trigger = (runId: number) => {
     setRerun((current) => new Set([...current, runId]))
-    props.pull.api.post(`${actions}/runs/${runId}/rerun`).catch((error) => {
+    props.pull.api.post(props.pull.path(`/runs/${runId}/rerun`)).catch((error) => {
       setRerun((current) => new Set([...current].filter((id) => id !== runId)))
       props.pull.setActionFailure(error)
     })

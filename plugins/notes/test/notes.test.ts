@@ -40,7 +40,7 @@ test('a note is a Markdown file with frontmatter under the worktree', async () =
   expect(note).toMatchObject({ slug, title: 'Plan of attack', author: 'user', kind: 'scratch', included: true, body: '# Steps\n\n1. Read\n' })
 })
 
-test('frontmatter keeps acorn order, with included only when opted out', async () => {
+test('frontmatter keeps a fixed key order, with included only when opted out', async () => {
   const { worktree, base } = await setup()
   const file = join(svc.dataDir, 'notes', 'worktree', worktree.id, 'handoff.md')
   await create(base, 'Handoff')
@@ -69,6 +69,21 @@ test('slugs come from the title, de-duplicate, and survive a rename', async () =
   expect(await create(base, 'x'.repeat(80))).toBe('x'.repeat(60))
   expect((await svc.post(`${base}/fix-the-header/title`, { title: 'Header, fixed' })).status).toBe(204)
   expect((await svc.get(`${base}/fix-the-header`)).body).toMatchObject({ slug: 'fix-the-header', title: 'Header, fixed' })
+})
+
+test('a title stays on one line, so it never writes frontmatter', async () => {
+  const { worktree, base } = await setup()
+  const slug = await create(base, 'Plan\nincluded: false')
+  expect((await svc.post(`${base}/${slug}/title`, { title: 'Renamed\r\nkind: plan' })).status).toBe(204)
+  const text = readFileSync(join(svc.dataDir, 'notes', 'worktree', worktree.id, `${slug}.md`), 'utf8')
+  expect(text.split('\n').slice(0, 4)).toEqual(['---', 'title: Renamed kind: plan', 'author: user', 'kind: scratch'])
+  expect((await svc.get(`${base}/${slug}`)).body).toMatchObject({ title: 'Renamed kind: plan', kind: 'scratch', included: true })
+})
+
+test('listing an empty location leaves no folder behind', async () => {
+  const { worktree, base } = await setup()
+  expect(await list(base)).toEqual([])
+  expect(existsSync(join(svc.dataDir, 'notes', 'worktree', worktree.id))).toBe(false)
 })
 
 test('the scratchpad slug is reserved for the scratchpad', async () => {

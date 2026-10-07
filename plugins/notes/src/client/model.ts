@@ -118,7 +118,7 @@ export function createNotesModel(options: NotesModelOptions) {
   async function save(notify = true) {
     const target = document
     if (!target) return
-    if (target.virtual) return ensureScratchpad()
+    if (target.virtual) return ensureScratchpad(notify)
     const at = ticket
     if (!disposed) setSaving(true)
     const pending = target.draft.save(api)
@@ -148,7 +148,7 @@ export function createNotesModel(options: NotesModelOptions) {
   }
 
   /** The scratchpad file is written on the first keystroke, not when the row is offered. */
-  function ensureScratchpad(): Promise<void> {
+  function ensureScratchpad(notify = false): Promise<void> {
     if (scratchCreate) return scratchCreate
     const original = document
     if (!original?.virtual) return Promise.resolve()
@@ -163,7 +163,9 @@ export function createNotesModel(options: NotesModelOptions) {
           void refetch(original.scope)
         }
         const result = await original.draft.save(api)
-        if (live(at)) setError(result.error)
+        if (!live(at)) return
+        setError(result.error)
+        if (notify && result.sent && !result.error) options.onSaved()
       } catch (failure) {
         if (live(at)) setError(messageOf(failure))
         scratchCreate = null
@@ -264,7 +266,7 @@ export function createNotesModel(options: NotesModelOptions) {
   function onBodyInput(value: string) {
     setBody(value)
     document?.draft.edit('body', value)
-    if (document?.virtual) void ensureScratchpad()
+    if (document?.virtual) void ensureScratchpad(true)
     else scheduleSave()
   }
 

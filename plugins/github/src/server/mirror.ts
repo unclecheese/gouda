@@ -74,7 +74,7 @@ export class PrMirror {
         commit.oid, commit.messageHeadline, commit.author?.name ?? commit.author?.user?.login ?? null, commit.author?.user?.login ?? null, ms(commit.committedDate),
       ]))
       insert('pr_threads', ['thread_id', 'comment_id', 'database_id', 'path', 'line', 'side', 'resolved', 'author', 'body', 'created_at'], pr.threads.flatMap((t) =>
-        t.comments.map((c) => [t.id, c.id, c.databaseId, t.path, t.line ?? t.originalLine, t.diffSide, t.isResolved ? 1 : 0, c.author?.login ?? null, c.bodyHTML, ms(c.createdAt)])))
+        t.comments.map((c) => [t.id, c.id, c.databaseId, t.path, t.line, t.diffSide, t.isResolved ? 1 : 0, c.author?.login ?? null, c.bodyHTML, ms(c.createdAt)])))
       insert('pr_checks', ['name', 'status', 'url', 'run_id'], checks.map((c) => [c.name, c.status, c.url, c.runId]))
       this.#touch(resource, now)
     })

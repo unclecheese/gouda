@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from 'vitest'
+import { waitFor } from '@gouda/server/test/helpers.ts'
 import { bootGitHub, PR } from './support.ts'
 import { stubDetail, type StubContext } from './stub-github.ts'
 
@@ -32,10 +33,17 @@ test("a job's log follows GitHub's signed redirect without forwarding the token"
   expect(env.gh.state.requests.find((r) => r.path === '/signed-logs/900')!.auth).toBeUndefined()
 })
 
-test("re-running asks GitHub to re-run the run's failed jobs", async () => {
+test("re-running asks GitHub to re-run the run's failed jobs, then refreshes the pull request", async () => {
   env = await bootGitHub()
-  expect((await env.svc.post(`${ACTIONS}/runs/55/rerun`)).status).toBe(200)
+  env.gh.state.details.set('acme/widgets#7', stubDetail(7, { checks: [run('test', 'FAILURE')] }))
+  await env.svc.get(`${PR}/7`)
+  const events = await env.svc.events()
+  expect((await env.svc.post(`${PR}/7/runs/55/rerun`)).status).toBe(200)
   expect(env.gh.state.requests.at(-1)).toMatchObject({ method: 'POST', path: '/repos/acme/widgets/actions/runs/55/rerun-failed-jobs' })
+  await events.next((m) => m.channel === 'github:pr-synced')
+  events.close()
+  env.gh.state.details.get('acme/widgets#7')!.checks = [run('test', null, 'QUEUED')]
+  await waitFor(async () => ((await env.svc.get(`${PR}/7`)).body as { checks: Array<{ status: string }> }).checks[0]?.status === 'QUEUED')
 })
 
 test('checks-changed fires only when a check actually changes', async () => {

@@ -1,5 +1,5 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
-import type { DockerContainerSummary, DockerImage, DockerInfo, DockerNetwork, DockerScope, DockerVolume } from '../contract.ts'
+import { DOCKER_SCOPES, type DockerContainerSummary, type DockerImage, type DockerInfo, type DockerNetwork, type DockerScope, type DockerVolume } from '../contract.ts'
 import { DockerCliError, type DockerCli } from './cli.ts'
 import { eventScope, parseImagesOutput, parseJsonLines, parseNetworksOutput, parsePsOutput, parseVolumesOutput } from './parse.ts'
 
@@ -130,9 +130,11 @@ export class DockerService {
     child.stderr.on('data', () => {})
     const retire = () => {
       if (this.#events !== child) return
+      const wasUp = this.#info?.value.available === true
       this.#events = null
       this.#info = null
       this.#pendingInfo = null
+      if (wasUp) for (const scope of DOCKER_SCOPES) this.#markDirty(scope)
       this.#scheduleRestart()
     }
     child.on('error', retire)

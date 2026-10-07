@@ -3,7 +3,7 @@ import type { Worktree } from '@gouda/protocol/domain.ts'
 import { openExternal } from '../state/dialogs.ts'
 import { Button, ComingSoon, ContextMenu, EmptyState, Icon, Pill, PillAction, PillSegment } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
-import { TOOLS } from './ToolsRail.tsx'
+import { shownTool } from './ToolsRail.tsx'
 import { Provisioning } from '../views/Provisioning.tsx'
 import { restoreWorktree } from '../state/worktrees.ts'
 
@@ -28,7 +28,7 @@ export function MainPanel(props: MainSlots) {
     const w = app.worktree()
     return w ? app.data.prs[w.id] : undefined
   }
-  const tool = () => TOOLS.find((t) => t.id === app.ui.tool)!
+  const tool = () => shownTool(app)
   const [menu, setMenu] = createSignal<{ x: number; y: number } | null>(null)
   const openMenu = (event: MouseEvent) => {
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
@@ -98,7 +98,7 @@ export function MainPanel(props: MainSlots) {
               </div>
               <Switch fallback={<ComingSoon icon={tool().icon} title={tool().label} />}>
                 <Match when={worktree().provisioning}><Provisioning worktree={worktree()} /></Match>
-                <Match when={app.ui.tool === 'notes'}>{props.notes()}</Match>
+                <Match when={tool().id === 'notes'}>{props.notes()}</Match>
                 <Match when={worktree().archivedAt != null}>
                   <EmptyState
                     icon="archive"
@@ -107,11 +107,11 @@ export function MainPanel(props: MainSlots) {
                     action={<Button icon="undo" onClick={() => void restoreWorktree(app, worktree())}>restore</Button>}
                   />
                 </Match>
-                <Match when={app.ui.tool === 'agent'}>{props.agent()}</Match>
-                <Match when={app.ui.tool === 'pr'}>{props.pullRequest()}</Match>
-                <Match when={app.ui.tool === 'changes'}>{props.changes()}</Match>
-                <Match when={app.ui.tool === 'terminal'}>{props.terminal()}</Match>
-                <Match when={app.ui.tool === 'docker'}>{props.dockerTool()}</Match>
+                <Match when={tool().id === 'agent'}>{props.agent()}</Match>
+                <Match when={tool().id === 'pr'}>{props.pullRequest()}</Match>
+                <Match when={tool().id === 'changes'}>{props.changes()}</Match>
+                <Match when={tool().id === 'terminal'}>{props.terminal()}</Match>
+                <Match when={tool().id === 'docker'}>{props.dockerTool()}</Match>
               </Switch>
             </>
           )}

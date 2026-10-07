@@ -94,6 +94,7 @@ test('an untouched scratchpad writes nothing until the first keystroke', async (
   await openNotes()
   expect(rowTitles()).toEqual(['Scratchpad'])
   expect(titleField().value).toBe('Scratchpad')
+  expect(within(row('Scratchpad')).getByLabelText<HTMLInputElement>("Include in Claude's context").disabled).toBe(true)
   expect(writes(fake.calls)).toEqual([])
 
   fireEvent.input(bodyField(), { target: { value: 'first thought' } })
@@ -101,6 +102,18 @@ test('an untouched scratchpad writes nothing until the first keystroke', async (
     { method: 'POST', path: W, body: { title: 'Scratchpad', scratchpad: true } },
     { method: 'PATCH', path: `${W}/scratchpad`, body: { body: 'first thought' } },
   ]))
+  expect(await screen.findByText('Note saved')).toBeTruthy()
+})
+
+test('Enter on a row control acts on the control, not the row', async () => {
+  mount(withPlan)
+  await openNotes()
+  await waitFor(() => expect(row('Plan')).toBeTruthy())
+  fireEvent.keyDown(within(row('Plan')).getByLabelText("Include in Claude's context"), { key: 'Enter' })
+  await Promise.resolve()
+  expect(titleField().value).toBe('Scratchpad')
+  fireEvent.keyDown(row('Plan'), { key: 'Enter' })
+  await waitFor(() => expect(titleField().value).toBe('Plan'))
 })
 
 test('deleting the scratchpad offers a fresh one that is written on the next keystroke', async () => {
@@ -346,7 +359,7 @@ test('each note has an include box, on by default, and toggling it says so to th
   await openNotes()
   await waitFor(() => expect(rowTitles()).toEqual(['Scratchpad', 'Plan', 'Secret']))
   const box = (title: string) => within(row(title)).queryByLabelText<HTMLInputElement>("Include in Claude's context")
-  expect(box('Scratchpad')).toBeNull()
+  expect(box('Scratchpad')!.disabled).toBe(true)
   expect(box('Plan')!.checked).toBe(true)
   expect(box('Secret')!.checked).toBe(false)
   const toolbarBox = () => within(screen.getByRole('toolbar')).getByLabelText<HTMLInputElement>("Include in Claude's context")

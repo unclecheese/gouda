@@ -36,6 +36,11 @@ test('a line comment goes on the mirrored head commit', async () => {
   expect((await read()).threads.map((t) => [t.path, t.line, t.side])).toEqual([['src/a.ts', 4, 'RIGHT'], ['src/b.ts', 9, 'LEFT']])
 })
 
+test('an outdated thread has no line, so it is never drawn against the wrong code', async () => {
+  await mirrored({ reviewThreads: [{ ...thread, line: null, originalLine: 4 }] })
+  expect((await read()).threads.map((t) => [t.path, t.line])).toEqual([['src/a.ts', null]])
+})
+
 test("a line comment needs the head commit; without one the pull hasn't finished loading", async () => {
   await mirrored({ headRefOid: null })
   const res = await env.svc.post(`${PR}/7/review-comments`, { body: 'Why?', path: 'src/b.ts', line: 9, side: 'RIGHT' })

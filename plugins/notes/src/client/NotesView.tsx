@@ -78,16 +78,16 @@ function Group(props: { model: NotesModel; scope: NoteScope; rows: Row[] }) {
             tabindex="0"
             classList={{ selected: model.isActive(props.scope, row.note.slug) }}
             onClick={() => (row.virtual ? model.landScratchpad() : void model.open(props.scope, row.note.slug))}
-            onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.click()}
+            onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && e.currentTarget.click()}
           >
             <span class="notes-row-title">{row.note.title}</span>
             <Show when={AUTHOR_LABEL[row.note.author]}>{(label) => <span class="notes-row-badge">{label()}</span>}</Show>
-            <Show when={!row.virtual}>
-              <span class="notes-row-actions" onClick={(e) => e.stopPropagation()}>
+            <span class="notes-row-actions" onClick={(e) => e.stopPropagation()}>
+              <Show when={!row.virtual}>
                 <ConfirmButton variant="quiet" icon="trash" title="Delete" confirmLabel="Delete note?" onConfirm={() => void model.remove(props.scope, row.note.slug)} />
-                <IncludeBox checked={row.note.included} onChange={(included) => void model.toggleIncluded(props.scope, row.note.slug, included)} />
-              </span>
-            </Show>
+              </Show>
+              <IncludeBox checked={row.note.included} disabled={row.virtual} onChange={(included) => void model.toggleIncluded(props.scope, row.note.slug, included)} />
+            </span>
           </div>
         )}
       </For>

@@ -9,7 +9,7 @@ import { checksDot, checksSummary, conversationEntries, hasRenderableBody } from
 import { HtmlBody, htmlText } from './HtmlBody.tsx'
 import type { Pull } from './state.ts'
 
-/** The folds under the overview, in acorn's order. A section with nothing to say is left out. */
+/** The folds under the overview. A section with nothing to say is left out. */
 export function Sections(props: { pull: Pull; onOpen(url: string): void }) {
   const body = () => props.pull.pull()?.body ?? null
   const checks = () => props.pull.detail()?.checks ?? []

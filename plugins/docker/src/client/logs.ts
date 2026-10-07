@@ -38,6 +38,8 @@ export function logBuffer(api: DockerApi, id: string): LogBuffer {
       if (event.kind === 'log') {
         tail.append(event.data)
         timer ??= setTimeout(publish, PUBLISH_MS)
+      } else if (event.kind === 'reset') {
+        tail.clear()
       } else if (event.kind === 'end') {
         clearTimeout(timer)
         publish()

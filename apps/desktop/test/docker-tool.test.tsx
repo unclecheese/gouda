@@ -5,6 +5,7 @@ import type { DockerContainerDetail, DockerContainerSummary } from '@gouda/plugi
 import { StaticServiceProvider } from '../src/api/service.tsx'
 import { AppProvider } from '../src/state/app.tsx'
 import { Shell } from '../src/shell/Shell.tsx'
+import { forgetWorktree } from '@gouda/plugin-docker/client/view-state.ts'
 import { fakeApi } from './fake-api.ts'
 import { FakeSocket } from './fake-socket.ts'
 
@@ -13,7 +14,11 @@ vi.mock('@gouda/plugin-terminal/client/XtermPane.tsx', () => ({
   xtermOptions: () => ({}),
 }))
 
-beforeEach(() => FakeSocket.install())
+beforeEach(() => {
+  globalThis.localStorage?.clear?.()
+  forgetWorktree('w1')
+  FakeSocket.install()
+})
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
@@ -65,6 +70,20 @@ test('the Docker tool shows only for a worktree with linked containers, after No
   expect(titles.indexOf('Docker')).toBe(titles.findIndex((t) => t?.startsWith('Notes')) + 1)
   fireEvent.click(row('other'))
   await waitFor(() => expect(tool()).toBeNull())
+})
+
+test('an open Docker tool gives way to the agent while the worktree has no containers', async () => {
+  const fake = mount([box('shop-web-1')], [{ worktreeId: 'w1', running: 1, total: 1 }])
+  await waitFor(() => expect(row('feature')).toBeTruthy())
+  fireEvent.click(row('feature'))
+  await waitFor(() => expect(tool()).not.toBeNull())
+  fireEvent.click(tool()!)
+  await waitFor(() => expect(tool()!.getAttribute('aria-pressed')).toBe('true'))
+  fake.emit('docker:summaries', [])
+  await waitFor(() => expect(tool()).toBeNull())
+  expect(document.querySelector('.tool[title="Agent"]')!.getAttribute('aria-pressed')).toBe('true')
+  fake.emit('docker:summaries', [{ worktreeId: 'w1', running: 1, total: 1 }])
+  await waitFor(() => expect(tool()?.getAttribute('aria-pressed')).toBe('true'))
 })
 
 test('chips switch between linked containers, and the first is selected', async () => {

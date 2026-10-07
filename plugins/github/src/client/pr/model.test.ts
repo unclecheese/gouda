@@ -112,7 +112,7 @@ describe('the conversation', () => {
   })
 })
 
-it('ages read like acorn', () => {
+it('ages read as compact relative times', () => {
   const now = 10 * 86_400_000
   expect(relativeAge(now - 30_000, now)).toBe('now')
   expect(relativeAge(now - 5 * 60_000, now)).toBe('5m ago')

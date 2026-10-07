@@ -35,7 +35,7 @@ test('Re-run re-runs the failed jobs and says it is queued', async () => {
   expect(within(fold).getAllByText('Re-run')).toHaveLength(1)
   fireEvent.click(within(fold).getByText('Re-run'))
   expect(await within(fold).findByText('Re-run queued')).toBeTruthy()
-  expect(fake.calls).toContainEqual({ method: 'POST', path: `${ACTIONS}/runs/55/rerun`, body: undefined })
+  expect(fake.calls).toContainEqual({ method: 'POST', path: `${PR_PATH}/runs/55/rerun`, body: undefined })
 })
 
 test("a check's job view opens failed steps, with each step's log cut from one fetch", async () => {

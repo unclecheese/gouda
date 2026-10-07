@@ -1,4 +1,4 @@
-// Adapted from acorn's noteDrafts.ts: edits the service hasn't acknowledged are kept in local storage,
+// Edits the service hasn't acknowledged are kept in local storage,
 // so a failed save or a reload doesn't lose them. Nothing retries in the background; the next save does.
 import type { NotesApi } from './api.ts'
 

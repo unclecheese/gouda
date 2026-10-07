@@ -183,8 +183,8 @@ export function dockerPlugin(options: DockerPluginOptions = {}): ServerPlugin {
       app.get('/v1/docker/networks', async (c) => c.json(await run(() => docker.networks())))
       app.post('/v1/docker/networks/:ref/remove', async (c) => {
         const target = ref(c.req.param('ref'))
-        const network = (await run(() => docker.networks())).find((n) => n.id === target || n.name === target)
-        if (BUILTIN_NETWORKS.has(target) || (network && BUILTIN_NETWORKS.has(network.name))) {
+        const matches = (await run(() => docker.networks())).filter((n) => n.name === target || n.id.startsWith(target) || target.startsWith(n.id))
+        if (BUILTIN_NETWORKS.has(target) || matches.some((n) => BUILTIN_NETWORKS.has(n.name))) {
           throw badRequest('builtin_network', "Docker's built-in networks can't be removed.")
         }
         await run(() => cli.run(['network', 'rm', target], { timeout: 60_000 }))

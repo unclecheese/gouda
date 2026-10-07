@@ -112,6 +112,22 @@ test('Logs tail the container, find through them, and say when the stream ends',
   expect(await screen.findByText('Log stream ended')).toBeTruthy()
 })
 
+test('a reconnect replays the log tail in place of what was shown', async () => {
+  mount('relog', { '/v1/docker/containers/relog/inspect': detail('relog') })
+  await screen.findByText('relog')
+  fireEvent.click(screen.getByText('Logs'))
+  await waitFor(() => expect(FakeSocket.last().sent).toEqual([{ channel: 'docker:logs:attach', id: 'relog' }]))
+  const first = FakeSocket.last()
+  first.receive({ channel: 'docker:log', id: 'relog', data: 'boot ok\n' })
+  await waitFor(() => expect(screen.getByRole('log').textContent).toContain('boot ok'))
+  first.close()
+  await waitFor(() => expect(FakeSocket.last()).not.toBe(first), { timeout: 2_000 })
+  await waitFor(() => expect(FakeSocket.last().sent).toEqual([{ channel: 'docker:logs:attach', id: 'relog' }]))
+  FakeSocket.last().receive({ channel: 'docker:log', id: 'relog', data: 'boot ok\nready\n' })
+  await waitFor(() => expect(screen.getByRole('log').textContent).toContain('ready'))
+  expect(screen.getByRole('log').textContent!.match(/boot ok/g)).toHaveLength(1)
+})
+
 test('each container remembers its tab, Follow and find', async () => {
   const routes = { '/v1/docker/containers/db5/inspect': detail('db5'), '/v1/docker/containers/db6/inspect': detail('db6') }
   const first = mount('db5', routes, { worktreeId: 'w1' })

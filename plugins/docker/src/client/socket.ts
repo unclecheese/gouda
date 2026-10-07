@@ -1,13 +1,14 @@
 import type { DockerClientFrame, DockerServerFrame, DockerStatsSample } from '../contract.ts'
 import type { DockerApi } from './api.ts'
 
-export type StreamEvent = { kind: 'log'; data: string } | { kind: 'stats'; sample: DockerStatsSample } | { kind: 'end' }
+export type StreamEvent = { kind: 'log'; data: string } | { kind: 'stats'; sample: DockerStatsSample } | { kind: 'end' } | { kind: 'reset' }
 export type ExecEvent = { kind: 'out'; data: string } | { kind: 'exit' }
 type Stream = { kind: 'logs' | 'stats'; id: string; listeners: Set<(event: StreamEvent) => void> }
 
 /**
  * One WebSocket to the service for every Docker stream. The first listener to a stream attaches it and
- * the last detaches it; streams are attached again after a reconnect. Exec sessions die with the socket.
+ * the last detaches it; streams are attached again after a reconnect, and their listeners reset first since
+ * the service replays the tail. Exec sessions die with the socket.
  */
 class DockerSocket {
   readonly #url: string
@@ -25,7 +26,10 @@ class DockerSocket {
     const ws = new WebSocket(this.#url)
     this.#ws = ws
     ws.onopen = () => {
-      for (const { kind, id } of this.#streams.values()) ws.send(JSON.stringify({ channel: `docker:${kind}:attach`, id }))
+      for (const { kind, id, listeners } of this.#streams.values()) {
+        listeners.forEach((cb) => cb({ kind: 'reset' }))
+        ws.send(JSON.stringify({ channel: `docker:${kind}:attach`, id }))
+      }
       for (const frame of this.#queue.splice(0)) ws.send(frame)
     }
     ws.onmessage = (message) => this.#receive(JSON.parse(String(message.data)) as DockerServerFrame)

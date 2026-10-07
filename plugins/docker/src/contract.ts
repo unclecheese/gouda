@@ -53,7 +53,8 @@ export const DOCKER_COMPOSE_ACTIONS: readonly DockerComposeAction[] = ['start', 
 export type DockerPruneKind = 'containers' | 'images' | 'volumes' | 'networks' | 'builder'
 export const DOCKER_PRUNE_KINDS: readonly DockerPruneKind[] = ['containers', 'images', 'volumes', 'networks', 'builder']
 
-export type DockerScope = 'containers' | 'images' | 'volumes' | 'networks'
+export const DOCKER_SCOPES = ['containers', 'images', 'volumes', 'networks'] as const
+export type DockerScope = (typeof DOCKER_SCOPES)[number]
 
 /** Payload of the `docker:changed` event. */
 export type DockerChanged = { scopes: DockerScope[] }

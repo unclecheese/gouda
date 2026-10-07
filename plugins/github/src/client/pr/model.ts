@@ -1,6 +1,6 @@
 import type { Check, Comment, PullCommit, PullDetail, Review, Thread } from '../../contract.ts'
 
-// The pull request tool's rules, ported from acorn: the review decision, the checks rollup, and the
+// The pull request tool's rules: the review decision, the checks rollup, and the
 // sentences action failures read as.
 
 export type ReviewDecision = { state: 'changes-requested' | 'approved' | 'none'; reviewers: string[] }

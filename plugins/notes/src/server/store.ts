@@ -1,8 +1,6 @@
-// Ported from acorn's NotesStore (plugins/notes/src/server/notes.ts): plain Markdown files with a
-// frontmatter block, written atomically (temp file, then rename). The last writer wins.
-import { mkdirSync } from 'node:fs'
-import { readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+// Notes are plain Markdown files with a frontmatter block, written atomically (temp file, then rename). The last writer wins.
+import { mkdir, readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { badRequest, notFound } from '@gouda/server/http.ts'
 import { SCRATCHPAD_SLUG, type Note, type NoteAuthor, type NoteKind, type NoteLocation, type NoteSummary } from '../contract/notes.ts'
 
@@ -25,7 +23,7 @@ export const slugifyTitle = (title: string): string =>
 export function serializeNote(meta: NoteMeta, body: string): string {
   const lines = [
     '---',
-    `title: ${meta.title}`,
+    `title: ${meta.title.replace(/\s+/g, ' ').trim()}`,
     `author: ${meta.author}`,
     `kind: ${meta.kind}`,
     ...(meta.originSessionId ? [`originSessionId: ${meta.originSessionId}`] : []),
@@ -83,9 +81,7 @@ export class NotesStore {
   }
 
   #dir(location: NoteLocation): string {
-    const dir = join(this.#root, ...this.#dirKey(location))
-    mkdirSync(dir, { recursive: true })
-    return dir
+    return join(this.#root, ...this.#dirKey(location))
   }
 
   #file(location: NoteLocation, slug: string): string {
@@ -94,6 +90,7 @@ export class NotesStore {
   }
 
   async #write(file: string, text: string): Promise<void> {
+    await mkdir(dirname(file), { recursive: true })
     const tmp = `${file}.tmp-${process.pid}-${Date.now()}`
     await writeFile(tmp, text, 'utf8')
     try {

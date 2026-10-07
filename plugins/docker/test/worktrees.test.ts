@@ -75,6 +75,22 @@ test('summaries are pushed when containers change, and only when they differ', a
   events.close()
 })
 
+test('summaries empty out when the daemon goes away', async () => {
+  const docker = await fakeDocker()
+  const { feature } = await setup(docker, ({ feature }) => (state) => {
+    state.containers = [container({ name: 'web', project: 'f', workingDir: feature })]
+  })
+  const events = await svc!.events()
+  expect((await svc!.get('/v1/docker/info')).body).toMatchObject({ available: true })
+  expect((await svc!.get('/v1/docker/summaries')).body).toEqual([{ worktreeId: feature.id, running: 1, total: 1 }])
+  docker.update((state) => {
+    state.down = true
+  })
+  docker.stopEvents()
+  expect((await events.next((m) => m.channel === 'docker:summaries')).payload).toEqual([])
+  events.close()
+})
+
 test('summaries are empty when Docker is unavailable', async () => {
   await setup(null, () => () => {})
   expect((await svc!.get('/v1/docker/summaries')).body).toEqual([])

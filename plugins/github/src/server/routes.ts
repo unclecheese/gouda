@@ -166,10 +166,18 @@ export function pullRoutes(ctx: ServiceContext, pulls: PullService): void {
     return c.json(done(repo, number, { ok: true }))
   })
 
-  const afterThreadWrite = (repo: string, number: number) => {
+  const afterWrite = (repo: string, number: number) => {
     pulls.mirror.invalidate(detailResource(repo, number))
     return done(repo, number, { ok: true })
   }
+
+  app.post(`${base}/runs/:runId/rerun`, async (c) => {
+    const runId = Number(c.req.param('runId'))
+    if (!Number.isInteger(runId) || runId <= 0) throw badRequest('bad_id', 'That is not a run or job id.')
+    const { repo, number, token } = await writeTarget(pulls, c)
+    await pulls.client.restOk(token, `/repos/${repo}/actions/runs/${runId}/rerun-failed-jobs`, { method: 'POST' })
+    return c.json(afterWrite(repo, number))
+  })
 
   app.post(`${base}/review-comments`, async (c) => {
     const body = await comment(c)
@@ -180,7 +188,7 @@ export function pullRoutes(ctx: ServiceContext, pulls: PullService): void {
     const { repo, number, ref, token } = await writeTarget(pulls, c)
     if (!ref.headSha) throw notLoaded('head_sha_unknown')
     await pulls.client.restOk(token, `/repos/${repo}/pulls/${number}/comments`, { method: 'POST', body: { body, commit_id: ref.headSha, path, line, side } })
-    return c.json(afterThreadWrite(repo, number))
+    return c.json(afterWrite(repo, number))
   })
 
   app.post(`${base}/review-comments/:commentId/replies`, async (c) => {
@@ -189,7 +197,7 @@ export function pullRoutes(ctx: ServiceContext, pulls: PullService): void {
     if (!Number.isInteger(commentId) || commentId <= 0) throw badRequest('bad_request', 'That is not a review comment.')
     const { repo, number, token } = await writeTarget(pulls, c)
     await pulls.client.restOk(token, `/repos/${repo}/pulls/${number}/comments/${commentId}/replies`, { method: 'POST', body: { body } })
-    return c.json(afterThreadWrite(repo, number))
+    return c.json(afterWrite(repo, number))
   })
 
   app.post(`${base}/threads/:threadId/resolve`, async (c) => {
@@ -233,7 +241,7 @@ export function pullRoutes(ctx: ServiceContext, pulls: PullService): void {
   })
 }
 
-/** GitHub Actions reads and re-runs for the checks section. Uncached: job logs go stale fast. */
+/** GitHub Actions reads for the checks section. Uncached: job logs go stale fast. */
 export function actionsRoutes(ctx: ServiceContext, pulls: PullService): void {
   const { app } = ctx
   const base = '/v1/github/repos/:owner/:repo/actions'
@@ -271,10 +279,6 @@ export function actionsRoutes(ctx: ServiceContext, pulls: PullService): void {
     return c.json({ text: await res.text() })
   })
 
-  app.post(`${base}/runs/:runId/rerun`, async (c) => {
-    await pulls.client.restOk(await pulls.token(), `/repos/${repoOf(c)}/actions/runs/${idOf(c, 'runId')}/rerun-failed-jobs`, { method: 'POST' })
-    return c.json({ ok: true })
-  })
 }
 
 /** Repo-wide lists the label and reviewer pickers choose from. */

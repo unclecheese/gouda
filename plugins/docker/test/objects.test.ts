@@ -54,7 +54,7 @@ test('each kind can be removed', async () => {
 test("Docker's built-in networks can't be removed", async () => {
   const docker = await objects()
   svc = await bootWithDocker(docker)
-  for (const ref of ['bridge', 'net-bridge', 'host', 'none']) {
+  for (const ref of ['bridge', 'net-bridge', 'net-br', 'host', 'none']) {
     const res = await svc.post(`/v1/docker/networks/${ref}/remove`, {})
     expect(res.status).toBe(400)
     expect(res.body.error).toBe('builtin_network')

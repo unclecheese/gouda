@@ -128,6 +128,7 @@ test('GitHub failures map to the error taxonomy', async () => {
     [403, { 'x-ratelimit-remaining': '0' }, 429, 'rate_limited'],
     [429, { 'retry-after': '30' }, 429, 'rate_limited'],
     [403, {}, 403, 'forbidden'],
+    [429, {}, 502, 'github_unavailable'],
     [500, {}, 502, 'github_unavailable'],
   ]
   for (const [status, headers, expected, code] of cases) {
