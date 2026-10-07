@@ -4,11 +4,14 @@ import type { StepKindContribution } from '../contract.ts'
 import { builtinStepKinds, registerStepKind } from './kinds.ts'
 import { workflowRoutes } from './routes.ts'
 import { WorkflowRunner } from './runs/runner.ts'
+import { policyStep, type ChecksSource } from './steps/policy.ts'
 import { WorkflowStore } from './store.ts'
 
 export type WorkflowsPluginOptions = {
   /** The folder whose `.gouda/workflows` holds personal workflows. Defaults to the home folder. */
   home?: string
+  /** The github plugin's checks, which `gate-policy` reads. Without it, that kind can't run. */
+  github?: ChecksSource
 }
 
 export type WorkflowsPlugin = ServerPlugin & {
@@ -17,7 +20,7 @@ export type WorkflowsPlugin = ServerPlugin & {
 }
 
 export function workflowsPlugin(options: WorkflowsPluginOptions = {}): WorkflowsPlugin {
-  const kinds = builtinStepKinds()
+  const kinds = builtinStepKinds(options.github ? { 'gate-policy': policyStep(options.github) } : {})
   return {
     id: 'workflows',
     register: (id, contribution) => registerStepKind(kinds, id, contribution),

@@ -8,6 +8,7 @@ import type { DevicePoll } from '../contract.ts'
 import { AccountStore } from './account.ts'
 import { GitHubClient, GitHubUnauthorized } from './client.ts'
 import { BlobStore } from './blobs.ts'
+import { failingChecks } from './checks.ts'
 import { pullRequestSection, type ContextPull } from './context.ts'
 import { openGitHubDatabase } from './db.ts'
 import { pullRequestRanges, type PullPatch } from './line-markers.ts'
@@ -34,15 +35,20 @@ export type GitHubPlugin = ServerPlugin & {
   contextSection: ContextSection
   /** The lines of a worktree's file that its pull request changes, as Editor gutter markers. */
   lineMarkers: LineMarkerProvider
+  /** The worktree's pull request checks, read fresh from GitHub: '' when all are green, a line per
+   *  check that isn't, or null when there is no pull request or it has no checks. */
+  failingChecks(worktreeId: string): Promise<string | null>
 }
 
 export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
   let pullFor: ((worktree: Worktree) => ContextPull | null) | null = null
   let markersFor: ((worktree: Worktree, path: string) => Promise<LineRange[]>) | null = null
+  let checksFor: ((worktreeId: string) => Promise<string | null>) | null = null
   return {
     id: 'github',
     contextSection: pullRequestSection((worktree) => pullFor?.(worktree) ?? null),
     lineMarkers: { kind: 'pull-request', ranges: async (worktree, path) => (await markersFor?.(worktree, path)) ?? [] },
+    failingChecks: async (worktreeId) => (await checksFor?.(worktreeId)) ?? null,
     init(ctx) {
       const client = new GitHubClient({
         apiBase: options.apiBase ?? 'https://api.github.com',
@@ -81,6 +87,19 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         return { headSha: detail.pull?.headSha ?? null, patch: files.files.find((file) => file.path === path)?.patch ?? null }
       }
       markersFor = async (worktree, path) => pullRequestRanges(ctx.git, worktree, path, await patchFor(worktree, path))
+      checksFor = async (worktreeId) => {
+        let found: ReturnType<typeof linked>
+        try {
+          found = linked(ctx.worktrees.get(worktreeId))
+        } catch {
+          return null
+        }
+        if (!found) return null
+        const { link, repo } = found
+        // A policy is only as good as its read, so GitHub is asked again; the mirror answers when it can't be reached.
+        const detail = await pulls.detail(repo, link.number, { force: true }).catch(() => mirror.read(repo, link.number))
+        return failingChecks(detail?.checks ?? [])
+      }
       const announce = () => ctx.events.publish('github:account', accounts.account())
 
       const disconnect = () => {
@@ -158,6 +177,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         await Promise.all([syncing, ...discovering, pulls.drain()])
         pullFor = null
         markersFor = null
+        checksFor = null
         db.close()
       })
 
