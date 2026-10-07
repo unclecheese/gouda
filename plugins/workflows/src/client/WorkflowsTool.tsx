@@ -1,0 +1,176 @@
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from 'solid-js'
+import { EmptyState, StatusDot } from '@gouda/ui/kit.tsx'
+import type {
+  WorkflowCatalog,
+  WorkflowRun,
+  WorkflowRunChanged,
+  WorkflowRunDetail,
+  WorkflowStep,
+  WorkflowStepChanged,
+  WorkflowStepEventMessage,
+} from '../contract.ts'
+import { isWorkflowStepEvent } from '../step-events.ts'
+import { errorText, type WorkflowsApi } from './api.ts'
+import { ago, kindLabel, runElapsed, statusLabel, statusTone, stepElapsed } from './run-display.ts'
+import { StepDetail } from './StepDetail.tsx'
+import { rememberedRun, rememberRun } from './view-state.ts'
+import './workflows.css'
+
+/** How much streamed output each step keeps. A command that prints a megabyte is still one whose tail you want to read. */
+const TAIL_CHARS = 4000
+
+/** The step to show before anyone picks one: whatever needs attention, else whatever ran last. */
+function defaultStep(steps: readonly WorkflowStep[]): WorkflowStep | undefined {
+  return steps.find((step) => step.status === 'running' || step.status === 'waiting-gate')
+    ?? steps.find((step) => step.status === 'failed' || step.status === 'safety-rail')
+    ?? steps.findLast((step) => step.status !== 'pending' && step.status !== 'skipped')
+    ?? steps[0]
+}
+
+/** A worktree's Workflows tool: its runs newest first, the selected run's steps, and one step's detail. */
+export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; onError(error: unknown): void }) {
+  const [runs, setRuns] = createSignal<WorkflowRun[] | null>(null)
+  const [selectedRunId, setSelectedRunId] = createSignal<string | null>(null)
+  const [detail, setDetail] = createSignal<WorkflowRunDetail | null>(null)
+  const [chosenStepId, setChosenStepId] = createSignal<string | null>(null)
+  const [tails, setTails] = createSignal<Record<string, string>>({})
+  const [labels, setLabels] = createSignal<Record<string, string>>({})
+  const [now, setNow] = createSignal(Date.now())
+  const ticker = setInterval(() => setNow(Date.now()), 1000)
+  onCleanup(() => clearInterval(ticker))
+
+  props.api.get<WorkflowCatalog>('/v1/workflows/catalog').then(
+    (catalog) => setLabels(Object.fromEntries(catalog.kinds.map((kind) => [kind.id, kind.describe.label]))),
+    () => {},
+  )
+  const labelFor = (kind: string) => labels()[kind] ?? kindLabel(kind)
+
+  let runsGeneration = 0
+  const loadRuns = async () => {
+    const mine = ++runsGeneration
+    try {
+      const list = await props.api.get<WorkflowRun[]>(`/v1/worktrees/${encodeURIComponent(props.worktreeId)}/workflow-runs`)
+      if (mine !== runsGeneration) return
+      setRuns(list)
+      const current = selectedRunId() ?? rememberedRun(props.worktreeId)
+      setSelectedRunId(list.some((run) => run.id === current) ? current! : (list[0]?.id ?? null))
+    } catch (error) {
+      if (mine === runsGeneration) {
+        setRuns([])
+        props.onError(error)
+      }
+    }
+  }
+
+  let detailGeneration = 0
+  const loadDetail = async (runId: string) => {
+    const mine = ++detailGeneration
+    try {
+      const next = await props.api.get<WorkflowRunDetail>(`/v1/workflow-runs/${encodeURIComponent(runId)}`)
+      if (mine === detailGeneration && selectedRunId() === runId) setDetail(next)
+    } catch (error) {
+      if (mine === detailGeneration) props.onError(new Error(errorText(error)))
+    }
+  }
+
+  createEffect(on(() => props.worktreeId, () => {
+    setRuns(null)
+    setSelectedRunId(null)
+    void loadRuns()
+  }))
+  createEffect(on(selectedRunId, (runId) => {
+    setDetail(null)
+    setChosenStepId(null)
+    setTails({})
+    if (!runId) return
+    rememberRun(props.worktreeId, runId)
+    void loadDetail(runId)
+  }))
+
+  onCleanup(props.api.on('workflows:run-changed', (payload: WorkflowRunChanged) => {
+    if (payload.worktreeId !== props.worktreeId) return
+    void loadRuns()
+    if (payload.runId === selectedRunId()) void loadDetail(payload.runId)
+  }))
+  onCleanup(props.api.on('workflows:step-changed', (payload: WorkflowStepChanged) => {
+    if (payload.runId === selectedRunId()) void loadDetail(payload.runId)
+  }))
+  onCleanup(props.api.on('workflows:step-event', (payload: WorkflowStepEventMessage) => {
+    const event = payload.event
+    if (payload.runId !== selectedRunId() || !isWorkflowStepEvent(event) || (event.type !== 'stdout' && event.type !== 'stderr')) return
+    setTails((all) => ({ ...all, [payload.stepId]: ((all[payload.stepId] ?? '') + event.text).slice(-TAIL_CHARS) }))
+  }))
+
+  const selectedRun = createMemo(() => runs()?.find((run) => run.id === selectedRunId()))
+  const steps = () => detail()?.steps ?? []
+  const step = createMemo(() => steps().find((candidate) => candidate.stepId === chosenStepId()) ?? defaultStep(steps()))
+
+  return (
+    <div class="workflows-tool">
+      <div class="workflows-tool-list">
+        <Show when={runs()} fallback={<p class="workflows-empty">Loading…</p>}>
+          <Show when={runs()!.length} fallback={<p class="workflows-empty">No runs on this worktree.</p>}>
+            <div class="workflows-heading">Runs <span class="workflows-count">{runs()!.length}</span></div>
+            <ul class="workflows-rows workflows-runs" aria-label="Workflow runs">
+              <For each={runs()}>
+                {(run) => (
+                  <li
+                    class="workflows-row"
+                    role="button"
+                    tabindex="0"
+                    data-selected={run.id === selectedRunId() ? '' : undefined}
+                    onClick={() => setSelectedRunId(run.id)}
+                    onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && setSelectedRunId(run.id)}
+                  >
+                    <StatusDot tone={statusTone(run.status)} title={statusLabel(run.status)} />
+                    <span class="workflows-row-name">{run.name}</span>
+                    <span class="workflows-row-meta">{ago(run.createdAt, now())}</span>
+                  </li>
+                )}
+              </For>
+            </ul>
+            <Show when={detail()}>
+              <div class="workflows-heading">Steps <span class="workflows-count">{steps().length}</span></div>
+              <ul class="workflows-rows workflows-steps" aria-label="Workflow steps">
+                <For each={steps()}>
+                  {(candidate) => (
+                    <li
+                      class="workflows-row"
+                      role="button"
+                      tabindex="0"
+                      title={labelFor(candidate.kind)}
+                      data-selected={candidate.stepId === step()?.stepId ? '' : undefined}
+                      onClick={() => setChosenStepId(candidate.stepId)}
+                      onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && setChosenStepId(candidate.stepId)}
+                    >
+                      <StatusDot tone={statusTone(candidate.status)} />
+                      <span class="workflows-row-name">{candidate.name}</span>
+                      <span class="workflows-row-meta">
+                        <Show when={candidate.status !== 'done'}><span class="workflows-status">{statusLabel(candidate.status)}</span></Show>
+                        <span>{stepElapsed(candidate, now())}</span>
+                      </span>
+                    </li>
+                  )}
+                </For>
+              </ul>
+            </Show>
+          </Show>
+        </Show>
+        <Show when={selectedRun()}>
+          {(run) => (
+            <div class="workflows-footer" aria-label="Run status">
+              <StatusDot tone={statusTone(run().status)} />
+              <span>{statusLabel(run().status)}</span>
+              <span class="workflows-footer-elapsed">{runElapsed(run(), now())}</span>
+            </div>
+          )}
+        </Show>
+      </div>
+      <div class="workflows-tool-detail">
+        <Show when={detail()} fallback={<EmptyState icon="workflows" title="No run selected" body="Start one from the Workflows section." />}>
+          {(current) => <StepDetail run={current()} step={step()} tail={tails()[step()?.stepId ?? ''] ?? ''} now={now()} kindLabel={labelFor} />}
+        </Show>
+      </div>
+    </div>
+  )
+}

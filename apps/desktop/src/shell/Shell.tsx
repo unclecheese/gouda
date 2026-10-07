@@ -19,7 +19,7 @@ import { Editor, GoToFile } from './Editor.tsx'
 import { Notes } from './Notes.tsx'
 import { PullRequest } from './PullRequest.tsx'
 import { Terminal } from './Terminal.tsx'
-import { Workflows } from './Workflows.tsx'
+import { Workflows, WorkflowsTool } from './Workflows.tsx'
 import { GitHubSettings } from '@gouda/plugin-github/client/GitHubSettings.tsx'
 import { DockerStatus } from '@gouda/plugin-docker/client/DockerStatus.tsx'
 import { DatabaseSettings } from '@gouda/plugin-database/client/DatabaseSettings.tsx'
@@ -72,6 +72,7 @@ export function Shell() {
           dockerTool={() => <DockerTool />}
           database={() => <Database />}
           workflows={() => <Workflows />}
+          workflowsTool={() => <WorkflowsTool />}
           usage={() => <UsageMeter limits={app.limits()} />}
           onResumeSession={setResuming}
         />

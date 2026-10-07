@@ -6,6 +6,7 @@ import type { PlanLimit } from '@gouda/plugin-agents/contract/limits.ts'
 import { createDrafts } from '@gouda/plugin-agents/client/drafts.ts'
 import type { DatabaseAvailability } from '@gouda/plugin-database/contract.ts'
 import type { DockerWorktreeSummary } from '@gouda/plugin-docker/contract.ts'
+import type { WorkflowRunChanged } from '@gouda/plugin-workflows/contract.ts'
 import type { Toast } from '@gouda/ui/kit.tsx'
 import type { ApiClient } from '../api/client.ts'
 import { playNeedsInputChime } from './chime.ts'
@@ -83,6 +84,13 @@ function createApp(api: ApiClient) {
   const [databases, setDatabases] = createSignal<DatabaseAvailability>({})
   api.get<DatabaseAvailability>('/v1/database/available').then(setDatabases, () => {})
   const database = (worktreeId: string | undefined) => (worktreeId ? databases()[worktreeId] === true : false)
+  const [runWorktrees, setRunWorktrees] = createSignal<ReadonlySet<string>>(new Set())
+  const noteWorkflowRun = (worktreeId: string) => {
+    if (!runWorktrees().has(worktreeId)) setRunWorktrees(new Set([...runWorktrees(), worktreeId]))
+  }
+  api.get<string[]>('/v1/workflow-runs/worktrees').then((ids) => setRunWorktrees(new Set([...runWorktrees(), ...ids])), () => {})
+  /** Whether the worktree has workflow runs, which is when its Workflows tool shows. */
+  const workflowRuns = (worktreeId: string | undefined) => (worktreeId ? runWorktrees().has(worktreeId) : false)
   const unsubscribers = [
     api.on('projects:changed', () => void loadProjects().catch(fail)),
     api.on('worktrees:changed', () => void loadWorktrees().catch(fail)),
@@ -97,6 +105,7 @@ function createApp(api: ApiClient) {
     api.on('agents:limits', (next: PlanLimit[]) => setLimits(next)),
     api.on('docker:summaries', (next: DockerWorktreeSummary[]) => setDockerSummaries(next)),
     api.on('database:available', (next: DatabaseAvailability) => setDatabases(next)),
+    api.on('workflows:run-changed', (payload: WorkflowRunChanged) => noteWorkflowRun(payload.worktreeId)),
     api.on('agents:sessions-changed', () => void loadSessions().catch(fail)),
     api.on('git:status', (payload: { worktreeId: string; status: GitStatus }) => setData('git', payload.worktreeId, payload.status)),
     api.on('github:prs', (prs: Record<string, PullRequest>) => setData('prs', reconcile(prs))),
@@ -123,6 +132,8 @@ function createApp(api: ApiClient) {
     limits,
     docker,
     database,
+    workflowRuns,
+    noteWorkflowRun,
     editorRequests,
     sessionsFor,
     session,

@@ -1,7 +1,9 @@
-import { createEffect, createSignal, For, on, Show } from 'solid-js'
-import { Alert, Badge, Icon, IconButton } from '@gouda/ui/kit.tsx'
-import type { LoadedWorkflow, WorkflowLayer, WorkflowListing } from '../contract.ts'
+import { createEffect, createSignal, For, on, onCleanup, Show } from 'solid-js'
+import { Alert, Badge, Button, Icon, IconButton, StatusDot } from '@gouda/ui/kit.tsx'
+import type { LoadedWorkflow, WorkflowLayer, WorkflowListing, WorkflowRun, WorkflowRunDetail } from '../contract.ts'
 import { errorText, type WorkflowsApi } from './api.ts'
+import { ago, statusLabel, statusTone } from './run-display.ts'
+import { rememberRun } from './view-state.ts'
 import './workflows.css'
 
 const LAYER: Record<WorkflowLayer, { label: string; title: string }> = {
@@ -9,13 +11,25 @@ const LAYER: Record<WorkflowLayer, { label: string; title: string }> = {
   user: { label: 'personal', title: 'Saved on this computer' },
 }
 
+const RECENT_RUNS = 10
+
 const stepCount = (workflow: LoadedWorkflow) => `${workflow.steps.length} step${workflow.steps.length === 1 ? '' : 's'}`
 
-/** The Workflows section: the workflows the selected worktree can run, from its checkout and the home folder. */
-export function WorkflowsSection(props: { api: WorkflowsApi; worktreeId: string | null }) {
+/** The Workflows section: the workflows the selected worktree can run, from its checkout and the home folder, and recent runs everywhere. */
+export function WorkflowsSection(props: {
+  api: WorkflowsApi
+  worktreeId: string | null
+  worktreeName(id: string): string | undefined
+  /** Shows the worktree's Workflows tool, on the run it last chose. */
+  onOpenRun(worktreeId: string): void
+  onError(error: unknown): void
+}) {
   const [listing, setListing] = createSignal<WorkflowListing | null>(null)
   const [loading, setLoading] = createSignal(false)
   const [error, setError] = createSignal('')
+  const [starting, setStarting] = createSignal<string | null>(null)
+  const [recent, setRecent] = createSignal<WorkflowRun[] | null>(null)
+  const [recentFailed, setRecentFailed] = createSignal(false)
   let generation = 0
 
   const refresh = async () => {
@@ -40,6 +54,35 @@ export function WorkflowsSection(props: { api: WorkflowsApi; worktreeId: string 
     void refresh()
   }))
 
+  const loadRecent = () =>
+    props.api.get<WorkflowRun[]>(`/v1/workflow-runs?limit=${RECENT_RUNS}`).then(
+      (runs) => {
+        setRecent(runs)
+        setRecentFailed(false)
+      },
+      () => setRecentFailed(true),
+    )
+  void loadRecent()
+  onCleanup(props.api.on('workflows:run-changed', () => void loadRecent()))
+
+  const open = (run: Pick<WorkflowRun, 'id' | 'worktreeId'>) => {
+    rememberRun(run.worktreeId, run.id)
+    props.onOpenRun(run.worktreeId)
+  }
+
+  const start = async (workflow: LoadedWorkflow) => {
+    const worktreeId = props.worktreeId
+    if (!worktreeId || starting()) return
+    setStarting(workflow.id)
+    try {
+      open(await props.api.post<WorkflowRunDetail>(`/v1/worktrees/${encodeURIComponent(worktreeId)}/workflow-runs`, { workflowId: workflow.id }))
+    } catch (e) {
+      props.onError(e)
+    } finally {
+      setStarting(null)
+    }
+  }
+
   const workflows = () => listing()?.workflows ?? []
   const errors = () => listing()?.errors ?? []
   const count = () => workflows().length + errors().length
@@ -54,39 +97,68 @@ export function WorkflowsSection(props: { api: WorkflowsApi; worktreeId: string 
         </div>
       </div>
       <p class="workflows-help">A workflow is a list of steps Gouda runs for you in a worktree.</p>
-      <Show when={props.worktreeId} fallback={<p class="workflows-empty">Choose a project to see its workflows.</p>}>
-        <Show when={error()}>{(message) => <div class="workflows-alert"><Alert>{message()}</Alert></div>}</Show>
-        <Show when={count()} fallback={<Show when={!error()}><p class="workflows-empty">{loading() ? 'Loading…' : 'No workflows yet.'}</p></Show>}>
-          <ul class="workflows-rows" aria-label="Workflows">
-            <For each={workflows()}>
-              {(workflow) => (
-                <li class="workflows-row">
-                  <Icon name="workflows" size={13} class="workflows-row-icon" />
-                  <span class="workflows-row-name">{workflow.name}</span>
-                  <span class="workflows-row-meta">
-                    {stepCount(workflow)} · <span title={LAYER[workflow.layer].title}>{LAYER[workflow.layer].label}</span>
-                  </span>
-                </li>
-              )}
-            </For>
-            <For each={errors()}>
-              {(error) => (
-                <li class="workflows-row" data-error="">
-                  <Icon name="alert" size={13} class="workflows-row-icon" />
-                  <div class="workflows-row-text">
-                    <span class="workflows-row-name">{error.file}</span>
-                    <span class="workflows-row-reason">{error.message}</span>
-                  </div>
-                  <span class="workflows-row-meta">
-                    <Badge tone="warn">Can't read</Badge>
-                    <span title={LAYER[error.layer].title}>{LAYER[error.layer].label}</span>
-                  </span>
-                </li>
-              )}
-            </For>
-          </ul>
+      <div class="workflows-scroll">
+        <Show when={props.worktreeId} fallback={<p class="workflows-empty">Choose a project to see its workflows.</p>}>
+          <Show when={error()}>{(message) => <div class="workflows-alert"><Alert>{message()}</Alert></div>}</Show>
+          <Show when={count()} fallback={<Show when={!error()}><p class="workflows-empty">{loading() ? 'Loading…' : 'No workflows yet.'}</p></Show>}>
+            <ul class="workflows-rows" aria-label="Workflows">
+              <For each={workflows()}>
+                {(workflow) => (
+                  <li class="workflows-row">
+                    <Icon name="workflows" size={13} class="workflows-row-icon" />
+                    <span class="workflows-row-name">{workflow.name}</span>
+                    <span class="workflows-row-meta">
+                      {stepCount(workflow)} · <span title={LAYER[workflow.layer].title}>{LAYER[workflow.layer].label}</span>
+                    </span>
+                    <Button variant="quiet" icon="play" disabled={starting() != null} onClick={() => void start(workflow)}>Run…</Button>
+                  </li>
+                )}
+              </For>
+              <For each={errors()}>
+                {(error) => (
+                  <li class="workflows-row" data-error="">
+                    <Icon name="alert" size={13} class="workflows-row-icon" />
+                    <div class="workflows-row-text">
+                      <span class="workflows-row-name">{error.file}</span>
+                      <span class="workflows-row-reason">{error.message}</span>
+                    </div>
+                    <span class="workflows-row-meta">
+                      <Badge tone="warn">Can't read</Badge>
+                      <span title={LAYER[error.layer].title}>{LAYER[error.layer].label}</span>
+                    </span>
+                  </li>
+                )}
+              </For>
+            </ul>
+          </Show>
         </Show>
-      </Show>
+        <div class="workflows-heading">Recent runs</div>
+        <Show when={!recentFailed()} fallback={<div class="workflows-alert"><Alert>Couldn't load recent runs.</Alert></div>}>
+          <Show when={recent()?.length} fallback={<p class="workflows-empty">{recent() ? 'No runs yet.' : 'Loading…'}</p>}>
+            <ul class="workflows-rows" aria-label="Recent runs">
+              <For each={recent()}>
+                {(run) => (
+                  <li
+                    class="workflows-row workflows-recent"
+                    role="button"
+                    tabindex="0"
+                    onClick={() => open(run)}
+                    onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && open(run)}
+                  >
+                    <StatusDot tone={statusTone(run.status)} title={statusLabel(run.status)} />
+                    <span class="workflows-row-name">{run.name}</span>
+                    <span class="workflows-row-meta">
+                      <span>{props.worktreeName(run.worktreeId) ?? ''}</span>
+                      <span>{statusLabel(run.status)}</span>
+                      <span>{ago(run.createdAt, Date.now())}</span>
+                    </span>
+                  </li>
+                )}
+              </For>
+            </ul>
+          </Show>
+        </Show>
+      </div>
     </div>
   )
 }

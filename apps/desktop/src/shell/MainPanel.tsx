@@ -20,6 +20,7 @@ export type MainSlots = {
   dockerTool: () => JSX.Element
   database: () => JSX.Element
   workflows: () => JSX.Element
+  workflowsTool: () => JSX.Element
   usage: () => JSX.Element
   onResumeSession(worktree: Worktree): void
 }
@@ -120,6 +121,7 @@ export function MainPanel(props: MainSlots) {
                 <Match when={tool().id === 'terminal'}>{props.terminal()}</Match>
                 <Match when={tool().id === 'docker'}>{props.dockerTool()}</Match>
                 <Match when={tool().id === 'database'}>{props.database()}</Match>
+                <Match when={tool().id === 'workflows'}>{props.workflowsTool()}</Match>
               </Switch>
             </>
           )}
