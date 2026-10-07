@@ -6,6 +6,7 @@ import type { NotesApi } from './api.ts'
 import { createNotesModel, type NotesModel } from './model.ts'
 import './notes.css'
 
+const SCOPES: NoteScope[] = ['worktree', 'project', 'global']
 const NEW_NOTE_LABEL: Record<NoteScope, string> = { worktree: 'New worktree note', project: 'New project note', global: 'New note for everywhere' }
 const AUTHOR_LABEL: Record<NoteAuthor, string> = { user: '', agent: 'By agent', workflow: 'From a workflow' }
 
@@ -13,21 +14,35 @@ type Row = { note: NoteSummary; virtual?: boolean }
 
 const virtualScratchpad: NoteSummary = { slug: SCRATCHPAD_SLUG, title: 'Scratchpad', author: 'user', kind: 'scratch', included: true, updatedAt: 0 }
 
-export function NotesView(props: { api: NotesApi; worktreeId: string; onSaved(): void }) {
-  const model = createNotesModel({ api: props.api, worktreeId: props.worktreeId, onSaved: () => props.onSaved() })
-  const worktreeRows = (): Row[] => {
+export function NotesView(props: { api: NotesApi; worktreeId: string; projectId: string; onSaved(): void }) {
+  const model = createNotesModel({ api: props.api, worktreeId: props.worktreeId, projectId: props.projectId, onSaved: () => props.onSaved() })
+  const rowsOf = (scope: NoteScope): Row[] => {
+    const rows = model.shown(scope).map((note) => ({ note }))
+    if (scope !== 'worktree') return rows
     const scratchpad = model.scratchpad()
-    return [scratchpad ? { note: scratchpad } : { note: virtualScratchpad, virtual: true }, ...model.otherWorktreeNotes().map((note) => ({ note }))]
+    const first = scratchpad ? { note: scratchpad } : { note: virtualScratchpad, virtual: true }
+    return model.matches(first.note) ? [first, ...rows] : rows
   }
+  const count = () => SCOPES.reduce((sum, scope) => sum + rowsOf(scope).length, 0)
   return (
     <div class="notes">
       <div class="notes-list">
         <div class="notes-head">
           <Label>Notes</Label>
-          <span class="notes-count">{worktreeRows().length}</span>
+          <span class="notes-count">{count()}</span>
+          <input
+            class="g-input notes-filter"
+            type="search"
+            aria-label="Filter notes"
+            placeholder="Filter notes…"
+            spellcheck={false}
+            autocomplete="off"
+            value={model.filter()}
+            onInput={(e) => model.setFilter(e.currentTarget.value)}
+          />
         </div>
         <div class="notes-groups">
-          <Group model={model} scope="worktree" rows={worktreeRows()} />
+          <For each={SCOPES}>{(scope) => <Group model={model} scope={scope} rows={rowsOf(scope)} />}</For>
         </div>
       </div>
       <div class="notes-detail">
@@ -52,7 +67,6 @@ function Group(props: { model: NotesModel; scope: NoteScope; rows: Row[] }) {
           title={NEW_NOTE_LABEL[props.scope]}
           size={13}
           accent
-          disabled={!model.locationFor(props.scope)}
           onClick={() => void model.createIn(props.scope)}
         />
       </div>

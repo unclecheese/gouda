@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import type { Worktree } from '@gouda/protocol/domain.ts'
@@ -133,4 +133,50 @@ test('every change publishes notes:changed for the worktree', async () => {
   await svc.del(`${base}/watched`)
   await changed()
   events.close()
+})
+
+test('project and global notes live beside worktree notes', async () => {
+  const { project, base } = await setup()
+  const events = await svc.events()
+  const changed = () => events.next((m) => m.channel === 'notes:changed')
+  const projectBase = `/v1/projects/${project.id}/notes`
+
+  expect(await create(projectBase, 'Conventions')).toBe('conventions')
+  expect((await changed()).payload).toEqual({ scope: 'project', projectId: project.id })
+  expect(await create('/v1/notes', 'Shell tricks')).toBe('shell-tricks')
+  expect((await changed()).payload).toEqual({ scope: 'global' })
+  await svc.patch(`${projectBase}/conventions`, { body: 'Tabs, never spaces' })
+  await svc.post('/v1/notes/shell-tricks/title', { title: 'Shell' })
+
+  expect(readFileSync(join(svc.dataDir, 'notes', 'project', project.id, 'conventions.md'), 'utf8')).toMatch(/^---\ntitle: Conventions\nauthor: user\nkind: scratch\ncreatedAt: \d+\n---\nTabs, never spaces$/)
+  expect((await svc.get('/v1/notes/shell-tricks')).body).toMatchObject({ title: 'Shell', body: '' })
+  expect((await list(projectBase)).map((n) => n.slug)).toEqual(['conventions'])
+  expect((await list('/v1/notes')).map((n) => n.slug)).toEqual(['shell-tricks'])
+  expect(await list(base)).toEqual([])
+
+  expect((await svc.post(projectBase, { title: 'Scratchpad', scratchpad: true })).status).toBe(400)
+  expect((await svc.get('/v1/projects/nope/notes')).status).toBe(404)
+  expect((await svc.del('/v1/notes/shell-tricks')).status).toBe(204)
+  expect(await list('/v1/notes')).toEqual([])
+  events.close()
+})
+
+test('archiving keeps a worktree\'s notes and deleting it drops them', async () => {
+  const { worktree, base } = await setup()
+  await create(base, 'Keep me')
+  expect((await svc.post(`/v1/worktrees/${worktree.id}/archive`)).status).toBe(200)
+  expect((await list(base)).map((n) => n.slug)).toEqual(['keep-me'])
+  expect((await svc.del(`/v1/worktrees/${worktree.id}`)).status).toBe(204)
+  expect(existsSync(join(svc.dataDir, 'notes', 'worktree', worktree.id))).toBe(false)
+})
+
+test('removing a project drops its notes and its worktrees\' notes, and leaves global notes', async () => {
+  const { project, worktree, base } = await setup()
+  await create(base, 'Worktree note')
+  await create(`/v1/projects/${project.id}/notes`, 'Project note')
+  await create('/v1/notes', 'Global note')
+  expect((await svc.del(`/v1/projects/${project.id}`)).status).toBe(204)
+  expect(existsSync(join(svc.dataDir, 'notes', 'worktree', worktree.id))).toBe(false)
+  expect(existsSync(join(svc.dataDir, 'notes', 'project', project.id))).toBe(false)
+  expect((await list('/v1/notes')).map((n) => n.slug)).toEqual(['global-note'])
 })

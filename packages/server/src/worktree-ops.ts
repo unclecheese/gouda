@@ -18,6 +18,7 @@ const MAX_LOG = 64 * 1024
 const LOG_FLUSH_MS = 300
 
 export type WorktreeHook = (worktree: Worktree) => void | Promise<void>
+export type ProjectHook = (project: Project) => void | Promise<void>
 
 /**
  * `new` makes a branch and worktree, `branch` makes a worktree for a branch that has none,
@@ -47,6 +48,7 @@ function canonical(path: string): string {
 export class WorktreeOps {
   readonly #archiveHooks: WorktreeHook[] = []
   readonly #deleteHooks: WorktreeHook[] = []
+  readonly #removeProjectHooks: ProjectHook[] = []
   readonly #git: Git
   readonly #projects: ProjectStore
   readonly #worktrees: WorktreeStore
@@ -188,6 +190,11 @@ export class WorktreeOps {
     this.#deleteHooks.push(hook)
   }
 
+  /** Runs when a project is forgotten, after its worktrees' delete hooks: drop anything stored against it. */
+  onRemoveProject(hook: ProjectHook): void {
+    this.#removeProjectHooks.push(hook)
+  }
+
   async archive(id: string, options: { force?: boolean } = {}): Promise<Worktree> {
     const worktree = this.#worktrees.get(id)
     if (worktree.archivedAt != null) return worktree
@@ -262,10 +269,11 @@ export class WorktreeOps {
 
   /** Forgets a project: its worktrees' delete hooks run first, so nothing keeps running in them. Files stay on disk. */
   async removeProject(projectId: string): Promise<void> {
-    this.#projects.get(projectId)
+    const project = this.#projects.get(projectId)
     for (const worktree of this.#worktrees.list(projectId)) {
       for (const hook of this.#deleteHooks) await hook(worktree)
     }
+    for (const hook of this.#removeProjectHooks) await hook(project)
     this.#projects.remove(projectId)
   }
 

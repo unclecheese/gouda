@@ -1,5 +1,5 @@
 import { createSignal, onCleanup } from 'solid-js'
-import { SCRATCHPAD_SLUG, type Note, type NoteLocation, type NoteScope, type NoteSummary } from '../contract/notes.ts'
+import { SCRATCHPAD_SLUG, type Note, type NoteLocation, type NoteScope, type NotesChanged, type NoteSummary } from '../contract/notes.ts'
 import type { NotesApi } from './api.ts'
 import { noteDraft, type NoteDraft } from './drafts.ts'
 
@@ -8,6 +8,7 @@ export type Selected = { scope: NoteScope; slug: string; virtual?: boolean }
 export type NotesModelOptions = {
   api: NotesApi
   worktreeId: string
+  projectId: string
   onSaved(): void
 }
 
@@ -64,11 +65,12 @@ type Document = { location: NoteLocation; scope: NoteScope; slug: string; virtua
 
 /** Everything the Notes tool knows about one worktree's notes: the lists, the open note and its autosave. */
 export function createNotesModel(options: NotesModelOptions) {
-  const { api, worktreeId } = options
+  const { api, worktreeId, projectId } = options
   let disposed = false
   let ticket = 0
   let document: Document | null = null
   let scratchCreate: Promise<void> | null = null
+  let lastSave: Promise<unknown> | null = null
   let titleField: HTMLInputElement | undefined
 
   const [selected, setSelected] = createSignal<Selected | null>(null)
@@ -77,19 +79,28 @@ export function createNotesModel(options: NotesModelOptions) {
   const [preview, setPreview] = createSignal(false)
   const [saving, setSaving] = createSignal(false)
   const [error, setError] = createSignal('')
-  const [worktreeNotes, setWorktreeNotes] = createSignal<NoteSummary[]>([])
+  const [filter, setFilter] = createSignal('')
+  const lists = {
+    worktree: createSignal<NoteSummary[]>([]),
+    project: createSignal<NoteSummary[]>([]),
+    global: createSignal<NoteSummary[]>([]),
+  }
+  const notesIn = (scope: NoteScope) => lists[scope][0]()
 
-  const locationFor = (scope: NoteScope): NoteLocation | null => (scope === 'worktree' ? { scope, worktreeId } : null)
+  const locationFor = (scope: NoteScope): NoteLocation =>
+    scope === 'worktree' ? { scope, worktreeId } : scope === 'project' ? { scope, projectId } : { scope }
 
   const refetch = async (scope: NoteScope) => {
-    const location = locationFor(scope)
-    if (!location) return
-    const notes = await api.get<NoteSummary[]>(listPath(location)).catch(() => [])
-    if (!disposed) setWorktreeNotes(notes)
+    const notes = await api.get<NoteSummary[]>(listPath(locationFor(scope))).catch(() => [])
+    if (!disposed) lists[scope][1](notes)
   }
 
-  const scratchpad = () => worktreeNotes().find((n) => n.slug === SCRATCHPAD_SLUG)
-  const otherWorktreeNotes = () => worktreeNotes().filter((n) => n.slug !== SCRATCHPAD_SLUG)
+  const matches = (note: NoteSummary) => {
+    const needle = filter().trim().toLowerCase()
+    return !needle || note.title.toLowerCase().includes(needle) || note.slug.toLowerCase().includes(needle)
+  }
+  const scratchpad = () => notesIn('worktree').find((n) => n.slug === SCRATCHPAD_SLUG)
+  const shown = (scope: NoteScope) => notesIn(scope).filter((n) => (scope !== 'worktree' || n.slug !== SCRATCHPAD_SLUG) && matches(n))
   const isActive = (scope: NoteScope, slug: string) => selected()?.scope === scope && selected()?.slug === slug
 
   const adopt = (next: Omit<Document, 'release'>) => {
@@ -106,11 +117,14 @@ export function createNotesModel(options: NotesModelOptions) {
     if (target.virtual) return ensureScratchpad()
     const at = ticket
     if (!disposed) setSaving(true)
-    const result = await target.draft.save(api)
+    const pending = target.draft.save(api)
+    const joined = pending === lastSave
+    lastSave = pending
+    const result = await pending
     if (!live(at)) return
     setSaving(false)
     setError(result.error)
-    if (notify && result.sent && !result.error) options.onSaved()
+    if (notify && !joined && result.sent && !result.error) options.onSaved()
   }
 
   async function saveTitle() {
@@ -126,6 +140,7 @@ export function createNotesModel(options: NotesModelOptions) {
   function flush() {
     scheduleSave.flush()
     scheduleTitle.flush()
+    document?.draft.flushRecovery()
   }
 
   /** The scratchpad file is written on the first keystroke, not when the row is offered. */
@@ -158,6 +173,7 @@ export function createNotesModel(options: NotesModelOptions) {
     ticket++
     setPreview(false)
     if (scratchpad()) return void open('worktree', SCRATCHPAD_SLUG)
+    scratchCreate = null
     const location: NoteLocation = { scope: 'worktree', worktreeId }
     const draft = noteDraft(notePath(location, SCRATCHPAD_SLUG))
     adopt({ location, scope: 'worktree', slug: SCRATCHPAD_SLUG, virtual: true, draft })
@@ -165,12 +181,12 @@ export function createNotesModel(options: NotesModelOptions) {
     setTitle(draft.title ?? 'Scratchpad')
     setBody(draft.body ?? '')
     setSaving(false)
-    setError('')
+    setError(draft.error)
   }
 
   async function open(scope: NoteScope, slug: string) {
     const location = locationFor(scope)
-    if (disposed || !location) return
+    if (disposed) return
     flush()
     const at = ++ticket
     try {
@@ -185,7 +201,7 @@ export function createNotesModel(options: NotesModelOptions) {
       setBody(draft.body ?? note.body)
       setTitle(draft.title ?? note.title)
       setSaving(false)
-      setError('')
+      setError(draft.error)
       rememberSelection(worktreeId, { scope, slug })
     } catch (failure) {
       if (live(at)) setError(messageOf(failure))
@@ -194,7 +210,7 @@ export function createNotesModel(options: NotesModelOptions) {
 
   async function createIn(scope: NoteScope) {
     const location = locationFor(scope)
-    if (disposed || !location) return
+    if (disposed) return
     flush()
     const at = ++ticket
     try {
@@ -213,7 +229,7 @@ export function createNotesModel(options: NotesModelOptions) {
 
   async function remove(scope: NoteScope, slug: string) {
     const location = locationFor(scope)
-    if (disposed || !location) return
+    if (disposed) return
     flush()
     const at = ++ticket
     const path = notePath(location, slug)
@@ -247,14 +263,21 @@ export function createNotesModel(options: NotesModelOptions) {
     setPreview(next === 'preview')
   }
 
-  void refetch('worktree').then(() => {
+  void Promise.all([refetch('worktree'), refetch('project'), refetch('global')]).then(() => {
     if (disposed) return
     const remembered = rememberedSelection(worktreeId)
-    if (remembered && worktreeNotes().some((n) => n.slug === remembered.slug)) void open(remembered.scope, remembered.slug)
+    if (remembered && notesIn(remembered.scope).some((n) => n.slug === remembered.slug)) void open(remembered.scope, remembered.slug)
     else landScratchpad()
   })
 
+  const ours = (changed: NotesChanged) =>
+    changed.scope === 'global' || (changed.scope === 'worktree' ? changed.worktreeId === worktreeId : changed.projectId === projectId)
+  const offChanged = api.on('notes:changed', (changed: NotesChanged) => {
+    if (ours(changed)) void refetch(changed.scope)
+  })
+
   onCleanup(() => {
+    offChanged()
     flush()
     disposed = true
     document?.release()
@@ -267,10 +290,12 @@ export function createNotesModel(options: NotesModelOptions) {
     preview,
     saving,
     error,
+    filter,
+    setFilter,
+    matches,
     scratchpad,
-    otherWorktreeNotes,
+    shown,
     isActive,
-    locationFor,
     titleRef: (element: HTMLInputElement) => (titleField = element),
     flush,
     switchView,

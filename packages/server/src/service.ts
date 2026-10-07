@@ -16,7 +16,7 @@ import { findIcon, iconDataUrl } from './project-icons.ts'
 import { ProjectStore } from './projects.ts'
 import { WorktreeStore } from './worktrees.ts'
 import { GitStatusObserver } from './git-status.ts'
-import { WorktreeOps, type WorktreeHook } from './worktree-ops.ts'
+import { WorktreeOps, type ProjectHook, type WorktreeHook } from './worktree-ops.ts'
 
 export type ServiceContext = {
   app: Hono
@@ -34,6 +34,7 @@ export type ServiceContext = {
   onClose(fn: () => void | Promise<void>): void
   onArchive(hook: WorktreeHook): void
   onDelete(hook: WorktreeHook): void
+  onRemoveProject(hook: ProjectHook): void
   /** Serves authenticated WebSocket connections whose path matches `pattern`. */
   onSocket(pattern: RegExp, handler: SocketHandler): void
 }
@@ -152,6 +153,7 @@ export function createService(options: ServiceOptions) {
     onClose: (fn) => void closers.push(fn),
     onArchive: (hook) => worktreeOps.onArchive(hook),
     onDelete: (hook) => worktreeOps.onDelete(hook),
+    onRemoveProject: (hook) => worktreeOps.onRemoveProject(hook),
     onSocket: (pattern, handler) => void sockets.push({ pattern, handler }),
   }
   const ready = (async () => {

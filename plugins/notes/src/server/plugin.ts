@@ -17,8 +17,6 @@ export function notesPlugin(): ServerPlugin {
       const store = new NotesStore(join(ctx.dataDir, 'notes'), (location) => ctx.events.publish('notes:changed', location))
       const { app } = ctx
 
-      const worktreeAt = (c: Context): NoteLocation => ({ scope: 'worktree', worktreeId: ctx.worktrees.get(c.req.param('id')!).id })
-
       const routes = (base: string, locate: (c: Context) => NoteLocation) => {
         app.get(base, async (c) => c.json(await store.list(locate(c))))
         app.post(base, async (c) => {
@@ -49,7 +47,12 @@ export function notesPlugin(): ServerPlugin {
         })
       }
 
-      routes('/v1/worktrees/:id/notes', worktreeAt)
+      routes('/v1/worktrees/:id/notes', (c) => ({ scope: 'worktree', worktreeId: ctx.worktrees.get(c.req.param('id')!).id }))
+      routes('/v1/projects/:id/notes', (c) => ({ scope: 'project', projectId: ctx.projects.get(c.req.param('id')!).id }))
+      routes('/v1/notes', () => ({ scope: 'global' }))
+
+      ctx.onDelete((worktree) => store.clear({ scope: 'worktree', worktreeId: worktree.id }))
+      ctx.onRemoveProject((project) => store.clear({ scope: 'project', projectId: project.id }))
     },
   }
 }

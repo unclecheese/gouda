@@ -6,7 +6,7 @@ export function Notes() {
   const app = useApp()
   return (
     <Show when={app.worktree()?.id} keyed>
-      {(worktreeId) => <NotesView api={app.api} worktreeId={worktreeId} onSaved={() => app.notify('info', 'Note saved')} />}
+      {(worktreeId) => <NotesView api={app.api} worktreeId={worktreeId} projectId={app.worktree()!.projectId} onSaved={() => app.notify('info', 'Note saved')} />}
     </Show>
   )
 }
