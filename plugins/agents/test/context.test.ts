@@ -148,7 +148,7 @@ test('include picks the sections in the block, and a section reads the same eith
   expect((await contextOf(svc, worktree, '?include=')).block).toBe(`${heading(worktree)}\n\n## a\n- a one`)
 })
 
-test('budgets cap the items and trim each body and detail to its bytes', async () => {
+test('budgets cap the items, trim each body and detail to its bytes, or keep only the labels', async () => {
   const many = (n: number, body: string): ContextItem[] =>
     Array.from({ length: n }, (_, i) => ({ id: `${i}`, kind: 'k', label: `item ${i}`, body, details: [body] }))
   const { svc } = await boot([
@@ -162,7 +162,7 @@ test('budgets cap the items and trim each body and detail to its bytes', async (
   expect(tail!.compact).toBe('## tail\n- item 0: ééé…\n- item 1: ééé…')
   expect(marker!.omitted).toBe(3)
   expect(marker!.compact).toBe('## marker\n- item 0: kept whole\n- … 3 more omitted')
-  expect(index!.items.map((item) => item.body)).toEqual([undefined, undefined])
+  expect(index!.items.map((item) => [item.body, item.details])).toEqual([[undefined, undefined], [undefined, undefined]])
   expect(index!.compact).toBe('## index\n- item 0\n- item 1')
 })
 

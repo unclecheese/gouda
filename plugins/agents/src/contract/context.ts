@@ -4,7 +4,7 @@ export const MAX_CONTEXT_BYTES = 512 * 1024
 /**
  * How a section trims what its provider returns. Every rule keeps at most `maxItems` items.
  * `truncate-tail` cuts each body and detail to `maxBytesPerItem`; `omit-with-marker` does the same and
- * also tells Claude how many items were left out; `index-only` keeps labels and drops bodies.
+ * also tells Claude how many items were left out; `index-only` keeps only labels, dropping bodies and details.
  */
 export type ContextOverflow = 'truncate-tail' | 'index-only' | 'omit-with-marker'
 
