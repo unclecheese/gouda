@@ -29,8 +29,8 @@ const SEARCH = `POST ${E}/search`
 const found: SearchResult = {
   truncated: false,
   files: [
-    { path: 'src/a.ts', hits: [{ line: 1, col: 14, endCol: 20, preview: 'export const needle = 1' }, { line: 3, col: 9, endCol: 15, preview: '    use(needle)' }] },
-    { path: 'README.md', hits: [{ line: 2, col: 3, endCol: 9, preview: 'a needle here' }] },
+    { path: 'src/a.ts', hits: [{ line: 1, matches: [{ col: 14, endCol: 20 }], preview: 'export const needle = 1' }, { line: 3, matches: [{ col: 9, endCol: 15 }, { col: 17, endCol: 23 }], preview: '    use(needle, needle)' }] },
+    { path: 'README.md', hits: [{ line: 2, matches: [{ col: 3, endCol: 9 }], preview: 'a needle here' }] },
   ],
 }
 
@@ -38,7 +38,7 @@ const files = {
   [list('')]: listing(['src', true], ['README.md']),
   [list('src')]: listing(['a.ts']),
   [read('README.md')]: { text: '# Alpha\na needle here\n' },
-  [read('src/a.ts')]: { text: 'export const needle = 1\n\nuse(needle)\n' },
+  [read('src/a.ts')]: { text: 'export const needle = 1\n\nuse(needle, needle)\n' },
   [SEARCH]: () => found,
 }
 
@@ -76,7 +76,7 @@ test('the Search tab sits beside Files, and both keep their state while the othe
   expect(within(screen.getByRole('region', { name: 'Files' })).getByRole('button', { name: 'src' }).getAttribute('aria-expanded')).toBe('true')
 })
 
-test('typing searches once it pauses, then lists hits per file with counts and the match marked', async () => {
+test('typing searches once it pauses, then lists a row per matching line, with counts and every match marked', async () => {
   const fake = await mountSearch()
   type('n')
   type('nee')
@@ -84,12 +84,12 @@ test('typing searches once it pauses, then lists hits per file with counts and t
   await new Promise((resolve) => setTimeout(resolve, 100))
   expect(searches(fake.calls)).toEqual([])
   await waitFor(() => expect(searches(fake.calls)).toEqual([{ query: 'needle', opts: { caseSensitive: false, wholeWord: false, regex: false } }]))
-  await waitFor(() => expect(status()).toBe('3 results in 2 files'))
+  await waitFor(() => expect(status()).toBe('4 results in 2 files'))
   const group = screen.getByRole('group', { name: 'src/a.ts' })
-  expect(within(group).getByText('2')).toBeTruthy()
+  expect(group.querySelector('.g-badge')!.textContent).toBe('3')
   const hits = within(group).getAllByTitle(/^Open/)
-  expect(hits.map((h) => h.textContent)).toEqual(['1export const needle = 1', '3use(needle)'])
-  expect([...group.querySelectorAll('mark')].map((m) => m.textContent)).toEqual(['needle', 'needle'])
+  expect(hits.map((h) => h.textContent)).toEqual(['1export const needle = 1', '3use(needle, needle)'])
+  expect([...hits[1]!.querySelectorAll('mark')].map((m) => m.textContent)).toEqual(['needle', 'needle'])
   expect(within(screen.getByRole('group', { name: 'README.md' })).getByText('1')).toBeTruthy()
 })
 
@@ -118,9 +118,9 @@ test('a new query cancels the one in flight, whose results never show', async ()
   await waitFor(() => expect(pending).toHaveLength(2))
   expect(pending[0]!.signal!.aborted).toBe(true)
   expect(pending[1]!.signal!.aborted).toBe(false)
-  pending[0]!.resolve({ truncated: false, files: [{ path: 'stale.ts', hits: [{ line: 1, col: 1, endCol: 4, preview: 'old' }] }] })
+  pending[0]!.resolve({ truncated: false, files: [{ path: 'stale.ts', hits: [{ line: 1, matches: [{ col: 1, endCol: 4 }], preview: 'old' }] }] })
   pending[1]!.resolve(found)
-  await waitFor(() => expect(status()).toBe('3 results in 2 files'))
+  await waitFor(() => expect(status()).toBe('4 results in 2 files'))
   expect(screen.queryByRole('group', { name: 'stale.ts' })).toBeNull()
   expect(searches(fake.calls).map((s) => s.query)).toEqual(['old', 'needle'])
 })

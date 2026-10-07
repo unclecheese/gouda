@@ -48,20 +48,19 @@ function hangingRipgrep() {
   return { script, started, alive, exited }
 }
 
-test('a search is case-insensitive and literal by default, grouped per file with 1-based columns', async () => {
+test('a search is case-insensitive and literal by default, one hit per line grouped per file, with 1-based columns', async () => {
   const { search } = await setup()
   const res = await svc.post(search, { query: 'needle' })
   expect(res.status).toBe(200)
   expect(sorted(res.body as SearchResult)).toEqual({
     truncated: false,
     files: [
-      { path: 'b.txt', hits: [{ line: 1, col: 3, endCol: 9, preview: 'a needle in a haystack' }] },
+      { path: 'b.txt', hits: [{ line: 1, matches: [{ col: 3, endCol: 9 }], preview: 'a needle in a haystack' }] },
       {
         path: 'src/a.ts',
         hits: [
-          { line: 1, col: 14, endCol: 20, preview: 'export const Needle = 1' },
-          { line: 2, col: 7, endCol: 13, preview: 'const needles = [Needle]' },
-          { line: 2, col: 18, endCol: 24, preview: 'const needles = [Needle]' },
+          { line: 1, matches: [{ col: 14, endCol: 20 }], preview: 'export const Needle = 1' },
+          { line: 2, matches: [{ col: 7, endCol: 13 }, { col: 18, endCol: 24 }], preview: 'const needles = [Needle]' },
         ],
       },
     ],
@@ -71,7 +70,7 @@ test('a search is case-insensitive and literal by default, grouped per file with
 test('match case, whole word and regex narrow the search', async () => {
   const { search } = await setup()
   const hits = async (opts: object, query = 'Needle') =>
-    sorted((await svc.post(search, { query, opts })).body as SearchResult).files.flatMap((f) => f.hits.map((h) => `${f.path}:${h.line}:${h.col}`))
+    sorted((await svc.post(search, { query, opts })).body as SearchResult).files.flatMap((f) => f.hits.flatMap((h) => h.matches.map((m) => `${f.path}:${h.line}:${m.col}`)))
   expect(await hits({ caseSensitive: true })).toEqual(['src/a.ts:1:14', 'src/a.ts:2:18'])
   expect(await hits({ wholeWord: true }, 'needle')).toEqual(['b.txt:1:3', 'src/a.ts:1:14', 'src/a.ts:2:18'])
   expect(await hits({}, 'need.e')).toEqual([])
@@ -82,7 +81,7 @@ test('columns count UTF-16 code units, not bytes', async () => {
   const { repo, search } = await setup()
   writeFileSync(join(repo, 'emoji.txt'), '🙂 café needle\n')
   const result = (await svc.post(search, { query: 'needle', opts: { caseSensitive: true } })).body as SearchResult
-  expect(result.files.find((f) => f.path === 'emoji.txt')?.hits).toEqual([{ line: 1, col: 9, endCol: 15, preview: '🙂 café needle' }])
+  expect(result.files.find((f) => f.path === 'emoji.txt')?.hits).toEqual([{ line: 1, matches: [{ col: 9, endCol: 15 }], preview: '🙂 café needle' }])
 })
 
 test('a search stops at 2000 matches and says it was truncated', async () => {
@@ -97,7 +96,7 @@ test('previews are cut to 300 characters', async () => {
   const { repo, search } = await setup()
   writeFileSync(join(repo, 'long.txt'), `${'x'.repeat(400)}needle\n`)
   const hit = ((await svc.post(search, { query: 'needle' })).body as SearchResult).files.find((f) => f.path === 'long.txt')!.hits[0]!
-  expect(hit).toEqual({ line: 1, col: 401, endCol: 407, preview: 'x'.repeat(300) })
+  expect(hit).toEqual({ line: 1, matches: [{ col: 401, endCol: 407 }], preview: 'x'.repeat(300) })
 })
 
 test('ignored files are not searched, untracked ones are', async () => {

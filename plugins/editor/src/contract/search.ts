@@ -3,12 +3,15 @@ export type SearchOptions = { caseSensitive?: boolean; wholeWord?: boolean; rege
 /** The body of `POST …/editor/search`. A blank query finds nothing. */
 export type SearchQuery = { query: string; opts?: SearchOptions }
 
-/** One match. `col` and `endCol` are 1-based UTF-16 columns into `line`; `preview` is the line, cut to 300 characters. */
-export type SearchHit = { line: number; col: number; endCol: number; preview: string }
+/** Where a match sits on its line: 1-based UTF-16 columns, `endCol` just past it. */
+export type SearchMatch = { col: number; endCol: number }
+
+/** A line with at least one match, each match in order. `preview` is the line, cut to 300 characters. */
+export type SearchHit = { line: number; matches: SearchMatch[]; preview: string }
 
 export type FileHits = { path: string; hits: SearchHit[] }
 
-/** Matches grouped by file, in ripgrep's order. `truncated` when the search stopped at 2000 matches. */
+/** Matching lines grouped by file, in ripgrep's order. `truncated` when the search stopped at 2000 matches. */
 export type SearchResult = { files: FileHits[]; truncated: boolean }
 
 /**
