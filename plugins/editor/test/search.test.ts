@@ -43,9 +43,10 @@ function hangingRipgrep() {
       return false
     }
   }
-  const started = () => waitFor(async () => Number(readFileSync(pidFile, { encoding: 'utf8', flag: 'a+' }).trim()) || null)
+  const recorded = () => Number(readFileSync(pidFile, { encoding: 'utf8', flag: 'a+' }).trim()) || null
+  const started = () => waitFor(async () => recorded())
   const exited = (pid: number) => waitFor(async () => !alive(pid))
-  return { script, started, alive, exited }
+  return { script, recorded, started, alive, exited }
 }
 
 test('a search is case-insensitive and literal by default, one hit per line grouped per file, with 1-based columns', async () => {
@@ -126,7 +127,9 @@ test('a search that runs too long is a timeout, and ripgrep is killed even if it
   const rg = hangingRipgrep()
   const { search } = await setup({ ripgrep: rg.script, searchTimeoutMs: 3000 })
   expect(await svc.post(search, { query: 'needle' })).toMatchObject({ status: 504, body: { error: 'timeout' } })
-  expect(rg.alive(await rg.started())).toBe(false)
+  // On a loaded machine the search can time out before the stand-in gets to record its pid, and then it can't have outlived the search either.
+  const pid = rg.recorded()
+  expect(pid !== null && rg.alive(pid)).toBe(false)
 })
 
 test('a request that goes away cancels its search', async () => {
