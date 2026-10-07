@@ -3,11 +3,13 @@ import { agentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
 import { changesPlugin } from '@gouda/plugin-changes/server/plugin.ts'
 import { databasePlugin } from '@gouda/plugin-database/server/plugin.ts'
 import { dockerPlugin } from '@gouda/plugin-docker/server/plugin.ts'
+import { editorPlugin } from '@gouda/plugin-editor/server/plugin.ts'
 import { githubPlugin } from '@gouda/plugin-github/server/plugin.ts'
 import { notesPlugin } from '@gouda/plugin-notes/server/plugin.ts'
 import { terminalPlugin } from '@gouda/plugin-terminal/server/plugin.ts'
 
 export const plugins = (): ServerPlugin[] => {
   const notes = notesPlugin()
-  return [agentsPlugin({ sections: [notes.contextSection] }), changesPlugin(), terminalPlugin(), githubPlugin(), notes, dockerPlugin(), databasePlugin()]
+  const github = githubPlugin()
+  return [agentsPlugin({ sections: [github.contextSection, notes.contextSection] }), changesPlugin(), terminalPlugin(), github, notes, dockerPlugin(), editorPlugin(), databasePlugin()]
 }

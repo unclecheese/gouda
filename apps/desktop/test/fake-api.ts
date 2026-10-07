@@ -23,6 +23,11 @@ export function fakeApi(given: Record<string, unknown>) {
       if (routes[`POST ${path}`] instanceof Error) throw routes[`POST ${path}`]
       return (routes[`POST ${path}`] ?? null) as T
     },
+    async put<T>(path: string, body: unknown) {
+      calls.push({ method: 'PUT', path, body })
+      if (routes[`PUT ${path}`] instanceof Error) throw routes[`PUT ${path}`]
+      return (routes[`PUT ${path}`] ?? null) as T
+    },
     async patch<T>(path: string, body: unknown) {
       calls.push({ method: 'PATCH', path, body })
       if (routes[`PATCH ${path}`] instanceof Error) throw routes[`PATCH ${path}`]

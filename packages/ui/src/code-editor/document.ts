@@ -1,0 +1,195 @@
+import { basicSetup } from 'codemirror'
+import { Compartment, EditorState, Prec, type Extension, type Text, type TransactionSpec } from '@codemirror/state'
+import { EditorView, keymap } from '@codemirror/view'
+import { createSignal, type Accessor } from 'solid-js'
+import { languageFor } from './language.ts'
+import { codeTheme } from './theme.ts'
+
+/** How long typing has to pause before a dirty document saves itself. */
+export const AUTOSAVE_MS = 1500
+
+/** Where a document's text comes from and goes back to. */
+export type CodeDocumentSource = {
+  /** The text as the source holds it now. */
+  text: string
+  /** Picks the grammar by file name, e.g. `src/app.ts` or `scratch.sql`. Plain text when absent or unknown. */
+  path?: string
+  /** Writes the text back. A rejection keeps the document dirty and shows up in `error`. */
+  save(text: string): Promise<unknown>
+}
+
+export type ReplaceOptions = {
+  /** Replace only if the document still reads exactly this, so a programmatic write can't clobber an edit made meanwhile. */
+  expectedText?: string
+  /** The new text is what the source now holds (a reload), so the document is clean afterwards. */
+  saved?: boolean
+}
+
+const language = new Compartment()
+const host = new Compartment()
+
+/** The compartment `CodeEditor` fills with its own extensions whenever it shows a document. */
+export const hostExtensions = host
+
+/**
+ * One document's text, undo history and grammar, kept while no editor shows it, and its autosave:
+ * an edit saves after `AUTOSAVE_MS` of quiet, and blur, ⌘S, switching away or closing save at once.
+ */
+export class CodeDocument {
+  readonly key: string
+  readonly path: string | undefined
+  readonly dirty: Accessor<boolean>
+  readonly saving: Accessor<boolean>
+  /** Why the last save failed, until one succeeds. */
+  readonly error: Accessor<string | null>
+  readonly #save: (text: string) => Promise<unknown>
+  readonly #setDirty: (dirty: boolean) => void
+  readonly #setSaving: (saving: boolean) => void
+  readonly #setError: (error: string | null) => void
+  #state: EditorState
+  #saved: Text
+  #view: EditorView | null = null
+  #timer: ReturnType<typeof setTimeout> | undefined
+  #pending: Promise<void> | null = null
+
+  constructor(key: string, source: CodeDocumentSource) {
+    this.key = key
+    this.path = source.path
+    this.#save = source.save
+    const [dirty, setDirty] = createSignal(false)
+    const [saving, setSaving] = createSignal(false)
+    const [error, setError] = createSignal<string | null>(null)
+    this.dirty = dirty
+    this.saving = saving
+    this.error = error
+    this.#setDirty = setDirty
+    this.#setSaving = setSaving
+    this.#setError = setError
+    this.#state = EditorState.create({ doc: source.text, extensions: this.#extensions(source.text) })
+    this.#saved = this.#state.doc
+    if (source.path) {
+      void languageFor(source.path, source.text.length).then((grammar) => this.#dispatch({ effects: language.reconfigure(grammar) }))
+    }
+  }
+
+  /** The current editor state: text, selection and history. */
+  get state(): EditorState {
+    return this.#state
+  }
+
+  text(): string {
+    return this.#state.sliceDoc()
+  }
+
+  /**
+   * Replaces the whole text as one undoable edit. Returns false, changing nothing, when
+   * `expectedText` is given and the document no longer matches it.
+   */
+  replace(text: string, options: ReplaceOptions = {}): boolean {
+    if (options.expectedText !== undefined && this.text() !== options.expectedText) return false
+    const transaction = this.#state.update({ changes: { from: 0, to: this.#state.doc.length, insert: text } })
+    if (options.saved) this.#saved = transaction.state.doc
+    if (this.#view) this.#view.dispatch(transaction)
+    else this.#apply(transaction.state, transaction.docChanged)
+    if (options.saved) this.#setDirty(this.#isDirty())
+    return true
+  }
+
+  /** Saves now if dirty. Resolves once the text on screen at the call is saved; rejects if a save fails. */
+  flush(): Promise<void> {
+    clearTimeout(this.#timer)
+    if (this.#pending) return this.#pending.then(() => this.flush())
+    if (!this.#isDirty()) return Promise.resolve()
+    const submitted = this.#state.doc
+    this.#setSaving(true)
+    this.#pending = this.#save(this.text()).then(
+      () => {
+        this.#saved = submitted
+        this.#setError(null)
+      },
+      (error: unknown) => {
+        this.#setError(error instanceof Error ? error.message : String(error))
+        throw error
+      },
+    ).finally(() => {
+      this.#pending = null
+      this.#setSaving(false)
+      this.#setDirty(this.#isDirty())
+    })
+    return this.#pending
+  }
+
+  /** `CodeEditor` hands its view over while it shows this document, and takes the state from here. */
+  attach(view: EditorView): EditorState {
+    this.#view = view
+    return this.#state
+  }
+
+  detach(view: EditorView): void {
+    if (this.#view === view) this.#view = null
+  }
+
+  #extensions(text: string): Extension {
+    const flush = () => void this.flush().catch(() => {})
+    return [
+      basicSetup,
+      codeTheme,
+      text.includes('\r\n') ? EditorState.lineSeparator.of('\r\n') : [],
+      language.of([]),
+      host.of([]),
+      Prec.high(keymap.of([{ key: 'Mod-s', preventDefault: true, run: () => (flush(), true) }])),
+      EditorView.domEventHandlers({ blur: flush }),
+      EditorView.updateListener.of((update) => {
+        if (update.view === this.#view) this.#apply(update.state, update.docChanged)
+      }),
+    ]
+  }
+
+  #dispatch(spec: TransactionSpec): void {
+    if (this.#view) this.#view.dispatch(spec)
+    else this.#state = this.#state.update(spec).state
+  }
+
+  #apply(state: EditorState, docChanged: boolean): void {
+    this.#state = state
+    if (!docChanged) return
+    const dirty = this.#isDirty()
+    this.#setDirty(dirty)
+    clearTimeout(this.#timer)
+    if (dirty) this.#timer = setTimeout(() => void this.flush().catch(() => {}), AUTOSAVE_MS)
+  }
+
+  #isDirty(): boolean {
+    return !this.#state.doc.eq(this.#saved)
+  }
+}
+
+/** Documents kept by key, so switching between them keeps each one's text and undo history. */
+export type DocumentPool = {
+  get(key: string): CodeDocument | undefined
+  /** The pooled document for `key`, created from `source` the first time. */
+  open(key: string, source: CodeDocumentSource): CodeDocument
+  /** Saves and drops a document. Rejects, keeping it, if the save fails. */
+  close(key: string): Promise<void>
+  /** Saves every dirty document. */
+  flushAll(): Promise<void>
+}
+
+export function createDocumentPool(): DocumentPool {
+  const documents = new Map<string, CodeDocument>()
+  return {
+    get: (key) => documents.get(key),
+    open(key, source) {
+      let document = documents.get(key)
+      if (!document) documents.set(key, (document = new CodeDocument(key, source)))
+      return document
+    },
+    async close(key) {
+      await documents.get(key)?.flush()
+      documents.delete(key)
+    },
+    async flushAll() {
+      await Promise.all([...documents.values()].map((document) => document.flush()))
+    },
+  }
+}

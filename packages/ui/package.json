@@ -9,7 +9,14 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "solid-js": "catalog:",
-    "@gouda/protocol": "workspace:*"
+    "@codemirror/commands": "catalog:",
+    "@codemirror/language": "catalog:",
+    "@codemirror/language-data": "catalog:",
+    "@codemirror/state": "catalog:",
+    "@codemirror/view": "catalog:",
+    "@gouda/protocol": "workspace:*",
+    "@lezer/highlight": "catalog:",
+    "codemirror": "catalog:",
+    "solid-js": "catalog:"
   }
 }

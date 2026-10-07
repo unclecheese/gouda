@@ -128,6 +128,56 @@ test('"What Claude gets" shows the exact block and its size', async () => {
   expect(within(preview).getByText((_, el) => el?.tagName === 'PRE' && el.textContent === '# Worktree: checkout (Alpha · checkout)\n\n## Notes')).toBeTruthy()
 })
 
+const pr = (extra: Partial<ContextSectionState> = {}): ContextSectionState => ({
+  id: 'pr', label: 'Pull request', defaultIncluded: false, included: false,
+  budget: { maxItems: 1, maxBytesPerItem: 4000, overflow: 'truncate-tail' },
+  items: [{ id: '7', kind: 'pull request', label: '#7 Checkout' }],
+  compact: '## Pull request\n#7 Checkout',
+  omitted: 0,
+  ...extra,
+})
+
+const preview = async () => {
+  const fold = await screen.findByRole('region', { name: 'What Claude gets' })
+  fireEvent.click(within(fold).getByRole('button', { name: /What Claude gets/ }))
+  return () => fold.querySelector('pre')?.textContent
+}
+
+const includeBox = async (label: string) =>
+  within(await fold(label)).getByRole('checkbox', { name: `Include ${label} in Claude's context` }) as HTMLInputElement
+
+test('ticking a section saves the whole selection and shows the new block', async () => {
+  const fake = mount({
+    [CONTEXT]: context([pr(), notes()], '# Worktree: checkout (Alpha · checkout)\n\n## Notes'),
+    [`PUT ${CONTEXT}/selection`]: context([pr({ included: true }), notes()], '# Worktree: checkout (Alpha · checkout)\n\n## Pull request\n\n## Notes'),
+  })
+  const block = await preview()
+  expect((await includeBox('Notes')).checked).toBe(true)
+  const box = await includeBox('Pull request')
+  expect(box.checked).toBe(false)
+  fireEvent.click(box)
+  expect(fake.calls).toContainEqual({ method: 'PUT', path: `${CONTEXT}/selection`, body: { pr: true, notes: true } })
+  await waitFor(() => expect(block()).toBe('# Worktree: checkout (Alpha · checkout)\n\n## Pull request\n\n## Notes'))
+  expect((await includeBox('Pull request')).checked).toBe(true)
+})
+
+test('a selection that could not be saved shows why and puts the box back', async () => {
+  mount({ [CONTEXT]: context([notes()]), [`PUT ${CONTEXT}/selection`]: new Error('The service is down.') })
+  fireEvent.click(await includeBox('Notes'))
+  expect((await screen.findByRole('alert')).textContent).toContain('The service is down.')
+  expect((await includeBox('Notes')).checked).toBe(true)
+})
+
+test('a collapsed section stays collapsed when its box is ticked', async () => {
+  mount({ [CONTEXT]: context([pr(), notes()]), [`PUT ${CONTEXT}/selection`]: context([pr({ included: true }), notes()]) })
+  const section = await fold('Notes')
+  fireEvent.click(within(section).getByRole('button', { name: /^Notes/ }))
+  expect(within(section).queryByText('Plan')).toBeNull()
+  fireEvent.click(await includeBox('Pull request'))
+  await waitFor(async () => expect((await includeBox('Pull request')).checked).toBe(true))
+  expect(within(await fold('Notes')).queryByText('Plan')).toBeNull()
+})
+
 test('Refresh and a change to notes read the context again', async () => {
   const fake = mount({ [CONTEXT]: context([notes()]) })
   await fold('Notes')

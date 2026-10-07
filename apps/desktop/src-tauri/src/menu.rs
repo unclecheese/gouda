@@ -53,6 +53,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &MenuItem::with_id(app, "pull-request", "Pull Request", true, Some("CmdOrCtrl+Shift+R"))?,
             &MenuItem::with_id(app, "notes", "Notes", true, Some("CmdOrCtrl+Shift+D"))?,
             &MenuItem::with_id(app, "context", "Context", true, Some("CmdOrCtrl+Shift+X"))?,
+            &MenuItem::with_id(app, "editor", "Editor", true, Some("CmdOrCtrl+Shift+E"))?,
             &MenuItem::with_id(app, "database", "Database", true, Some("CmdOrCtrl+Shift+J"))?,
         ],
     )?;
@@ -66,7 +67,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
 }
 
 pub fn forward<R: Runtime>(app: &AppHandle<R>, id: &str) {
-    if matches!(id, "settings" | "new-session" | "close-session" | "notes" | "pull-request" | "context" | "database") {
+    if matches!(id, "settings" | "new-session" | "close-session" | "notes" | "pull-request" | "context" | "editor" | "database") {
         let _ = app.emit("menu", id);
     }
 }
