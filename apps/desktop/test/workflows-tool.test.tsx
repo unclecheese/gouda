@@ -147,3 +147,41 @@ test('choosing a step shows its detail, and a step that has no body of its own s
   expect(screen.getByLabelText('Command output').textContent).toBe('clean')
   expect(list('Workflow steps')[0]!.hasAttribute('data-selected')).toBe(true)
 })
+
+test('a query step shows the SQL it ran and its rows as a table', async () => {
+  const done = run('r2', 'Report')
+  mount({
+    '/v1/workflow-runs/worktrees': ['w1'],
+    '/v1/worktrees/w1/workflow-runs': [done],
+    '/v1/workflow-runs/r2': detail(done, [step('orders', {
+      kind: 'database:query',
+      status: 'done',
+      structured: { sql: 'SELECT id, email FROM orders', columns: ['id', 'email'], rows: [['1', 'a@x.io'], ['2', null]], rowCount: 2, truncated: false },
+    })]),
+  })
+  const table = await screen.findByRole('table', { name: 'Query rows' })
+  expect([...table.querySelectorAll('th')].map((th) => th.textContent)).toEqual(['id', 'email'])
+  expect([...table.querySelectorAll('tbody tr')].map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent))).toEqual([['1', 'a@x.io'], ['2', 'NULL']])
+  expect(table.querySelector('td[data-null]')!.textContent).toBe('NULL')
+  expect(screen.getByLabelText('SQL').textContent).toBe('SELECT id, email FROM orders')
+  expect(document.querySelector('.workflows-query .g-facts')!.textContent).toBe('Rows2')
+})
+
+test('a capped query says the cap cut it, and a failed generate step still shows the SQL Claude wrote', async () => {
+  const done = run('r2', 'Report', { status: 'failed' })
+  mount({
+    '/v1/workflow-runs/worktrees': ['w1'],
+    '/v1/worktrees/w1/workflow-runs': [done],
+    '/v1/workflow-runs/r2': detail(done, [
+      step('capped', { kind: 'database:query', status: 'done', structured: { sql: 'SELECT id FROM orders', columns: ['id'], rows: [['1'], ['2']], rowCount: null, truncated: true } }),
+      step('written', { idx: 1, kind: 'database:generate', status: 'failed', error: 'cannot execute DELETE in a read-only transaction', structured: { sql: 'DELETE FROM orders' } }),
+    ]),
+  })
+  await waitFor(() => expect(document.querySelector('.workflows-step-name')?.textContent).toBe('Step written'))
+  expect(screen.getByLabelText('SQL').textContent).toBe('DELETE FROM orders')
+  expect(screen.queryByRole('table', { name: 'Query rows' })).toBeNull()
+
+  fireEvent.click(list('Workflow steps')[0]!)
+  await waitFor(() => expect(document.querySelector('.workflows-query .g-facts')?.textContent).toBe('RowsThe first 2; the cap cut the rest'))
+  expect(screen.getAllByRole('row')).toHaveLength(3)
+})
