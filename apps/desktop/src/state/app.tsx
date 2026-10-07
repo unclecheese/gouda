@@ -6,7 +6,7 @@ import type { PlanLimit } from '@gouda/plugin-agents/contract/limits.ts'
 import { createDrafts } from '@gouda/plugin-agents/client/drafts.ts'
 import type { DatabaseAvailability } from '@gouda/plugin-database/contract.ts'
 import type { DockerWorktreeSummary } from '@gouda/plugin-docker/contract.ts'
-import type { WorkflowRunChanged } from '@gouda/plugin-workflows/contract.ts'
+import type { WorkflowNotice, WorkflowRunChanged } from '@gouda/plugin-workflows/contract.ts'
 import type { Toast } from '@gouda/ui/kit.tsx'
 import type { ApiClient } from '../api/client.ts'
 import { playNeedsInputChime } from './chime.ts'
@@ -106,6 +106,10 @@ function createApp(api: ApiClient) {
     api.on('docker:summaries', (next: DockerWorktreeSummary[]) => setDockerSummaries(next)),
     api.on('database:available', (next: DatabaseAvailability) => setDatabases(next)),
     api.on('workflows:run-changed', (payload: WorkflowRunChanged) => noteWorkflowRun(payload.worktreeId)),
+    api.on('workflows:notice', (notice: WorkflowNotice) => {
+      notify(notice.kind === 'run-failed' ? 'error' : 'info', notice.message)
+      if (notice.kind === 'gate' && settings()?.needsInputSound !== false) playNeedsInputChime()
+    }),
     api.on('agents:sessions-changed', () => void loadSessions().catch(fail)),
     api.on('git:status', (payload: { worktreeId: string; status: GitStatus }) => setData('git', payload.worktreeId, payload.status)),
     api.on('github:prs', (prs: Record<string, PullRequest>) => setData('prs', reconcile(prs))),
