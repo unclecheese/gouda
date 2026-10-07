@@ -34,7 +34,19 @@ export type DatabaseScratch = { sql: string }
 /** Payload of `database:schema-changed`: a statement ran that may have changed the worktree's tables. */
 export type DatabaseSchemaChanged = { worktreeId: string }
 
+/** What the SQL editor sends for completions: its text and the cursor, with 1-based line and column. */
+export type DatabaseCompletionRequest = { text: string; position: { line: number; column: number } }
+
+export type DatabaseCompletionKind = 'keyword' | 'table' | 'column'
+
+export type DatabaseCompletion = { label: string; kind: DatabaseCompletionKind; detail?: string }
+
+/** What `completions` returns: at most MAX_COMPLETIONS items, and none while the worktree isn't connected. */
+export type DatabaseCompletions = { items: DatabaseCompletion[] }
+
 export const MAX_ROWS = 500
+
+export const MAX_COMPLETIONS = 200
 
 export const MAX_SCRATCH_BYTES = 2 * 1024 * 1024
 

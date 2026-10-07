@@ -19,7 +19,26 @@ function show(app: App, worktree: Worktree, session: Session): void {
   if (!app.data.sessions.some((s) => s.id === session.id)) app.setData('sessions', app.data.sessions.length, session)
   app.setUi('sessionByWorktree', worktree.id, session.id)
   app.setUi({ tool: 'agent', section: null })
-  requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus())
+  focusComposer()
+}
+
+/** Adds `text` to the draft of the worktree's active session, and takes the user there to finish the message. */
+export function addToMessage(app: App, worktreeId: string, text: string): void {
+  const live = app.sessionsFor(worktreeId)
+  const session = live.find((s) => s.id === app.ui.sessionByWorktree[worktreeId]) ?? live.at(-1)
+  if (!session) return app.notify('error', 'No session is running in this worktree.')
+  app.drafts.insert(session.id, text)
+  app.setUi('sessionByWorktree', worktreeId, session.id)
+  app.setUi({ tool: 'agent', section: null })
+  focusComposer()
+}
+
+function focusComposer(): void {
+  requestAnimationFrame(() => {
+    const textarea = document.querySelector<HTMLTextAreaElement>('.composer textarea')
+    textarea?.focus()
+    textarea?.setSelectionRange(textarea.value.length, textarea.value.length)
+  })
 }
 
 export async function closeSession(app: App, sessionId: string): Promise<void> {

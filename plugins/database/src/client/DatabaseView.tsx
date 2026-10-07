@@ -9,6 +9,7 @@ import {
   tableLabel,
   type DatabaseCell,
   type DatabaseColumn,
+  type DatabaseCompletions,
   type DatabaseConnection,
   type DatabaseKey,
   type DatabaseQueryResult,
@@ -18,6 +19,7 @@ import {
   type DatabaseTable,
 } from '../contract.ts'
 import { errorText, type DatabaseApi } from './api.ts'
+import { sqlCompletions } from './completions.ts'
 import { RowDetail } from './RowDetail.tsx'
 import './database.css'
 
@@ -211,6 +213,7 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string }) {
     }
   }
   const runKeys = Prec.highest(keymap.of([{ key: 'Mod-Enter', preventDefault: true, run: () => (void run(), true) }]))
+  const editorExtensions = [runKeys, sqlCompletions((body) => props.api.post<DatabaseCompletions>(`${base}/completions`, body))]
 
   onMount(() => {
     void connect()
@@ -253,7 +256,7 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string }) {
         <Show when={scratch()} fallback={<Show when={scratchError()}>{(message) => <div class="database-alert"><Alert>{message()}</Alert></div>}</Show>}>
           {(editor) => (
             <>
-              <CodeEditor document={editor()} label="SQL query" extensions={runKeys} />
+              <CodeEditor document={editor()} label="SQL query" extensions={editorExtensions} />
               <Show when={editor().error()}>{(message) => <div class="database-console-error" role="alert">{`Couldn't save the query: ${message()}`}</div>}</Show>
             </>
           )}

@@ -3,6 +3,7 @@ import { createStore, reconcile } from 'solid-js/store'
 import type { GitStatus, Project, PullRequest, Session, SessionState, Settings, Worktree } from '@gouda/protocol/domain.ts'
 import { mergeStates } from '@gouda/core/agent-state.ts'
 import type { PlanLimit } from '@gouda/plugin-agents/contract/limits.ts'
+import { createDrafts } from '@gouda/plugin-agents/client/drafts.ts'
 import type { DatabaseAvailability } from '@gouda/plugin-database/contract.ts'
 import type { DockerWorktreeSummary } from '@gouda/plugin-docker/contract.ts'
 import type { Toast } from '@gouda/ui/kit.tsx'
@@ -22,6 +23,7 @@ export type AppData = {
 function createApp(api: ApiClient) {
   const [data, setData] = createStore<AppData>({ projects: [], worktrees: [], sessions: [], git: {}, prs: {} })
   const [ui, setUi] = createUiStore()
+  const drafts = createDrafts()
 
   const project = createMemo(() => data.projects.find((p) => p.id === ui.projectId) ?? data.projects[0] ?? null)
   const projectWorktrees = createMemo(() => {
@@ -124,6 +126,7 @@ function createApp(api: ApiClient) {
     editorRequests,
     sessionsFor,
     session,
+    drafts,
     stateOf,
     projectNeedsInput,
     attentionCount,

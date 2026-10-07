@@ -19,6 +19,7 @@ export function Agent(props: { transcripts: ReturnType<typeof createTranscripts>
         <AgentView
           api={app.api}
           transcripts={props.transcripts}
+          drafts={app.drafts}
           worktreeName={worktree().name}
           worktreePath={worktree().path}
           sessions={app.sessionsFor(worktree().id)}

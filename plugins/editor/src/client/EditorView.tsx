@@ -7,7 +7,8 @@ import type { EditorFile, EditorListing, EditorSaved } from '../contract/editor.
 import { imageType } from '../contract/image.ts'
 import type { LineMarkers } from '../contract/markers.ts'
 import type { EditorApi, EditorRequest } from './api.ts'
-import { FileTree } from './FileTree.tsx'
+import { EditorActions } from './EditorActions.tsx'
+import { FileTree, type RevealRequest } from './FileTree.tsx'
 import { ImagePreview } from './ImagePreview.tsx'
 import { lineMarkersEffect, lineMarkersExtension } from './line-markers.ts'
 import { SearchPanel } from './SearchPanel.tsx'
@@ -28,6 +29,9 @@ type SidebarTab = 'files' | 'search'
 export function EditorView(props: {
   api: EditorApi
   worktreeId: string
+  worktreePath: string
+  onAddToMessage(reference: string): void
+  onNotify(message: string): void
   /** A request from elsewhere in the app, handled once; `onRequestTaken` lets the caller drop it. */
   request?: EditorRequest | null
   onRequestTaken?(): void
@@ -44,10 +48,11 @@ export function EditorView(props: {
     })),
   )
   const [failure, setFailure] = createSignal<{ path: string; reason: string } | null>(null)
+  const [reveal, setReveal] = createSignal<RevealRequest | null>(null)
   // Files read from disk since this mount opened their tab. Any other file is read before it shows.
   const loaded = new Set<string>()
   const [sidebar, setSidebar] = createSignal<SidebarTab>('files')
-  const [reveal, setReveal] = createSignal<{ path: string; line: number } | null>(null)
+  const [lineToReveal, setLineToReveal] = createSignal<{ path: string; line: number } | null>(null)
   let root!: HTMLDivElement
   let searchPanel!: HTMLDivElement
 
@@ -128,16 +133,16 @@ export function EditorView(props: {
   }
 
   const openAt = (path: string, line?: number) => {
-    setReveal(line === undefined ? null : { path, line })
+    setLineToReveal(line === undefined ? null : { path, line })
     update(openTab(tabs(), path, true))
   }
 
   createEffect(on(active, (path) => path && !image() && void load(path)))
   createEffect(() => {
     const doc = document()
-    const target = reveal()
+    const target = lineToReveal()
     if (!doc || doc.key !== target?.path) return
-    setReveal(null)
+    setLineToReveal(null)
     doc.revealLine(target.line)
   })
   createEffect(on(() => props.request, (request) => {
@@ -166,6 +171,7 @@ export function EditorView(props: {
             <FileTree
               list={list}
               selected={active()}
+              reveal={reveal()}
               onOpen={(path) => update(openTab(tabs(), path, true))}
               onPin={(path) => update(openTab(tabs(), path, false))}
             />
@@ -207,6 +213,21 @@ export function EditorView(props: {
                   </div>
                 )}
               </For>
+              <Show when={active()}>
+                {(path) => (
+                  <EditorActions
+                    path={path()}
+                    document={document()}
+                    worktreePath={props.worktreePath}
+                    onReveal={(path) => {
+                      setSidebar('files')
+                      setReveal({ path })
+                    }}
+                    onAddToMessage={props.onAddToMessage}
+                    onNotify={props.onNotify}
+                  />
+                )}
+              </Show>
             </div>
           </Show>
           <Show when={image()} keyed>
