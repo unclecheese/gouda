@@ -12,8 +12,10 @@ import {
   type DatabaseColumn,
   type DatabaseCompletions,
   type DatabaseConnection,
+  type DatabaseDelete,
   type DatabaseGenerate,
   type DatabaseGenerated,
+  type DatabaseInsert,
   type DatabaseKey,
   type DatabaseQueryResult,
   type DatabaseRows,
@@ -23,6 +25,7 @@ import {
   type DatabaseSchemaChanged,
   type DatabaseScratch,
   type DatabaseTable,
+  type DatabaseUpdate,
 } from '../contract.ts'
 import { relation } from '../sql.ts'
 import { matchingQueries, savedQueryLabel, type DatabaseApi } from './api.ts'
@@ -205,19 +208,19 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string; proj
     write(async (table, wrote) => {
       const key = keyOf(row)
       for (const [column, value] of edits) {
-        await props.api.post(`${base}/update`, { ...table, column, value, key: { ...key } })
+        await props.api.post(`${base}/update`, { ...table, column, value, key: { ...key } } satisfies DatabaseUpdate)
         if (column in key) key[column] = value ?? ''
         wrote({ ...key })
       }
     })
   const insert = (values: Record<string, DatabaseCell>) =>
     write(async (table, wrote) => {
-      await props.api.post(`${base}/insert`, { ...table, values })
+      await props.api.post(`${base}/insert`, { ...table, values } satisfies DatabaseInsert)
       wrote(null)
     })
   const remove = (row: DatabaseCell[]) =>
     write(async (table, wrote) => {
-      await props.api.post(`${base}/delete`, { ...table, key: keyOf(row) })
+      await props.api.post(`${base}/delete`, { ...table, key: keyOf(row) } satisfies DatabaseDelete)
       wrote(null)
     })
 

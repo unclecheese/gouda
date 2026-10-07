@@ -13,12 +13,12 @@ export type DatabaseRows = { columns: string[]; rows: DatabaseCell[][]; total: n
 /** A row's primary key: each key column's value. */
 export type DatabaseKey = Record<string, string>
 
-export type DatabaseUpdate = { schema: string; name: string; column: string; value: DatabaseCell; key: DatabaseKey }
+export type DatabaseUpdate = DatabaseTable & { column: string; value: DatabaseCell; key: DatabaseKey }
 
 /** Columns left out take their default. */
-export type DatabaseInsert = { schema: string; name: string; values: Record<string, DatabaseCell> }
+export type DatabaseInsert = DatabaseTable & { values: Record<string, DatabaseCell> }
 
-export type DatabaseDelete = { schema: string; name: string; key: DatabaseKey }
+export type DatabaseDelete = DatabaseTable & { key: DatabaseKey }
 
 export type DatabaseWrite = { rowCount: number }
 
