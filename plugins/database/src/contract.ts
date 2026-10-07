@@ -25,8 +25,11 @@ export type DatabaseWrite = { rowCount: number }
 /** Payload of `database:available`, and the availability route: which live worktrees have a database to connect to. */
 export type DatabaseAvailability = Record<string, boolean>
 
-/** What `query` returns: at most MAX_ROWS rows, with `rowCount` as Postgres counted them, and how long it took. */
-export type DatabaseQueryResult = { columns: string[]; rows: DatabaseCell[][]; rowCount: number | null; command: string; ms: number }
+/**
+ * What `query` returns: at most MAX_ROWS rows, with `rowCount` as Postgres counted them, and how long it took.
+ * `truncated` says there were more rows. A single statement stops reading there, so its `rowCount` and `command` are unknown.
+ */
+export type DatabaseQueryResult = { columns: string[]; rows: DatabaseCell[][]; rowCount: number | null; command: string; truncated: boolean; ms: number }
 
 /** The worktree's scratch query: the SQL console's text. */
 export type DatabaseScratch = { sql: string }

@@ -88,12 +88,13 @@ test('a query runs as written, writes included, and reports its command, rows an
   expect((await query("SELECT NULL AS a, 'NULL' AS b")).rows).toEqual([[null, 'NULL']])
 })
 
-test('a query runs under the 15s statement timeout and returns at most 500 rows, with the full count', async () => {
+test('a query runs under the 15s statement timeout and returns at most 500 rows, saying there were more', async () => {
   await svc.post(`${base()}/connect`)
   expect((await query("SELECT current_setting('statement_timeout') AS t")).rows).toEqual([['15s']])
   const many = await query('SELECT generate_series(1, 620) AS n')
   expect(many.rows).toHaveLength(500)
-  expect(many.rowCount).toBe(620)
+  expect(many).toMatchObject({ truncated: true, rowCount: null })
+  expect(await query('SELECT generate_series(1, 500) AS n')).toMatchObject({ truncated: false, rowCount: 500 })
 })
 
 test('a query that fails says why, and one needs a connection and some SQL', async () => {

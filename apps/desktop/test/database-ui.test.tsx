@@ -61,7 +61,7 @@ const row = (name: string) => [...document.querySelectorAll<HTMLElement>('.wt-ro
 const badge = () => document.querySelector('.database-toolbar .g-badge')
 const footer = () => document.querySelector('.database-footer')?.textContent
 const sql = () => codeEditor(document, 'SQL query')
-const SELECTED: DatabaseQueryResult = { columns: ['id', 'email'], rows: [['1', 'ada@example.com'], ['2', null]], rowCount: 2, command: 'SELECT', ms: 34 }
+const SELECTED: DatabaseQueryResult = { columns: ['id', 'email'], rows: [['1', 'ada@example.com'], ['2', null]], rowCount: 2, command: 'SELECT', truncated: false, ms: 34 }
 const tableNames = () => [...document.querySelectorAll('.database-table')].map((t) => t.textContent)
 
 async function open(fake = mount()) {
@@ -180,7 +180,7 @@ test('Run saves and runs the SQL, showing the grid and a footer with the command
 
 test('⌘↵ runs from the editor, and a write reports how many rows it affected', async () => {
   const fake = await open()
-  fake.routes['POST /v1/worktrees/w1/database/query'] = { columns: [], rows: [], rowCount: 3, command: 'UPDATE', ms: 5 } satisfies DatabaseQueryResult
+  fake.routes['POST /v1/worktrees/w1/database/query'] = { columns: [], rows: [], rowCount: 3, command: 'UPDATE', truncated: false, ms: 5 } satisfies DatabaseQueryResult
   await waitFor(() => expect(badge()!.textContent).toBe('shop_dev'))
   sql().setText("UPDATE users SET nickname = 'x'")
   sql().press('Enter')
@@ -188,11 +188,15 @@ test('⌘↵ runs from the editor, and a write reports how many rows it affected
   expect(sql().text()).toBe("UPDATE users SET nickname = 'x'")
 })
 
-test('a capped result says how many rows Postgres found', async () => {
+test('a capped result says there were more rows, and how many when Postgres counted them', async () => {
   const fake = await open()
-  fake.routes['POST /v1/worktrees/w1/database/query'] = { ...SELECTED, rowCount: 620, ms: 1200 }
+  fake.routes['POST /v1/worktrees/w1/database/query'] = { ...SELECTED, rowCount: null, command: '', truncated: true, ms: 1200 }
   await waitFor(() => expect(badge()!.textContent).toBe('shop_dev'))
   sql().setText('SELECT * FROM numbers')
+  fireEvent.click(screen.getByTitle('Run query ⌘↵'))
+  await waitFor(() => expect(footer()).toBe('First 2 rows · 1,200ms'))
+  fake.routes['POST /v1/worktrees/w1/database/query'] = { ...SELECTED, rowCount: 620, truncated: true, ms: 1200 }
+  sql().setText('CREATE TEMP TABLE n AS SELECT 1; SELECT * FROM numbers')
   fireEvent.click(screen.getByTitle('Run query ⌘↵'))
   await waitFor(() => expect(footer()).toBe('SELECT · 2 of 620 rows · 1,200ms'))
 })

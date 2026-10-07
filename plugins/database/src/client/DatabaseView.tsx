@@ -40,15 +40,20 @@ const qid = (identifier: string): string => `"${identifier.replace(/"/g, '""')}"
 
 const tableResult = (page: DatabaseRows): Result => ({ columns: page.columns, rows: page.rows, footer: `${count(page.rows.length)} of ${count(page.total)} rows` })
 
-/** "SELECT · 12 rows · 34ms" for a statement that returns rows, "UPDATE · 3 affected · 5ms" for one that doesn't. */
+/**
+ * "SELECT · 12 rows · 34ms" for a statement that returns rows, "UPDATE · 3 affected · 5ms" for one that doesn't,
+ * and "First 500 rows · 34ms" for one that returned more than the tool reads.
+ */
 const queryResult = (result: DatabaseQueryResult): Result => {
   const shown = result.rows.length
+  const ms = `${count(result.ms)}ms`
+  if (result.truncated && result.rowCount === null) return { columns: result.columns, rows: result.rows, footer: `First ${count(shown)} rows · ${ms}` }
   const outcome = !result.columns.length
     ? `${count(result.rowCount ?? 0)} affected`
     : result.rowCount !== null && result.rowCount > shown
       ? `${count(shown)} of ${count(result.rowCount)} rows`
       : `${count(shown)} rows`
-  return { columns: result.columns, rows: result.rows, footer: `${result.command || 'OK'} · ${outcome} · ${count(result.ms)}ms` }
+  return { columns: result.columns, rows: result.rows, footer: `${result.command || 'OK'} · ${outcome} · ${ms}` }
 }
 
 /**
