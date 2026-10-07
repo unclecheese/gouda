@@ -17,13 +17,8 @@ const check = (def: Draft) => validateWorkflow({
 }, catalog)
 
 describe('a definition', () => {
-  it('names the plugin that must provide a qualified kind', () => {
-    expect(check({ name: 'w', steps: [{ name: 'send', kind: 'mail:send' }] }))
-      .toContain("step 'send' cannot run. Plugin 'mail' does not provide workflow step 'mail:send'.")
-  })
-
-  it('flags an unknown bare kind', () => {
-    expect(check({ name: 'w', steps: [{ name: 'spread', kind: 'fan-out' }] })).toEqual(["step 'spread' has unknown kind 'fan-out'"])
+  it('leaves a kind the service lacks for starting to refuse', () => {
+    expect(check({ name: 'w', steps: [{ name: 'send', kind: 'mail:send', with: { to: 'x' } }, { name: 'spread', kind: 'fan-out' }] })).toEqual([])
   })
 
   it('reports a definition with no steps', () => {
