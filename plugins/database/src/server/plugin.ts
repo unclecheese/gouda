@@ -1,10 +1,11 @@
 import type { Context } from 'hono'
+import type { Worktree } from '@gouda/protocol/domain.ts'
 import { badRequest, conflict, HttpError } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
-import { MAX_ROWS, type DatabaseAvailability, type DatabaseColumn, type DatabaseConnection, type DatabaseRows, type DatabaseTable } from '../contract.ts'
-import { connectionUrl } from './connection-url.ts'
+import { MAX_ROWS, type DatabaseAvailability, type DatabaseColumn, type DatabaseConnection, type DatabaseRows, type DatabaseSettings, type DatabaseTable } from '../contract.ts'
+import { connectionUrl, hasConnectionSource } from './connection-url.ts'
 import { DatabaseEngine } from './engine.ts'
-import { openDatabaseStore } from './store.ts'
+import { forgetSettings, openDatabaseStore, patchSettings, readSettings, writeSettings } from './store.ts'
 
 const qid = (identifier: string): string => `"${identifier.replace(/"/g, '""')}"`
 
@@ -30,10 +31,13 @@ export function databasePlugin(): ServerPlugin {
       })
       ctx.onArchive((worktree) => engine.disconnect(worktree.id))
       ctx.onDelete((worktree) => engine.disconnect(worktree.id))
+      ctx.onRemoveProject((project) => forgetSettings(store, project.id))
+
+      const urlCommand = (worktree: Worktree) => readSettings(store, worktree.projectId).urlCommand
 
       const availability = async (): Promise<DatabaseAvailability> => {
         const live = ctx.worktrees.list().filter((w) => w.archivedAt == null)
-        return Object.fromEntries(await Promise.all(live.map(async (w) => [w.id, (await connectionUrl(w, ctx.env)) !== null] as const)))
+        return Object.fromEntries(await Promise.all(live.map(async (w) => [w.id, await hasConnectionSource(w, ctx.env, urlCommand(w))] as const)))
       }
       let published = ''
       const publishAvailability = async () => {
@@ -62,10 +66,21 @@ export function databasePlugin(): ServerPlugin {
         published = JSON.stringify(list)
         return c.json(list)
       })
+      app.get('/v1/projects/:id/database/settings', (c) => {
+        const { id } = ctx.projects.get(c.req.param('id'))
+        return c.json(readSettings(store, id) satisfies DatabaseSettings)
+      })
+      app.patch('/v1/projects/:id/database/settings', async (c) => {
+        const { id } = ctx.projects.get(c.req.param('id'))
+        const next = patchSettings(readSettings(store, id), await c.req.json())
+        writeSettings(store, id, next)
+        void publishAvailability()
+        return c.json(next satisfies DatabaseSettings)
+      })
       app.post('/v1/worktrees/:id/database/connect', async (c) => {
         const worktree = ctx.worktrees.get(c.req.param('id'))
-        const url = await connectionUrl(worktree, ctx.env)
-        if (!url) throw conflict('no_database', "No database found. Add DATABASE_URL to the worktree's .env.")
+        const url = await connectionUrl(worktree, ctx.env, urlCommand(worktree))
+        if (!url) throw conflict('no_database', "No database found. Set a connection URL command in Project settings, or add DATABASE_URL to the worktree's .env.")
         return c.json((await run(() => engine.connect(worktree.id, url))) satisfies DatabaseConnection)
       })
       app.post('/v1/worktrees/:id/database/disconnect', async (c) => {

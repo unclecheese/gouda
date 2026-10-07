@@ -16,3 +16,17 @@ export type DatabaseAvailability = Record<string, boolean>
 export const MAX_ROWS = 500
 
 export const tableLabel = (table: DatabaseTable): string => (table.schema === 'public' ? table.name : `${table.schema}.${table.name}`)
+
+/** Where Generate SQL reads the schema from: the live database, a script's output, or a file in the worktree. */
+export type DatabaseSchemaSource = 'live' | 'script' | 'file'
+
+/** A project's database settings. Blank strings mean unset. */
+export type DatabaseSettings = {
+  urlCommand: string
+  schemaSource: DatabaseSchemaSource
+  schemaScript: string
+  schemaFile: string
+  schemaNotes: string
+}
+
+export const DEFAULT_DATABASE_SETTINGS: DatabaseSettings = { urlCommand: '', schemaSource: 'live', schemaScript: '', schemaFile: '', schemaNotes: '' }
