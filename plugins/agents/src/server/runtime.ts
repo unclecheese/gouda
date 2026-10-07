@@ -3,10 +3,11 @@ import type { EventBus } from '@gouda/server/events.ts'
 import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
 import type { PlanLimit } from '../contract/limits.ts'
 import type { AgentCommand, AgentEvent, AgentEventRecord, AgentToolCall } from '../contract/events.ts'
-import type { TurnRequest, TurnResult } from '../contract/turns.ts'
+import type { TurnRequest, TurnResult, TurnStatus } from '../contract/turns.ts'
 import { startAcpSession, type DriverSession } from './acp-session.ts'
 import type { AcpLaunch } from './harness.ts'
 import { HarnessUnavailable } from './harness.ts'
+import { continuationPrompt, MAX_CONTINUATIONS, parseStructuredResult, turnText, validResultSchema } from './result-contract.ts'
 import type { NewSession, SessionStore } from './store.ts'
 
 type Live = {
@@ -37,6 +38,12 @@ export type RuntimeDeps = {
 }
 
 const REFUSED = "Claude declined this request. Rephrase the step's prompt."
+const NO_REPLY = 'Claude ended its turn without a reply.'
+const NO_RESULT = 'Claude ended its turn without a fenced `json` block matching the schema.'
+const BAD_SCHEMA = "The schema isn't one Claude's reply can be checked against."
+
+const ended = (sessionId: string, status: TurnStatus, fields: Partial<Omit<TurnResult, 'status' | 'sessionId'>> = {}): TurnResult =>
+  ({ status, text: '', structured: null, sessionId, ...fields })
 
 const defined = <T extends object>(value: T): Partial<T> =>
   Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined && v !== '')) as Partial<T>
@@ -93,34 +100,53 @@ export class AgentRuntime {
 
   /**
    * Runs one turn and waits for it to end, in a new session tagged with where it came from or in the
-   * one given. Resolves with how the turn ended rather than throwing.
+   * one given. A turn that ends without the reply asked for is told to carry on, up to twice. Resolves
+   * with how the turn ended rather than throwing.
    */
   async executeTurn(request: TurnRequest): Promise<TurnResult> {
     let sessionId = request.sessionId ?? ''
-    const ended = (status: TurnResult['status'], error?: string): TurnResult => ({ status, text: '', structured: null, sessionId, ...(error ? { error } : {}) })
+    if (request.schema && !validResultSchema(request.schema)) return ended(sessionId, 'error', { error: BAD_SCHEMA })
     let turn: Promise<void>
     let from: number
     try {
+      const block = await this.#deps.contextFor(request.worktreeId)
       const session = request.sessionId ? this.#reopen(request.sessionId, request.worktreeId) : this.create(request.worktreeId, { title: request.title, origin: request.origin })
       sessionId = session.id
-      from = this.#deps.store.events(sessionId).at(-1)?.seq ?? 0
+      from = this.#lastSeq(sessionId)
       if (request.onEvent) this.#observers.set(sessionId, request.onEvent)
-      turn = this.#start(sessionId, request.prompt)
+      turn = this.#start(sessionId, turnText(request.prompt, request.schema, request.context ?? [], block))
     } catch (error) {
       this.#observers.delete(sessionId)
-      return ended('error', error instanceof Error ? error.message : String(error))
+      return ended(sessionId, 'error', { error: error instanceof Error ? error.message : String(error) })
     }
     const cancel = () => void this.cancel(sessionId).catch(() => undefined)
     request.signal.addEventListener('abort', cancel, { once: true })
     if (request.signal.aborted) cancel()
     try {
-      await turn
+      for (let reminders = 0; ; reminders++) {
+        await turn
+        const result = this.#turnResult(sessionId, from, request)
+        if (result.status !== 'malformed' || reminders === MAX_CONTINUATIONS || request.signal.aborted) return result
+        from = this.#lastSeq(sessionId)
+        try {
+          turn = this.#start(sessionId, continuationPrompt(request.schema))
+        } catch {
+          // A prompt someone queued in the session took the turn first.
+          return result
+        }
+      }
     } finally {
       request.signal.removeEventListener('abort', cancel)
       this.#observers.delete(sessionId)
     }
+  }
 
-    // The rows this turn wrote, up to its end. A prompt queued behind it starts the next turn straight away.
+  #lastSeq(sessionId: string): number {
+    return this.#deps.store.events(sessionId).at(-1)?.seq ?? 0
+  }
+
+  /** How the turn after `from` ended, from the rows it wrote. A prompt queued behind it starts the next turn straight away. */
+  #turnResult(sessionId: string, from: number, request: TurnRequest): TurnResult {
     let text = ''
     let stopReason: string | undefined
     let failure: string | undefined
@@ -133,10 +159,15 @@ export class AgentRuntime {
         break
       }
     }
-    if (request.signal.aborted || stopReason === 'cancelled') return { ...ended('cancelled'), text }
-    if (failure) return { ...ended('error', failure), text }
-    if (stopReason === 'refusal') return { ...ended('refused', REFUSED), text }
-    return { ...ended('ok'), text: text.trim() }
+    if (request.signal.aborted || stopReason === 'cancelled') return ended(sessionId, 'cancelled', { text })
+    if (failure) return ended(sessionId, 'error', { text, error: failure })
+    // A declined turn has nothing to read, and telling Claude to carry on would only ask again.
+    if (stopReason === 'refusal') return ended(sessionId, 'refused', { text, error: REFUSED })
+    text = text.trim()
+    if (!text) return ended(sessionId, 'malformed', { error: NO_REPLY })
+    const structured = parseStructuredResult(text, request.schema)
+    if (request.schema && structured == null) return ended(sessionId, 'malformed', { text, error: NO_RESULT })
+    return ended(sessionId, 'ok', { text, structured })
   }
 
   /** Validates and starts a turn, returning the turn itself to whoever wants to wait on it. */
@@ -277,7 +308,8 @@ export class AgentRuntime {
         cwd: this.#deps.cwdFor(session.worktreeId),
         env: this.#deps.env,
         acpSessionId: session.acpSessionId,
-        systemPrompt: await this.#deps.contextFor(session.worktreeId),
+        // A workflow's turns carry the worktree's context themselves, so its sessions don't repeat it here.
+        systemPrompt: session.origin ? null : await this.#deps.contextFor(session.worktreeId),
         replay: session.acpSessionId != null && this.#deps.store.events(sessionId).length === 0,
         onEvent: (event) => this.#onEvent(sessionId, event),
         onClosed: (error) => {

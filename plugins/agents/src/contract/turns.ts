@@ -2,9 +2,19 @@
 import type { SessionOrigin } from '@gouda/protocol/domain.ts'
 import type { AgentEventRecord } from './events.ts'
 
+/** Something the turn should read alongside its prompt, such as an earlier step's output. */
+export type TurnMaterial = { label: string; content: string }
+
 export type TurnRequest = {
   worktreeId: string
   prompt: string
+  /**
+   * The JSON schema of the result wanted. Claude is told to end with a fenced `json` block matching it,
+   * and reminded up to twice when it doesn't.
+   */
+  schema?: object
+  /** Sent after the prompt, each under its label. The worktree's selected Context block always follows. */
+  context?: TurnMaterial[]
   /** Continues this session rather than starting one, as a retry or the next round of a loop does. */
   sessionId?: string
   /** A new session's title. Claude's own titles don't replace it. */
@@ -26,6 +36,7 @@ export type TurnResult = {
   status: TurnStatus
   /** Claude's final message in the turn, or empty when it said nothing. */
   text: string
+  /** The value parsed from the final message when the request had a schema, otherwise null. */
   structured: unknown
   sessionId: string
   /** Why a turn that isn't `ok` ended the way it did. */

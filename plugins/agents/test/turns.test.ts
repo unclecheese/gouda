@@ -4,7 +4,7 @@ import { waitFor } from '@gouda/server/test/helpers.ts'
 import type { TestService } from '@gouda/server/testkit'
 import type { AgentEventRecord } from '../src/contract/events.ts'
 import type { TurnRequest } from '../src/contract/turns.ts'
-import { bootWithAgents, newSession, primaryWorktree, promptsReceived, sessionState, transcript, turn } from './support.ts'
+import { bootWithAgents, newSession, primaryWorktree, promptsReceived, sessionStarts, sessionState, transcript, turn } from './support.ts'
 
 let svc: TestService | undefined
 afterEach(async () => {
@@ -92,4 +92,87 @@ test('a session that can’t take the turn resolves as an error', async () => {
   await waitFor(async () => (await sessionState(svc, busy.id)) === 'running')
   expect(await agents.executeTurn(request('echo x', { sessionId: busy.id }))).toMatchObject({ status: 'error', error: expect.stringMatching(/still working/) })
   await svc.post(`/v1/sessions/${busy.id}/cancel`)
+})
+
+const verdict = { type: 'object', properties: { verdict: { type: 'string' } }, required: ['verdict'] }
+
+test('a turn with a schema is told to end with a fenced json block, and resolves with the value', async () => {
+  const { agents, agentState, request } = await boot()
+
+  const result = await agents.executeTurn(request('json {"verdict":"pass"}', { schema: verdict }))
+
+  expect(result).toMatchObject({ status: 'ok', structured: { verdict: 'pass' }, text: expect.stringContaining('```json') })
+  const [sent] = promptsReceived(agentState).map((p) => p.text)
+  expect(sent).toContain('end your final response with exactly one fenced `json` block')
+  expect(sent).toContain(JSON.stringify(verdict))
+})
+
+test('a turn that ends without its block is told to carry on, and the block it then gives is the value', async () => {
+  const { agents, agentState, request } = await boot()
+
+  const result = await agents.executeTurn(request('slowjson {"verdict":"fail"}', { schema: verdict }))
+
+  expect(result).toMatchObject({ status: 'ok', structured: { verdict: 'fail' } })
+  const prompts = promptsReceived(agentState)
+  expect(prompts).toHaveLength(2)
+  expect(prompts[1]!.text).toMatch(/^Your turn ended before the fenced `json` result block/)
+  expect(prompts[1]!.sessionId).toBe(prompts[0]!.sessionId)
+})
+
+test('a turn still without its block after two reminders is malformed', async () => {
+  const { agents, agentState, request } = await boot()
+
+  const result = await agents.executeTurn(request('nojson', { schema: verdict }))
+
+  expect(result).toMatchObject({ status: 'malformed', structured: null, text: 'Nothing to show yet.', error: expect.stringMatching(/json/) })
+  expect(promptsReceived(agentState)).toHaveLength(3)
+})
+
+test('a block that doesn’t match the schema counts as missing', async () => {
+  const { agents, agentState, request } = await boot()
+  const result = await agents.executeTurn(request('json {"verdict":3}', { schema: verdict }))
+  expect(result.status).toBe('malformed')
+  expect(promptsReceived(agentState)).toHaveLength(3)
+})
+
+test('a turn that ends without a reply is told to carry on', async () => {
+  const { agents, agentState, request } = await boot()
+  const { sessionId } = await agents.executeTurn(request('echo warm'))
+  const result = await agents.executeTurn(request('plan', { sessionId }))
+  expect(result).toMatchObject({ status: 'ok', text: 'Nothing to show yet.' })
+  expect(promptsReceived(agentState)[2]!.text).toMatch(/^Your turn ended without a final message/)
+})
+
+test('a refusal ends the turn without reminders', async () => {
+  const { agents, agentState, request } = await boot()
+  const result = await agents.executeTurn(request('refuse', { schema: verdict }))
+  expect(result).toMatchObject({ status: 'refused', error: expect.stringMatching(/declined/) })
+  expect(promptsReceived(agentState)).toHaveLength(1)
+})
+
+test('a schema nothing can be checked against is refused before a session starts', async () => {
+  const { agents, request } = await boot()
+  expect(await agents.executeTurn(request('json {}', { schema: { type: 'nonsense' } }))).toMatchObject({ status: 'error', error: expect.stringMatching(/schema/) })
+  expect(await sessions()).toEqual([])
+})
+
+test('material and the worktree’s selected context follow the prompt, and stay out of the system prompt', async () => {
+  const booted = await bootWithAgents({
+    sections: [{
+      id: 'notes', label: 'Notes', order: 10, defaultIncluded: true, budget: { overflow: 'truncate-tail' },
+      items: () => [{ id: 'n1', kind: 'note', label: 'Plan' }],
+      format: (items) => items.map((item) => `## Notes\n- ${item.label}`).join('\n'),
+    }],
+  })
+  svc = booted.svc
+  const worktree = await primaryWorktree(booted.svc)
+
+  await booted.agents.executeTurn({
+    worktreeId: worktree.id, prompt: 'echo hi', title: 'Plan', origin, signal: new AbortController().signal,
+    context: [{ label: 'Output of Plan', content: 'the plan' }],
+  })
+
+  const [sent] = promptsReceived(booted.agentState).map((p) => p.text)
+  expect(sent).toMatch(/^echo hi\n\n## Output of Plan\n<pasted_content id="\w+">\nthe plan\n<\/pasted_content id="\w+">\n\n# Worktree: .*\n\n## Notes\n- Plan$/)
+  expect(sessionStarts(booted.agentState)).toEqual([{ method: 'new', meta: null }])
 })
