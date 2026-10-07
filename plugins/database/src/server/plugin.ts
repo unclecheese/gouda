@@ -10,6 +10,7 @@ import {
   type DatabaseColumn,
   type DatabaseCompletions,
   type DatabaseConnection,
+  type DatabaseGenerated,
   type DatabaseQueryResult,
   type DatabaseRows,
   type DatabaseSavedQueriesChanged,
@@ -24,6 +25,8 @@ import { completeSql } from './completions.ts'
 import { connectionUrl, hasConnectionSource } from './connection-url.ts'
 import { cellOf, column, deleteStatement, insertStatement, keyOf, primaryKey, qid, updateStatement, valuesOf, type Statement } from './edits.ts'
 import { DatabaseEngine, type CatalogTable } from './engine.ts'
+import { claudeSqlGenerator, generateInput, stripSqlFences, systemPrompt, type SqlGenerator } from './generate.ts'
+import { readSchema } from './schema.ts'
 import {
   deleteSavedQuery,
   forgetSavedQueries,
@@ -62,10 +65,16 @@ const isPosition = (value: unknown): value is { line: number; column: number } =
 
 const run = <T>(work: () => Promise<T>): Promise<T> => work().catch(toHttpError)
 
-export function databasePlugin(): ServerPlugin {
+export type DatabasePluginOptions = {
+  /** Replaces the Claude call behind Generate SQL, for tests. */
+  generate?: SqlGenerator
+}
+
+export function databasePlugin(options: DatabasePluginOptions = {}): ServerPlugin {
   return {
     id: 'database',
     init(ctx) {
+      const generate = options.generate ?? claudeSqlGenerator(ctx.env, () => ctx.settings.get().claudePath)
       const store = openDatabaseStore(ctx.dataDir)
       const engine = new DatabaseEngine({
         onSchemaChange: (worktreeId) => ctx.events.publish('database:schema-changed', { worktreeId } satisfies DatabaseSchemaChanged),
@@ -207,6 +216,22 @@ export function databasePlugin(): ServerPlugin {
         if (!deleteSavedQuery(store, projectId, c.req.param('queryId'))) throw notFound('Saved query')
         savedQueriesChanged(projectId)
         return c.body(null, 204)
+      })
+      app.post('/v1/worktrees/:id/database/generate', async (c) => {
+        const worktree = ctx.worktrees.get(c.req.param('id'))
+        const { prompt, queryIds } = generateInput(await bodyOf(c))
+        const settings = readSettings(store, worktree.projectId)
+        const schema = await readSchema(settings, worktree, ctx.env, () => engine.catalog(worktree.id))
+        const examples = listSavedQueries(store, worktree.projectId).filter((q) => queryIds.includes(q.id))
+        let reply: string
+        try {
+          reply = await generate({ system: systemPrompt(schema, settings.schemaNotes, examples), prompt, cwd: worktree.path })
+        } catch (error) {
+          throw new HttpError(502, 'generate_failed', error instanceof Error && error.message ? error.message : "Claude couldn't answer.")
+        }
+        const sql = stripSqlFences(reply)
+        if (!sql) throw new HttpError(502, 'generate_failed', "Claude didn't return any SQL.")
+        return c.json({ sql } satisfies DatabaseGenerated)
       })
       app.get('/v1/worktrees/:id/database/tables', async (c) => {
         const { id } = ctx.worktrees.get(c.req.param('id'))

@@ -39,7 +39,7 @@ export type DriverSession = {
 }
 
 // Variables that must never reach an agent process.
-const SECRET_ENV = /^(GOUDA_DATA_KEY|GITHUB_TOKEN|GH_TOKEN)$/
+export const SECRET_ENV = /^(GOUDA_DATA_KEY|GITHUB_TOKEN|GH_TOKEN)$/
 
 export async function startAcpSession(launch: AcpLaunch, options: DriverOptions): Promise<DriverSession> {
   const { ClientSideConnection, ndJsonStream, RequestError } = await import('@agentclientprotocol/sdk')
