@@ -8,6 +8,7 @@ import type {
   WorkflowValue,
 } from '../contract.ts'
 import { readStepField } from '../step-fields.ts'
+import { workflowEdges } from '../workflow-edges.ts'
 
 export const TEMPLATE_RE = /\$\{steps\.([^}]+)\.output\}/g
 const STEP_TEMPLATE_TOKEN_RE = /\$\{steps\.[^}]*\}/g
@@ -15,21 +16,7 @@ export const INPUT_RE = /\$\{inputs\.([^}]+)\}/g
 const INPUT_TOKEN_RE = /\$\{inputs\.[^}]*\}/g
 const INPUT_NAME_RE = /^[A-Za-z][A-Za-z0-9_]*$/
 const STEP_ID_RE = /^[A-Za-z0-9][A-Za-z0-9:_-]*$/
-const INPUT_TYPES = new Set(['string', 'number', 'boolean'])
-
-/**
- * The edges, derived and never stored. A step with an `after` list waits on exactly those steps; a
- * step without one waits on the step declared before it, which is what a plain list always meant.
- * `after = []` is an explicit root.
- */
-export function workflowEdges(steps: readonly Pick<WorkflowStepDef, 'id' | 'after'>[]): Map<string, string[]> {
-  const edges = new Map<string, string[]>()
-  steps.forEach((step, index) => {
-    const previous = index > 0 ? steps[index - 1]!.id : undefined
-    edges.set(step.id, step.after ?? (previous ? [previous] : []))
-  })
-  return edges
-}
+const INPUT_TYPES: Record<WorkflowInputSchema['type'], true> = { string: true, number: true, boolean: true }
 
 /** Every transitive predecessor of `id`, or `null` when the walk meets a cycle. */
 export function workflowAncestors(edges: ReadonlyMap<string, string[]>, id: string): Set<string> | null {
@@ -105,7 +92,7 @@ function templatedStrings(step: WorkflowStepDef): (string | undefined)[] {
 export function inputSchemaProblem(schema: unknown): string | null {
   if (!schema || typeof schema !== 'object' || Array.isArray(schema)) return 'schema must be an object'
   const { type, enum: choices, ...rest } = schema as Record<string, unknown>
-  if (typeof type !== 'string' || !INPUT_TYPES.has(type)) return 'schema type must be string, number or boolean'
+  if (typeof type !== 'string' || !Object.hasOwn(INPUT_TYPES, type)) return 'schema type must be string, number or boolean'
   const extra = Object.keys(rest)
   if (extra.length) return `schema cannot take ${extra.join(', ')}`
   if (choices === undefined) return null

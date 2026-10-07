@@ -1,4 +1,4 @@
-import type { StepHandler, StepKindContribution, StepKindDescription, StepValidator, WorkflowCatalog, WorkflowStepDef } from '../contract.ts'
+import type { StepFieldType, StepHandler, StepKindContribution, StepKindDescription, StepValidator, WorkflowCatalog, WorkflowStepDef } from '../contract.ts'
 import { BUILTIN_STEP_DESCRIPTIONS } from '../step-fields.ts'
 import { stepKindPluginId, unknownStepKind, type WorkflowValidationCatalog } from './definition.ts'
 
@@ -33,7 +33,7 @@ export type StepKindEntry = { describe: StepKindDescription; validate?: StepVali
 export const builtinStepKinds = (handlers: Partial<Record<BuiltinStepKind, StepHandler>> = {}): Map<string, StepKindEntry> =>
   new Map(BUILTIN_STEP_KINDS.map((kind) => [kind, { describe: BUILTIN_STEP_DESCRIPTIONS[kind]!, validate: BUILTIN_STEP_VALIDATORS[kind], handler: handlers[kind] }]))
 
-const FIELD_TYPES = new Set(['text', 'textarea', 'number', 'boolean', 'select', 'prompt'])
+const FIELD_TYPES: Record<StepFieldType, true> = { text: true, textarea: true, number: true, boolean: true, select: true, prompt: true }
 
 /** What is wrong with a contribution's shape, checked when it is registered. */
 export function stepKindContributionProblems(value: unknown): string[] {
@@ -52,7 +52,7 @@ export function stepKindContributionProblems(value: unknown): string[] {
     const ids = new Set<string>()
     description.fields.forEach((field, index) => {
       if (!field || typeof field !== 'object' || typeof field.id !== 'string' || !field.id.trim()
-        || typeof field.label !== 'string' || !field.label.trim() || !FIELD_TYPES.has(field.type)) {
+        || typeof field.label !== 'string' || !field.label.trim() || !Object.hasOwn(FIELD_TYPES, field.type)) {
         problems.push(`describe.fields[${index}] needs an id, label, and supported type`)
       } else if (ids.has(field.id)) problems.push(`describe.fields has duplicate id '${field.id}'`)
       else ids.add(field.id)

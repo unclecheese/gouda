@@ -1,14 +1,15 @@
 import type { AgentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
 import type { EventBus } from '@gouda/server/events.ts'
 import type { LoadedWorkflow, WorkflowDef, WorkflowNotice, WorkflowRunDetail, WorkflowValue } from '../../contract.ts'
-import { workflowEdges } from '../definition.ts'
+import { TERMINAL_RUN, type FinishStatus } from '../../statuses.ts'
+import { workflowEdges } from '../../workflow-edges.ts'
 import type { StepKindEntry } from '../kinds.ts'
-import { StepExecution, type FinishStatus } from '../steps/execution.ts'
+import { StepExecution } from '../steps/execution.ts'
 import type { RunRecord, WorkflowStore } from '../store.ts'
 import type { Handoffs } from './handoffs.ts'
 import { reconcileRuns } from './recovery.ts'
 import { retryStep, type RetryOutcome } from './retry.ts'
-import { RunState, TERMINAL_RUN, TERMINAL_STEP } from './state.ts'
+import { RunState } from './state.ts'
 import { RunTermination } from './termination.ts'
 
 export type GateResolution = 'resolved' | 'not-found' | 'already-resolved'
@@ -96,7 +97,7 @@ export class WorkflowRunner {
   start(worktreeId: string, workflow: LoadedWorkflow, inputs: Record<string, WorkflowValue>): string {
     const { id: workflowId, layer: _layer, file: _file, ...def } = workflow
     const deadlineAt = def.maxWallTimeMs == null ? null : Date.now() + def.maxWallTimeMs
-    const runId = this.state.store.createRun({ worktreeId, workflowId, def: def satisfies WorkflowDef, inputs, deadlineAt })
+    const runId = this.state.createRun({ worktreeId, workflowId, def: def satisfies WorkflowDef, inputs, deadlineAt })
     this.armDeadline({ id: runId, deadlineAt })
     this.state.announce(runId)
     this.#settle(this.tick(runId))
@@ -124,7 +125,7 @@ export class WorkflowRunner {
 
   /** Cancels a worktree's live runs, before its folder goes away. */
   async cancelWorktreeRuns(worktreeId: string, reason: string): Promise<void> {
-    for (const run of this.state.store.runsIn(['running', 'gated', 'cancelling'])) {
+    for (const run of this.state.liveRuns()) {
       if (run.worktreeId === worktreeId) await this.cancelRun(run.id, reason)
     }
   }
@@ -132,7 +133,7 @@ export class WorkflowRunner {
   /** Forgets a worktree's runs and their steps. */
   async deleteWorktreeRuns(worktreeId: string): Promise<void> {
     await this.cancelWorktreeRuns(worktreeId, 'The worktree was deleted.')
-    this.state.store.deleteRuns(worktreeId)
+    this.state.deleteRuns(worktreeId)
   }
 
   detail(runId: string): WorkflowRunDetail | undefined {
@@ -152,7 +153,7 @@ export class WorkflowRunner {
       await this.#sessionStops.get(runId)
       if (this.#stopping) return
       const run = this.state.run(runId)
-      if (!run || !['running', 'gated'].includes(run.status)) return
+      if (!run || (run.status !== 'running' && run.status !== 'gated')) return
       const steps = this.state.steps(runId)
       // A failed step with the run still live means the service stopped between the two writes.
       // Finish the halt rather than carry on past it.
@@ -220,7 +221,7 @@ export class WorkflowRunner {
    * there, so of two answers only the first counts. Rejecting fails the run.
    */
   async resolveGate(runId: string, stepId: string, approved: boolean): Promise<GateResolution> {
-    const step = this.state.run(runId) && this.state.steps(runId).find((candidate) => candidate.stepId === stepId)
+    const step = this.state.step(runId, stepId)
     if (!step) return 'not-found'
     if (!approved) {
       if (!this.state.setStepIf(step.id, 'waiting-gate', { status: 'failed', error: 'Rejected at the human gate.' })) return 'already-resolved'
@@ -240,7 +241,7 @@ export class WorkflowRunner {
     this.#deadlines.delete(runId)
     const run = this.state.run(runId)
     if (!run || TERMINAL_RUN.has(run.status)) return
-    if (status !== 'done') this.#stopActiveWork(runId, error ?? 'The run stopped.')
+    if (status !== 'done') this.#termination.halt(runId, error ?? 'The run stopped.')
     this.state.setRun(runId, { status, error: error ?? null })
     this.#stopSessions(runId)
     await this.#handoffs.finish(run)
@@ -258,14 +259,5 @@ export class WorkflowRunner {
     void stopped.finally(() => {
       if (this.#sessionStops.get(runId) === stopped) this.#sessionStops.delete(runId)
     })
-  }
-
-  /** Stops whatever is still in flight. Pending steps stay pending: they never started, and a retry
-   *  can tell them apart from interrupted work. */
-  #stopActiveWork(runId: string, reason: string): void {
-    this.#execution.abortRun(runId)
-    for (const step of this.state.steps(runId)) {
-      if (!TERMINAL_STEP.has(step.status) && step.status !== 'pending') this.state.setStep(step.id, { status: 'cancelled', error: reason })
-    }
   }
 }

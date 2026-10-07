@@ -1,4 +1,4 @@
-import type { FinishStatus } from '../steps/execution.ts'
+import type { FinishStatus } from '../../statuses.ts'
 import type { RunRecord } from '../store.ts'
 import type { RunState } from './state.ts'
 import type { RunTermination } from './termination.ts'
@@ -16,7 +16,7 @@ type RecoveryServices = {
  */
 export async function reconcileRuns({ state, termination, finishRun }: RecoveryServices, now = Date.now()): Promise<RunRecord[]> {
   const resumed: RunRecord[] = []
-  for (const run of state.store.runsIn(['running', 'gated', 'cancelling'])) {
+  for (const run of state.liveRuns()) {
     if (run.deadlineAt != null && run.deadlineAt <= now) {
       await finishRun(run.id, 'safety-rail', 'Safety rail: workflow deadline exhausted before restart recovery.')
     } else if (run.status === 'cancelling') {

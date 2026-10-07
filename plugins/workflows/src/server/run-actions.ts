@@ -11,7 +11,7 @@ const bodyOf = async (req: { json(): Promise<unknown> }): Promise<{ stepId: stri
 /** Cancel, kill and retry. Each waits for the restart sweep, so it can't race it. */
 export function runActionRoutes(ctx: ServiceContext, runner: WorkflowRunner): void {
   const { app } = ctx
-  const live = (runId: string) => {
+  const existingRun = (runId: string) => {
     const run = runner.state.run(runId)
     if (!run) throw notFound('Run')
     return run
@@ -19,22 +19,22 @@ export function runActionRoutes(ctx: ServiceContext, runner: WorkflowRunner): vo
 
   app.post('/v1/workflow-runs/:id/cancel', async (c) => {
     await runner.reconciled
-    await runner.cancelRun(live(c.req.param('id')).id)
+    await runner.cancelRun(existingRun(c.req.param('id')).id)
     return c.json({ ok: true })
   })
 
   app.post('/v1/workflow-runs/:id/kill', async (c) => {
     await runner.reconciled
-    const run = live(c.req.param('id'))
+    const run = existingRun(c.req.param('id'))
     const { stepId } = await bodyOf(c.req)
-    if (!runner.state.steps(run.id).some((step) => step.stepId === stepId)) throw notFound('Step')
+    if (!runner.state.step(run.id, stepId)) throw notFound('Step')
     await runner.killStep(run.id, stepId)
     return c.json({ ok: true })
   })
 
   app.post('/v1/workflow-runs/:id/retry', async (c) => {
     await runner.reconciled
-    const run = live(c.req.param('id'))
+    const run = existingRun(c.req.param('id'))
     const { stepId, prompt } = await bodyOf(c.req)
     if (prompt !== undefined && (typeof prompt !== 'string' || !prompt.trim())) throw badRequest('invalid_body', 'Write the prompt to retry with.')
     const result = runner.retryStep(run.id, stepId, prompt)

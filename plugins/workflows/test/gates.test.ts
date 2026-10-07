@@ -78,7 +78,7 @@ test('a gate answered twice is refused, and so is an answer for no gate', async 
   const runId = await start('repo:ship')
   await until(runId, runIs('gated'))
   expect((await answer(svc, runId, 'ok', true)).status).toBe(200)
-  expect(await answer(svc, runId, 'ok', true)).toEqual({ status: 409, body: { error: 'gate-resolved', message: 'This gate was already answered.' } })
+  expect(await answer(svc, runId, 'ok', true)).toEqual({ status: 409, body: { error: 'gate_resolved', message: 'This gate was already answered.' } })
   expect((await answer(svc, runId, 'ok', false)).status).toBe(409)
   expect((await answer(svc, runId, 'build', true)).status).toBe(409)
   await until(runId, runIs('done'))

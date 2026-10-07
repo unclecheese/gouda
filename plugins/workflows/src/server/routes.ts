@@ -50,15 +50,15 @@ export function workflowRoutes(ctx: ServiceContext, { kinds, runner, home }: Wor
     return c.json(runner.detail(runId), 201)
   })
 
-  app.get('/v1/worktrees/:id/workflow-runs', (c) => c.json(runner.state.store.runs(ctx.worktrees.get(c.req.param('id')).id)))
+  app.get('/v1/worktrees/:id/workflow-runs', (c) => c.json(runner.state.runs(ctx.worktrees.get(c.req.param('id')).id)))
 
   app.get('/v1/workflow-runs', (c) => {
     const limit = Number(c.req.query('limit') ?? RECENT_RUNS)
-    return c.json(runner.state.store.recent(Number.isSafeInteger(limit) ? Math.min(Math.max(limit, 1), MAX_RECENT_RUNS) : RECENT_RUNS))
+    return c.json(runner.state.recent(Number.isSafeInteger(limit) ? Math.min(Math.max(limit, 1), MAX_RECENT_RUNS) : RECENT_RUNS))
   })
 
   // Which worktrees have runs at all, so the renderer knows where to show the Workflows tool.
-  app.get('/v1/workflow-runs/worktrees', (c) => c.json(runner.state.store.worktreesWithRuns()))
+  app.get('/v1/workflow-runs/worktrees', (c) => c.json(runner.state.worktreesWithRuns()))
 
   app.get('/v1/workflow-runs/:id', (c) => {
     const detail = runner.detail(c.req.param('id'))
@@ -73,7 +73,7 @@ export function workflowRoutes(ctx: ServiceContext, { kinds, runner, home }: Wor
     if (typeof body.stepId !== 'string' || typeof body.approved !== 'boolean') throw badRequest('invalid_body', 'Say which gate, and whether it is approved.')
     const resolution = await runner.resolveGate(runId, body.stepId, body.approved)
     if (resolution === 'not-found') throw notFound('Gate')
-    if (resolution === 'already-resolved') throw conflict('gate-resolved', 'This gate was already answered.')
+    if (resolution === 'already-resolved') throw conflict('gate_resolved', 'This gate was already answered.')
     return c.json(runner.detail(runId))
   })
 }

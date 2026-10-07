@@ -1,8 +1,6 @@
 import { unreachableSteps } from './graph.ts'
+import { RETRYABLE_RUN, RETRYABLE_STEP } from '../../statuses.ts'
 import type { RunState } from './state.ts'
-
-const RETRYABLE_RUN = new Set(['failed', 'safety-rail', 'completed-with-failures'])
-const RETRYABLE_STEP = new Set(['failed', 'safety-rail'])
 
 export type RetryOutcome = { outcome: 'retried' } | { outcome: 'not-found' } | { outcome: 'refused'; error: string }
 
@@ -25,8 +23,7 @@ export function retryRecord(inputs: unknown): { originalPrompt?: string } {
  */
 export function retryStep(state: RunState, runId: string, stepId: string, edited?: EditedPrompt, now = Date.now()): RetryOutcome {
   const run = state.run(runId)
-  const rows = state.steps(runId)
-  const step = rows.find((row) => row.stepId === stepId)
+  const step = state.step(runId, stepId)
   if (!run || !step) return { outcome: 'not-found' }
   if (!RETRYABLE_RUN.has(run.status)) return { outcome: 'refused', error: `A ${run.status} run cannot be retried.` }
   if (!RETRYABLE_STEP.has(step.status)) return { outcome: 'refused', error: `Select a failed step to retry; this step is ${step.status}.` }
@@ -41,7 +38,7 @@ export function retryStep(state: RunState, runId: string, stepId: string, edited
   // A fresh allowance of iterations, in the same session, for a step that loops.
   state.setStep(step.id, { status: 'pending', error: null, iteration: 0 })
   const revived = unreachableSteps(run.def, new Set([stepId]))
-  for (const row of rows) {
+  for (const row of state.steps(runId)) {
     if (row.id === step.id) continue
     if ((row.status === 'skipped' && revived.has(row.stepId)) || row.status === 'cancelled') state.setStep(row.id, { status: 'pending', error: null })
   }

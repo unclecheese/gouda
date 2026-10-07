@@ -1,6 +1,7 @@
 import { cancelledOutcome, type StepHandler, type StepHandlerContext, type StepHandlerOutcome, type WorkflowStep, type WorkflowStepDef } from '../../contract.ts'
 import { stepUnavailable, type StepKindEntry } from '../kinds.ts'
-import { TERMINAL_STEP, type RunState } from '../runs/state.ts'
+import { TERMINAL_STEP, type FinishStatus } from '../../statuses.ts'
+import type { RunState } from '../runs/state.ts'
 import { runSummary, type RunRecord } from '../store.ts'
 import { untakenSteps } from '../runs/graph.ts'
 import { retryRecord } from '../runs/retry.ts'
@@ -13,8 +14,6 @@ export const MAX_CONCURRENT_STEPS = 4
 
 // Gates wait on a person or on CI rather than on this machine, so they take no slot.
 const SLOTLESS_KINDS = new Set(['gate-human', 'gate-policy'])
-
-export type FinishStatus = 'done' | 'completed-with-failures' | 'failed' | 'safety-rail' | 'cancelled'
 
 type ExecutionServices = {
   state: RunState
@@ -149,7 +148,7 @@ export class StepExecution {
   async #persist(run: RunRecord, step: WorkflowStep, def: WorkflowStepDef, outcome: StepHandlerOutcome): Promise<void> {
     const { state } = this.#services
     const current = state.run(run.id)
-    const row = state.steps(run.id).find((candidate) => candidate.id === step.id)
+    const row = state.step(run.id, step.stepId)
     // A step stopped, or a run halted, while the handler wound down has already been settled.
     if (!current || (current.status !== 'running' && current.status !== 'gated') || !row || TERMINAL_STEP.has(row.status)) return
     if (outcome.status === 'waiting-gate') {

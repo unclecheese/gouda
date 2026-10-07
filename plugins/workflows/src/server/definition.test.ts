@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { WorkflowDef, WorkflowStepDef } from '../contract.ts'
-import { resolveWorkflowInputs, validateWorkflow, workflowEdges } from './definition.ts'
+import { workflowEdges } from '../workflow-edges.ts'
+import { resolveWorkflowInputs, validateWorkflow } from './definition.ts'
 import { builtinStepKinds, validationCatalog } from './kinds.ts'
 
 const catalog = validationCatalog(builtinStepKinds())

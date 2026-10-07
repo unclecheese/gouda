@@ -1,5 +1,5 @@
 import type { WorkflowDef, WorkflowStep, WorkflowStepDef } from '../../contract.ts'
-import { workflowEdges } from '../definition.ts'
+import { workflowEdges } from '../../workflow-edges.ts'
 
 /** The steps whose every path from a root crosses a blocked step. A live branch keeps a shared successor
  *  reachable even when another of its predecessors is blocked. */
