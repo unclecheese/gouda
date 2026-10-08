@@ -134,7 +134,7 @@ test('a workflow session that stops to ask chimes once, for the run’s notice a
     id: 's1', worktreeId: 'w1', title: 'Plan · Ship', harness: 'claude', acpSessionId: null, state: 'running', order: 0, createdAt: 0, closedAt: null,
     origin: { kind: 'workflow', runId: 'r1', stepId: 'plan' },
   }
-  const fake = mount({ '/v1/sessions': [asking] })
+  const fake = mount({ '/v1/sessions': [asking], '/v1/sessions/s1/events': [], '/v1/sessions/s1/commands': [] })
   await screen.findByText('Waiting for you.')
 
   fake.emit('agents:session', { ...asking, state: 'needs_input' })
