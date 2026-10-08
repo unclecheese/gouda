@@ -1,6 +1,6 @@
 import type { AgentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
 import type { EventBus } from '@gouda/server/events.ts'
-import type { LoadedWorkflow, WorkflowDef, WorkflowNotice, WorkflowRunDetail, WorkflowStep, WorkflowStepDef, WorkflowValue } from '../../contract.ts'
+import type { LoadedWorkflow, WorkflowDef, WorkflowRunNotice, WorkflowRunDetail, WorkflowStep, WorkflowStepDef, WorkflowValue } from '../../contract.ts'
 import { FINISHED_STEP, TERMINAL_RUN, type FinishStatus } from '../../statuses.ts'
 import { workflowEdges } from '../../workflow-edges.ts'
 import type { StepKindEntry } from '../kinds.ts'
@@ -17,7 +17,7 @@ import { RunTermination } from './termination.ts'
 
 export type GateResolution = 'resolved' | 'not-found' | 'already-resolved'
 
-const FINISHED_NOTICE: Partial<Record<FinishStatus, [WorkflowNotice['kind'], string]>> = {
+const FINISHED_NOTICE: Partial<Record<FinishStatus, [WorkflowRunNotice['kind'], string]>> = {
   done: ['run-done', 'finished'],
   failed: ['run-failed', 'failed'],
   'completed-with-failures': ['run-failed', 'finished with failures'],

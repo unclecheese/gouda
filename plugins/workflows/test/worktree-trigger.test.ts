@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 import type { Worktree, WorktreeCreated } from '@gouda/protocol/domain.ts'
 import { waitFor } from '@gouda/server/test/helpers.ts'
 import { git } from '@gouda/server/test/repos.ts'
-import type { WorkflowRun, WorkflowRunDetail, WorkflowTriggers } from '../src/contract.ts'
+import type { WorkflowNotice, WorkflowRun, WorkflowRunDetail, WorkflowTriggers } from '../src/contract.ts'
 import { boot, flow, scripted } from './support.ts'
 
 /** A personal workflow that sets a new worktree up, told its name, branch and base. */
@@ -141,4 +141,32 @@ test('two triggers that do the same thing need ids to tell them apart', async ()
   t.write('pair', pair(byWhat('a/*'), byWhat('a/*')), t.home)
   const { errors } = (await t.svc.get(`/v1/worktrees/${t.worktree.id}/workflows`)).body as { errors: { id: string; message: string }[] }
   expect(errors.find((error) => error.id === 'user:pair')?.message).toBe('trigger 2 does what trigger 1 does: give one of them an id')
+})
+
+const SKIPPED = {
+  needs: flow('Needs', `[[inputs]]\nname = "pr"\nrequired = true\n[[triggers]]\non = "worktree-created"\nwith = { pr = { event = "/worktree/pr" } }\n${scripted('look', 'say = "looked"')}`),
+  ask: flow('Ask', '[[triggers]]\non = "worktree-created"\n[[steps]]\nid = "ask"\nname = "Ask"\nprompt = "Look around"\n'),
+}
+
+test('a trigger whose inputs can’t be filled, or whose workflow can’t run, says it wasn’t started, once for each thing it fires for', async () => {
+  const t = await setup()
+  t.write('needs', SKIPPED.needs, t.home)
+  t.write('ask', SKIPPED.ask, t.home)
+  for (const workflowId of ['user:needs', 'user:ask']) await t.switch(workflowId, (await t.listed(workflowId))[0]!.triggerId)
+  const events = await t.svc.events()
+  const skipped = () => events.received.filter((m) => m.channel === 'workflows:notice').map((m) => m.payload as WorkflowNotice)
+
+  const made = await t.create({ name: 'Feature' })
+
+  await waitFor(async () => skipped().length === 2)
+  expect(skipped().sort((a, b) => a.message.localeCompare(b.message))).toEqual([
+    { worktreeId: made.id, workflowId: 'user:ask', kind: 'trigger-skipped', message: "Ask wasn't started: Step 'Ask' cannot run. Workflow step 'agent' is not available." },
+    { worktreeId: made.id, workflowId: 'user:needs', kind: 'trigger-skipped', message: "Needs wasn't started: workflow 'Needs' needs a value for input 'pr'" },
+  ])
+  expect(await t.runsIn(made)).toEqual([])
+
+  t.svc.service.ctx.events.publish('worktrees:created', { projectId: made.projectId, worktreeId: made.id, origin: null, base: 'main' } satisfies WorktreeCreated)
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  expect(skipped()).toHaveLength(2)
+  events.close()
 })

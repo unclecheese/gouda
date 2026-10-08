@@ -308,8 +308,10 @@ export type WorkflowStepChanged = { runId: string; stepId: string; status: Workf
 /** `workflows:step-event`: something a running step emitted, such as a chunk of a command's output. */
 export type WorkflowStepEventMessage = { runId: string; stepId: string; event: Record<string, unknown> }
 /** `workflows:notice`: something a person should hear about, in the words to tell them. `run-failed` also covers a
- *  run that finished with failures or stopped at a limit. */
-export type WorkflowNotice = { worktreeId: string; runId: string; stepId?: string; kind: 'gate' | 'run-done' | 'run-failed' | 'triggered'; message: string }
+ *  run that finished with failures or stopped at a limit, and `trigger-skipped` is a trigger that would have started
+ *  a run but couldn't. */
+export type WorkflowNotice = WorkflowRunNotice | { worktreeId: string; workflowId: string; kind: 'trigger-skipped'; message: string }
+export type WorkflowRunNotice = { worktreeId: string; runId: string; stepId?: string; kind: 'gate' | 'run-done' | 'run-failed' | 'triggered'; message: string }
 
 /** One child a `for-each` step ran, as its output lists it. */
 export type ForEachChild = {

@@ -41,13 +41,13 @@ const MIGRATIONS = [
     worktree_id TEXT NOT NULL,
     trigger_id TEXT NOT NULL,
     subject TEXT NOT NULL,
-    run_id TEXT NOT NULL,
+    run_id TEXT,
     fired_at INTEGER NOT NULL,
     PRIMARY KEY (workflow_id, worktree_id, trigger_id, subject)
   );`,
 ]
 
-/** One trigger firing for one thing, such as a pull request or a failing commit. It fires for it only once. */
+/** One trigger firing for one thing, such as a pull request or a failing commit. It fires for it only once, or is skipped for it once. */
 export type TriggerFire = { workflowId: string; worktreeId: string; triggerId: string; subject: string }
 
 /** Which triggers each project has switched on, whether it has paused them all, and what they have fired for. */
@@ -97,7 +97,8 @@ export class TriggerStore {
     ) !== undefined
   }
 
-  recordFire(fire: TriggerFire, runId: string): void {
+  /** Records the run the trigger started, or null when it was skipped. */
+  recordFire(fire: TriggerFire, runId: string | null): void {
     this.#db.run(
       'INSERT OR IGNORE INTO workflow_trigger_fires (workflow_id, worktree_id, trigger_id, subject, run_id, fired_at) VALUES (?, ?, ?, ?, ?, ?)',
       fire.workflowId, fire.worktreeId, fire.triggerId, fire.subject, runId, Date.now(),

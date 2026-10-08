@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { Project, Session, Worktree } from '@gouda/protocol/domain.ts'
-import type { WorkflowNotice, WorkflowRun, WorkflowRunDetail, WorkflowStep } from '@gouda/plugin-workflows/contract.ts'
+import type { WorkflowRun, WorkflowRunDetail, WorkflowRunNotice, WorkflowStep } from '@gouda/plugin-workflows/contract.ts'
 import { forgetRuns } from '@gouda/plugin-workflows/client/view-state.ts'
 import { ApiError } from '@gouda/ui/errors.ts'
 import { StaticServiceProvider } from '../src/api/service.tsx'
@@ -101,7 +101,7 @@ test('a gate an autonomous run passed through says why nobody was asked', async 
   await screen.findByText('Approved on its own, because this run skips approvals.')
 })
 
-const notice = (kind: WorkflowNotice['kind'], message: string): WorkflowNotice => ({ worktreeId: 'w1', runId: 'r1', kind, message })
+const notice = (kind: WorkflowRunNotice['kind'], message: string): WorkflowRunNotice => ({ worktreeId: 'w1', runId: 'r1', kind, message })
 
 test('a run that needs you chimes and says so, and a finished run says how it went', async () => {
   const fake = mount()
@@ -111,6 +111,7 @@ test('a run that needs you chimes and says so, and a finished run says how it we
   expect(playNeedsInputChime).toHaveBeenCalledTimes(1)
   fake.emit('workflows:notice', notice('run-done', 'Ship finished'))
   fake.emit('workflows:notice', notice('run-failed', 'Ship stopped at a limit'))
+  fake.emit('workflows:notice', { worktreeId: 'w1', workflowId: 'repo:ship', kind: 'trigger-skipped', message: "Ship wasn't started: no PR" })
   expect(playNeedsInputChime).toHaveBeenCalledTimes(1)
 
   const toasts = () => [...document.querySelectorAll('.g-toast')].map((toast) => [toast.getAttribute('data-kind'), toast.textContent])
@@ -118,6 +119,7 @@ test('a run that needs you chimes and says so, and a finished run says how it we
     ['info', 'Ship needs you: Approve the release'],
     ['info', 'Ship finished'],
     ['error', 'Ship stopped at a limit'],
+    ['error', "Ship wasn't started: no PR"],
   ]))
 })
 

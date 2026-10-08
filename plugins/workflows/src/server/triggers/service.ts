@@ -47,8 +47,9 @@ export type TriggerServiceOptions = {
 
 /**
  * Starts the runs triggers ask for. A trigger fires only while it is switched on for the project and
- * the project isn't paused, on a matching branch, when the workflow can run, has no live run in the
- * worktree, and hasn't fired for the same subject before.
+ * the project isn't paused, on a matching branch, when the workflow has no live run in the worktree,
+ * and hasn't fired for the same subject before. One whose workflow can't run, or whose inputs can't
+ * be filled, says so and counts as fired.
  */
 export class TriggerService {
   readonly #options: TriggerServiceOptions
@@ -138,15 +139,23 @@ export class TriggerService {
       for (const trigger of workflow.triggers ?? []) {
         const id = triggerId(trigger)
         if (trigger.on !== event.on || !enabled.has(triggerKey(workflow.id, id)) || !branchMatches(trigger, worktree.branch)) continue
-        if (unavailable(workflow, graph).length) continue
         const live = runner.state.liveRuns().some((run) => run.worktreeId === worktree.id && run.workflowId === workflow.id)
         const fire = { workflowId: workflow.id, worktreeId: worktree.id, triggerId: id, subject: event.subject }
         if (live || store.hasFired(fire)) continue
+        const skip = (reason: string) => {
+          store.recordFire(fire, null)
+          runner.state.notify({ worktreeId: worktree.id, workflowId: workflow.id, kind: 'trigger-skipped', message: `${workflow.name} wasn't started: ${reason}` })
+        }
+        const problems = unavailable(workflow, graph)
+        if (problems.length) {
+          skip(problems.join(' '))
+          continue
+        }
         let inputs
         try {
           inputs = resolveWorkflowInputs(workflow, triggerInputs(trigger, event.event))
         } catch (error) {
-          console.error(`${workflow.name} wasn't started for ${event.cause}:`, error instanceof Error ? error.message : error)
+          skip(error instanceof Error ? error.message.split('\n').join('; ') : 'its inputs could not be filled.')
           continue
         }
         const runId = runner.start(worktree.id, workflow, inputs, { graph, trigger: { triggerId: id, on: event.on, cause: event.cause, event: event.event } })

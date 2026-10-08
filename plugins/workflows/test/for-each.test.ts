@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { beforeEach, expect, test } from 'vitest'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import { waitFor } from '@gouda/server/test/helpers.ts'
-import type { ForEachOutput, StepKindContribution, WorkflowListing, WorkflowNotice } from '../src/contract.ts'
+import type { ForEachOutput, StepKindContribution, WorkflowListing, WorkflowRunNotice } from '../src/contract.ts'
 import { boot as bootService, flow, runIs, statuses, stepIs, tempFolder, type BootOptions } from './support.ts'
 
 /** Keys whose work fails, keys whose work waits to be let go, and how many pieces of work run at once, at most. */
@@ -228,7 +228,7 @@ test('a child that doesn’t finish done makes the step finish with failures, th
     ['b', 'failed', "Step 'Work': b is broken"],
     ['c', 'done', null],
   ])
-  const notice = await events.next((m) => m.channel === 'workflows:notice' && (m.payload as WorkflowNotice).runId === run.id)
+  const notice = await events.next((m) => m.channel === 'workflows:notice' && (m.payload as WorkflowRunNotice).runId === run.id)
   expect(notice.payload).toMatchObject({ kind: 'run-failed', message: 'Sweep finished with failures' })
   events.close()
 })
