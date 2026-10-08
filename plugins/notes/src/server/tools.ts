@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { agentTool, ToolError, type AgentTool } from '@gouda/plugin-agents/server/tools.ts'
 import { HttpError } from '@gouda/server/http.ts'
 import type { Note, NoteLocation, NoteScope, NoteSummary } from '../contract/notes.ts'
-import type { NoteInit, NoteWriter } from './store.ts'
+import type { NoteWriter } from './store.ts'
 
 export type NotesAccess = {
   /** Where a session's notes of a scope live, from its worktree. */
@@ -10,7 +10,7 @@ export type NotesAccess = {
   list(location: NoteLocation): Promise<NoteSummary[]>
   read(location: NoteLocation, slug: string): Promise<Note>
   write(location: NoteLocation, slug: string, body: string, writer: NoteWriter): Promise<void>
-  append(location: NoteLocation, slug: string, text: string, init: NoteInit): Promise<void>
+  append(location: NoteLocation, slug: string, text: string, writer: NoteWriter): Promise<void>
 }
 
 const scope = z.enum(['worktree', 'project', 'global']).optional().describe("Whose notes: this worktree's (the default), its project's, or global ones.")
@@ -59,7 +59,7 @@ export const notesTools = (notes: NotesAccess): AgentTool[] => [
     risk: 'write',
     row: ({ slug }) => ({ verb: 'appended to', subject: `note ${slug}` }),
     handler: async ({ slug, text, scope = 'worktree' }, { sessionId, worktreeId }) => {
-      await notes.append(notes.locate(scope, worktreeId), slug, text, { title: slug, author: 'claude', originSessionId: sessionId })
+      await notes.append(notes.locate(scope, worktreeId), slug, text, { author: 'claude', originSessionId: sessionId })
       return { ok: true }
     },
   }),

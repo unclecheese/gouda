@@ -4,9 +4,9 @@ import type { ContextSection } from '@gouda/plugin-agents/server/context.ts'
 import type { AgentTool } from '@gouda/plugin-agents/server/tools.ts'
 import { badRequest } from '@gouda/server/http.ts'
 import type { ServerPlugin, ServiceContext } from '@gouda/server/service.ts'
-import type { Note, NoteLocation, NoteScope, NoteSummary } from '../contract/notes.ts'
+import type { NoteLocation, NoteScope } from '../contract/notes.ts'
 import { notesSection } from './context.ts'
-import { NotesStore, type NoteInit, type NoteWriter } from './store.ts'
+import { NotesStore, type NoteWriter } from './store.ts'
 import { notesTools } from './tools.ts'
 
 const bodyOf = async (c: Context): Promise<Record<string, unknown>> => {
@@ -19,12 +19,8 @@ export type NotesPlugin = ServerPlugin & {
   contextSection: ContextSection
   /** Claude's tools for reading and writing the session's notes. */
   agentTools: AgentTool[]
-  list(location: NoteLocation): Promise<NoteSummary[]>
-  read(location: NoteLocation, slug: string): Promise<Note>
-  /** Replaces a note's body. With a writer, the note becomes theirs, and is started if it doesn't exist yet. */
-  write(location: NoteLocation, slug: string, body: string, writer?: NoteWriter): Promise<void>
-  /** Adds a paragraph to the end of a note, starting it if it doesn't exist yet. */
-  append(location: NoteLocation, slug: string, text: string, init: NoteInit): Promise<void>
+  /** Adds a paragraph to the end of a note, starting it as `writer`'s if it doesn't exist yet. */
+  append(location: NoteLocation, slug: string, text: string, writer: NoteWriter): Promise<void>
   setIncluded(location: NoteLocation, slug: string, included: boolean): Promise<void>
 }
 
@@ -43,15 +39,12 @@ export function notesPlugin(): NotesPlugin {
   }
   const list = (location: NoteLocation) => ready().list(location)
   const read = (location: NoteLocation, slug: string) => ready().read(location, slug)
-  const write = (location: NoteLocation, slug: string, body: string, writer?: NoteWriter) => ready().write(location, slug, body, writer)
-  const append = (location: NoteLocation, slug: string, text: string, init: NoteInit) => ready().append(location, slug, text, init)
+  const write = (location: NoteLocation, slug: string, body: string, writer: NoteWriter) => ready().write(location, slug, body, writer)
+  const append = (location: NoteLocation, slug: string, text: string, writer: NoteWriter) => ready().append(location, slug, text, writer)
   return {
     id: 'notes',
     contextSection: notesSection(() => store),
     agentTools: notesTools({ locate, list, read, write, append }),
-    list,
-    read,
-    write,
     append,
     setIncluded: (location, slug, included) => ready().setIncluded(location, slug, included),
     init(ctx) {

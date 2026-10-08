@@ -119,12 +119,12 @@ test('appending to someone else’s note leaves it theirs', async () => {
   expect(await note(worktree, 'plan')).toMatchObject({ author: 'user', originSessionId: null, body: 'Mine\n\nAnd Claude’s\n' })
 })
 
-test('a write and an append to one note both land', async () => {
+test('two appends to one note both land, in order', async () => {
   const { notes, worktree, session } = await setup()
   const location = { scope: 'worktree', worktreeId: worktree.id } as const
   const writer = { author: 'claude', originSessionId: session.id } as const
 
-  await Promise.all([notes.write(location, 'log', 'first', writer), notes.append(location, 'log', 'second', { title: 'log', ...writer })])
+  await Promise.all([notes.append(location, 'log', 'first', writer), notes.append(location, 'log', 'second', writer)])
 
   expect((await note(worktree, 'log')).body).toBe('first\n\nsecond\n')
 })

@@ -6,11 +6,8 @@ import { SCRATCHPAD_SLUG, type Note, type NoteAuthor, type NoteKind, type NoteLo
 
 type NoteMeta = Omit<Note, 'slug' | 'body'>
 
-/** What a note started by appending to it is made with. */
-export type NoteInit = { title: string; author: NoteAuthor; kind?: NoteKind; originSessionId?: string }
-
-/** Who replaces a note's body on someone's behalf. The note becomes theirs, and starts with `title` (or its slug) if it doesn't exist yet. */
-export type NoteWriter = { author: NoteAuthor; originSessionId?: string; title?: string }
+/** Who writes to a note on someone's behalf, and the `title` (or its slug) and `kind` it starts with if it doesn't exist yet. */
+export type NoteWriter = { author: NoteAuthor; originSessionId?: string; title?: string; kind?: NoteKind }
 
 const AUTHORS: readonly NoteAuthor[] = ['user', 'agent', 'claude', 'workflow']
 const KINDS: readonly NoteKind[] = ['scratch', 'plan', 'finding', 'handoff']
@@ -138,12 +135,12 @@ export class NotesStore {
     }
   }
 
-  #fresh(location: NoteLocation, init: NoteInit): NoteMeta {
+  #fresh(location: NoteLocation, slug: string, writer: NoteWriter): NoteMeta {
     return {
-      title: init.title,
-      author: init.author,
-      kind: init.kind ?? 'scratch',
-      originSessionId: init.originSessionId ?? null,
+      title: writer.title ?? slug,
+      author: writer.author,
+      kind: writer.kind ?? 'scratch',
+      originSessionId: writer.originSessionId ?? null,
       originWorktreeId: location.scope === 'worktree' ? location.worktreeId : null,
       included: true,
       createdAt: Date.now(),
@@ -209,18 +206,18 @@ export class NotesStore {
       const existing = await this.#loadIfAny(location, slug)
       const meta = existing
         ? { ...existing.meta, title: writer.title ?? existing.meta.title, author: writer.author, originSessionId: writer.originSessionId ?? null }
-        : this.#fresh(location, { ...writer, title: writer.title ?? slug })
+        : this.#fresh(location, slug, writer)
       await this.#write(file, serializeNote(meta, body))
     })
     this.#changed(location)
   }
 
-  /** Adds `text` as the note's last paragraph, starting the note with `init` if there isn't one. */
-  async append(location: NoteLocation, slug: string, text: string, init: NoteInit): Promise<void> {
+  /** Adds `text` as the note's last paragraph, starting the note as `writer`'s if there isn't one. */
+  async append(location: NoteLocation, slug: string, text: string, writer: NoteWriter): Promise<void> {
     const file = this.#file(location, slug)
     await this.#serial(file, async () => {
       const existing = await this.#loadIfAny(location, slug)
-      const meta = existing?.meta ?? this.#fresh(location, init)
+      const meta = existing?.meta ?? this.#fresh(location, slug, writer)
       const before = existing?.body.trim() ? existing.body.replace(/\n*$/, '\n\n') : ''
       await this.#write(file, serializeNote(meta, before + text.replace(/\n*$/, '\n')))
     })
