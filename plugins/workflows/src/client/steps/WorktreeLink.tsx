@@ -5,7 +5,7 @@ export function WorktreeLink(props: { worktreeId: string; name?(worktreeId: stri
   const label = () => props.name?.(props.worktreeId) ?? 'its own worktree'
   return (
     <Show when={props.open} fallback={<span class="workflows-worktree">{label()}</span>}>
-      {(open) => <button type="button" class="workflows-link workflows-worktree" title="Go to the worktree" onClick={() => open()(props.worktreeId)}>{label()}</button>}
+      {(open) => <button type="button" class="link-button workflows-worktree" title="Go to the worktree" onClick={() => open()(props.worktreeId)}>{label()}</button>}
     </Show>
   )
 }

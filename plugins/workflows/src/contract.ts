@@ -124,6 +124,7 @@ export type WorkflowStepDef = {
   isolation?: 'shared' | 'worktree'
   // Kinds that run an agent only.
   budget?: WorkflowBudget
+  /** `if` steps: what picks the branch. */
   condition?: WorkflowCondition
   // A contributed kind's own configuration, straight off the file's `[steps.with]` table. The host
   // never looks inside it beyond the checks its `describe` states.

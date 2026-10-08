@@ -237,7 +237,7 @@ export function WorkflowsTool(props: WorkflowsToolProps) {
                 {(parent) => (
                   <p class="workflows-lineage">
                     {'Started by '}
-                    <button type="button" class="workflows-link" onClick={() => openRun(parent().worktreeId, parent().runId)}>{parent().name}</button>
+                    <button type="button" class="link-button" onClick={() => openRun(parent().worktreeId, parent().runId)}>{parent().name}</button>
                     {` · ${parent().stepName}`}
                   </p>
                 )}
