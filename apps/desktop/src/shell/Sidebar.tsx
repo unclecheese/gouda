@@ -121,6 +121,9 @@ function WorktreeRow(props: { worktree: Worktree; group: SidebarGroup; onContext
         <span class="wt-name">{props.worktree.name}</span>
         <span class="wt-meta-line">
           <StateTag state={state()} />
+          <Show when={props.worktree.origin?.kind === 'workflow'}>
+            <span class="g-tag wt-origin" title="Made by a workflow run">workflow</span>
+          </Show>
           <span class="wt-meta" data-error={provisioning()?.status === 'failed' ? '' : undefined}>{meta()}</span>
         </span>
       </span>
