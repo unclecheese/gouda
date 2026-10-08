@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { Usage } from '@gouda/protocol/domain.ts'
 import { openDatabase, type Database, type Row } from '@gouda/server/db.ts'
 import type { JsonValue, LoadedWorkflow, WorkflowDef, WorkflowPosture, WorkflowRun, WorkflowRunDetail, WorkflowRunStatus, WorkflowRunTrigger, WorkflowStep, WorkflowStepStatus, WorkflowValue } from '../contract.ts'
@@ -93,6 +93,9 @@ const MIGRATIONS = [
   CREATE UNIQUE INDEX workflow_dispatches_child ON workflow_dispatches(child_run_id);`,
   `ALTER TABLE workflow_steps ADD COLUMN worktree_id TEXT;`,
   `ALTER TABLE workflow_dispatches ADD COLUMN error TEXT;`,
+  // A step run again from scratch retires its dispatches, and its next ones take the next attempt.
+  `ALTER TABLE workflow_dispatches ADD COLUMN attempt INTEGER NOT NULL DEFAULT 1;
+  ALTER TABLE workflow_dispatches ADD COLUMN retired_at INTEGER;`,
 ]
 
 /** The workflows a root run's tree can start, frozen when it started, by id. */
@@ -135,8 +138,8 @@ export type NewRun = {
 export type DispatchState = 'reserved' | 'worktree-ready' | 'run-started' | 'terminal'
 
 /**
- * One child run a step asked for. The caller key is `<run>:<step>:single`, or `<run>:<step>:item:<hash of key>`
- * for a For-each item, and the fingerprint covers what the child was asked to do.
+ * One child run a step asked for, on one attempt of the step, named by its caller key. The fingerprint
+ * covers what the child was asked to do.
  */
 export type Dispatch = {
   callerKey: string
@@ -144,6 +147,7 @@ export type Dispatch = {
   parentRunId: string
   parentStepId: string
   itemKey: string | null
+  attempt: number
   fingerprint: string
   childRunId: string
   worktreeId: string | null
@@ -153,7 +157,11 @@ export type Dispatch = {
   updatedAt: number
 }
 
-export type NewDispatch = Omit<Dispatch, 'worktreeId' | 'state' | 'error' | 'createdAt' | 'updatedAt'>
+export type NewDispatch = Omit<Dispatch, 'callerKey' | 'attempt' | 'worktreeId' | 'state' | 'error' | 'createdAt' | 'updatedAt'>
+
+/** `<run>:<step>:<attempt>:single`, or `<run>:<step>:<attempt>:item:<hash of key>` for a For-each item. */
+export const callerKey = (runId: string, stepId: string, attempt: number, itemKey: string | null): string =>
+  `${runId}:${stepId}:${attempt}:${itemKey == null ? 'single' : `item:${createHash('sha256').update(itemKey).digest('hex').slice(0, 16)}`}`
 
 /** Where a turn's spend lands: the run at the top of its tree, its run, and its step by definition id. */
 export type TurnOwner = { rootRunId: string; runId: string; stepId: string }
@@ -210,6 +218,7 @@ const toDispatch = (row: Row): Dispatch => ({
   parentRunId: row.parent_run_id as string,
   parentStepId: row.parent_step_id as string,
   itemKey: (row.item_key as string | null) ?? null,
+  attempt: row.attempt as number,
   fingerprint: row.fingerprint as string,
   childRunId: row.child_run_id as string,
   worktreeId: (row.worktree_id as string | null) ?? null,
@@ -380,36 +389,56 @@ export class WorkflowStore {
   }
 
   /**
-   * The dispatches for the caller keys, all together, in order: for each key, the one already there when
-   * its fingerprint matches, else a new one, reserved. A dead one is reserved again, as a new one is.
-   * Null, with nothing reserved, when the new ones would take their root's tree past `limit` dispatches,
-   * of which a dead one isn't one. Throws when a key was dispatched with different work.
+   * The step's dispatches for these children, all together, in order: for each, the step's current one
+   * for its item when its fingerprint matches, else a new one, reserved, on the item's next attempt. A
+   * dead one is reserved again, as a new one is. Null, with nothing reserved, when the new ones would take
+   * their root's tree past `limit` dispatches, of which a dead one isn't one. Throws when the step's
+   * current dispatch for an item asked for different work.
    */
   reserveDispatches(dispatches: readonly NewDispatch[], limit: number): Dispatch[] | null {
     return this.#db.transaction(() => {
-      const found = dispatches.map((dispatch) => {
-        const existing = this.#db.get(`SELECT d.*, (${DEAD}) AS dead FROM workflow_dispatches d WHERE caller_key = ?`, dispatch.callerKey)
-        if (!existing) return null
-        const reserved = toDispatch(existing)
-        if (reserved.fingerprint !== dispatch.fingerprint) throw new Error('This step already started a child run with different inputs.')
-        return existing.dead ? null : reserved
+      const current = dispatches.map((dispatch) => {
+        const row = this.#db.get(
+          `SELECT d.*, (${DEAD}) AS dead FROM workflow_dispatches d WHERE parent_run_id = ? AND parent_step_id = ? AND item_key IS ? AND retired_at IS NULL`,
+          dispatch.parentRunId, dispatch.parentStepId, dispatch.itemKey,
+        )
+        if (!row) return undefined
+        const found = toDispatch(row)
+        if (found.fingerprint !== dispatch.fingerprint) throw new Error('This step already started a child run with different inputs.')
+        return { found, dead: Boolean(row.dead) }
       })
-      const fresh = dispatches.filter((_dispatch, index) => !found[index])
-      if (!fresh.length) return found as Dispatch[]
-      const taken = this.#db.get<{ count: number }>(`SELECT COUNT(*) AS count FROM workflow_dispatches d WHERE root_run_id = ? AND NOT (${DEAD})`, fresh[0]!.rootRunId)!.count
-      if (taken + fresh.length > limit) return null
+      const fresh = current.filter((entry) => !entry || entry.dead).length
+      if (!fresh) return current.map((entry) => entry!.found)
+      const taken = this.#db.get<{ count: number }>(`SELECT COUNT(*) AS count FROM workflow_dispatches d WHERE root_run_id = ? AND NOT (${DEAD})`, dispatches[0]!.rootRunId)!.count
+      if (taken + fresh > limit) return null
       const now = Date.now()
       return dispatches.map((dispatch, index) => {
-        if (found[index]) return found[index]
-        this.#db.run(
-          `INSERT INTO workflow_dispatches (caller_key, root_run_id, parent_run_id, parent_step_id, item_key, fingerprint, child_run_id, state, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?)
-           ON CONFLICT (caller_key) DO UPDATE SET state = 'reserved', worktree_id = NULL, error = NULL, updated_at = excluded.updated_at`,
-          dispatch.callerKey, dispatch.rootRunId, dispatch.parentRunId, dispatch.parentStepId, dispatch.itemKey, dispatch.fingerprint, dispatch.childRunId, now, now,
-        )
-        return toDispatch(this.#db.get('SELECT * FROM workflow_dispatches WHERE caller_key = ?', dispatch.callerKey)!)
+        const entry = current[index]
+        if (entry && !entry.dead) return entry.found
+        let key
+        if (entry) {
+          key = entry.found.callerKey
+          this.#db.run("UPDATE workflow_dispatches SET state = 'reserved', worktree_id = NULL, error = NULL, updated_at = ? WHERE caller_key = ?", now, key)
+        } else {
+          const attempt = 1 + this.#db.get<{ attempt: number }>(
+            'SELECT COALESCE(MAX(attempt), 0) AS attempt FROM workflow_dispatches WHERE parent_run_id = ? AND parent_step_id = ? AND item_key IS ?',
+            dispatch.parentRunId, dispatch.parentStepId, dispatch.itemKey,
+          )!.attempt
+          key = callerKey(dispatch.parentRunId, dispatch.parentStepId, attempt, dispatch.itemKey)
+          this.#db.run(
+            `INSERT INTO workflow_dispatches (caller_key, root_run_id, parent_run_id, parent_step_id, item_key, attempt, fingerprint, child_run_id, state, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?)`,
+            key, dispatch.rootRunId, dispatch.parentRunId, dispatch.parentStepId, dispatch.itemKey, attempt, dispatch.fingerprint, dispatch.childRunId, now, now,
+          )
+        }
+        return toDispatch(this.#db.get('SELECT * FROM workflow_dispatches WHERE caller_key = ?', key)!)
       })
     })
+  }
+
+  /** Sets a step's dispatches apart from those its next attempt makes. Their child runs stay, and still count against the tree's. */
+  retireDispatches(parentRunId: string, parentStepId: string): void {
+    this.#db.run('UPDATE workflow_dispatches SET retired_at = ? WHERE parent_run_id = ? AND parent_step_id = ? AND retired_at IS NULL', Date.now(), parentRunId, parentStepId)
   }
 
   updateDispatch(callerKey: string, patch: DispatchPatch): void {
@@ -417,11 +446,11 @@ export class WorkflowStore {
     this.#db.run(`UPDATE workflow_dispatches SET ${sql} WHERE caller_key = ?`, ...params, callerKey)
   }
 
-  /** A run's dispatches, or one step's, oldest first. */
+  /** A run's current dispatches, or one step's, oldest first. */
   dispatches(parentRunId: string, parentStepId?: string): Dispatch[] {
     return (parentStepId == null
-      ? this.#db.all('SELECT * FROM workflow_dispatches WHERE parent_run_id = ? ORDER BY created_at, rowid', parentRunId)
-      : this.#db.all('SELECT * FROM workflow_dispatches WHERE parent_run_id = ? AND parent_step_id = ? ORDER BY created_at, rowid', parentRunId, parentStepId)
+      ? this.#db.all('SELECT * FROM workflow_dispatches WHERE parent_run_id = ? AND retired_at IS NULL ORDER BY created_at, rowid', parentRunId)
+      : this.#db.all('SELECT * FROM workflow_dispatches WHERE parent_run_id = ? AND parent_step_id = ? AND retired_at IS NULL ORDER BY created_at, rowid', parentRunId, parentStepId)
     ).map(toDispatch)
   }
 

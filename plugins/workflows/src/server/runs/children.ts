@@ -146,7 +146,6 @@ export class ChildRuns {
     let dispatches
     try {
       dispatches = this.#services.state.reserveDispatches(items.map((item) => ({
-        callerKey: `${run.id}:${ctx.step.stepId}:${item.key == null ? 'single' : `item:${hash(item.key).slice(0, 16)}`}`,
         rootRunId: run.rootRunId,
         parentRunId: run.id,
         parentStepId: ctx.step.stepId,

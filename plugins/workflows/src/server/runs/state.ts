@@ -66,6 +66,10 @@ export class RunState {
     return this.#store.reserveDispatches(dispatches, limit)
   }
 
+  retireDispatches(parentRunId: string, parentStepId: string): void {
+    this.#store.retireDispatches(parentRunId, parentStepId)
+  }
+
   updateDispatch(callerKey: string, patch: DispatchPatch): void {
     this.#store.updateDispatch(callerKey, patch)
   }

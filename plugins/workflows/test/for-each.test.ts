@@ -426,3 +426,65 @@ test('a child whose worktree can’t be made fails alone, the step finishes with
   expect(work).toEqual(['b'])
   expect(outputOf(done)).toMatchObject({ total: 2, done: 2, failed: 0 })
 })
+
+const NOTE = `format_version = 1
+name = "Note"
+[[inputs]]
+name = "key"
+required = true
+[[inputs]]
+name = "status"
+required = true
+[[steps]]
+id = "note"
+name = "Note"
+kind = "test:value"
+with = { status = "\${inputs.status}" }
+[[outputs]]
+name = "status"
+schema_json = '{"type":"string"}'
+from = { step = "note", pointer = "/status" }
+`
+
+const NOTES = `
+[[steps]]
+id = "notes"
+name = "Note each"
+kind = "for-each"
+workflow = "note"
+items = { step = "each", pointer = "/children" }
+item_key = "/key"
+isolation = "shared"
+with = { key = { item = "/key" }, status = { item = "/status" } }
+
+[[steps]]
+id = "tally"
+name = "Tally"
+kind = "workflow"
+workflow = "note"
+after = ["each"]
+with = { key = { literal = "all" }, status = { step = "each", pointer = "/done", as = "text" } }
+`
+
+test('retrying a step that finished with failures runs the steps after it from scratch, on what it puts out next', async () => {
+  const { svc, write, start, settled, until } = await boot()
+  write('fix', FIX)
+  write('note', NOTE)
+  write('sweep', sweep(`${plan('[{ id = "a" }, { id = "b" }]')}${each()}${NOTES}`))
+  broken.add('b')
+  const runId = await start('repo:sweep')
+  const first = await settled(runId)
+  expect(first.status).toBe('completed-with-failures')
+  const notesOf = (run: typeof first) => (run.steps.find((s) => s.stepId === 'notes')!.structured as ForEachOutput).children.map((c) => [c.key, c.outputs.status])
+  expect(notesOf(first)).toEqual([['a', 'done'], ['b', 'failed']])
+  broken.clear()
+
+  expect(await svc.post(`/v1/workflow-runs/${runId}/retry`, { stepId: 'each' })).toEqual({ status: 200, body: { ok: true } })
+
+  const run = await until(runId, runIs('done'))
+  expect(notesOf(run)).toEqual([['a', 'done'], ['b', 'done']])
+  expect(run.steps.find((s) => s.stepId === 'tally')!.structured).toMatchObject({ outputs: { status: '2' } })
+  const later = run.children.filter((c) => c.stepId !== 'each').map((c) => c.runId)
+  expect(later).toHaveLength(3)
+  expect(later.some((id) => first.children.some((c) => c.runId === id))).toBe(false)
+})
