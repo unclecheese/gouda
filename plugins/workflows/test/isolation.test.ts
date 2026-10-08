@@ -170,3 +170,21 @@ test('a worktree made by a run’s child counts as the run’s', async () => {
   expect(outer.status).toBe('done')
   expect(outer.worktrees.map((worktree) => worktree.name)).toEqual(['Inner: Check it'])
 })
+
+test('an isolated agent step without a schema reads as its text in a template, and as its worktree through a binding', async () => {
+  const { log, write, start, settled } = await boot({ agents: true })
+  write('try', flow('Try', [
+    '[[steps]]\nid = "spike"\nname = "Spike"\nprompt = "echo tried it"\nisolation = "worktree"\n',
+    '[[steps]]\nid = "said"\nname = "Said"\nkind = "test:scripted"\n[steps.with]\nsay = "${steps.spike.output}"\n',
+    '[[steps]]\nid = "where"\nname = "Where"\nkind = "if"\nafter = ["spike"]\ncondition = { left = { step = "spike", pointer = "/worktreeId" }, op = "present" }\nbranches = { true = "yes", otherwise = "no" }\n',
+    '[[steps]]\nid = "yes"\nname = "Yes"\nkind = "test:ready"\n',
+    '[[steps]]\nid = "no"\nname = "No"\nkind = "test:ready"\nafter = ["where"]\n',
+  ].join('')))
+
+  const run = await settled(await start('repo:try'))
+
+  expect(run.status).toBe('done')
+  expect(run.steps.find((step) => step.stepId === 'said')!.result).toBe('tried it')
+  expect(log).toContain('start said after spike=tried it')
+  expect(run.steps.map((step) => [step.stepId, step.status])).toEqual([['spike', 'done'], ['said', 'done'], ['where', 'done'], ['yes', 'done'], ['no', 'skipped']])
+})

@@ -62,7 +62,7 @@ const hash = (text: string): string => createHash('sha256').update(text).digest(
 function runResult(run: RunRecord, steps: readonly WorkflowStep[]): string | null {
   const waitedOn = new Set([...workflowEdges(run.def.steps).values()].flat())
   const last = steps.filter((step) => FINISHED_STEP.has(step.status) && !waitedOn.has(step.stepId)).at(-1)
-  return last ? stepOutput(last).slice(0, RESULT_CHARS) : null
+  return last ? stepOutput(last, run.def.steps.find((def) => def.id === last.stepId)).slice(0, RESULT_CHARS) : null
 }
 
 /**
