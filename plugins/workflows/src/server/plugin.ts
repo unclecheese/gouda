@@ -8,6 +8,7 @@ import { runActionRoutes } from './run-actions.ts'
 import { workflowRoutes } from './routes.ts'
 import { handoffNotes, type HandoffNotes } from './runs/handoffs.ts'
 import type { ChildRuns } from './runs/children.ts'
+import { Isolation } from './runs/isolation.ts'
 import { WorkflowRunner } from './runs/runner.ts'
 import { agentStep } from './steps/agent.ts'
 import { ciLoopStep } from './steps/ci-loop.ts'
@@ -59,7 +60,7 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
     register: (id, contribution) => registerStepKind(kinds, id, contribution),
     init(ctx) {
       const store = new WorkflowStore(ctx.dataDir)
-      const runner = new WorkflowRunner(store, ctx.events, kinds, handoffNotes(options.notes), options.agents)
+      const runner = new WorkflowRunner(store, ctx.events, kinds, handoffNotes(options.notes), options.agents, new Isolation(ctx))
       children = runner.children
       const home = options.home ?? homedir()
       const triggerStore = new TriggerStore(ctx.dataDir)

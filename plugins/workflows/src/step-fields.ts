@@ -7,6 +7,18 @@ const PROMPT_FIELD: StepField = { id: 'prompt', label: 'Prompt', type: 'prompt',
 // every incoming edge's output after it.
 const OPTIONAL_PROMPT_FIELD: StepField = { ...PROMPT_FIELD, required: false, hint: 'Optional when the step appends its upstream outputs.' }
 
+/** Where a step that can work apart does its work. */
+const ISOLATION_FIELD: StepField = {
+  id: 'isolation',
+  label: 'Worktree',
+  type: 'select',
+  options: [
+    { value: 'shared', label: 'This worktree' },
+    { value: 'worktree', label: 'A new worktree', description: 'Branched from this worktree’s branch, and kept when the run ends.' },
+  ],
+  hint: 'Defaults to this worktree.',
+}
+
 /** What `decide` asks for when its step declares no schema of its own. */
 export const VERDICT_SCHEMA = {
   type: 'object',
@@ -52,12 +64,16 @@ export const BUILTIN_STEP_DESCRIPTIONS: Readonly<Record<string, StepKindDescript
     description: 'Run one agent turn and hand its answer to the steps that wait on it.',
     icon: 'agent',
     runsAgent: true,
+    isolates: true,
     body: 'agent',
     fields: [
       OPTIONAL_PROMPT_FIELD,
       { id: 'schema', label: 'Result schema', type: 'textarea', hint: 'JSON Schema. The agent ends its turn with a matching JSON block.' },
+      ISOLATION_FIELD,
     ],
-    output: { description: 'The structured result if the step declared a schema, the final text otherwise.' },
+    output: {
+      description: 'The structured result if the step declared a schema, the final text otherwise. In a worktree of its own, an object with the worktree’s `worktreeId` and `branch`, and the text as `result` when there is no schema.',
+    },
   },
   decide: {
     label: 'Ask AI to decide',
@@ -111,11 +127,15 @@ export const BUILTIN_STEP_DESCRIPTIONS: Readonly<Record<string, StepKindDescript
   },
   workflow: {
     label: 'Run a workflow',
-    description: 'Start another workflow in this worktree, wait for it to finish, and hand on its outputs.',
+    description: 'Start another workflow, here or in a new worktree, wait for it to finish, and hand on its outputs.',
     icon: 'workflows',
     slotless: true,
+    isolates: true,
     body: 'children',
-    fields: [{ id: 'workflow', label: 'Workflow', type: 'text', required: true, hint: 'A workflow in this project, by file name, such as lint-and-fix.' }],
+    fields: [
+      { id: 'workflow', label: 'Workflow', type: 'text', required: true, hint: 'A workflow in this project, by file name, such as lint-and-fix.' },
+      ISOLATION_FIELD,
+    ],
     output: { description: 'The child run’s summary, and its named outputs.', schema: CHILD_RUN_SCHEMA },
   },
 }

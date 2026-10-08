@@ -1,6 +1,6 @@
 import type { AgentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
 import type { EventBus } from '@gouda/server/events.ts'
-import type { LoadedWorkflow, WorkflowDef, WorkflowNotice, WorkflowRunDetail, WorkflowStep, WorkflowValue } from '../../contract.ts'
+import type { LoadedWorkflow, WorkflowDef, WorkflowNotice, WorkflowRunDetail, WorkflowStep, WorkflowStepDef, WorkflowValue } from '../../contract.ts'
 import { TERMINAL_RUN, type FinishStatus } from '../../statuses.ts'
 import { workflowEdges } from '../../workflow-edges.ts'
 import type { StepKindEntry } from '../kinds.ts'
@@ -9,6 +9,7 @@ import { StepExecution } from '../steps/execution.ts'
 import { runShown, type NewRun, type RunRecord, type WorkflowStore } from '../store.ts'
 import { ChildRuns, type NewChildRun } from './children.ts'
 import type { Handoffs } from './handoffs.ts'
+import type { Isolation, IsolatedWorktree } from './isolation.ts'
 import { reconcileRuns } from './recovery.ts'
 import { retryStep, type RetryOutcome } from './retry.ts'
 import { RunState } from './state.ts'
@@ -46,12 +47,18 @@ export class WorkflowRunner {
   readonly #sessions: Pick<AgentsPlugin, 'stopRunSessions'> | undefined
   // A run's sessions still being stopped after it ended. A retry waits for them before it starts a turn.
   readonly #sessionStops = new Map<string, Promise<void>>()
+  readonly #isolation: Isolation | undefined
   #stopping = false
 
-  constructor(store: WorkflowStore, events: EventBus, kinds: ReadonlyMap<string, StepKindEntry>, handoffs: Handoffs, sessions?: Pick<AgentsPlugin, 'stopRunSessions'>) {
+  /** Without `isolation`, a step that asks for a worktree of its own fails. */
+  constructor(
+    store: WorkflowStore, events: EventBus, kinds: ReadonlyMap<string, StepKindEntry>, handoffs: Handoffs,
+    sessions?: Pick<AgentsPlugin, 'stopRunSessions'>, isolation?: Isolation,
+  ) {
     this.state = new RunState(store, events)
     this.#handoffs = handoffs
     this.#sessions = sessions
+    this.#isolation = isolation
     this.#kinds = kinds
     this.#execution = new StepExecution({
       state: this.state,
@@ -59,12 +66,14 @@ export class WorkflowRunner {
       handoff: (run, stepName, text) => handoffs.write(run, stepName, text),
       finishRun: (runId, status, error) => this.finishRun(runId, status, error),
       settleChildren: (runId, stepId) => this.children.settle(runId, stepId),
+      isolate: (run, def, signal) => this.#isolate(run, def, null, signal),
     })
     this.children = new ChildRuns({
       state: this.state,
       startChild: (child) => this.#startChild(child),
       persist: (run, step, def, outcome) => this.#execution.persist(run, step, def, outcome),
       tick: (runId) => this.#settle(this.tick(runId)),
+      isolate: (run, def, key, signal) => this.#isolate(run, def, key, signal),
     })
     this.#termination = new RunTermination({
       state: this.state,
@@ -164,7 +173,35 @@ export class WorkflowRunner {
   detail(runId: string): WorkflowRunDetail | undefined {
     const run = this.state.run(runId)
     if (!run) return undefined
-    return { ...runShown(run), steps: this.state.steps(runId), parent: this.children.parent(run), children: this.children.children(runId) }
+    const worktrees = this.#treeWorktrees(run).map(({ id, name, branch }) => ({ id, name, branch }))
+    return { ...runShown(run), steps: this.state.steps(runId), parent: this.children.parent(run), children: this.children.children(runId), worktrees }
+  }
+
+  #isolate(run: RunRecord, def: WorkflowStepDef, key: string | null, signal: AbortSignal): Promise<IsolatedWorktree> {
+    if (!this.#isolation) return Promise.reject(new Error('Steps can’t run in a worktree of their own here.'))
+    const owner = { runId: run.id, runName: run.name, stepId: def.id, stepName: def.name, ...(key == null ? {} : { key }) }
+    return this.#isolation.provide(run.worktreeId, owner, signal)
+  }
+
+  /** The ready worktrees the run and every run below it made for their steps, that aren't archived. */
+  #treeWorktrees(run: RunRecord) {
+    if (!this.#isolation) return []
+    const tree = new Set<string>()
+    const walk = (runId: string) => {
+      tree.add(runId)
+      for (const child of this.state.childRuns(runId)) walk(child.id)
+    }
+    walk(run.id)
+    return this.#isolation.made(run.worktreeId, tree)
+  }
+
+  /**
+   * Archives the worktrees a run's tree made for its steps, which nothing archives on its own.
+   * Uncommitted changes in any of them refuse the lot unless `force`.
+   */
+  async archiveWorktrees(runId: string, force: boolean): Promise<void> {
+    const run = this.state.run(runId)
+    if (run && this.#isolation) await this.#isolation.archive(this.#treeWorktrees(run), force)
   }
 
   /** One pass over the graph: start everything whose predecessors are settled, then return. */
