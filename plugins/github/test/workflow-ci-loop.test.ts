@@ -129,6 +129,18 @@ test('each round of a ci-loop counts as a turn of the step’s spend', async () 
   expect(run.usage).toEqual(run.steps[0]!.usage)
 })
 
+test('a ci-loop’s step budget counts its rounds, and stops it before a round past the limit', async () => {
+  const { worktree, agentState } = await setup([OPEN], { FAKE_AGENT_USAGE: JSON.stringify({ input: 800, output: 100, cost: 0.5 }) })
+  greenAfter(agentState, 3)
+
+  const run = await settled(await start(worktree, `${CI_LOOP}max_iterations = 4\nbudget = { max_turns = 2 }\n`))
+
+  expect(run.status).toBe('safety-rail')
+  expect(run.steps[0]).toMatchObject({ status: 'safety-rail', error: 'Step budget reached: 2 of 2 turns.', iteration: 3 })
+  expect(run.steps[0]!.usage.turns).toBe(2)
+  expect(promptsReceived(agentState)).toHaveLength(2)
+})
+
 test('a ci-loop waits for running checks to finish, then hands Claude only those that failed', async () => {
   const { worktree, agentState } = await setup()
   let checks = RUNNING
