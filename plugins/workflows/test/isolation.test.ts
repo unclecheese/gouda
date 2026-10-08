@@ -70,7 +70,7 @@ test('an isolated child runs in a new worktree cut from the parent’s current b
   expect(parent.steps[0]!.structured).toMatchObject({ child: { worktreeId: childId } })
   expect(parent.worktrees).toEqual([{ id: childId, name: 'Ship: Check it', branch: made.branch }])
   const created = await events.next((m) => m.channel === 'worktrees:created')
-  expect(created.payload).toEqual({ projectId: worktree.projectId, worktreeId: childId, origin: made.origin! } satisfies WorktreeCreated)
+  expect(created.payload).toEqual({ projectId: worktree.projectId, worktreeId: childId, origin: made.origin!, base: 'feature' } satisfies WorktreeCreated)
   events.close()
 })
 

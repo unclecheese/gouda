@@ -120,7 +120,7 @@ export class RunState {
     return this.#store.reserveTurn(owner)
   }
 
-  /** Adds what a turn spent to its step and run. Nothing hears of it until the step's status next moves. */
+  /** Adds what a turn spent to its step and run and those above them. Nothing hears of it until the step's status next moves. */
   settleTurn(turnId: string, usage: Usage): void {
     this.#store.settleTurn(turnId, usage)
   }

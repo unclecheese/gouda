@@ -38,8 +38,8 @@ export type Worktree = {
 /** What made a worktree other than a person: a workflow step that runs in a worktree of its own, `key` naming the For-each item. */
 export type WorktreeOrigin = { kind: 'workflow'; runId: string; stepId: string; key?: string }
 
-/** `worktrees:created`, once a new worktree is ready to work in. */
-export type WorktreeCreated = { projectId: string; worktreeId: string; origin: WorktreeOrigin | null }
+/** `worktrees:created`, once a new worktree is ready to work in. `base` is the branch its new branch was cut from. */
+export type WorktreeCreated = { projectId: string; worktreeId: string; origin: WorktreeOrigin | null; base: string | null }
 
 export type SessionState = 'running' | 'needs_input' | 'idle' | 'error'
 

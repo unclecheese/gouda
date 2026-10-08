@@ -181,12 +181,12 @@ test('a worktree records what made it, and says it was created once it is ready'
   const typed = await createWorktree(svc, project, { name: 'typed' })
 
   const created = await events.next((m) => m.channel === 'worktrees:created' && (m.payload as { worktreeId: string }).worktreeId === made.id)
-  expect(created.payload).toEqual({ projectId: project.id, worktreeId: made.id, origin })
+  expect(created.payload).toEqual({ projectId: project.id, worktreeId: made.id, origin, base: 'main' })
   const listed = (await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[]
   expect(listed.find((w) => w.id === made.id)).toMatchObject({ origin, provisioning: null })
   expect(listed.find((w) => w.id === typed.id)!.origin).toBeUndefined()
   const own = await events.next((m) => m.channel === 'worktrees:created' && (m.payload as { worktreeId: string }).worktreeId === typed.id)
-  expect(own.payload).toEqual({ projectId: project.id, worktreeId: typed.id, origin: null })
+  expect(own.payload).toEqual({ projectId: project.id, worktreeId: typed.id, origin: null, base: 'main' })
   events.close()
 })
 

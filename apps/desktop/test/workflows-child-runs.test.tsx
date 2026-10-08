@@ -153,6 +153,23 @@ test('opening a child run in another worktree switches to that worktree’s Work
   expect(document.querySelector('[aria-label="Workflow runs"] [data-selected] .workflows-row-name')!.textContent).toBe('Lint')
 })
 
+test('the run footer’s spend keeps up with its child run’s steps as they finish', async () => {
+  const fake = mount({
+    '/v1/worktrees/w1/workflow-runs': [lint, ship],
+    '/v1/workflow-runs/parent': parentDetail(),
+    '/v1/workflow-runs/child': childDetail,
+  })
+  fireEvent.click(await screen.findByText('Ship'))
+  await waitFor(() => expect(childRows()).toHaveLength(1))
+  expect(document.querySelector('.workflows-footer-usage')).toBeNull()
+
+  const usage = { inputTokens: 2_000, cacheReadTokens: 0, outputTokens: 500, costUsd: 0.05, turns: 1 }
+  fake.routes['/v1/workflow-runs/parent'] = { ...parentDetail({ usage }, { usage }), usage }
+  fake.emit('workflows:step-changed', { runId: 'child', stepId: 'check', status: 'done' })
+
+  await waitFor(() => expect(document.querySelector('.workflows-footer-usage')?.textContent).toBe('$0.05 · 1 turn · 2k in, 500 out'))
+})
+
 const sweep = run('sweep', 'Sweep')
 const fixChild = (runId: string, key: string, extra: Partial<WorkflowChildRun> = {}) =>
   childRun(runId, `Fix ${key.toUpperCase()}`, { stepId: 'each', key, ...extra })
