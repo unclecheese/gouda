@@ -16,8 +16,6 @@ type CommandCommon<C> = {
   /** More words to match on, for a command whose title isn't what anyone types. */
   keywords?: readonly string[]
   hint?: string
-  /** The keys that run the same action outside the palette, e.g. `⌘⇧D`. */
-  shortcut?: string
   /** The group whose frame lists this command. It sits at the root without one. */
   parentId?: string
   /** False hides the command, and everything inside it, from the palette. */

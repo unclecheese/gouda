@@ -4,6 +4,7 @@ import type { EditorApi } from './api.ts'
 import { rankFiles } from './go-to-file.ts'
 
 export const GO_TO_FILE = 'editor.go-to-file'
+export const FIND_IN_FILES = 'editor.find-in-files'
 
 const editable = (ctx: CommandContext) => ctx.worktree != null && !ctx.worktree.archivedAt
 
@@ -23,7 +24,6 @@ export function editorCommands<C extends CommandContext>(deps: {
       id: GO_TO_FILE,
       title: 'Go to file…',
       keywords: ['open', 'quick open'],
-      shortcut: '⌘P',
       placeholder: 'Go to file…',
       when: editable,
       query: localSearch(
@@ -38,10 +38,9 @@ export function editorCommands<C extends CommandContext>(deps: {
     },
     {
       kind: 'search',
-      id: 'editor.find-in-files',
+      id: FIND_IN_FILES,
       title: 'Find in files…',
       keywords: ['search', 'grep'],
-      shortcut: '⌘⇧F',
       placeholder: 'Find in files…',
       when: editable,
       query: async (text) => {

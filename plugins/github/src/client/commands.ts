@@ -10,7 +10,6 @@ export function githubCommands<C extends CommandContext>(deps: { linked(ctx: C):
       id: OPEN_PULL_REQUEST,
       title: 'Open pull request',
       keywords: ['tool', 'pr', 'review', 'checks'],
-      shortcut: '⌘⇧R',
       when: (ctx) => ctx.worktree != null && deps.linked(ctx),
       run: (ctx) => deps.open(ctx),
     },

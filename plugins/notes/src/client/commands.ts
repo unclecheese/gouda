@@ -13,7 +13,6 @@ export function notesCommands<C extends CommandContext>(deps: { open(ctx: C): vo
       id: OPEN_NOTES,
       title: 'Open notes',
       keywords: ['tool', 'scratchpad'],
-      shortcut: '⌘⇧D',
       when: hasWorktree,
       run: (ctx) => deps.open(ctx),
     },

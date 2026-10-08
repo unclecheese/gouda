@@ -11,7 +11,14 @@ import './palette.css'
  * commands and a search a frame of its answers, and Esc steps back a frame or closes at the root.
  * `at` opens straight at a group's or a search's frame.
  */
-export function Palette<C extends CommandContext>(props: { commands: readonly Command<C>[]; context: C; at?: string | null; onClose(): void }) {
+export function Palette<C extends CommandContext>(props: {
+  commands: readonly Command<C>[]
+  context: C
+  at?: string | null
+  /** The keys that run a command outside the palette, e.g. `⌘⇧D`, shown on its row. */
+  shortcut?(command: Command<C>): string | undefined
+  onClose(): void
+}) {
   const [frames, setFrames] = createSignal<string[]>(props.at ? [props.at] : [])
   const [query, setQuery] = createSignal('')
   const [cursor, setCursor] = createSignal(0)
@@ -132,7 +139,7 @@ export function Palette<C extends CommandContext>(props: { commands: readonly Co
                       <span class="g-palette-title">{row.command.title}</span>
                       <Show when={row.command.hint}><span class="g-palette-hint">{row.command.hint}</span></Show>
                       <span class="g-palette-end">
-                        <Show when={row.command.shortcut}>{(keys) => <Kbd>{keys()}</Kbd>}</Show>
+                        <Show when={props.shortcut?.(row.command)}>{(keys) => <Kbd>{keys()}</Kbd>}</Show>
                         <Show when={row.command.kind !== 'action'}><Icon name="chevron-right" size={12} /></Show>
                       </span>
                     </div>
