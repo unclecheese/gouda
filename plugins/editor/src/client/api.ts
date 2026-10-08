@@ -12,5 +12,5 @@ export type EditorApi = {
 /** Asks the Editor to open a file and, given a 1-based `line`, place the cursor there and centre it. */
 export type EditorOpenRequest = { path: string; line?: number }
 
-/** What another tool can ask of a mounted Editor: open a file, or show find in files. */
-export type EditorRequest = { open: EditorOpenRequest } | { find: true }
+/** What another tool can ask of a mounted Editor: open a file, or show find in files, searching for `query` when given. */
+export type EditorRequest = { open: EditorOpenRequest } | { find: { query?: string } }

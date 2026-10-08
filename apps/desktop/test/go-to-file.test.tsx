@@ -36,35 +36,57 @@ const mount = (given: Record<string, unknown> = routes) => mountShell(given, { a
 async function goToFile() {
   await waitFor(() => expect(document.querySelector('.main-title')).toBeTruthy())
   fireEvent.keyDown(window, { key: 'p', metaKey: true })
-  return screen.findByRole('dialog', { name: 'Go to file' })
+  return screen.findByRole('dialog', { name: 'Command palette' })
 }
 
-const input = () => screen.getByRole('combobox', { name: 'Go to file' })
-const rows = () => within(screen.getByRole('listbox', { name: 'Files' })).queryAllByRole('option')
-const paths = () => rows().map((row) => row.getAttribute('title'))
-const selected = () => rows().find((row) => row.getAttribute('aria-selected') === 'true')?.getAttribute('title')
+const input = () => screen.getByRole('combobox', { name: 'Command' })
+const rows = () => within(screen.getByRole('listbox', { name: 'Results' })).queryAllByRole('option')
+const pathOf = (row: HTMLElement) => [row.querySelector('.g-palette-hint')?.textContent, row.querySelector('.g-palette-title')!.textContent].filter(Boolean).join('/')
+const paths = () => rows().map(pathOf)
+const selected = () => paths()[rows().findIndex((row) => row.getAttribute('aria-selected') === 'true')]
+const closed = () => expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull()
 const type = (text: string) => fireEvent.input(input(), { target: { value: text } })
 const key = (name: string) => fireEvent.keyDown(input(), { key: name })
 const listings = (calls: Array<{ path: string }>) => calls.filter((call) => call.path === FILES)
 
-test('⌘P lists the worktree files in their own order, the filename first and its folder after it', async () => {
+test('⌘P opens the palette at Go to file, listing the worktree files in their own order, the filename first and its folder after it', async () => {
   mount()
   await goToFile()
+  expect(input().getAttribute('placeholder')).toBe('Go to file…')
   await waitFor(() => expect(paths()).toEqual(['README.md', 'src/app.ts', 'src/client/App.tsx', 'docs/apple.md']))
   const app = rows()[2]!
-  expect(app.querySelector('.goto-name')!.textContent).toBe('App.tsx')
-  expect(app.querySelector('.goto-dir')!.textContent).toBe('src/client')
-  expect(rows()[0]!.querySelector('.goto-dir')).toBeNull()
+  expect(app.querySelector('.g-palette-title')!.textContent).toBe('App.tsx')
+  expect(app.querySelector('.g-palette-hint')!.textContent).toBe('src/client')
+  expect(rows()[0]!.querySelector('.g-palette-hint')).toBeNull()
   expect(selected()).toBe('README.md')
+  expect(screen.queryByRole('dialog', { name: 'Go to file' })).toBeNull()
 })
 
-test('⌘P from the native menu opens Go to file', async () => {
+test('⌘P from the native menu opens the palette at Go to file', async () => {
   Object.assign(window, { __TAURI_INTERNALS__: {} })
   mount()
   await waitFor(() => expect(menu.handler).not.toBeNull())
   await waitFor(() => expect(document.querySelector('.main-title')).toBeTruthy())
   menu.handler!({ payload: 'go-to-file' })
-  expect(await screen.findByRole('dialog', { name: 'Go to file' })).toBeTruthy()
+  await screen.findByRole('dialog', { name: 'Command palette' })
+  await waitFor(() => expect(rows()).toHaveLength(4))
+})
+
+test('Go to file… at the root of ⌘K opens the same frame, and Escape steps back to the root', async () => {
+  mount()
+  await waitFor(() => expect(document.querySelector('.main-title')).toBeTruthy())
+  fireEvent.keyDown(window, { key: 'k', metaKey: true })
+  await screen.findByRole('dialog', { name: 'Command palette' })
+  fireEvent.input(input(), { target: { value: 'go to file' } })
+  const entry = within(screen.getByRole('listbox', { name: 'Commands' })).getAllByRole('option')[0]!
+  expect(entry.querySelector('.g-palette-title')!.textContent).toBe('Go to file…')
+  expect(entry.querySelector('.g-kbd')!.textContent).toBe('⌘P')
+  key('Enter')
+  await waitFor(() => expect(paths()).toHaveLength(4))
+  key('Escape')
+  expect(within(screen.getByRole('listbox', { name: 'Commands' })).getAllByRole('option').length).toBeGreaterThan(0)
+  key('Escape')
+  closed()
 })
 
 test('typing fuzzy-matches the whole path, best matches first, without listing the files again', async () => {
@@ -72,12 +94,12 @@ test('typing fuzzy-matches the whole path, best matches first, without listing t
   await goToFile()
   await waitFor(() => expect(rows()).toHaveLength(4))
   type('app')
-  expect(paths()).toEqual(['src/app.ts', 'src/client/App.tsx', 'docs/apple.md'])
+  await waitFor(() => expect(paths()).toEqual(['src/app.ts', 'src/client/App.tsx', 'docs/apple.md']))
   type('clapp')
-  expect(paths()).toEqual(['src/client/App.tsx'])
+  await waitFor(() => expect(paths()).toEqual(['src/client/App.tsx']))
   type('zzz')
-  expect(rows()).toEqual([])
-  expect(screen.getByText('No matching files.')).toBeTruthy()
+  await waitFor(() => expect(rows()).toEqual([]))
+  expect(screen.getByText('No matches.')).toBeTruthy()
   expect(listings(fake.calls)).toHaveLength(1)
 })
 
@@ -87,6 +109,7 @@ test('at most 100 files are listed', async () => {
   await waitFor(() => expect(rows()).toHaveLength(100))
   expect(paths()[0]).toBe('src/file0.ts')
   type('file1')
+  await waitFor(() => expect(paths()[0]).toBe('src/file1.ts'))
   expect(rows()).toHaveLength(100)
 })
 
@@ -95,6 +118,7 @@ test('Enter opens the highlighted file as a preview tab in the Editor', async ()
   await goToFile()
   await waitFor(() => expect(rows()).toHaveLength(4))
   type('app')
+  await waitFor(() => expect(rows()).toHaveLength(3))
   key('ArrowDown')
   expect(selected()).toBe('src/client/App.tsx')
   key('ArrowUp')
@@ -103,7 +127,7 @@ test('Enter opens the highlighted file as a preview tab in the Editor', async ()
   key('ArrowDown')
   key('ArrowDown')
   key('Enter')
-  expect(screen.queryByRole('dialog', { name: 'Go to file' })).toBeNull()
+  await waitFor(closed)
   await waitFor(() => expect(screen.getByRole('textbox', { name: 'Contents of src/client/App.tsx' })).toBeTruthy())
   expect(codeEditor().text()).toBe('export const App = () => null\n')
   const tab = within(screen.getByRole('tablist', { name: 'Open files' })).getByRole('tab', { name: 'App.tsx' })
@@ -124,12 +148,13 @@ test('a picked file replaces the preview tab of an Editor already open', async (
   expect(tabs.map((tab) => tab.getAttribute('aria-label'))).toEqual(['app.ts'])
 })
 
-test('Escape closes it without opening anything, and opening it again lists the files afresh', async () => {
+test('Escape twice closes it without opening anything, and opening it again lists the files afresh', async () => {
   const fake = mount()
   await goToFile()
   await waitFor(() => expect(rows()).toHaveLength(4))
   key('Escape')
-  expect(screen.queryByRole('dialog', { name: 'Go to file' })).toBeNull()
+  key('Escape')
+  closed()
   expect(screen.queryByRole('tablist', { name: 'Open files' })).toBeNull()
   await goToFile()
   await waitFor(() => expect(listings(fake.calls)).toHaveLength(2))
@@ -139,13 +164,18 @@ test('Escape closes it without opening anything, and opening it again lists the 
 test('a listing that fails says why', async () => {
   mount({ ...routes, [FILES]: new ApiError(500, 'files_failed', "Couldn't list this worktree's files.") })
   await goToFile()
-  expect(await screen.findByText("Couldn't list the files: Couldn't list this worktree's files.")).toBeTruthy()
+  expect((await screen.findByRole('alert')).textContent).toBe("Couldn't list this worktree's files.")
 })
 
-test('⌘P does nothing for an archived worktree', async () => {
+test('⌘P does nothing for an archived worktree, and the palette offers neither Go to file nor Find in files', async () => {
   mount({ '/v1/worktrees': [{ ...worktree, archivedAt: 1 }] })
   await waitFor(() => expect(document.querySelector('.main-title')).toBeTruthy())
   fireEvent.keyDown(window, { key: 'p', metaKey: true })
   await new Promise((resolve) => setTimeout(resolve, 20))
-  expect(screen.queryByRole('dialog', { name: 'Go to file' })).toBeNull()
+  closed()
+  fireEvent.keyDown(window, { key: 'k', metaKey: true })
+  await screen.findByRole('dialog', { name: 'Command palette' })
+  const titles = within(screen.getByRole('listbox', { name: 'Commands' })).getAllByRole('option').map((row) => row.querySelector('.g-palette-title')!.textContent)
+  expect(titles).not.toContain('Go to file…')
+  expect(titles).not.toContain('Find in files…')
 })

@@ -1,8 +1,8 @@
-import { Show } from 'solid-js'
+import { onCleanup, Show } from 'solid-js'
+import { editorCommands } from '@gouda/plugin-editor/client/commands.ts'
 import { EditorView } from '@gouda/plugin-editor/client/EditorView.tsx'
-import { GoToFile as GoToFileDialog } from '@gouda/plugin-editor/client/GoToFile.tsx'
-import { useApp } from '../state/app.tsx'
-import { openInEditor } from '../state/editor.ts'
+import { useApp, type ShellContext } from '../state/app.tsx'
+import { findInFiles, openInEditor } from '../state/editor.ts'
 import { addToMessage } from '../state/sessions.ts'
 
 export function Editor() {
@@ -24,14 +24,13 @@ export function Editor() {
   )
 }
 
-/** ⌘P over the selected worktree. A picked file opens as a preview tab in the Editor. */
-export function GoToFile() {
+/** The Editor's palette commands. A file picked in Go to file opens as a preview tab in the Editor. */
+export function EditorCommands() {
   const app = useApp()
-  return (
-    <Show when={app.ui.goToFileOpen && app.worktree()?.id} keyed>
-      {(worktreeId) => (
-        <GoToFileDialog api={app.api} worktreeId={worktreeId} onOpen={(path) => openInEditor(app, { path })} onClose={() => app.setUi('goToFileOpen', false)} />
-      )}
-    </Show>
-  )
+  onCleanup(app.commands.register(...editorCommands<ShellContext>({
+    api: app.api,
+    open: (ctx, path) => openInEditor(ctx.app, { path }),
+    find: (ctx, query) => findInFiles(ctx.app, query),
+  })))
+  return null
 }

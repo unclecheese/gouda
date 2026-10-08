@@ -15,7 +15,6 @@ export type UiState = {
   railCollapsed: boolean
   mode: SidebarMode
   settingsOpen: boolean
-  goToFileOpen: boolean
   /** The open command palette, and the group frame it opened at. */
   palette: { at: string | null } | null
   /** The project whose settings dialog is open. */
@@ -33,7 +32,6 @@ const DEFAULTS: UiState = {
   railCollapsed: false,
   mode: 'mine',
   settingsOpen: false,
-  goToFileOpen: false,
   palette: null,
   projectSettingsId: null,
 }
@@ -41,7 +39,7 @@ const DEFAULTS: UiState = {
 function load(): UiState {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<UiState>
-    return { ...DEFAULTS, ...saved, settingsOpen: false, goToFileOpen: false, palette: null, projectSettingsId: null }
+    return { ...DEFAULTS, ...saved, settingsOpen: false, palette: null, projectSettingsId: null }
   } catch {
     return { ...DEFAULTS }
   }

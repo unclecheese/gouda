@@ -18,7 +18,7 @@ import { lineMarkersEffect, lineMarkersExtension } from './line-markers.ts'
 import { readEditorMode, writeEditorMode } from './mode.ts'
 import { dropRecovery, flushRecovery, keepRecovery, recoveredText } from './recovery.ts'
 import { onTreeStale, reloadClean } from './reload.ts'
-import { SearchPanel } from './SearchPanel.tsx'
+import { SearchPanel, type SearchPanelHandle } from './SearchPanel.tsx'
 import { editorSession, onCloseTab } from './session.ts'
 import { readStored, writeStored } from './storage.ts'
 import { closeTab, openTab, pinTab, readTabs, writeTabs, type OpenTabs } from './tabs.ts'
@@ -74,8 +74,8 @@ export function EditorView(props: {
   })
   const [lineToReveal, setLineToReveal] = createSignal<{ path: string; line: number } | null>(null)
   let root!: HTMLDivElement
-  let searchPanel!: HTMLDivElement
   let tree: FileTreeHandle | undefined
+  let search: SearchPanelHandle | undefined
 
   const active = () => tabs().active
   const image = () => {
@@ -223,7 +223,7 @@ export function EditorView(props: {
     props.onRequestTaken?.()
     if ('open' in request) return openAt(request.open.path, request.open.line)
     showSidebar('search')
-    queueMicrotask(() => searchPanel.querySelector('input')?.focus())
+    queueMicrotask(() => search?.show(request.find.query))
   }))
   createEffect(() => {
     const edited = shownDocument()
@@ -282,8 +282,8 @@ export function EditorView(props: {
               onPin={(path) => update(openTab(tabs(), path, false))}
             />
           </div>
-          <div class="editor-sidebar-panel" hidden={collapsed() || sidebar() !== 'search'} ref={searchPanel}>
-            <SearchPanel api={props.api} worktreeId={props.worktreeId} active={!collapsed() && sidebar() === 'search'} onOpen={openAt} />
+          <div class="editor-sidebar-panel" hidden={collapsed() || sidebar() !== 'search'}>
+            <SearchPanel ref={(handle) => (search = handle)} api={props.api} worktreeId={props.worktreeId} active={!collapsed() && sidebar() === 'search'} onOpen={openAt} />
           </div>
         </div>
         <div class="editor-main">
