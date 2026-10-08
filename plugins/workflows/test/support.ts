@@ -99,8 +99,8 @@ export type BootOptions = {
   sections?: ContextSection[]
   /** The fake agent's environment, such as FAKE_AGENT_USAGE. */
   agentEnv?: Record<string, string>
-  /** More of the workflows plugin's options. */
-  options?: Omit<WorkflowsPluginOptions, 'home' | 'agents'>
+  /** More of the workflows plugin's options. `agents` stands in for the agents plugin when `agents` above is off. */
+  options?: Omit<WorkflowsPluginOptions, 'home'>
   /** Registers more kinds, and returns plugins to boot before the workflows plugin. */
   plugins?(workflows: WorkflowsPlugin): ServerPlugin[]
 }
@@ -113,7 +113,7 @@ export async function boot(options: BootOptions = {}) {
   const home = options.home ?? tempFolder('gouda-home-')
   const log: string[] = []
   const make = (agents?: WorkflowsPluginOptions['agents']) => {
-    const workflows = workflowsPlugin({ ...options.options, home, agents })
+    const workflows = workflowsPlugin({ ...options.options, home, agents: agents ?? options.options?.agents })
     workflows.register('test:scripted', scriptedKind(log, options.hangs))
     return [...(options.plugins?.(workflows) ?? []), workflows]
   }

@@ -494,6 +494,19 @@ export class WorkflowStore {
     })
   }
 
+  /** Forgets a reserved turn that never settled. */
+  releaseTurn(turnId: string): void {
+    this.#db.run('DELETE FROM workflow_turns WHERE id = ? AND settled_at IS NULL', turnId)
+  }
+
+  /** Forgets every reserved turn that never settled whose step isn't running, which no turn will settle now. */
+  releaseStaleTurns(): void {
+    this.#db.run(
+      `DELETE FROM workflow_turns WHERE settled_at IS NULL AND NOT EXISTS
+        (SELECT 1 FROM workflow_steps s WHERE s.run_id = workflow_turns.run_id AND s.step_id = workflow_turns.step_id AND s.status = 'running')`,
+    )
+  }
+
   /** Sets a step's turns so far apart from its next attempt's. */
   retireTurns(runId: string, stepId: string): void {
     this.#db.run('UPDATE workflow_turns SET retired_at = ? WHERE run_id = ? AND step_id = ? AND retired_at IS NULL', Date.now(), runId, stepId)

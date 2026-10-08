@@ -13,7 +13,8 @@ type RecoveryServices = {
  * Picks live runs back up after the service starts. A step that was running when the service
  * stopped goes back to pending, so handlers must be safe to run again, and so does a step waiting on
  * a child run its dispatch never started, for its handler to carry the dispatch on. A run past its
- * deadline stops at its limit, and one that was cancelling finishes cancelling. Returns the runs to resume.
+ * deadline stops at its limit, and one that was cancelling finishes cancelling. The turns the last
+ * service reserved and never settled are let go. Returns the runs to resume.
  */
 export async function reconcileRuns({ state, termination, finishRun }: RecoveryServices, now = Date.now()): Promise<RunRecord[]> {
   const resumed: RunRecord[] = []
@@ -34,5 +35,6 @@ export async function reconcileRuns({ state, termination, finishRun }: RecoveryS
       resumed.push(run)
     }
   }
+  state.releaseStaleTurns()
   return resumed
 }

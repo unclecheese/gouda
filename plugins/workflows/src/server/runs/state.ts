@@ -130,6 +130,14 @@ export class RunState {
     this.#store.settleTurn(turnId, usage)
   }
 
+  releaseTurn(turnId: string): void {
+    this.#store.releaseTurn(turnId)
+  }
+
+  releaseStaleTurns(): void {
+    this.#store.releaseStaleTurns()
+  }
+
   retireTurns(runId: string, stepId: string): void {
     this.#store.retireTurns(runId, stepId)
   }

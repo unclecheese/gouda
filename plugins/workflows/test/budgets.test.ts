@@ -1,7 +1,11 @@
+import { DatabaseSync } from 'node:sqlite'
+import { join } from 'node:path'
 import { describe, expect, test } from 'vitest'
+import { NO_USAGE } from '@gouda/plugin-agents/contract/turns.ts'
 import { promptsReceived } from '@gouda/plugin-agents/test/support.ts'
+import { waitFor } from '@gouda/server/test/helpers.ts'
 import type { WorkflowListing } from '../src/contract.ts'
-import { boot, flow } from './support.ts'
+import { boot, flow, scripted, tempFolder } from './support.ts'
 
 test('a workflow and its agent, decide and ci-loop steps read their budgets', async () => {
   const { svc, worktree, write } = await boot()
@@ -327,4 +331,41 @@ describe('a tree of runs', () => {
     expect(JSON.stringify(res.body)).toContain('Run budget reached: 1 of 1 turn.')
     expect(sent(agentState)).toEqual(['fail'])
   })
+})
+
+test('a turn that throws gives back its place under the budget', async () => {
+  let calls = 0
+  const agents = {
+    executeTurn: async () => {
+      if (++calls === 1) throw new Error('The agents plugin has not started.')
+      return { status: 'ok' as const, text: 'done', structured: null, sessionId: 's1', usage: { ...NO_USAGE, turns: 1 } }
+    },
+    stopRunSessions: async () => {},
+  }
+  const { svc, write, start, settled, until } = await boot({ options: { agents } })
+  write('capped', flow('Capped', `[budget]\nmax_turns = 1\n${agentStep('a', 'echo one')}`))
+  const runId = await start('repo:capped')
+  expect(await settled(runId)).toMatchObject({ status: 'failed', error: "Step 'Step a': The agents plugin has not started." })
+
+  expect((await svc.post(`/v1/workflow-runs/${runId}/retry`, { stepId: 'a' })).status).toBe(200)
+
+  expect((await until(runId, (run) => run.status === 'done')).steps[0]).toMatchObject({ result: 'done', usage: { turns: 1 } })
+})
+
+test('a restart lets go of the turns the last service reserved and never settled', async () => {
+  const dataDir = tempFolder('gouda-restart-')
+  const first = await boot({ dataDir })
+  first.write('capped', flow('Capped', `[budget]\nmax_turns = 1\n${scripted('a', 'failFirst = true\nsay = "ok"')}`))
+  const runId = await first.start('repo:capped')
+  expect((await first.settled(runId)).status).toBe('failed')
+  await first.svc.close()
+  const db = new DatabaseSync(join(dataDir, 'workflows.sqlite'))
+  db.prepare("INSERT INTO workflow_turns (id, root_run_id, run_id, step_id, reserved_at) VALUES ('t1', ?, ?, 'a', 0)").run(runId, runId)
+  db.close()
+
+  const second = await boot({ dataDir, home: first.home })
+  await second.svc.get(`/v1/workflow-runs/${runId}`)
+
+  expect((await second.svc.post(`/v1/workflow-runs/${runId}/retry`, { stepId: 'a' })).status).toBe(200)
+  await waitFor(async () => second.log.includes('start a'))
 })

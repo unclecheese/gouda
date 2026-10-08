@@ -33,7 +33,13 @@ export type OverBudget = { status: 'over-budget'; error: string; refused: boolea
 export async function takeTurn(agents: StepTurns, ctx: StepHandlerContext, request: Pick<TurnRequest, 'prompt'> & Partial<TurnRequest>): Promise<TurnResult | OverBudget> {
   const admission = ctx.reserveTurn()
   if (!admission.admitted) return { status: 'over-budget', error: admission.error, refused: true, text: '', sessionId: request.sessionId }
-  const turn = await agents.executeTurn(turnRequest(ctx, request))
+  let turn: TurnResult | undefined
+  try {
+    turn = await agents.executeTurn(turnRequest(ctx, request))
+  } finally {
+    // A turn that threw never said what it spent, so it gives its place under the budgets back.
+    if (!turn) admission.release()
+  }
   const over = admission.settle(turn.usage)
   return over && turn.status !== 'cancelled' ? { status: 'over-budget', error: over, refused: false, text: turn.text, sessionId: turn.sessionId } : turn
 }
