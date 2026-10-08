@@ -1,4 +1,6 @@
-import type { WorkflowStep, WorkflowStepDef, WorkflowValue } from '../../contract.ts'
+import type { JsonValue, WorkflowStep, WorkflowStepDef, WorkflowValue } from '../../contract.ts'
+import { stepValues } from '../bindings.ts'
+import { workflowAncestors } from '../definition.ts'
 import type { RunRecord } from '../store.ts'
 import { renderTemplate, renderWith } from '../templates.ts'
 
@@ -15,6 +17,7 @@ export type PreparedStep = {
   renderedPrompt: string
   inputs: Readonly<Record<string, WorkflowValue>>
   upstream: { id: string; name: string; output: string }[]
+  values: Record<string, JsonValue>
 }
 
 /** Everything a step reads from the run before its handler starts. Throws with the reason when the step can't start. */
@@ -30,5 +33,6 @@ export function prepareStep(run: RunRecord, def: WorkflowStepDef, rows: readonly
     renderedPrompt: renderTemplate(def.prompt, steps, run.inputs),
     inputs: run.inputs,
     upstream,
+    values: stepValues(rows, workflowAncestors(edges, def.id) ?? new Set()),
   }
 }

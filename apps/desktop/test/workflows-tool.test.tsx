@@ -32,7 +32,7 @@ const step = (stepId: string, extra: Partial<WorkflowStep> = {}): WorkflowStep =
   structured: null, sessionId: null, iteration: 0, error: null, createdAt: started, updatedAt: started, ...extra,
 })
 const detail = (summary: WorkflowRun, steps: WorkflowStep[]): WorkflowRunDetail => ({
-  ...summary, def: { formatVersion: 1, name: summary.name, steps: [] }, inputs: {}, deadlineAt: null, steps,
+  ...summary, def: { formatVersion: 1, name: summary.name, steps: [] }, inputs: {}, outputs: null, deadlineAt: null, steps,
 })
 const catalog: WorkflowCatalog = {
   kinds: [

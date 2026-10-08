@@ -1,4 +1,5 @@
 import type {
+  BindingSource,
   StepField,
   StepKindDescription,
   StepValidationContext,
@@ -9,6 +10,8 @@ import type {
 } from '../contract.ts'
 import { readStepField } from '../step-fields.ts'
 import { workflowEdges } from '../workflow-edges.ts'
+import { bindingProblems } from './bindings.ts'
+import { outputProblems } from './outputs.ts'
 
 export const TEMPLATE_RE = /\$\{steps\.([^}]+)\.output\}/g
 const STEP_TEMPLATE_TOKEN_RE = /\$\{steps\.[^}]*\}/g
@@ -219,6 +222,9 @@ export function validateWorkflow(def: WorkflowDef, catalog: WorkflowValidationCa
   )
   const after = (id: string): readonly string[] => edges.get(id) ?? []
   const precedes = (candidate: string, step: string): boolean => predecessors.get(step)?.has(candidate) ?? false
+  // A step binding can only read a step that promises structured output: one with a schema of its
+  // own, or of a kind whose output always has one.
+  const structured = new Map(def.steps.map((step) => [step.id, step.schema != null || catalog.describeStepKind?.(step.kind)?.output.schema != null]))
 
   for (const [index, step] of def.steps.entries()) {
     const { kind } = step
@@ -231,7 +237,11 @@ export function validateWorkflow(def: WorkflowDef, catalog: WorkflowValidationCa
     const fieldErrors = described ? fieldProblems(label, step, kind, described.fields) : []
     errors.push(...fieldErrors)
     if (!fieldErrors.length) {
-      errors.push(...(catalog.validateStepKind?.(kind, step, { label, index, indexes, stepAt, policies: catalog.policies, after, precedes }) ?? []))
+      const bindings = (bindingLabel: string, binding: unknown, sources?: readonly BindingSource[]) =>
+        bindingProblems(bindingLabel, binding, { inputs: declaredInputs, steps: structured, precedes: (id) => precedes(id, step.id), sources })
+      errors.push(...(catalog.validateStepKind?.(kind, step, {
+        label, index, indexes, stepAt, policies: catalog.policies, after, precedes, bindingProblems: bindings,
+      }) ?? []))
     }
     if (step.inputs != null && described && !described.runsAgent) errors.push(`${label} is a '${kind}' step, which cannot take inputs`)
     const strings = templatedStrings(step)
@@ -247,6 +257,10 @@ export function validateWorkflow(def: WorkflowDef, catalog: WorkflowValidationCa
     for (const reference of strings.flatMap(inputReferences)) {
       if (!declaredInputs.has(reference)) errors.push(`${label} references undeclared input '${reference}'`)
     }
+  }
+  if (def.outputs != null) {
+    if (!Array.isArray(def.outputs)) errors.push('outputs must be a list of [[outputs]] tables')
+    else errors.push(...outputProblems(def.outputs, { inputs: declaredInputs, steps: structured }))
   }
   return errors
 }
