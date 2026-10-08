@@ -403,3 +403,18 @@ test('a capped query says the cap cut it, and a failed generate step still shows
   await waitFor(() => expect(document.querySelector('.workflows-query .g-facts')?.textContent).toBe('RowsThe first 2; the cap cut the rest'))
   expect(screen.getAllByRole('row')).toHaveLength(3)
 })
+
+test('a triggered run says what started it in its row and its footer', async () => {
+  const triggered = run('r2', 'Review', {
+    status: 'running', createdAt: Date.now() - 20_000,
+    trigger: { index: 0, on: 'pr-opened', cause: 'PR #8 opened', event: { pr: { number: 8 } } },
+  })
+  mount({
+    '/v1/workflow-runs/worktrees': ['w1'],
+    '/v1/worktrees/w1/workflow-runs': [triggered, run('r1', 'Build')],
+    '/v1/workflow-runs/r2': detail(triggered, [step('look', { status: 'running' })]),
+  })
+  await waitFor(() => expect(metas('Workflow runs')).toEqual(['PR #8 openednow', '1m ago']))
+  expect(list('Workflow runs')[0]!.querySelector('.workflows-cause')!.getAttribute('title')).toBe('Started by a trigger')
+  await waitFor(() => expect(document.querySelector('[aria-label="Run status"]')!.textContent).toContain('Triggered: PR #8 opened'))
+})

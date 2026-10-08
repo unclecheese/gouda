@@ -25,6 +25,12 @@
 .workflows-row-reason { font-size: 11px; color: var(--muted); white-space: pre-line; overflow-wrap: anywhere; }
 .workflows-row-meta { flex: none; display: flex; align-items: center; gap: 6px; font-size: 10.5px; color: var(--faint); white-space: nowrap; }
 .workflows-row .g-button { height: 22px; padding: 0 6px; font-size: 11px; }
+.workflows-pause { flex: none; padding: 0 14px 8px; font-size: 11.5px; }
+.workflows-trigger { display: flex; align-items: center; gap: 8px; min-height: 24px; padding: 0 12px 0 35px; font-size: 11.5px; color: var(--muted); min-width: 0; }
+.workflows-trigger .g-check { font-size: 11.5px; color: var(--ink-2); }
+.workflows-trigger-branches { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: 10.5px; color: var(--faint); }
+.workflows-trigger-problem { flex: none; margin-left: auto; }
+.workflows-cause { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
 
 .workflows-tool { flex: 1; min-height: 0; display: flex; }
 .workflows-tool-list { width: 320px; flex: none; display: flex; flex-direction: column; min-height: 0; overflow-y: auto; border-right: 1px solid var(--stroke-soft); }

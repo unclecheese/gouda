@@ -1,10 +1,11 @@
 import { createEffect, createSignal, For, on, onCleanup, Show } from 'solid-js'
 import { Alert, Badge, Button, Icon, IconButton, StatusDot } from '@gouda/ui/kit.tsx'
-import type { LoadedWorkflow, WorkflowLayer, WorkflowListing, WorkflowRun, WorkflowValue } from '../contract.ts'
+import type { LoadedWorkflow, WorkflowLayer, WorkflowListing, WorkflowRun, WorkflowTriggers, WorkflowTriggerState, WorkflowValue } from '../contract.ts'
 import { errorText, startRun, type WorkflowsApi } from './api.ts'
 import { pressable } from './pressable.ts'
 import { ago, statusLabel, statusTone } from './run-display.ts'
 import { StartDialog } from './StartDialog.tsx'
+import { TriggerRows } from './TriggerRows.tsx'
 import { rememberRun } from './view-state.ts'
 import './workflows.css'
 
@@ -31,7 +32,10 @@ export function WorkflowsSection(props: {
   const [starting, setStarting] = createSignal<LoadedWorkflow | null>(null)
   const [recent, setRecent] = createSignal<WorkflowRun[] | null>(null)
   const [recentFailed, setRecentFailed] = createSignal(false)
+  const [triggers, setTriggers] = createSignal<WorkflowTriggers | null>(null)
+  const [switching, setSwitching] = createSignal(false)
   let generation = 0
+  let triggersGeneration = 0
 
   const refresh = async () => {
     const id = props.worktreeId
@@ -49,11 +53,41 @@ export function WorkflowsSection(props: {
       if (mine === generation) setLoading(false)
     }
   }
+  // Without them the section still lists and runs workflows; only the switches are missing.
+  const loadTriggers = async () => {
+    const id = props.worktreeId
+    const mine = ++triggersGeneration
+    if (!id) return
+    const next = await props.api.get<WorkflowTriggers>(`/v1/worktrees/${encodeURIComponent(id)}/workflow-triggers`).catch(() => null)
+    if (mine === triggersGeneration) setTriggers(next)
+  }
   createEffect(on(() => props.worktreeId, () => {
     setListing(null)
+    setTriggers(null)
     setError('')
     void refresh()
+    void loadTriggers()
   }))
+  onCleanup(props.api.on('workflows:triggers-changed', () => void loadTriggers()))
+
+  /** Posts a change to the project's switches and shows what they are now. A refusal shows above the list. */
+  const switchTriggers = async (path: string, body: object) => {
+    const id = props.worktreeId
+    if (!id) return
+    setSwitching(true)
+    try {
+      const next = await props.api.post<WorkflowTriggers>(`/v1/worktrees/${encodeURIComponent(id)}/${path}`, body)
+      ++triggersGeneration
+      if (id === props.worktreeId) setTriggers(next)
+    } catch (e) {
+      setError(errorText(e))
+    } finally {
+      setSwitching(false)
+    }
+  }
+  const switchTrigger = (trigger: WorkflowTriggerState, enabled: boolean) =>
+    void switchTriggers('workflow-triggers', { workflowId: trigger.workflowId, index: trigger.index, enabled })
+  const triggersOf = (workflowId: string) => triggers()?.triggers.filter((trigger) => trigger.workflowId === workflowId) ?? []
 
   const loadRecent = () =>
     props.api.get<WorkflowRun[]>(`/v1/workflow-runs?limit=${RECENT_RUNS}`).then(
@@ -94,6 +128,18 @@ export function WorkflowsSection(props: {
         </div>
       </div>
       <p class="workflows-help">A workflow is a list of steps Gouda runs for you in a worktree.</p>
+      <Show when={triggers()?.triggers.length}>
+        <label class="g-check workflows-pause" title="Stops every trigger in this project from starting runs">
+          <input
+            type="checkbox"
+            role="switch"
+            checked={triggers()!.paused}
+            disabled={switching()}
+            onChange={(e) => void switchTriggers('workflow-triggers/pause', { paused: e.currentTarget.checked })}
+          />
+          Pause triggers
+        </label>
+      </Show>
       <div class="workflows-scroll">
         <Show when={props.worktreeId} fallback={<p class="workflows-empty">Choose a project to see its workflows.</p>}>
           <Show when={error()}>{(message) => <div class="workflows-alert"><Alert>{message()}</Alert></div>}</Show>
@@ -101,14 +147,17 @@ export function WorkflowsSection(props: {
             <ul class="workflows-rows" aria-label="Workflows">
               <For each={workflows()}>
                 {(workflow) => (
-                  <li class="workflows-row">
-                    <Icon name="workflows" size={13} class="workflows-row-icon" />
-                    <span class="workflows-row-name">{workflow.name}</span>
-                    <span class="workflows-row-meta">
-                      {stepCount(workflow)} · <span title={LAYER[workflow.layer].title}>{LAYER[workflow.layer].label}</span>
-                    </span>
-                    <Button variant="quiet" icon="play" disabled={starting() != null} onClick={() => setStarting(workflow)}>Run…</Button>
-                  </li>
+                  <>
+                    <li class="workflows-row">
+                      <Icon name="workflows" size={13} class="workflows-row-icon" />
+                      <span class="workflows-row-name">{workflow.name}</span>
+                      <span class="workflows-row-meta">
+                        {stepCount(workflow)} · <span title={LAYER[workflow.layer].title}>{LAYER[workflow.layer].label}</span>
+                      </span>
+                      <Button variant="quiet" icon="play" disabled={starting() != null} onClick={() => setStarting(workflow)}>Run…</Button>
+                    </li>
+                    <TriggerRows triggers={triggersOf(workflow.id)} disabled={switching()} onSwitch={switchTrigger} />
+                  </>
                 )}
               </For>
               <For each={errors()}>
@@ -139,6 +188,7 @@ export function WorkflowsSection(props: {
                     <StatusDot tone={statusTone(run.status)} title={statusLabel(run.status)} />
                     <span class="workflows-row-name">{run.name}</span>
                     <span class="workflows-row-meta">
+                      <Show when={run.trigger}>{(trigger) => <span class="workflows-cause" title="Started by a trigger">{trigger().cause}</span>}</Show>
                       <span>{props.worktreeName(run.worktreeId) ?? ''}</span>
                       <span>{statusLabel(run.status)}</span>
                       <span>{ago(run.createdAt, Date.now())}</span>
