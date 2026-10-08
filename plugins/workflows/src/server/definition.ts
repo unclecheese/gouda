@@ -14,6 +14,7 @@ import { workflowEdges } from '../workflow-edges.ts'
 import { bindingProblems } from './bindings.ts'
 import { outputProblems } from './outputs.ts'
 import { triggerProblems } from './triggers/definition.ts'
+import { MAX_CHILDREN } from './tree.ts'
 
 export const TEMPLATE_RE = /\$\{steps\.([^}]+)\.output\}/g
 const STEP_TEMPLATE_TOKEN_RE = /\$\{steps\.[^}]*\}/g
@@ -184,6 +185,9 @@ export function validateWorkflow(def: WorkflowDef, catalog: WorkflowValidationCa
   if (def.posture != null && def.posture !== 'gated' && def.posture !== 'autonomous') errors.push("posture must be 'gated' or 'autonomous'")
   if (def.maxConcurrency != null && (!Number.isSafeInteger(def.maxConcurrency) || def.maxConcurrency < 1 || def.maxConcurrency > 4)) {
     errors.push('max_concurrency must be an integer from 1 to 4')
+  }
+  if (def.maxChildren != null && (!Number.isSafeInteger(def.maxChildren) || def.maxChildren < 1 || def.maxChildren > MAX_CHILDREN)) {
+    errors.push(`max_children must be an integer from 1 to ${MAX_CHILDREN}`)
   }
   if (def.maxWallTimeMs != null && !positiveInteger(def.maxWallTimeMs)) errors.push('max_wall_time_ms must be a positive integer')
   if (def.budget !== undefined) errors.push(...budgetProblems('budget', def.budget))

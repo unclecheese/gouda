@@ -120,6 +120,8 @@ export type WorkflowDef = {
   name: string
   posture?: WorkflowPosture
   maxConcurrency?: number
+  /** How many child runs a root's whole tree may start. Only the root's counts. */
+  maxChildren?: number
   maxWallTimeMs?: number
   budget?: WorkflowBudget
   inputs?: WorkflowInput[]

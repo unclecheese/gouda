@@ -35,11 +35,12 @@ describe('a definition', () => {
       .toContain('Incompatible workflow. Set format_version = 1.')
   })
 
-  it('holds concurrency to 1–4 and wall time and timeouts to positive integers', () => {
-    const problems = check({ name: 'w', maxConcurrency: 5, maxWallTimeMs: -1, posture: 'reckless' as never, steps: [{ name: 'a', timeoutMs: 1.5 }] })
+  it('holds concurrency to 1–4, child runs to 1–200 and wall time and timeouts to positive integers', () => {
+    const problems = check({ name: 'w', maxConcurrency: 5, maxChildren: 201, maxWallTimeMs: -1, posture: 'reckless' as never, steps: [{ name: 'a', timeoutMs: 1.5 }] })
     expect(problems).toEqual([
       "posture must be 'gated' or 'autonomous'",
       'max_concurrency must be an integer from 1 to 4',
+      'max_children must be an integer from 1 to 200',
       'max_wall_time_ms must be a positive integer',
       "step 'a' timeout_ms must be a positive integer",
     ])

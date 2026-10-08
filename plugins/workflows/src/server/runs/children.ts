@@ -19,7 +19,7 @@ import { MISSING, readBinding } from '../bindings.ts'
 import { resolveWorkflowInputs } from '../definition.ts'
 import { stepOutput } from '../steps/prepare.ts'
 import type { Dispatch, RunParent, RunRecord } from '../store.ts'
-import { findWorkflow } from '../tree.ts'
+import { DEFAULT_MAX_CHILDREN, findWorkflow } from '../tree.ts'
 import type { IsolatedWorktree } from './isolation.ts'
 import type { RunState } from './state.ts'
 
@@ -82,8 +82,11 @@ export class ChildRuns {
     } catch (error) {
       return { status: 'failed', error: error instanceof Error ? error.message : 'The child’s inputs could not be read.' }
     }
+    const limit = root?.def.maxChildren ?? DEFAULT_MAX_CHILDREN
     try {
-      await this.#dispatch(run, ctx, null, child, inputs)
+      if (!(await this.#dispatch(run, ctx, null, child, inputs, limit))) {
+        return { status: 'safety-rail', error: `Child run limit reached: ${limit} of ${limit} child runs started.` }
+      }
     } catch (error) {
       if (ctx.signal.aborted) return cancelledOutcome
       return { status: 'failed', error: error instanceof Error ? error.message : 'The child run could not start.' }
@@ -103,10 +106,12 @@ export class ChildRuns {
 
   /**
    * Reserves the child's dispatch and carries it as far as a started run. `itemKey` is null for a single
-   * child. An isolated child waits for its worktree first, the one made for this dispatch already if
-   * there is one.
+   * child. Null when the dispatch is new and the root's tree has already started `limit` children. An
+   * isolated child waits for its worktree first, the one made for this dispatch already if there is one.
    */
-  async #dispatch(run: RunRecord, ctx: StepHandlerContext, itemKey: string | null, workflow: LoadedWorkflow, inputs: Record<string, WorkflowValue>): Promise<Dispatch> {
+  async #dispatch(
+    run: RunRecord, ctx: StepHandlerContext, itemKey: string | null, workflow: LoadedWorkflow, inputs: Record<string, WorkflowValue>, limit: number,
+  ): Promise<Dispatch | null> {
     const { state } = this.#services
     const { stepId } = ctx.step
     const callerKey = `${run.id}:${stepId}:${itemKey == null ? 'single' : `item:${hash(itemKey).slice(0, 16)}`}`
@@ -118,7 +123,8 @@ export class ChildRuns {
       itemKey,
       fingerprint: hash(JSON.stringify({ workflowId: workflow.id, inputs })),
       childRunId: randomUUID(),
-    })
+    }, limit)
+    if (!dispatch) return null
     if (dispatch.state === 'reserved') {
       dispatch.worktreeId = ctx.def.isolation === 'worktree'
         ? (await this.#services.isolate(run, ctx.def, itemKey, ctx.signal)).worktreeId

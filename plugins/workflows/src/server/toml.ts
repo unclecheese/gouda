@@ -139,6 +139,7 @@ export function parseWorkflowToml(text: string, file: string): WorkflowDef {
     name: str(doc.name) ?? file,
     posture: doc.posture as WorkflowDef['posture'],
     maxConcurrency: doc.max_concurrency as number | undefined,
+    maxChildren: doc.max_children as number | undefined,
     maxWallTimeMs: doc.max_wall_time_ms as number | undefined,
     budget: parseBudget(doc.budget),
     inputs: parseInputs(doc.inputs),

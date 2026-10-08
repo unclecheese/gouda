@@ -350,9 +350,10 @@ export class WorkflowStore {
 
   /**
    * The dispatch for a caller key: the one already there when its fingerprint matches, else a new one,
-   * reserved. Throws when the key was dispatched with different work.
+   * reserved, or null when its root's tree already has `limit` dispatches. Throws when the key was
+   * dispatched with different work.
    */
-  reserveDispatch(dispatch: NewDispatch): Dispatch {
+  reserveDispatch(dispatch: NewDispatch, limit: number): Dispatch | null {
     return this.#db.transaction(() => {
       const existing = this.#db.get('SELECT * FROM workflow_dispatches WHERE caller_key = ?', dispatch.callerKey)
       if (existing) {
@@ -360,6 +361,8 @@ export class WorkflowStore {
         if (found.fingerprint !== dispatch.fingerprint) throw new Error('This step already started a child run with different inputs.')
         return found
       }
+      const taken = this.#db.get<{ count: number }>('SELECT COUNT(*) AS count FROM workflow_dispatches WHERE root_run_id = ?', dispatch.rootRunId)!.count
+      if (taken >= limit) return null
       const now = Date.now()
       this.#db.run(
         `INSERT INTO workflow_dispatches (caller_key, root_run_id, parent_run_id, parent_step_id, item_key, fingerprint, child_run_id, state, created_at, updated_at)
