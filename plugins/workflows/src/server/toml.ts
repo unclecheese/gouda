@@ -2,7 +2,7 @@
 // typed default) as JSON in strings because TOML can't hold nulls or mixed arrays.
 import { parse } from 'smol-toml'
 import { BUDGET_LIMITS } from '../budget.ts'
-import type { WorkflowBinding, WorkflowBudget, WorkflowDef, WorkflowInput, WorkflowOutput, WorkflowStepDef } from '../contract.ts'
+import type { WorkflowBinding, WorkflowBudget, WorkflowCondition, WorkflowDef, WorkflowInput, WorkflowOutput, WorkflowStepDef, WorkflowTrigger } from '../contract.ts'
 
 const str = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() ? value.trim() : undefined)
 
@@ -71,6 +71,20 @@ function parseBudget(value: unknown): WorkflowBudget | undefined {
   return Object.fromEntries(Object.entries(raw).map(([key, limit]) => [Object.hasOwn(BUDGET_KEYS, key) ? BUDGET_KEYS[key]! : key, limit]))
 }
 
+// Passed through as written, like an output's `from`, so what's wrong with one is listed with the rest.
+function parseTriggers(value: unknown): WorkflowTrigger[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  return value.map((item, index) => {
+    const raw = table(item)
+    if (!raw) throw new Error(`trigger ${index + 1} must be a table`)
+    return {
+      on: raw.on as WorkflowTrigger['on'],
+      ...(raw.branches !== undefined ? { branches: raw.branches as string[] } : {}),
+      ...(raw.with !== undefined ? { with: raw.with as Record<string, WorkflowBinding> } : {}),
+    }
+  })
+}
+
 function parseBranches(value: unknown): Record<string, string> | undefined {
   const raw = table(value)
   if (!raw) return undefined
@@ -105,6 +119,8 @@ function parseStep(value: unknown, index: number): WorkflowStepDef {
     maxIterations: typeof raw.max_iterations === 'number' ? raw.max_iterations : undefined,
     branches: parseBranches(raw.branches),
     budget: parseBudget(raw.budget),
+    // As written, for the same reason as an output's `from`.
+    condition: raw.condition as WorkflowCondition | undefined,
     // Passed through unread: `[steps.with]` belongs to whichever plugin contributed the kind.
     with: table(raw.with),
   }
@@ -125,6 +141,7 @@ export function parseWorkflowToml(text: string, file: string): WorkflowDef {
     budget: parseBudget(doc.budget),
     inputs: parseInputs(doc.inputs),
     outputs: parseOutputs(doc.outputs),
+    triggers: parseTriggers(doc.triggers),
     steps: rawSteps.map(parseStep),
   }
 }

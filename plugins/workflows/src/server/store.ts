@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Usage } from '@gouda/protocol/domain.ts'
 import { openDatabase, type Database, type Row } from '@gouda/server/db.ts'
-import type { JsonValue, WorkflowDef, WorkflowPosture, WorkflowRun, WorkflowRunDetail, WorkflowRunStatus, WorkflowStep, WorkflowStepStatus, WorkflowValue } from '../contract.ts'
+import type { JsonValue, WorkflowDef, WorkflowPosture, WorkflowRun, WorkflowRunDetail, WorkflowRunStatus, WorkflowRunTrigger, WorkflowStep, WorkflowStepStatus, WorkflowValue } from '../contract.ts'
 
 // Append-only. The rows are the checkpoint: a run is whatever these two tables say it is.
 const MIGRATIONS = [
@@ -50,6 +50,7 @@ const MIGRATIONS = [
   ALTER TABLE workflow_steps ADD COLUMN output_tokens INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE workflow_steps ADD COLUMN cost_usd REAL NOT NULL DEFAULT 0;
   ALTER TABLE workflow_steps ADD COLUMN turns INTEGER NOT NULL DEFAULT 0;`,
+  `ALTER TABLE workflow_runs ADD COLUMN trigger_json TEXT;`,
   // A turn is reserved before Claude is asked and settled with what it spent once it ends. `step_id` is the definition's.
   `CREATE TABLE workflow_turns (
     id TEXT PRIMARY KEY,
@@ -71,7 +72,7 @@ const MIGRATIONS = [
 /** A run with what it froze when it started, without its steps. */
 export type RunRecord = Omit<WorkflowRunDetail, 'steps'>
 
-export type NewRun = { worktreeId: string; workflowId: string; def: WorkflowDef; inputs: Record<string, WorkflowValue>; deadlineAt: number | null }
+export type NewRun = { worktreeId: string; workflowId: string; def: WorkflowDef; inputs: Record<string, WorkflowValue>; deadlineAt: number | null; trigger?: WorkflowRunTrigger }
 
 /** Where a turn's spend lands: the run at the top of its tree, its run, and its step by definition id. */
 export type TurnOwner = { rootRunId: string; runId: string; stepId: string }
@@ -98,6 +99,7 @@ const toRun = (row: Row): RunRecord => ({
   name: row.name as string,
   status: row.status as WorkflowRunStatus,
   posture: row.posture as WorkflowPosture,
+  ...(row.trigger_json ? { trigger: json(row.trigger_json) as WorkflowRunTrigger } : {}),
   def: json(row.def_json) as WorkflowDef,
   inputs: json(row.inputs_json) as Record<string, WorkflowValue>,
   outputs: json(row.outputs_json) as Record<string, JsonValue> | null,
@@ -173,9 +175,9 @@ export class WorkflowStore {
     const now = Date.now()
     this.#db.transaction(() => {
       this.#db.run(
-        `INSERT INTO workflow_runs (id, worktree_id, workflow_id, name, status, posture, def_json, inputs_json, deadline_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?)`,
-        id, run.worktreeId, run.workflowId, run.def.name, run.def.posture ?? 'gated', JSON.stringify(run.def), JSON.stringify(run.inputs), run.deadlineAt, now, now,
+        `INSERT INTO workflow_runs (id, worktree_id, workflow_id, name, status, posture, def_json, inputs_json, deadline_at, trigger_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?)`,
+        id, run.worktreeId, run.workflowId, run.def.name, run.def.posture ?? 'gated', JSON.stringify(run.def), JSON.stringify(run.inputs), run.deadlineAt, encode(run.trigger), now, now,
       )
       run.def.steps.forEach((step, idx) => {
         this.#db.run(

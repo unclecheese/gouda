@@ -4,6 +4,7 @@ import type { Project, Session, Worktree } from '@gouda/protocol/domain.ts'
 import type { AgentEventRecord } from '@gouda/plugin-agents/contract/events.ts'
 import type { WorkflowCatalog, WorkflowRun, WorkflowRunDetail, WorkflowStep } from '@gouda/plugin-workflows/contract.ts'
 import { forgetRuns } from '@gouda/plugin-workflows/client/view-state.ts'
+import { BUILTIN_STEP_DESCRIPTIONS } from '@gouda/plugin-workflows/step-fields.ts'
 import { StaticServiceProvider } from '../src/api/service.tsx'
 import { AppProvider } from '../src/state/app.tsx'
 import { Shell } from '../src/shell/Shell.tsx'
@@ -40,6 +41,7 @@ const catalog: WorkflowCatalog = {
     { id: 'terminal:command', pluginId: 'terminal', describe: { label: 'Run a command', description: '', icon: 'terminal', body: 'command', fields: [], output: { description: '' } } },
     { id: 'database:query', pluginId: 'database', describe: { label: 'Run a query', description: '', icon: 'database', body: 'query', fields: [], output: { description: '' } } },
     { id: 'database:generate', pluginId: 'database', describe: { label: 'Generate and run a query', description: '', icon: 'database', body: 'query', fields: [], output: { description: '' } } },
+    { id: 'if', pluginId: null, describe: BUILTIN_STEP_DESCRIPTIONS.if! },
   ],
 }
 
@@ -152,6 +154,45 @@ test('choosing a step shows its detail, and a step that has no body of its own s
   await waitFor(() => expect(document.querySelector('.workflows-step-name')!.textContent).toBe('Step lint'))
   expect(screen.getByLabelText('Command output').textContent).toBe('clean')
   expect(list('Workflow steps')[0]!.hasAttribute('data-selected')).toBe(true)
+})
+
+test('an if step shows what it compared and the branch it took, true or otherwise', async () => {
+  const def = {
+    formatVersion: 1 as const, name: 'Release',
+    steps: [
+      { id: 'check', name: 'Step check', kind: 'if', branches: { true: 'ship', otherwise: 'hold' } },
+      { id: 'ship', name: 'Step ship', kind: 'agent', after: ['check'] },
+      { id: 'hold', name: 'Step hold', kind: 'agent', after: ['check'] },
+    ],
+  }
+  const checked = (matched: boolean, failed: number) => step('check', {
+    kind: 'if', status: 'done',
+    structured: {
+      matched, verdict: matched ? 'true' : 'otherwise',
+      checks: [
+        { op: 'eq', left: { from: 'tests/failed', value: failed }, right: { from: null, value: 0 }, matched },
+        ...(matched ? [{ op: 'present', left: { from: 'inputs.target', value: 'main' }, matched: true }] : []),
+      ],
+    },
+  })
+  const done = run('r2', 'Release')
+  const fake = mount({
+    '/v1/workflow-runs/worktrees': ['w1'],
+    '/v1/worktrees/w1/workflow-runs': [done],
+    '/v1/workflow-runs/r2': { ...detail(done, [checked(true, 0), step('ship', { idx: 1, kind: 'agent', status: 'done' }), step('hold', { idx: 2, kind: 'agent', status: 'skipped' })]), def },
+  })
+  await waitFor(() => expect(names('Workflow steps')).toEqual(['Step check', 'Step ship', 'Step hold']))
+  fireEvent.click(list('Workflow steps')[0]!)
+  const comparisons = await screen.findByLabelText('Comparisons')
+  const rows = () => [...comparisons.querySelectorAll('.workflows-check')].map((row) => row.textContent)
+  expect(rows()).toEqual(['tests/failed (0)equals0Yes', 'inputs.target ("main")is presentYes'])
+  expect(document.querySelector('.workflows-step-kind')!.textContent).toBe('If / otherwise')
+  expect(document.querySelector('.workflows-condition-outcome')!.textContent).toBe('True, so it took Step ship and skipped Step hold.')
+
+  fake.routes['/v1/workflow-runs/r2'] = { ...detail(done, [checked(false, 2), step('ship', { idx: 1, kind: 'agent', status: 'skipped' }), step('hold', { idx: 2, kind: 'agent', status: 'done' })]), def }
+  fake.emit('workflows:step-changed', { runId: 'r2', stepId: 'check', status: 'done' })
+  await waitFor(() => expect(document.querySelector('.workflows-condition-outcome')!.textContent).toBe('Not true, so it took Step hold and skipped Step ship.'))
+  expect([...document.querySelectorAll('.workflows-check')].map((row) => row.textContent)).toEqual(['tests/failed (2)equals0No'])
 })
 
 test('a finished run lists its named outputs, text as it is and anything else as JSON', async () => {
@@ -459,4 +500,19 @@ test('a capped query says the cap cut it, and a failed generate step still shows
   fireEvent.click(list('Workflow steps')[0]!)
   await waitFor(() => expect(document.querySelector('.workflows-query .g-facts')?.textContent).toBe('RowsThe first 2; the cap cut the rest'))
   expect(screen.getAllByRole('row')).toHaveLength(3)
+})
+
+test('a triggered run says what started it in its row and its footer', async () => {
+  const triggered = run('r2', 'Review', {
+    status: 'running', createdAt: Date.now() - 20_000,
+    trigger: { index: 0, on: 'pr-opened', cause: 'PR #8 opened', event: { pr: { number: 8 } } },
+  })
+  mount({
+    '/v1/workflow-runs/worktrees': ['w1'],
+    '/v1/worktrees/w1/workflow-runs': [triggered, run('r1', 'Build')],
+    '/v1/workflow-runs/r2': detail(triggered, [step('look', { status: 'running' })]),
+  })
+  await waitFor(() => expect(metas('Workflow runs')).toEqual(['PR #8 openednow', '1m ago']))
+  expect(list('Workflow runs')[0]!.querySelector('.workflows-cause')!.getAttribute('title')).toBe('Started by a trigger')
+  await waitFor(() => expect(document.querySelector('[aria-label="Run status"]')!.textContent).toContain('Triggered: PR #8 opened'))
 })

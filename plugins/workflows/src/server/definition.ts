@@ -13,6 +13,7 @@ import { readStepField } from '../step-fields.ts'
 import { workflowEdges } from '../workflow-edges.ts'
 import { bindingProblems } from './bindings.ts'
 import { outputProblems } from './outputs.ts'
+import { triggerProblems } from './triggers/definition.ts'
 
 export const TEMPLATE_RE = /\$\{steps\.([^}]+)\.output\}/g
 const STEP_TEMPLATE_TOKEN_RE = /\$\{steps\.[^}]*\}/g
@@ -278,6 +279,10 @@ export function validateWorkflow(def: WorkflowDef, catalog: WorkflowValidationCa
   if (def.outputs != null) {
     if (!Array.isArray(def.outputs)) errors.push('outputs must be a list of [[outputs]] tables')
     else errors.push(...outputProblems(def.outputs, { inputs: declaredInputs, steps: structured }))
+  }
+  if (def.triggers != null) {
+    if (!Array.isArray(def.triggers)) errors.push('triggers must be a list of [[triggers]] tables')
+    else errors.push(...triggerProblems(def.triggers, def.inputs ?? [], declaredInputs))
   }
   return errors
 }

@@ -13,9 +13,6 @@ import { prepareStep, type PreparedStep } from './prepare.ts'
 /** How many steps run at once across the service. A workflow's `max_concurrency` can only lower it. */
 export const MAX_CONCURRENT_STEPS = 4
 
-// Gates wait on a person or on CI rather than on this machine, so they take no slot.
-const SLOTLESS_KINDS = new Set(['gate-human', 'gate-policy'])
-
 type ExecutionServices = {
   state: RunState
   kind(kind: string): StepKindEntry | undefined
@@ -64,7 +61,8 @@ export class StepExecution {
     const { state } = this.#services
     // Starting a run refuses a kind the service lacks, so this is a run picked back up without the plugin it needs.
     const { kind } = def
-    const handler = this.#services.kind(kind)?.handler
+    const entry = this.#services.kind(kind)
+    const handler = entry?.handler
     if (!handler) {
       const error = stepUnavailable(def, this.#services.kind) ?? 'The step could not start.'
       state.setStep(step.id, { status: 'failed', error })
@@ -85,7 +83,7 @@ export class StepExecution {
     let outcome: StepHandlerOutcome | undefined
     try {
       const work = () => this.#run(run, step, prepared, handler, controller)
-      outcome = SLOTLESS_KINDS.has(kind)
+      outcome = entry?.describe.slotless
         ? await work()
         : await this.#slots.use(controller.signal, work, { key: run.id, limit: run.def.maxConcurrency ?? MAX_CONCURRENT_STEPS })
     } catch (error) {

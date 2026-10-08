@@ -160,7 +160,10 @@ export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; se
                   <li class="workflows-row" data-selected={run.id === selectedRunId() ? '' : undefined} {...pressable(() => setSelectedRunId(run.id))}>
                     <StatusDot tone={statusTone(run.status)} title={statusLabel(run.status)} />
                     <span class="workflows-row-name">{run.name}</span>
-                    <span class="workflows-row-meta">{ago(run.createdAt, now())}</span>
+                    <span class="workflows-row-meta">
+                      <Show when={run.trigger}>{(trigger) => <span class="workflows-cause" title="Started by a trigger">{trigger().cause}</span>}</Show>
+                      <span>{ago(run.createdAt, now())}</span>
+                    </span>
                   </li>
                 )}
               </For>
@@ -209,6 +212,7 @@ export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; se
             <div class="workflows-footer" aria-label="Run status">
               <StatusDot tone={statusTone(run().status)} />
               <span>{statusLabel(run().status)}</span>
+              <Show when={run().trigger}>{(trigger) => <span class="workflows-cause">{`Triggered: ${trigger().cause}`}</span>}</Show>
               <Show when={formatUsage(runUsage(run()), runBudget(run()))}>
                 {(usage) => <span class="workflows-footer-usage" title={usageDetail(runUsage(run()), runBudget(run()))}>{usage()}</span>}
               </Show>

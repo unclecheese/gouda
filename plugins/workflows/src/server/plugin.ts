@@ -2,7 +2,8 @@ import { homedir } from 'node:os'
 import type { AgentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { StepKindContribution } from '../contract.ts'
-import { builtinStepKinds, registerStepKind } from './kinds.ts'
+import { loadWorkflowFiles } from './files.ts'
+import { builtinStepKinds, registerStepKind, unavailableSteps, validationCatalog } from './kinds.ts'
 import { runActionRoutes } from './run-actions.ts'
 import { workflowRoutes } from './routes.ts'
 import { handoffNotes, type HandoffNotes } from './runs/handoffs.ts'
@@ -11,8 +12,12 @@ import { agentStep } from './steps/agent.ts'
 import { ciLoopStep } from './steps/ci-loop.ts'
 import { decideStep } from './steps/decide.ts'
 import { humanGate } from './steps/gate.ts'
+import { ifStep } from './steps/if.ts'
 import { policyStep, type ChecksSource } from './steps/policy.ts'
 import { WorkflowStore } from './store.ts'
+import { triggerRoutes } from './triggers/routes.ts'
+import { TriggerService } from './triggers/service.ts'
+import { TriggerStore } from './triggers/store.ts'
 
 export type WorkflowsPluginOptions = {
   /** The folder whose `.gouda/workflows` holds personal workflows. Defaults to the home folder. */
@@ -37,6 +42,7 @@ export type WorkflowsPlugin = ServerPlugin & {
 export function workflowsPlugin(options: WorkflowsPluginOptions = {}): WorkflowsPlugin {
   const kinds = builtinStepKinds({
     'gate-human': humanGate,
+    if: ifStep,
     ...(options.github ? { 'gate-policy': policyStep(options.github) } : {}),
     ...(options.agents ? { agent: agentStep(options.agents), decide: decideStep(options.agents) } : {}),
     ...(options.github && options.agents ? { 'ci-loop': ciLoopStep(options.github, options.agents, { pollMs: options.checksPollMs, graceMs: options.checksGraceMs }) } : {}),
@@ -47,14 +53,27 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
     init(ctx) {
       const store = new WorkflowStore(ctx.dataDir)
       const runner = new WorkflowRunner(store, ctx.events, kinds, handoffNotes(options.notes), options.agents)
+      const home = options.home ?? homedir()
+      const triggerStore = new TriggerStore(ctx.dataDir)
+      const triggers = new TriggerService({
+        ctx,
+        store: triggerStore,
+        runner,
+        listing: (path) => loadWorkflowFiles(path, home, validationCatalog(kinds)),
+        unavailable: (workflow) => unavailableSteps(workflow, kinds),
+      })
+      const stopTriggers = triggers.listen()
       ctx.onClose(() => {
+        stopTriggers()
         runner.stop()
         store.close()
+        triggerStore.close()
       })
       ctx.onArchive((worktree) => runner.cancelWorktreeRuns(worktree.id, 'The worktree was archived.'))
       ctx.onDelete((worktree) => runner.deleteWorktreeRuns(worktree.id))
-      workflowRoutes(ctx, { kinds, runner, home: options.home ?? homedir() })
+      workflowRoutes(ctx, { kinds, runner, home })
       runActionRoutes(ctx, runner)
+      triggerRoutes(ctx, { triggers, store: triggerStore })
       // After every plugin listed before this one has started, so a contributed kind's handler is ready to run.
       void runner.reconcile()
     },

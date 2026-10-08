@@ -15,6 +15,17 @@ export const VERDICT_SCHEMA = {
   additionalProperties: true,
 }
 
+/** What `if` answers: whether its condition held, the branch that took, and the comparisons it made. */
+export const IF_SCHEMA = {
+  type: 'object',
+  properties: {
+    matched: { type: 'boolean' },
+    verdict: { type: 'string', enum: ['true', 'otherwise'] },
+    checks: { type: 'array' },
+  },
+  required: ['matched', 'verdict', 'checks'],
+}
+
 export const BUILTIN_STEP_DESCRIPTIONS: Readonly<Record<string, StepKindDescription>> = {
   agent: {
     label: 'Ask an agent',
@@ -44,6 +55,7 @@ export const BUILTIN_STEP_DESCRIPTIONS: Readonly<Record<string, StepKindDescript
     label: 'Wait for a person',
     description: 'Park the run until somebody approves it. An autonomous run passes straight through.',
     icon: 'bell',
+    slotless: true,
     body: 'gate',
     fields: [],
     output: { description: 'The approval outcome.' },
@@ -52,8 +64,18 @@ export const BUILTIN_STEP_DESCRIPTIONS: Readonly<Record<string, StepKindDescript
     label: 'Check a policy',
     description: 'Ask a policy for a verdict and fail the run when it says no.',
     icon: 'check',
+    slotless: true,
     fields: [{ id: 'policy', label: 'Policy', type: 'select', required: true, hint: 'The policies Gouda offers, from the catalog.' }],
     output: { description: 'Whether the policy passed, and its detail when it did not.' },
+  },
+  if: {
+    label: 'If / otherwise',
+    description: 'Check a condition over earlier values and take its true or otherwise branch, with no agent involved.',
+    icon: 'git-branch',
+    slotless: true,
+    body: 'condition',
+    fields: [],
+    output: { description: 'Whether the condition held, the branch it took, and what it compared.', schema: IF_SCHEMA },
   },
   'ci-loop': {
     label: 'Fix the checks',

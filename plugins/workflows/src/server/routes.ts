@@ -3,7 +3,7 @@ import type { ServiceContext } from '@gouda/server/service.ts'
 import type { StartWorkflowRun, WorkflowGateAnswer, WorkflowListing } from '../contract.ts'
 import { resolveWorkflowInputs, WorkflowValidationError } from './definition.ts'
 import { loadWorkflowFiles } from './files.ts'
-import { stepUnavailable, validationCatalog, workflowCatalog, type StepKindEntry } from './kinds.ts'
+import { unavailableSteps, validationCatalog, workflowCatalog, type StepKindEntry } from './kinds.ts'
 import type { WorkflowRunner } from './runs/runner.ts'
 
 const RECENT_RUNS = 20
@@ -36,7 +36,7 @@ export function workflowRoutes(ctx: ServiceContext, { kinds, runner, home }: Wor
       if (unreadable) throw badRequest('workflow_unreadable', unreadable.message)
       throw notFound('Workflow')
     }
-    const unavailable = workflow.steps.flatMap((step) => stepUnavailable(step, (kind) => kinds.get(kind)) ?? [])
+    const unavailable = unavailableSteps(workflow, kinds)
     if (unavailable.length) throw conflict('step_kind_unavailable', unavailable.join('\n'))
     if (body.inputs != null && (typeof body.inputs !== 'object' || Array.isArray(body.inputs))) throw badRequest('invalid_body', 'Inputs must be an object.')
     let inputs

@@ -30,6 +30,24 @@ export type WorkflowBinding = (
   | { event: string }
 ) & { fallback?: JsonValue; as?: 'text' | 'json-text' }
 
+/** How an `if` comparison weighs its sides. `missing` and `present` look at the left side alone. */
+export type ConditionOperator = 'eq' | 'ne' | 'lt' | 'lte' | 'gt' | 'gte' | 'contains' | 'in' | 'missing' | 'present'
+
+/** An `if` step's condition: every condition, any condition, or one comparison. Nothing is coerced. */
+export type WorkflowCondition =
+  | { all: WorkflowCondition[] }
+  | { any: WorkflowCondition[] }
+  | { left: WorkflowBinding; op: ConditionOperator; right?: WorkflowBinding }
+
+/** One side of a comparison an `if` made: where it read, null for a literal, and the value, absent when it was missing. */
+export type ConditionOperand = { from: string | null; value?: JsonValue }
+
+/** A comparison an `if` made. Comparisons a group didn't need aren't made. */
+export type ConditionCheck = { op: ConditionOperator; left: ConditionOperand; right?: ConditionOperand; matched: boolean }
+
+/** An `if` step's structured output. `verdict` names the branch it took. */
+export type IfOutput = { matched: boolean; verdict: 'true' | 'otherwise'; checks: ConditionCheck[] }
+
 /** `[[outputs]]`: a value the run promises when it ends, read from a step's structured output and checked against `schema`. */
 export type WorkflowOutput = {
   name: string
@@ -47,6 +65,16 @@ export type WorkflowBudget = {
   maxInputTokens?: number
   maxOutputTokens?: number
 }
+
+/** What starts a workflow on its own, as a `[[triggers]]` table names it. */
+export type WorkflowTriggerOn = 'pr-opened'
+
+/**
+ * `[[triggers]]`: starts the workflow when `on` happens in a worktree whose branch matches one of
+ * `branches`, or any branch when there are none. `with` fills the inputs and may read the event.
+ * Nothing fires until the trigger is switched on for the project.
+ */
+export type WorkflowTrigger = { on: WorkflowTriggerOn; branches?: string[]; with?: Record<string, WorkflowBinding> }
 
 // `${inputs.<name>}` reaches it from a prompt and from any string inside `with`.
 export type WorkflowInput = {
@@ -77,6 +105,7 @@ export type WorkflowStepDef = {
   branches?: Record<string, string>
   // Kinds that run an agent only.
   budget?: WorkflowBudget
+  condition?: WorkflowCondition
   // A contributed kind's own configuration, straight off the file's `[steps.with]` table. The host
   // never looks inside it beyond the checks its `describe` states.
   with?: Record<string, unknown>
@@ -91,6 +120,7 @@ export type WorkflowDef = {
   budget?: WorkflowBudget
   inputs?: WorkflowInput[]
   outputs?: WorkflowOutput[]
+  triggers?: WorkflowTrigger[]
   steps: WorkflowStepDef[]
 }
 
@@ -146,7 +176,7 @@ export type StepField = {
   templates?: boolean
 }
 
-export type StepBodyHint = 'command' | 'query' | 'agent' | 'gate' | 'output'
+export type StepBodyHint = 'command' | 'query' | 'agent' | 'gate' | 'condition' | 'output'
 
 export type StepKindDescription = {
   label: string
@@ -154,6 +184,8 @@ export type StepKindDescription = {
   icon: string
   /** True for a kind that runs an agent, and so may take `inputs`. */
   runsAgent?: boolean
+  /** True for a kind that waits on something other than this machine, or does next to nothing, so it takes no slot. */
+  slotless?: boolean
   /** How the renderer draws the step's detail. Without one it shows the step's output. */
   body?: StepBodyHint
   fields: StepField[]
@@ -163,6 +195,9 @@ export type StepKindDescription = {
 export type WorkflowRunStatus = 'running' | 'gated' | 'cancelling' | 'done' | 'completed-with-failures' | 'failed' | 'safety-rail' | 'cancelled'
 export type WorkflowStepStatus = 'pending' | 'running' | 'waiting-gate' | 'done' | 'failed' | 'skipped' | 'safety-rail' | 'cancelled'
 
+/** What started a run that no person did: which of the workflow's triggers, the event, and what happened, in words. */
+export type WorkflowRunTrigger = { index: number; on: WorkflowTriggerOn; cause: string; event: JsonValue }
+
 /** A run as lists show it. `GET /v1/worktrees/:id/workflow-runs` and `GET /v1/workflow-runs` answer these, newest first. */
 export type WorkflowRun = {
   id: string
@@ -171,6 +206,8 @@ export type WorkflowRun = {
   name: string
   status: WorkflowRunStatus
   posture: WorkflowPosture
+  /** Present when a trigger started the run. */
+  trigger?: WorkflowRunTrigger
   error: string | null
   /** What every Claude turn in the run has spent. */
   usage: Usage
@@ -220,7 +257,26 @@ export type WorkflowStepChanged = { runId: string; stepId: string; status: Workf
 export type WorkflowStepEventMessage = { runId: string; stepId: string; event: Record<string, unknown> }
 /** `workflows:notice`: something a person should hear about, in the words to tell them. `run-failed` also covers a
  *  run that finished with failures or stopped at a limit. */
-export type WorkflowNotice = { worktreeId: string; runId: string; stepId?: string; kind: 'gate' | 'run-done' | 'run-failed'; message: string }
+export type WorkflowNotice = { worktreeId: string; runId: string; stepId?: string; kind: 'gate' | 'run-done' | 'run-failed' | 'triggered'; message: string }
+
+/** One trigger of a workflow the worktree can run, and whether it is switched on for the project. */
+export type WorkflowTriggerState = {
+  workflowId: string
+  index: number
+  on: WorkflowTriggerOn
+  branches: string[]
+  enabled: boolean
+  /** Why the workflow can't run here, when it can't. The trigger is skipped until it can. */
+  problem: string | null
+}
+/** `GET /v1/worktrees/:id/workflow-triggers`: the worktree's project's switches, for the workflows the worktree can run. */
+export type WorkflowTriggers = { paused: boolean; triggers: WorkflowTriggerState[] }
+/** `POST /v1/worktrees/:id/workflow-triggers`: switches one trigger on or off for the worktree's project. */
+export type SetWorkflowTrigger = { workflowId: string; index: number; enabled: boolean }
+/** `POST /v1/worktrees/:id/workflow-triggers/pause`: stops, or lets back, every trigger in the worktree's project. */
+export type PauseWorkflowTriggers = { paused: boolean }
+/** `workflows:triggers-changed`, when a project's trigger switches change. */
+export type WorkflowTriggersChanged = { projectId: string }
 
 /** `POST /v1/workflow-runs/:id/gate`. */
 export type WorkflowGateAnswer = { stepId: string; approved: boolean }
