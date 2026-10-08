@@ -366,9 +366,12 @@ export type WorkflowStepEvent = {
 /**
  * A Claude turn held to the step's and its run's budgets: refused, with the safety rail's words, when a
  * limit is already reached, or let through to `settle` with what it spent, which says the limit it went
- * over, if any, or to `release` when it never said what it spent.
+ * over, if any, or to `release` when it never said what it spent. `amend` adds what it turns out to have
+ * spent once it has ended.
  */
-export type TurnAdmission = { admitted: true; settle(usage: Usage): string | null; release(): void } | { admitted: false; error: string }
+export type TurnAdmission =
+  | { admitted: true; settle(usage: Usage): string | null; release(): void; amend(usage: Partial<Usage>): void }
+  | { admitted: false; error: string }
 
 // What a kind's handler gets. Templates in the prompt and in `with` are already rendered, so a
 // handler never sees `${...}`.

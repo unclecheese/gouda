@@ -57,5 +57,6 @@ export function admitTurn(state: RunState, run: RunRecord, stepId: string, budge
       return breach(true)
     },
     release: () => state.releaseTurn(turnId),
+    amend: (usage) => state.amendTurn(turnId, usage),
   }
 }

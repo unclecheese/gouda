@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'vitest'
-import type { Session } from '@gouda/protocol/domain.ts'
+import type { Session, Usage } from '@gouda/protocol/domain.ts'
 import { waitFor } from '@gouda/server/test/helpers.ts'
 import type { TestService } from '@gouda/server/testkit'
 import type { AgentEventRecord } from '../src/contract/events.ts'
@@ -166,6 +166,18 @@ test('a turn that failed or was cancelled still says what it spent', async () =>
   const { agents, request } = await boot(SPEND)
   expect((await agents.executeTurn(request('fail'))).usage).toEqual({ inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, costUsd: 0, turns: 1 })
   expect((await agents.executeTurn(request('   '))).usage).toEqual({ inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, costUsd: 0, turns: 0 })
+})
+
+test('what Claude reports a turn spent after the turn has ended goes to that turn and its session as it arrives', async () => {
+  const { agents, request } = await boot({ ...SPEND, FAKE_AGENT_LATE_COST: '0.1' })
+  const late: Partial<Usage>[] = []
+
+  const result = await agents.executeTurn(request('echo one', { onLateUsage: (usage) => late.push(usage) }))
+
+  expect(result.usage).toEqual(TURN_SPEND)
+  await waitFor(async () => late.length > 0)
+  expect(late).toEqual([{ costUsd: expect.closeTo(0.1, 6) }])
+  expect((await sessions()).find((session) => session.id === result.sessionId)!.usage!.costUsd).toBeCloseTo(0.35, 6)
 })
 
 test('a turn told to carry on counts what the reminders spent, as one turn', async () => {

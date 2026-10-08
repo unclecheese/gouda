@@ -477,21 +477,31 @@ export class WorkflowStore {
    * and the step there that started the run below.
    */
   settleTurn(turnId: string, usage: Usage): void {
-    const params = [usage.inputTokens, usage.cacheReadTokens, usage.outputTokens, usage.costUsd, usage.turns]
-    const add = 'input_tokens = input_tokens + ?, cache_read_tokens = cache_read_tokens + ?, output_tokens = output_tokens + ?, cost_usd = cost_usd + ?, turns = turns + ?'
     this.#db.transaction(() => {
-      const turn = this.#db.get<{ run_id: string; step_id: string }>('SELECT run_id, step_id FROM workflow_turns WHERE id = ? AND settled_at IS NULL', turnId)
-      if (!turn) return
-      this.#db.run(`UPDATE workflow_turns SET ${add}, settled_at = ? WHERE id = ?`, ...params, Date.now(), turnId)
-      let at: { run_id: string; step_id: string } | undefined = turn
-      while (at) {
-        this.#db.run(`UPDATE workflow_runs SET ${add} WHERE id = ?`, ...params, at.run_id)
-        this.#db.run(`UPDATE workflow_steps SET ${add} WHERE run_id = ? AND step_id = ?`, ...params, at.run_id, at.step_id)
-        at = this.#db.get<{ run_id: string; step_id: string }>(
-          'SELECT parent_run_id AS run_id, parent_step_id AS step_id FROM workflow_runs WHERE id = ? AND parent_run_id IS NOT NULL', at.run_id,
-        )
-      }
+      if (!this.#db.get('SELECT 1 FROM workflow_turns WHERE id = ? AND settled_at IS NULL', turnId)) return
+      this.#db.run('UPDATE workflow_turns SET settled_at = ? WHERE id = ?', Date.now(), turnId)
+      this.#addToTurn(turnId, usage)
     })
+  }
+
+  /** Adds what a turn turns out to have spent once it has ended, wherever settling it added. */
+  amendTurn(turnId: string, usage: Partial<Usage>): void {
+    this.#db.transaction(() => this.#addToTurn(turnId, usage))
+  }
+
+  #addToTurn(turnId: string, usage: Partial<Usage>): void {
+    const params = [usage.inputTokens ?? 0, usage.cacheReadTokens ?? 0, usage.outputTokens ?? 0, usage.costUsd ?? 0, usage.turns ?? 0]
+    const add = 'input_tokens = input_tokens + ?, cache_read_tokens = cache_read_tokens + ?, output_tokens = output_tokens + ?, cost_usd = cost_usd + ?, turns = turns + ?'
+    let at = this.#db.get<{ run_id: string; step_id: string }>('SELECT run_id, step_id FROM workflow_turns WHERE id = ?', turnId)
+    if (!at) return
+    this.#db.run(`UPDATE workflow_turns SET ${add} WHERE id = ?`, ...params, turnId)
+    while (at) {
+      this.#db.run(`UPDATE workflow_runs SET ${add} WHERE id = ?`, ...params, at.run_id)
+      this.#db.run(`UPDATE workflow_steps SET ${add} WHERE run_id = ? AND step_id = ?`, ...params, at.run_id, at.step_id)
+      at = this.#db.get<{ run_id: string; step_id: string }>(
+        'SELECT parent_run_id AS run_id, parent_step_id AS step_id FROM workflow_runs WHERE id = ? AND parent_run_id IS NOT NULL', at.run_id,
+      )
+    }
   }
 
   /** Forgets a reserved turn that never settled. */

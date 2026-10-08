@@ -228,6 +228,22 @@ kind = "workflow"
 workflow = "${workflow}"
 `
 
+test('what a turn turns out to have spent once it has ended adds to its step, every run above, and their budgets', async () => {
+  const { agentState, write, start, settled, read } = await boot({ agents: true, agentEnv: { ...SPEND, FAKE_AGENT_LATE_COST: '0.1' } })
+  write('kid', flow('Kid', `${agentStep('b', 'echo two')}${scripted('pause', 'delayMs = 300')}${agentStep('c', 'echo three')}`))
+  write('root', flow('Root', `[budget]\nmax_cost_usd = 0.3\n${childStep('kid', 'kid')}`))
+
+  const root = await settled(await start('repo:root'))
+
+  const kid = await read(root.children[0]!.runId)
+  expect(kid.steps.map((s) => [s.stepId, s.status])).toEqual([['b', 'done'], ['pause', 'done'], ['c', 'safety-rail']])
+  expect(kid.steps[2]!.error).toBe("Run 'Root' budget reached: $0.35 of $0.30.")
+  expect(kid.steps[0]!.usage.costUsd).toBeCloseTo(0.35, 6)
+  expect(root.usage.costUsd).toBeCloseTo(0.35, 6)
+  expect(root.steps[0]!.usage.costUsd).toBeCloseTo(0.35, 6)
+  expect(sent(agentState)).toEqual(['echo two'])
+})
+
 describe('a tree of runs', () => {
   test('adds each child run’s spend to every run above it and to the step that started it', async () => {
     const { write, start, settled, read } = await boot({ agents: true, agentEnv: SPEND })

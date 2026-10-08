@@ -34,6 +34,8 @@
 // FAKE_AGENT_USAGE, as JSON `{input, output, cachedRead?, cachedWrite?, cost}`, is what each turn that ends
 // spends. The tokens come back with the turn, and the cost as a usage update holding the session's running
 // total, the way Claude's adapter reports it. A loaded session's total carries on, as a resumed one's does.
+// FAKE_AGENT_LATE_COST adds that much more to the running total in a usage update a moment after each such
+// turn's response, the way a background task Claude left running reports its cost once the turn has ended.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Readable, Writable } from 'node:stream'
@@ -52,6 +54,7 @@ const recordPrompt = (sessionId: string, text: string) =>
 
 type TurnSpend = { input: number; output: number; cachedRead?: number; cachedWrite?: number; cost: number }
 const spend: TurnSpend | null = process.env.FAKE_AGENT_USAGE ? JSON.parse(process.env.FAKE_AGENT_USAGE) : null
+const lateCost = Number(process.env.FAKE_AGENT_LATE_COST ?? 0)
 const costsPath = stateDir ? join(stateDir, 'costs.json') : null
 const loadCosts = (): Record<string, number> => (costsPath && existsSync(costsPath) ? JSON.parse(readFileSync(costsPath, 'utf8')) : {})
 const saveCosts = (costs: Record<string, number>) => costsPath && writeFileSync(costsPath, JSON.stringify(costs))
@@ -121,6 +124,7 @@ class FakeAgent implements acp.Agent {
     this.#costs.set(sessionId, cost)
     saveCosts({ ...loadCosts(), [sessionId]: cost })
     await this.#update(sessionId, { sessionUpdate: 'usage_update', used: 1000, size: 200_000, cost: { amount: cost, currency: 'USD' } })
+    if (lateCost) setTimeout(() => void this.#spendLate(sessionId), 30)
     const cachedReadTokens = spend.cachedRead ?? 0
     const cachedWriteTokens = spend.cachedWrite ?? 0
     return {
@@ -130,6 +134,13 @@ class FakeAgent implements acp.Agent {
         totalTokens: spend.input + spend.output + cachedReadTokens + cachedWriteTokens,
       },
     }
+  }
+
+  async #spendLate(sessionId: string): Promise<void> {
+    const cost = (this.#costs.get(sessionId) ?? 0) + lateCost
+    this.#costs.set(sessionId, cost)
+    saveCosts({ ...loadCosts(), [sessionId]: cost })
+    await this.#update(sessionId, { sessionUpdate: 'usage_update', used: 1000, size: 200_000, cost: { amount: cost, currency: 'USD' } })
   }
 
   async #turn(params: acp.PromptRequest): Promise<acp.PromptResponse> {

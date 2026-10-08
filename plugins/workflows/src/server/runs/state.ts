@@ -130,6 +130,11 @@ export class RunState {
     this.#store.settleTurn(turnId, usage)
   }
 
+  /** Adds what a turn turns out to have spent once it has ended, the way settling it did. */
+  amendTurn(turnId: string, usage: Partial<Usage>): void {
+    this.#store.amendTurn(turnId, usage)
+  }
+
   releaseTurn(turnId: string): void {
     this.#store.releaseTurn(turnId)
   }

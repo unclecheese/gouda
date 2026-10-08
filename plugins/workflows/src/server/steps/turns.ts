@@ -35,7 +35,7 @@ export async function takeTurn(agents: StepTurns, ctx: StepHandlerContext, reque
   if (!admission.admitted) return { status: 'over-budget', error: admission.error, refused: true, text: '', sessionId: request.sessionId }
   let turn: TurnResult | undefined
   try {
-    turn = await agents.executeTurn(turnRequest(ctx, request))
+    turn = await agents.executeTurn({ ...turnRequest(ctx, request), onLateUsage: (usage) => admission.amend(usage) })
   } finally {
     // A turn that threw never said what it spent, so it gives its place under the budgets back.
     if (!turn) admission.release()
