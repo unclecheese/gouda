@@ -28,3 +28,25 @@ test('the events socket refuses a bad token', async () => {
   })
   expect(outcome).toBe('401')
 })
+
+test('plugins learn the base URL once the service is listening', async () => {
+  let baseUrl: () => string = () => ''
+  let early: unknown
+  svc = await bootService({
+    plugins: [{
+      id: 'probe',
+      init(ctx) {
+        baseUrl = ctx.baseUrl
+        early = (() => {
+          try {
+            return ctx.baseUrl()
+          } catch (error) {
+            return error
+          }
+        })()
+      },
+    }],
+  })
+  expect(early).toBeInstanceOf(Error)
+  expect(baseUrl()).toBe(svc.url)
+})
