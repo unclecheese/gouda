@@ -121,6 +121,7 @@ export class StepExecution {
       emit: ({ event }) => state.emit(run.id, step.stepId, event),
       checkpoint: (progress) => state.setStep(step.id, progress),
       needsYou: () => this.#needsYou(run, step, prepared.def),
+      recordUsage: (usage) => state.spend(run.id, step.id, usage),
     }
     const { timeoutMs } = prepared.def
     let timedOut = false

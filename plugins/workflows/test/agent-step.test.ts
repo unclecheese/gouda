@@ -4,6 +4,7 @@ import type { AgentEventRecord } from '@gouda/plugin-agents/contract/events.ts'
 import { promptsReceived, sessionStarts, sessionState, transcript } from '@gouda/plugin-agents/test/support.ts'
 import { waitFor } from '@gouda/server/test/helpers.ts'
 import type { TestService } from '@gouda/server/testkit'
+import type { WorkflowRun } from '../src/contract.ts'
 import type { WorkflowsPlugin } from '../src/server/plugin.ts'
 import { boot as bootService, type BootOptions } from './support.ts'
 
@@ -246,4 +247,41 @@ test('a refusal fails the agent step', async () => {
 
   expect(run.status).toBe('failed')
   expect(run.steps[0]).toMatchObject({ status: 'failed', error: "Claude declined this request. Rephrase the step's prompt." })
+})
+
+const SPEND = { FAKE_AGENT_USAGE: JSON.stringify({ input: 1000, output: 400, cost: 0.25 }) }
+const NOTHING = { inputTokens: 0, outputTokens: 0, costUsd: 0, turns: 0 }
+
+test('each agent step records what its turns spent, reminders included, and the run adds them up', async () => {
+  const { svc, worktree, write, start, settled } = await boot({ agentEnv: SPEND })
+  write('triage', structured('slowjson {"verdict":"ship"}', [
+    '[[steps]]', 'id = "next"', 'name = "Next"', 'prompt = "echo next"',
+    '[[steps]]', 'id = "note"', 'name = "Note"', 'kind = "test:scripted"', '[steps.with]', 'say = "noted"',
+  ]))
+
+  const run = await settled(await start('repo:triage'))
+
+  expect(run.status).toBe('done')
+  expect(run.steps.map((s) => [s.stepId, s.usage])).toEqual([
+    ['judge', { inputTokens: 2000, outputTokens: 800, costUsd: 0.5, turns: 1 }],
+    ['next', { inputTokens: 1000, outputTokens: 400, costUsd: 0.25, turns: 1 }],
+    ['note', NOTHING],
+  ])
+  expect(run.usage).toEqual({ inputTokens: 3000, outputTokens: 1200, costUsd: 0.75, turns: 2 })
+  const [summary] = (await svc.get(`/v1/worktrees/${worktree.id}/workflow-runs`)).body as WorkflowRun[]
+  expect(summary!.usage).toEqual(run.usage)
+})
+
+test('a step’s spend carries over its retries', async () => {
+  const { svc, write, start, settled } = await boot({ agentEnv: SPEND })
+  write('broken', 'format_version = 1\nname = "Broken"\n[[steps]]\nid = "a"\nname = "Try"\nprompt = "fail"\n')
+  const runId = await start('repo:broken')
+  expect((await settled(runId)).steps[0]!.usage).toEqual({ ...NOTHING, turns: 1 })
+
+  await svc.post(`/v1/workflow-runs/${runId}/retry`, { stepId: 'a', prompt: 'echo fixed' })
+  const run = await settled(runId)
+
+  expect(run.status).toBe('done')
+  expect(run.steps[0]!.usage).toEqual({ inputTokens: 1000, outputTokens: 400, costUsd: 0.25, turns: 2 })
+  expect(run.usage).toEqual(run.steps[0]!.usage)
 })

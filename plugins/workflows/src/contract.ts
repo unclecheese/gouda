@@ -1,4 +1,5 @@
 // The definition format and the wire shapes the service and renderer share.
+import type { Usage } from '@gouda/protocol/domain.ts'
 
 export type WorkflowPosture = 'gated' | 'autonomous'
 
@@ -127,6 +128,8 @@ export type WorkflowRun = {
   status: WorkflowRunStatus
   posture: WorkflowPosture
   error: string | null
+  /** What every Claude turn in the run has spent. */
+  usage: Usage
   createdAt: number
   updatedAt: number
 }
@@ -146,6 +149,8 @@ export type WorkflowStep = {
   sessionId: string | null
   iteration: number
   error: string | null
+  /** What the step's Claude turns have spent, across every attempt. */
+  usage: Usage
   createdAt: number
   updatedAt: number
 }
@@ -201,6 +206,8 @@ export type StepHandlerContext = {
   checkpoint(progress: { iteration?: number; sessionId?: string }): void
   /** Tells the person the step is waiting on them, the way a gate does, such as when Claude asks permission. */
   needsYou(): void
+  /** Adds what a Claude turn spent to the step and its run. */
+  recordUsage(usage: Usage): void
 }
 
 type StepHandlerData = {
