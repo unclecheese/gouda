@@ -2,12 +2,14 @@ import { z } from 'zod'
 import { agentTool, ToolError, type AgentTool } from '@gouda/plugin-agents/server/tools.ts'
 import { HttpError } from '@gouda/server/http.ts'
 import type { Comment, PullDetail, PullFile, PullFiles, Review, Thread } from '../contract.ts'
-import { checksReport } from './checks.ts'
+import { checksReport, count } from './checks.ts'
 import { plainText } from './context.ts'
 import type { WorktreePull } from './pulls.ts'
 
+/** The worktree's pull request, read fresh from GitHub (the mirror answers when it can't be reached), or null when it has none. */
 export type PullAccess = {
   pullDetail(worktreeId: string): Promise<WorktreePull<PullDetail> | null>
+  /** The files it changes, with their patches. */
   pullFiles(worktreeId: string): Promise<WorktreePull<PullFiles> | null>
 }
 
@@ -35,7 +37,6 @@ async function reading<T>(read: () => Promise<T>): Promise<T> {
 const words = (code: string) => code.toLowerCase().replaceAll('_', ' ')
 const indent = (text: string, by: string) => text.split('\n').map((line, i) => (i === 0 || !line ? line : `${by}${line}`)).join('\n')
 const said = (html: string | null) => (html ? plainText(html) : '')
-const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
 
 function overview({ number, url, pull }: WorktreePull<PullDetail>): string {
   if (!pull) return `Pull request #${number}\n${url}`
