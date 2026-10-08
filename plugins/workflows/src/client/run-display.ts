@@ -2,7 +2,7 @@
 // and the detail so the two can't disagree about what "running" looks like.
 import type { Session } from '@gouda/protocol/domain.ts'
 import type { Tone } from '@gouda/ui/kit.tsx'
-import type { WorkflowRun, WorkflowRunStatus, WorkflowStep, WorkflowStepStatus } from '../contract.ts'
+import type { JsonValue, WorkflowRun, WorkflowRunStatus, WorkflowStep, WorkflowStepStatus } from '../contract.ts'
 import { LIVE_RUN, RETRYABLE_STEP } from '../statuses.ts'
 
 type Status = WorkflowRunStatus | WorkflowStepStatus
@@ -67,3 +67,6 @@ export function ago(at: number, now: number): string {
   const hours = Math.floor(minutes / 60)
   return hours < 24 ? `${hours}h ago` : `${Math.floor(hours / 24)}d ago`
 }
+
+/** A named output as it reads: text as it is, anything else as indented JSON. */
+export const outputText = (value: JsonValue): string => (typeof value === 'string' ? value : JSON.stringify(value, null, 2))

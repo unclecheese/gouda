@@ -153,6 +153,28 @@ test('choosing a step shows its detail, and a step that has no body of its own s
   expect(list('Workflow steps')[0]!.hasAttribute('data-selected')).toBe(true)
 })
 
+test('a finished run lists its named outputs, text as it is and anything else as JSON', async () => {
+  const live = run('r2', 'Triage', { status: 'running' })
+  const fake = mount({
+    '/v1/workflow-runs/worktrees': ['w1'],
+    '/v1/worktrees/w1/workflow-runs': [live],
+    '/v1/workflow-runs/r2': detail(live, [step('judge', { status: 'running' })]),
+  })
+  await waitFor(() => expect(names('Workflow steps')).toEqual(['Step judge']))
+  expect(screen.queryByLabelText('Run outputs')).toBeNull()
+
+  const done = { ...live, status: 'done' as const }
+  fake.routes['/v1/workflow-runs/r2'] = { ...detail(done, [step('judge', { status: 'done' })]), outputs: { verdict: 'ship', files: ['a.ts'] } }
+  fake.routes['/v1/worktrees/w1/workflow-runs'] = [done]
+  fake.emit('workflows:run-changed', { worktreeId: 'w1', runId: 'r2', status: 'done' })
+
+  const outputs = await screen.findByLabelText('Run outputs')
+  const rows = [...outputs.querySelectorAll('.workflows-output')].map((row) => [
+    row.querySelector('.workflows-output-name')!.textContent, row.querySelector('.workflows-output-value')!.textContent,
+  ])
+  expect(rows).toEqual([['verdict', 'ship'], ['files', '[\n  "a.ts"\n]']])
+})
+
 test('a run’s steps list in graph order, with a join indented and saying what it waits on', async () => {
   const done = run('r2', 'Release')
   const def = {
