@@ -2,12 +2,16 @@ import type { Session, Worktree } from '@gouda/protocol/domain.ts'
 import type { App } from './app.tsx'
 
 export async function newSession(app: App, worktree: Worktree | null = app.worktree()): Promise<void> {
-  if (!worktree || worktree.archivedAt != null || worktree.provisioning) return
-  try {
-    show(app, worktree, await app.api.post<Session>(`/v1/worktrees/${worktree.id}/sessions`))
-  } catch (error) {
-    app.fail(error)
-  }
+  if (!canStartSession(worktree)) return
+  await startSession(app, worktree).catch(app.fail)
+}
+
+export const canStartSession = (worktree: Worktree | null): worktree is Worktree =>
+  worktree != null && worktree.archivedAt == null && !worktree.provisioning
+
+/** Starts a session in the worktree and shows it. Throws, so the caller can say why it failed. */
+export async function startSession(app: App, worktree: Worktree): Promise<void> {
+  show(app, worktree, await app.api.post<Session>(`/v1/worktrees/${worktree.id}/sessions`))
 }
 
 /** Picks up a Claude Code session started outside Gouda. Throws, so the caller can say why it failed. */

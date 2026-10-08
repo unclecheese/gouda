@@ -34,7 +34,7 @@ export function TitleBar(props: { attentionCount: number }) {
         </Show>
       </div>
       <div class="titlebar-right">
-        <button type="button" class="jump-pill" title="Jump to… (coming soon)">
+        <button type="button" class="jump-pill" title="Jump to…" onClick={() => app.setUi('palette', { at: null })}>
           <Icon name="search" size={12} />
           jump to…
           <span class="key">⌘K</span>

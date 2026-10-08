@@ -1,5 +1,5 @@
 import { createSignal, Show } from 'solid-js'
-import type { Project, Worktree } from '@gouda/protocol/domain.ts'
+import type { Worktree } from '@gouda/protocol/domain.ts'
 import { ContextMenu, ToastStack, type ContextMenuItem } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
 import { addProject as pickProject, removeProject, reorderProjects } from '../state/projects.ts'
@@ -26,6 +26,7 @@ import { DatabaseSettings } from '@gouda/plugin-database/client/DatabaseSettings
 import { openExternal } from '../state/dialogs.ts'
 import { Footer } from './Footer.tsx'
 import { MainPanel } from './MainPanel.tsx'
+import { Palette } from './Palette.tsx'
 import { CollapsedProject, ProjectsRail } from './ProjectsRail.tsx'
 import { SectionsRail } from './SectionsRail.tsx'
 import { Sidebar } from './Sidebar.tsx'
@@ -38,7 +39,6 @@ export function Shell() {
   const app = useApp()
   const [menu, setMenu] = createSignal<{ x: number; y: number; items: ContextMenuItem[] } | null>(null)
   const [creating, setCreating] = createSignal(false)
-  const [editing, setEditing] = createSignal<Project | null>(null)
   const [resuming, setResuming] = createSignal<Worktree | null>(null)
   const transcripts = createAgentTranscripts()
   const addProject = () => void pickProject(app)
@@ -51,14 +51,14 @@ export function Shell() {
             onAdd={addProject}
             onReorder={(ids) => void reorderProjects(app, ids)}
             onContextMenu={(project, e) => setMenu({ x: e.clientX, y: e.clientY, items: [
-              { label: 'Project settings…', icon: 'settings', onSelect: () => setEditing(project) },
+              { label: 'Project settings…', icon: 'settings', onSelect: () => app.setUi('projectSettingsId', project.id) },
               'separator',
               { label: 'Remove project', icon: 'trash', danger: true, onSelect: () => void removeProject(app, project) },
             ] })}
           />
         </Show>
         <SectionsRail top={app.ui.railCollapsed ? <CollapsedProject onAdd={addProject} /> : undefined} />
-        <Sidebar onNewWorktree={() => setCreating(true)} onProjectSettings={setEditing} onAddProject={addProject} onWorktreeContextMenu={(worktree, e) => setMenu({ x: e.clientX, y: e.clientY, items: worktreeMenu(app, worktree) })} />
+        <Sidebar onNewWorktree={() => setCreating(true)} onProjectSettings={(project) => app.setUi('projectSettingsId', project.id)} onAddProject={addProject} onWorktreeContextMenu={(worktree, e) => setMenu({ x: e.clientX, y: e.clientY, items: worktreeMenu(app, worktree) })} />
         <MainPanel
           agent={() => <Agent transcripts={transcripts} />}
           changes={() => <Changes />}
@@ -83,14 +83,15 @@ export function Shell() {
       <ToastStack toasts={app.toasts()} onDismiss={app.dismiss} />
       <ArchiveDialog />
       <GoToFile />
+      <Palette />
       <Show when={creating() && app.project()}>
         {(project) => <NewWorktreeDialog project={project()} onClose={() => setCreating(false)} />}
       </Show>
-      <Show when={editing()}>
+      <Show when={app.data.projects.find((p) => p.id === app.ui.projectSettingsId)}>
         {(project) => (
           <ProjectSettingsDialog
-            project={app.data.projects.find((p) => p.id === project().id) ?? project()}
-            onClose={() => setEditing(null)}
+            project={project()}
+            onClose={() => app.setUi('projectSettingsId', null)}
             database={(register) => <DatabaseSettings api={app.api} projectId={project().id} register={register} />}
           />
         )}

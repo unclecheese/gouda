@@ -38,16 +38,17 @@ export function App() {
   )
 }
 
-type Command = 'settings' | 'new-session' | 'close-session' | 'notes' | 'pull-request' | 'context' | 'editor' | 'database' | 'go-to-file' | 'find-in-files'
+type Command = 'palette' | 'settings' | 'new-session' | 'close-session' | 'notes' | 'pull-request' | 'context' | 'editor' | 'database' | 'go-to-file' | 'find-in-files'
 
-const KEYS: Record<string, Command> = { ',': 'settings', t: 'new-session', w: 'close-session', '⇧d': 'notes', '⇧r': 'pull-request', '⇧x': 'context', '⇧e': 'editor', '⇧j': 'database', p: 'go-to-file', '⇧f': 'find-in-files' }
+const KEYS: Record<string, Command> = { k: 'palette', ',': 'settings', t: 'new-session', w: 'close-session', '⇧d': 'notes', '⇧r': 'pull-request', '⇧x': 'context', '⇧e': 'editor', '⇧j': 'database', p: 'go-to-file', '⇧f': 'find-in-files' }
 
 /** ⌘ shortcuts. In the app they arrive from the native menu; in a plain browser, from keydown. */
 function Shortcuts() {
   const app = useApp()
   const run = (command: Command) => {
     if (document.querySelector('.g-overlay')) return
-    if (command === 'settings') app.setUi('settingsOpen', true)
+    if (command === 'palette') app.setUi('palette', { at: null })
+    else if (command === 'settings') app.setUi('settingsOpen', true)
     else if (command === 'new-session') void newSession(app)
     else if (command === 'notes') app.setUi({ tool: 'notes', section: null })
     else if (command === 'context') app.setUi({ tool: 'context', section: null })
