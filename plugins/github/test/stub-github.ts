@@ -8,6 +8,10 @@ export type StubPull = {
   draft?: boolean
   merged_at?: string | null
   head: string
+  /** The branch it merges into. Defaults to main. */
+  base?: string
+  /** The head commit. Defaults to abc123. */
+  sha?: string
   /** The head's repository, when it isn't the base repo (a fork). */
   headRepo?: string
   updated_at?: string
@@ -242,8 +246,8 @@ export async function stubGitHub() {
         merged_at: p.merged_at ?? null,
         html_url: `https://github.com/${repo}/pull/${p.number}`,
         updated_at: p.updated_at ?? new Date().toISOString(),
-        head: { ref: p.head, repo: { full_name: p.headRepo ?? repo } },
-        base: { repo: { full_name: repo } },
+        head: { ref: p.head, sha: p.sha ?? 'abc123', repo: { full_name: p.headRepo ?? repo } },
+        base: { ref: p.base ?? 'main', repo: { full_name: repo } },
       })))
     }
     if ((m = /^\/pulls\/(\d+)\/merge$/.exec(rest)) && method === 'PUT') {

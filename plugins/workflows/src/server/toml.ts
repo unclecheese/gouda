@@ -1,7 +1,7 @@
 // Workflow files: `.gouda/workflows/*.toml`, snake case, with nested typed values (a schema, a
 // typed default) as JSON in strings because TOML can't hold nulls or mixed arrays.
 import { parse } from 'smol-toml'
-import type { WorkflowBinding, WorkflowCondition, WorkflowDef, WorkflowInput, WorkflowOutput, WorkflowStepDef } from '../contract.ts'
+import type { WorkflowBinding, WorkflowCondition, WorkflowDef, WorkflowInput, WorkflowOutput, WorkflowStepDef, WorkflowTrigger } from '../contract.ts'
 
 const str = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() ? value.trim() : undefined)
 
@@ -61,6 +61,20 @@ function parseOutputs(value: unknown): WorkflowOutput[] | undefined {
   })
 }
 
+// Passed through as written, like an output's `from`, so what's wrong with one is listed with the rest.
+function parseTriggers(value: unknown): WorkflowTrigger[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  return value.map((item, index) => {
+    const raw = table(item)
+    if (!raw) throw new Error(`trigger ${index + 1} must be a table`)
+    return {
+      on: raw.on as WorkflowTrigger['on'],
+      ...(raw.branches !== undefined ? { branches: raw.branches as string[] } : {}),
+      ...(raw.with !== undefined ? { with: raw.with as Record<string, WorkflowBinding> } : {}),
+    }
+  })
+}
+
 function parseBranches(value: unknown): Record<string, string> | undefined {
   const raw = table(value)
   if (!raw) return undefined
@@ -115,6 +129,7 @@ export function parseWorkflowToml(text: string, file: string): WorkflowDef {
     maxWallTimeMs: doc.max_wall_time_ms as number | undefined,
     inputs: parseInputs(doc.inputs),
     outputs: parseOutputs(doc.outputs),
+    triggers: parseTriggers(doc.triggers),
     steps: rawSteps.map(parseStep),
   }
 }

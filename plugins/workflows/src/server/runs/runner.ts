@@ -1,6 +1,6 @@
 import type { AgentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
 import type { EventBus } from '@gouda/server/events.ts'
-import type { LoadedWorkflow, WorkflowDef, WorkflowNotice, WorkflowRunDetail, WorkflowStep, WorkflowValue } from '../../contract.ts'
+import type { LoadedWorkflow, WorkflowDef, WorkflowNotice, WorkflowRunDetail, WorkflowRunTrigger, WorkflowStep, WorkflowValue } from '../../contract.ts'
 import { TERMINAL_RUN, type FinishStatus } from '../../statuses.ts'
 import { workflowEdges } from '../../workflow-edges.ts'
 import type { StepKindEntry } from '../kinds.ts'
@@ -95,10 +95,10 @@ export class WorkflowRunner {
   }
 
   /** Starts a run of the workflow on the worktree. The definition is frozen into the run as it is now. */
-  start(worktreeId: string, workflow: LoadedWorkflow, inputs: Record<string, WorkflowValue>): string {
+  start(worktreeId: string, workflow: LoadedWorkflow, inputs: Record<string, WorkflowValue>, trigger?: WorkflowRunTrigger): string {
     const { id: workflowId, layer: _layer, file: _file, ...def } = workflow
     const deadlineAt = def.maxWallTimeMs == null ? null : Date.now() + def.maxWallTimeMs
-    const runId = this.state.createRun({ worktreeId, workflowId, def: def satisfies WorkflowDef, inputs, deadlineAt })
+    const runId = this.state.createRun({ worktreeId, workflowId, def: def satisfies WorkflowDef, inputs, deadlineAt, trigger })
     this.armDeadline({ id: runId, deadlineAt })
     this.state.announce(runId)
     this.#settle(this.tick(runId))

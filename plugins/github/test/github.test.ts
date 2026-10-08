@@ -150,6 +150,34 @@ test('a new pull request shows up on the next sync', async () => {
   await waitFor(async () => (await prs())[feature.id]?.number === 11)
 })
 
+test('a worktree that had no pull request and gets an open one is announced once, with where it goes', async () => {
+  await boot()
+  await connect()
+  const project = await projectWithRemote()
+  const feature = await createWorktree(svc, project, { name: 'feature' })
+  const shipped = await createWorktree(svc, project, { name: 'shipped' })
+  const events = await svc.events()
+  gh!.state.pulls.set('acme/widgets', [
+    { number: 11, title: 'Now', state: 'open', head: feature.branch, base: 'develop', sha: 'f00d' },
+    { number: 5, title: 'Shipped', state: 'closed', merged_at: '2026-10-01T00:00:00Z', head: shipped.branch },
+  ])
+  await svc.post('/v1/github/sync', {})
+  await svc.post('/v1/github/sync', {})
+  const linked = await events.next((m) => m.channel === 'github:pr-linked')
+  expect(linked.payload).toEqual({
+    worktreeId: feature.id,
+    pr: { number: 11, title: 'Now', url: 'https://github.com/acme/widgets/pull/11', base: 'develop', head: feature.branch, headSha: 'f00d' },
+  })
+
+  gh!.state.pulls.set('acme/widgets', [])
+  await svc.post('/v1/github/sync', {})
+  gh!.state.pulls.set('acme/widgets', [{ number: 12, title: 'Again', state: 'open', head: feature.branch }])
+  await svc.post('/v1/github/sync', {})
+  expect((await events.next((m) => m.channel === 'github:pr-linked')).payload).toMatchObject({ worktreeId: feature.id, pr: { number: 12 } })
+  expect(events.received.filter((m) => m.channel === 'github:pr-linked')).toEqual([])
+  events.close()
+})
+
 test('a repo that fails to sync keeps its last links', async () => {
   await boot()
   await connect()

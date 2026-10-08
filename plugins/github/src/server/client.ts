@@ -18,12 +18,12 @@ type RawPull = {
   merged_at?: string | null
   html_url: string
   updated_at: string
-  head: { ref: string; repo: { full_name: string } | null }
-  base: { repo: { full_name: string } }
+  head: { ref: string; sha: string | null; repo: { full_name: string } | null }
+  base: { ref: string; repo: { full_name: string } }
 }
 
 /** A pull request with the repos it goes between, which linking needs to turn down forks. */
-export type RepoPull = PullRequest & { headRepo: string | null; baseRepo: string }
+export type RepoPull = PullRequest & { headRepo: string | null; baseRepo: string; baseBranch: string; headSha: string | null }
 
 const toPull = (p: RawPull): RepoPull => ({
   number: p.number,
@@ -34,6 +34,8 @@ const toPull = (p: RawPull): RepoPull => ({
   updatedAt: Date.parse(p.updated_at) || 0,
   headRepo: p.head.repo?.full_name ?? null,
   baseRepo: p.base.repo.full_name,
+  baseBranch: p.base.ref,
+  headSha: p.head.sha ?? null,
 })
 
 export class GitHubClient {
