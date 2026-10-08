@@ -213,7 +213,7 @@ export type WorkflowRun = {
   /** Present when a trigger started the run. */
   trigger?: WorkflowRunTrigger
   error: string | null
-  /** What every Claude turn in the run has spent. */
+  /** What every Claude turn in the run and the runs below it has spent. */
   usage: Usage
   createdAt: number
   updatedAt: number
@@ -234,7 +234,7 @@ export type WorkflowStep = {
   sessionId: string | null
   iteration: number
   error: string | null
-  /** What the step's Claude turns have spent, across every attempt. */
+  /** What the step's Claude turns, and those of the child runs it started, have spent across every attempt. */
   usage: Usage
   createdAt: number
   updatedAt: number

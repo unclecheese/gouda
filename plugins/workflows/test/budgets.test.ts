@@ -215,3 +215,99 @@ ${agentStep('ship', 'echo shipped')}`))
     expect(run.steps[0]!.error).toBe('Step budget reached: 400 of 100 output tokens.')
   })
 })
+
+const childStep = (id: string, workflow: string) => `
+[[steps]]
+id = "${id}"
+name = "Run ${workflow}"
+kind = "workflow"
+workflow = "${workflow}"
+`
+
+describe('a tree of runs', () => {
+  test('adds each child run’s spend to every run above it and to the step that started it', async () => {
+    const { write, start, settled, read } = await boot({ agents: true, agentEnv: SPEND })
+    write('leaf', flow('Leaf', agentStep('c', 'echo three')))
+    write('mid', flow('Mid', agentStep('b', 'echo two') + childStep('leaf', 'leaf')))
+    write('root', flow('Root', agentStep('a', 'echo one') + childStep('mid', 'mid')))
+
+    const root = await settled(await start('repo:root'))
+    const mid = await read(root.children[0]!.runId)
+    const leaf = await read(mid.children[0]!.runId)
+
+    expect(root.status).toBe('done')
+    expect([root.usage, mid.usage, leaf.usage].map((u) => [u.turns, u.costUsd, u.inputTokens, u.outputTokens])).toEqual([[3, 0.75, 3000, 1200], [2, 0.5, 2000, 800], [1, 0.25, 1000, 400]])
+    expect(root.steps.map((s) => [s.stepId, s.usage.turns])).toEqual([['a', 1], ['mid', 2]])
+    expect(root.children[0]!.usage.turns).toBe(2)
+    expect(mid.steps.map((s) => [s.stepId, s.usage.turns])).toEqual([['b', 1], ['leaf', 1]])
+  })
+
+  test('a root’s budget refuses a grandchild’s turn once the tree has reached it', async () => {
+    const { agentState, write, start, settled, read } = await boot({ agents: true, agentEnv: SPEND })
+    write('leaf', flow('Leaf', agentStep('c', 'echo three') + agentStep('d', 'echo four')))
+    write('mid', flow('Mid', agentStep('b', 'echo two') + childStep('leaf', 'leaf')))
+    write('root', flow('Root', `[budget]\nmax_turns = 3\n${agentStep('a', 'echo one')}${childStep('mid', 'mid')}`))
+
+    const root = await settled(await start('repo:root'))
+    const mid = await read(root.children[0]!.runId)
+    const leaf = await read(mid.children[0]!.runId)
+
+    expect(leaf.status).toBe('safety-rail')
+    expect(leaf.steps.map((s) => [s.stepId, s.status])).toEqual([['c', 'done'], ['d', 'safety-rail']])
+    expect(leaf.steps[1]!.error).toBe("Run 'Root' budget reached: 3 of 3 turns.")
+    expect(root.status).toBe('failed')
+    expect(root.usage.turns).toBe(3)
+    expect(sent(agentState)).toEqual(['echo one', 'echo two', 'echo three'])
+  })
+
+  test('a parent’s budget stops a child’s step whose turn takes the tree over it', async () => {
+    const { write, start, settled, read } = await boot({ agents: true, agentEnv: SPEND })
+    write('kid', flow('Kid', agentStep('b', 'echo two') + agentStep('c', 'echo three')))
+    write('root', flow('Root', `[budget]\nmax_cost_usd = 0.4\n${agentStep('a', 'echo one')}${childStep('kid', 'kid')}`))
+
+    const root = await settled(await start('repo:root'))
+    const kid = await read(root.children[0]!.runId)
+
+    expect(kid.steps.map((s) => [s.stepId, s.status])).toEqual([['b', 'safety-rail'], ['c', 'pending']])
+    expect(kid.steps[0]).toMatchObject({ error: "Run 'Root' budget reached: $0.50 of $0.40.", result: 'two' })
+  })
+
+  test('a child’s own budget holds it inside a looser one above it', async () => {
+    const { agentState, write, start, settled, read } = await boot({ agents: true, agentEnv: SPEND })
+    write('kid', flow('Kid', `[budget]\nmax_turns = 1\n${agentStep('b', 'echo two')}${agentStep('c', 'echo three')}`))
+    write('root', flow('Root', `[budget]\nmax_turns = 10\n${agentStep('a', 'echo one')}${childStep('kid', 'kid')}`))
+
+    const root = await settled(await start('repo:root'))
+    const kid = await read(root.children[0]!.runId)
+
+    expect(kid.steps[1]).toMatchObject({ status: 'safety-rail', error: 'Run budget reached: 1 of 1 turn.' })
+    expect(sent(agentState)).toEqual(['echo one', 'echo two'])
+  })
+
+  test('a child’s budget counts only its own tree, not what the run above it spent', async () => {
+    const { write, start, settled, read } = await boot({ agents: true, agentEnv: SPEND })
+    write('kid', flow('Kid', `[budget]\nmax_turns = 2\n${agentStep('b', 'echo two')}${agentStep('c', 'echo three')}`))
+    write('root', flow('Root', `${agentStep('a', 'echo one')}${agentStep('z', 'echo zero')}${childStep('kid', 'kid')}`))
+
+    const root = await settled(await start('repo:root'))
+    const kid = await read(root.children[0]!.runId)
+
+    expect(root.status).toBe('done')
+    expect(kid.usage.turns).toBe(2)
+  })
+
+  test('a retry inside a child is refused while a run above it has spent its budget', async () => {
+    const { svc, agentState, write, start, settled, read } = await boot({ agents: true, agentEnv: SPEND })
+    write('kid', flow('Kid', agentStep('b', 'echo two') + agentStep('c', 'echo three')))
+    write('root', flow('Root', `[budget]\nmax_turns = 2\n${agentStep('a', 'echo one')}${childStep('kid', 'kid')}`))
+    const root = await settled(await start('repo:root'))
+    const kidId = root.children[0]!.runId
+    expect((await read(kidId)).steps[1]).toMatchObject({ status: 'safety-rail' })
+
+    const res = await svc.post(`/v1/workflow-runs/${kidId}/retry`, { stepId: 'c' })
+
+    expect(res.status).toBe(409)
+    expect(JSON.stringify(res.body)).toContain("Run 'Root' budget reached: 2 of 2 turns.")
+    expect(sent(agentState)).toEqual(['echo one', 'echo two'])
+  })
+})
