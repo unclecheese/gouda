@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test } from 'vitest'
-import type { Project, Worktree } from '@gouda/protocol/domain.ts'
+import type { Project, Session, Worktree } from '@gouda/protocol/domain.ts'
 import { mountShell, project, worktree } from './editor-support.tsx'
 
 beforeEach(() => globalThis.localStorage?.clear?.())
@@ -83,4 +83,43 @@ test("Resume session… opens the resume dialog for the worktree, and isn't offe
   mountShell({ '/v1/worktrees': [{ ...worktree, archivedAt: 1 }] }, { app: true })
   await palette()
   expect(titles()).not.toContain('Resume session…')
+})
+
+const session: Session = { id: 's1', worktreeId: 'w1', title: 'one', harness: 'claude', acpSessionId: null, state: 'idle', order: 0, createdAt: 0, closedAt: null }
+
+test('Close session closes the selected session, and is hidden when there is none', async () => {
+  const fake = mountShell({ '/v1/sessions': [session], '/v1/sessions/s1/events': [] }, { app: true })
+  await palette()
+  type('close session')
+  expect(titles()[0]).toBe('Close session')
+  expect(rows()[0]!.querySelector('.g-kbd')!.textContent).toBe('⌘W')
+  key('Enter')
+  await waitFor(closed)
+  expect(fake.calls).toContainEqual({ method: 'POST', path: '/v1/sessions/s1/close', body: undefined })
+  cleanup()
+  mountShell({}, { app: true })
+  await palette()
+  expect(titles()).not.toContain('Close session')
+})
+
+test('Close session that fails keeps the palette open with the reason', async () => {
+  mountShell({ '/v1/sessions': [session], '/v1/sessions/s1/events': [], 'POST /v1/sessions/s1/close': new Error('The session is busy.') }, { app: true })
+  await palette()
+  type('close session')
+  key('Enter')
+  expect((await screen.findByRole('alert')).textContent).toBe('The session is busy.')
+})
+
+test('Archive worktree archives the selected worktree, and is hidden once it is archived', async () => {
+  const fake = mountShell({ '/v1/worktrees/w1/containers': [] }, { app: true })
+  await palette()
+  type('archive worktree')
+  expect(titles()[0]).toBe('Archive worktree')
+  key('Enter')
+  await waitFor(closed)
+  await waitFor(() => expect(fake.calls).toContainEqual({ method: 'POST', path: '/v1/worktrees/w1/archive', body: {} }))
+  cleanup()
+  mountShell({ '/v1/worktrees': [{ ...worktree, archivedAt: 1 }] }, { app: true })
+  await palette()
+  expect(titles()).not.toContain('Archive worktree')
 })

@@ -3,7 +3,8 @@ import type { Command } from '@gouda/ui/palette/commands.ts'
 import { SECTIONS } from '../shell/SectionsRail.tsx'
 import { TOOLS } from '../shell/ToolsRail.tsx'
 import type { ShellContext } from './app.tsx'
-import { canStartSession, startSession } from './sessions.ts'
+import { canStartSession, endSession, startSession } from './sessions.ts'
+import { archiveWorktree } from './worktrees.ts'
 import type { ToolId } from './ui.ts'
 
 const TOOL_SHORTCUTS: Partial<Record<ToolId, string>> = { pr: '⌘⇧R', notes: '⌘⇧D', context: '⌘⇧X', editor: '⌘⇧E', database: '⌘⇧J' }
@@ -27,6 +28,15 @@ export function coreCommands(): Command<ShellContext>[] {
       keywords: ['claude', 'agent'],
       when: (ctx) => canStartSession(ctx.worktree),
       run: (ctx) => ctx.app.setUi('resumeWorktreeId', ctx.worktree!.id),
+    },
+    {
+      kind: 'action',
+      id: 'close-session',
+      title: 'Close session',
+      keywords: ['claude', 'agent'],
+      shortcut: '⌘W',
+      when: (ctx) => ctx.session != null,
+      run: (ctx) => endSession(ctx.app, ctx.session!.id),
     },
     ...TOOLS.filter((tool) => tool.ready).map((tool): Command<ShellContext> => ({
       kind: 'action',
@@ -52,6 +62,15 @@ export function coreCommands(): Command<ShellContext>[] {
       keywords: ['branch', 'create'],
       when: (ctx) => ctx.project != null,
       run: (ctx) => ctx.app.setUi('newWorktreeProjectId', ctx.project!.id),
+    },
+    {
+      kind: 'action',
+      id: 'archive-worktree',
+      title: 'Archive worktree',
+      keywords: ['branch', 'remove'],
+      when: (ctx) => ctx.worktree != null && ctx.worktree.archivedAt == null && ctx.worktree.provisioning == null,
+      // The palette closes first: archiving may ask about containers or uncommitted work in its own dialogs.
+      run: (ctx) => void archiveWorktree(ctx.app, ctx.worktree!),
     },
     {
       kind: 'action',
