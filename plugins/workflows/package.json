@@ -18,6 +18,7 @@
     "@gouda/ui": "workspace:*",
     "hono": "catalog:",
     "smol-toml": "^1.9.0",
-    "solid-js": "catalog:"
+    "solid-js": "catalog:",
+    "zod": "catalog:"
   }
 }

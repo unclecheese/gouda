@@ -10,6 +10,34 @@ export type WorkflowInputSchema = {
 
 export type WorkflowValue = string | number | boolean | null
 
+/** Anything JSON can hold: a step's structured output, a binding's value, a named output. */
+export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
+
+/** Where a binding reads from. Each kind of step says which of these its bindings may use. */
+export type BindingSource = 'literal' | 'input' | 'step' | 'item' | 'event'
+
+/**
+ * A typed value, read from exactly one source. A pointer is RFC 6901, and an absent one reads the
+ * whole value. `item` and `event` are the pointer into the For-each item or the trigger's event. A
+ * value that isn't there takes `fallback`, and `as` turns what was read into text.
+ */
+export type WorkflowBinding = (
+  | { literal: JsonValue }
+  | { input: string; pointer?: string }
+  | { step: string; pointer?: string }
+  | { item: string }
+  | { event: string }
+) & { fallback?: JsonValue; as?: 'text' | 'json-text' }
+
+/** `[[outputs]]`: a value the run promises when it ends, read from a step's structured output and checked against `schema`. */
+export type WorkflowOutput = {
+  name: string
+  schema: object
+  from: WorkflowBinding
+  /** Defaults to true: a missing or invalid value fails the run. */
+  required?: boolean
+}
+
 // `${inputs.<name>}` reaches it from a prompt and from any string inside `with`.
 export type WorkflowInput = {
   name: string
@@ -49,6 +77,7 @@ export type WorkflowDef = {
   maxConcurrency?: number
   maxWallTimeMs?: number
   inputs?: WorkflowInput[]
+  outputs?: WorkflowOutput[]
   steps: WorkflowStepDef[]
 }
 
@@ -74,6 +103,9 @@ export type StepValidationContext = {
   after(id: string): readonly string[]
   /** Whether `candidate` runs before `step` on every path, meaning it is a transitive predecessor. */
   precedes(candidate: string, step: string): boolean
+  /** What is wrong with a binding this step holds: its shape, an undeclared input, or a step that isn't a
+   *  predecessor with structured output. `sources` are the ones it may read, by default literal, input and step. */
+  bindingProblems(label: string, binding: unknown, sources?: readonly BindingSource[]): string[]
 }
 export type StepValidator = (step: WorkflowStepDef, context: StepValidationContext) => string[]
 
@@ -154,6 +186,8 @@ export type WorkflowStep = {
 export type WorkflowRunDetail = WorkflowRun & {
   def: WorkflowDef
   inputs: Record<string, WorkflowValue>
+  /** The named outputs, once the run has finished and they checked out. */
+  outputs: Record<string, JsonValue> | null
   deadlineAt: number | null
   steps: WorkflowStep[]
 }
@@ -195,6 +229,8 @@ export type StepHandlerContext = {
   /** The outputs of this step's incoming edges, in `after` order, as `${steps.<id>.output}` renders them.
    *  Only steps that finished done appear. */
   upstream: readonly { id: string; name: string; output: string }[]
+  /** The structured outputs of this step's transitive predecessors that finished done, by step id: what a step binding reads. */
+  values: Readonly<Record<string, JsonValue>>
   emit(event: WorkflowStepEvent): void
   /** Saves progress on the step's row while it runs, so a step picked back up after a restart resumes
    *  where it was rather than starting over. */

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { openDatabase, type Database, type Row } from '@gouda/server/db.ts'
-import type { WorkflowDef, WorkflowPosture, WorkflowRun, WorkflowRunDetail, WorkflowRunStatus, WorkflowStep, WorkflowStepStatus, WorkflowValue } from '../contract.ts'
+import type { JsonValue, WorkflowDef, WorkflowPosture, WorkflowRun, WorkflowRunDetail, WorkflowRunStatus, WorkflowStep, WorkflowStepStatus, WorkflowValue } from '../contract.ts'
 
 // Append-only. The rows are the checkpoint: a run is whatever these two tables say it is.
 const MIGRATIONS = [
@@ -38,6 +38,7 @@ const MIGRATIONS = [
     updated_at INTEGER NOT NULL
   );
   CREATE UNIQUE INDEX workflow_steps_run ON workflow_steps(run_id, step_id);`,
+  `ALTER TABLE workflow_runs ADD COLUMN outputs_json TEXT;`,
 ]
 
 /** A run with what it froze when it started, without its steps. */
@@ -45,7 +46,7 @@ export type RunRecord = Omit<WorkflowRunDetail, 'steps'>
 
 export type NewRun = { worktreeId: string; workflowId: string; def: WorkflowDef; inputs: Record<string, WorkflowValue>; deadlineAt: number | null }
 
-export type RunPatch = Partial<Pick<RunRecord, 'status' | 'def' | 'deadlineAt' | 'error'>>
+export type RunPatch = Partial<Pick<RunRecord, 'status' | 'def' | 'outputs' | 'deadlineAt' | 'error'>>
 export type StepPatch = Partial<Pick<WorkflowStep, 'status' | 'inputs' | 'result' | 'structured' | 'sessionId' | 'iteration' | 'error'>>
 
 const json = (text: unknown): unknown => (typeof text === 'string' ? JSON.parse(text) : null)
@@ -61,13 +62,14 @@ const toRun = (row: Row): RunRecord => ({
   posture: row.posture as WorkflowPosture,
   def: json(row.def_json) as WorkflowDef,
   inputs: json(row.inputs_json) as Record<string, WorkflowValue>,
+  outputs: json(row.outputs_json) as Record<string, JsonValue> | null,
   deadlineAt: (row.deadline_at as number | null) ?? null,
   error: (row.error as string | null) ?? null,
   createdAt: row.created_at as number,
   updatedAt: row.updated_at as number,
 })
 
-export const runSummary = ({ def: _def, inputs: _inputs, deadlineAt: _deadline, ...run }: RunRecord): WorkflowRun => run
+export const runSummary = ({ def: _def, inputs: _inputs, outputs: _outputs, deadlineAt: _deadline, ...run }: RunRecord): WorkflowRun => run
 
 const toStep = (row: Row): WorkflowStep => ({
   id: row.id as string,
@@ -90,6 +92,7 @@ const toStep = (row: Row): WorkflowStep => ({
 const RUN_COLUMNS: Record<keyof RunPatch, [string, (value: unknown) => unknown]> = {
   status: ['status', (value) => value],
   def: ['def_json', encode],
+  outputs: ['outputs_json', encode],
   deadlineAt: ['deadline_at', (value) => value ?? null],
   error: ['error', (value) => value ?? null],
 }

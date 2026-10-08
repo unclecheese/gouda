@@ -1,9 +1,10 @@
 import type { AgentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
 import type { EventBus } from '@gouda/server/events.ts'
-import type { LoadedWorkflow, WorkflowDef, WorkflowNotice, WorkflowRunDetail, WorkflowValue } from '../../contract.ts'
+import type { LoadedWorkflow, WorkflowDef, WorkflowNotice, WorkflowRunDetail, WorkflowStep, WorkflowValue } from '../../contract.ts'
 import { TERMINAL_RUN, type FinishStatus } from '../../statuses.ts'
 import { workflowEdges } from '../../workflow-edges.ts'
 import type { StepKindEntry } from '../kinds.ts'
+import { collectOutputs } from '../outputs.ts'
 import { StepExecution } from '../steps/execution.ts'
 import type { RunRecord, WorkflowStore } from '../store.ts'
 import type { Handoffs } from './handoffs.ts'
@@ -172,7 +173,7 @@ export class WorkflowRunner {
         && (edges.get(step.stepId) ?? []).every((id) => settled.has(id)))
       if (!ready.length) {
         const busy = steps.some((step) => step.status === 'running' || step.status === 'waiting-gate' || this.#starting.has(step.id))
-        if (!busy) await this.finishRun(runId, 'done')
+        if (!busy) await this.#drain(run, steps)
         return
       }
       const defs = new Map(run.def.steps.map((step) => [step.id, step]))
@@ -196,6 +197,19 @@ export class WorkflowRunner {
       this.#ticking.delete(runId)
       if (this.#owed.delete(runId) && !this.#stopping) this.#settle(this.tick(runId))
     }
+  }
+
+  /** Ends a run with nothing left to do, once its named outputs check out. One that doesn't fails the run, naming it. */
+  async #drain(run: RunRecord, steps: readonly WorkflowStep[]): Promise<void> {
+    let outputs
+    try {
+      outputs = collectOutputs(run.def, steps)
+    } catch (error) {
+      await this.finishRun(run.id, 'failed', error instanceof Error ? error.message : 'The run’s outputs could not be read.')
+      return
+    }
+    if (outputs) this.state.setRun(run.id, { outputs })
+    await this.finishRun(run.id, 'done')
   }
 
   /** Stops the run at a limit when its wall time runs out, whatever it is doing then. */

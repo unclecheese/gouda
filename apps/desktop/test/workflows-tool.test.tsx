@@ -32,7 +32,7 @@ const step = (stepId: string, extra: Partial<WorkflowStep> = {}): WorkflowStep =
   structured: null, sessionId: null, iteration: 0, error: null, createdAt: started, updatedAt: started, ...extra,
 })
 const detail = (summary: WorkflowRun, steps: WorkflowStep[]): WorkflowRunDetail => ({
-  ...summary, def: { formatVersion: 1, name: summary.name, steps: [] }, inputs: {}, deadlineAt: null, steps,
+  ...summary, def: { formatVersion: 1, name: summary.name, steps: [] }, inputs: {}, outputs: null, deadlineAt: null, steps,
 })
 const catalog: WorkflowCatalog = {
   kinds: [
@@ -151,6 +151,28 @@ test('choosing a step shows its detail, and a step that has no body of its own s
   await waitFor(() => expect(document.querySelector('.workflows-step-name')!.textContent).toBe('Step lint'))
   expect(screen.getByLabelText('Command output').textContent).toBe('clean')
   expect(list('Workflow steps')[0]!.hasAttribute('data-selected')).toBe(true)
+})
+
+test('a finished run lists its named outputs, text as it is and anything else as JSON', async () => {
+  const live = run('r2', 'Triage', { status: 'running' })
+  const fake = mount({
+    '/v1/workflow-runs/worktrees': ['w1'],
+    '/v1/worktrees/w1/workflow-runs': [live],
+    '/v1/workflow-runs/r2': detail(live, [step('judge', { status: 'running' })]),
+  })
+  await waitFor(() => expect(names('Workflow steps')).toEqual(['Step judge']))
+  expect(screen.queryByLabelText('Run outputs')).toBeNull()
+
+  const done = { ...live, status: 'done' as const }
+  fake.routes['/v1/workflow-runs/r2'] = { ...detail(done, [step('judge', { status: 'done' })]), outputs: { verdict: 'ship', files: ['a.ts'] } }
+  fake.routes['/v1/worktrees/w1/workflow-runs'] = [done]
+  fake.emit('workflows:run-changed', { worktreeId: 'w1', runId: 'r2', status: 'done' })
+
+  const outputs = await screen.findByLabelText('Run outputs')
+  const rows = [...outputs.querySelectorAll('.workflows-output')].map((row) => [
+    row.querySelector('.workflows-output-name')!.textContent, row.querySelector('.workflows-output-value')!.textContent,
+  ])
+  expect(rows).toEqual([['verdict', 'ship'], ['files', '[\n  "a.ts"\n]']])
 })
 
 test('a run’s steps list in graph order, with a join indented and saying what it waits on', async () => {
