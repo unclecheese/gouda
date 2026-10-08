@@ -1,6 +1,6 @@
 import { createSignal, untrack } from 'solid-js'
 import type { Project, Session, Worktree } from '@gouda/protocol/domain.ts'
-import { fuzzyScore } from '../fuzzy.ts'
+import { rankBy } from '../fuzzy.ts'
 
 /** What was selected when the palette opened. It's captured once, so a command acts on what was picked from. */
 export type CommandContext = {
@@ -94,17 +94,12 @@ export function commandRows<C extends CommandContext>(commands: readonly Command
     return trail
   }
   const q = query.trim()
-  return commands
-    .flatMap((command, at) => {
-      if (command.when?.(ctx) === false) return []
-      const trail = trailOf(command)
-      if (!trail || (!q && trail.length)) return []
-      if (!q) return [{ command, trail, at, score: 0 }]
-      const scores = [command.title, ...(command.keywords ?? [])].map((text) => fuzzyScore(q, text)).filter((s) => s !== null)
-      return scores.length ? [{ command, trail, at, score: Math.max(...scores) }] : []
-    })
-    .sort((a, b) => b.score - a.score || a.at - b.at)
-    .map(({ command, trail }) => ({ command, trail }))
+  const rows = commands.flatMap((command) => {
+    if (command.when?.(ctx) === false) return []
+    const trail = trailOf(command)
+    return !trail || (!q && trail.length) ? [] : [{ command, trail }]
+  })
+  return rankBy(rows, ({ command }) => [command.title, ...(command.keywords ?? [])], q)
 }
 
 /**

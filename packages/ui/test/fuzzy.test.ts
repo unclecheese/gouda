@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { fuzzyScore } from '../src/fuzzy.ts'
+import { fuzzyScore, rankBy } from '../src/fuzzy.ts'
 
 test.each([
   ['app', 'src/app.ts', 2 + 3 + 3],
@@ -15,4 +15,15 @@ test.each([
 test('a query whose characters are not all there, in order, does not match', () => {
   expect(fuzzyScore('zzz', 'src/app.ts')).toBeNull()
   expect(fuzzyScore('ppa', 'app')).toBeNull()
+})
+
+test('rankBy keeps the matches, best first by their best text, ties in their order', () => {
+  const items = [
+    { id: 'a', texts: ['a/p/p'] },
+    { id: 'b', texts: ['zzz'] },
+    { id: 'c', texts: ['lib/xpp', 'app'] },
+    { id: 'd', texts: ['src/app.ts'] },
+  ]
+  expect(rankBy(items, (item) => item.texts, 'app').map((item) => item.id)).toEqual(['c', 'd', 'a'])
+  expect(rankBy(['b.ts', 'a.ts'], (path) => path, '')).toEqual(['b.ts', 'a.ts'])
 })
