@@ -17,6 +17,15 @@ import { createWorktreeFiles } from '../state/worktree-files.ts'
 
 const worktreeOf = (app: App, id: string) => app.data.worktrees.find((w) => w.id === id)
 
+/** Takes you to a worktree, such as one a workflow step made. */
+export function openWorktree(app: App, worktreeId: string): void {
+  const worktree = worktreeOf(app, worktreeId)
+  if (!worktree) return
+  app.setUi('projectId', worktree.projectId)
+  app.setUi('worktreeByProject', worktree.projectId, worktree.id)
+  app.setUi('section', null)
+}
+
 /** Takes you to a worktree's Workflows tool, showing the run when one is named. */
 export function openWorkflowRun(app: App, worktreeId: string, runId?: string): void {
   const worktree = worktreeOf(app, worktreeId)
@@ -65,7 +74,21 @@ export function WorkflowsTool(props: { transcripts: Transcripts }) {
     ),
     open,
   }
-  return <Show when={app.worktree()?.id} keyed>{(id) => <Tool api={app.api} worktreeId={id} sessions={sessions} onOpenRun={(worktreeId, runId) => openWorkflowRun(app, worktreeId, runId)} onError={app.fail} />}</Show>
+  return (
+    <Show when={app.worktree()?.id} keyed>
+      {(id) => (
+        <Tool
+          api={app.api}
+          worktreeId={id}
+          sessions={sessions}
+          onOpenRun={(worktreeId, runId) => openWorkflowRun(app, worktreeId, runId)}
+          worktreeName={(worktreeId) => worktreeOf(app, worktreeId)?.name}
+          onOpenWorktree={(worktreeId) => openWorktree(app, worktreeId)}
+          onError={app.fail}
+        />
+      )}
+    </Show>
+  )
 }
 
 /** The Workflows palette commands. A workflow picked in Start workflow… opens its start dialog, and its run opens in the Workflows tool. */

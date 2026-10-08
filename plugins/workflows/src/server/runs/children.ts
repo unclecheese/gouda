@@ -1,16 +1,17 @@
 import { createHash, randomUUID } from 'node:crypto'
-import type {
-  JsonValue,
-  LoadedWorkflow,
-  StepHandlerContext,
-  StepHandlerOutcome,
-  WorkflowBinding,
-  WorkflowChildRun,
-  WorkflowRunParent,
-  WorkflowRunStatus,
-  WorkflowStep,
-  WorkflowStepDef,
-  WorkflowValue,
+import {
+  cancelledOutcome,
+  type JsonValue,
+  type LoadedWorkflow,
+  type StepHandlerContext,
+  type StepHandlerOutcome,
+  type WorkflowBinding,
+  type WorkflowChildRun,
+  type WorkflowRunParent,
+  type WorkflowRunStatus,
+  type WorkflowStep,
+  type WorkflowStepDef,
+  type WorkflowValue,
 } from '../../contract.ts'
 import { TERMINAL_RUN } from '../../statuses.ts'
 import { workflowEdges } from '../../workflow-edges.ts'
@@ -19,6 +20,7 @@ import { resolveWorkflowInputs } from '../definition.ts'
 import { stepOutput } from '../steps/prepare.ts'
 import type { Dispatch, RunParent, RunRecord } from '../store.ts'
 import { DEFAULT_MAX_CHILDREN, findWorkflow } from '../tree.ts'
+import type { IsolatedWorktree } from './isolation.ts'
 import type { RunState } from './state.ts'
 
 /** How much of a child's final output its summary keeps. */
@@ -40,6 +42,8 @@ type ChildServices = {
   /** Records a step's outcome the way a handler's is recorded. */
   persist(run: RunRecord, step: WorkflowStep, def: WorkflowStepDef, outcome: StepHandlerOutcome): Promise<void>
   tick(runId: string): void
+  /** The ready worktree an isolated child runs in, `key` naming the For-each item. Throws with the reason when it can't be made. */
+  isolate(run: RunRecord, def: WorkflowStepDef, key: string | null, signal: AbortSignal): Promise<IsolatedWorktree>
 }
 
 const hash = (text: string): string => createHash('sha256').update(text).digest('hex')
@@ -80,10 +84,11 @@ export class ChildRuns {
     }
     const limit = root?.def.maxChildren ?? DEFAULT_MAX_CHILDREN
     try {
-      if (!this.#dispatch(run, ctx.step.stepId, null, child, inputs, limit)) {
+      if (!(await this.#dispatch(run, ctx, null, child, inputs, limit))) {
         return { status: 'safety-rail', error: `Child run limit reached: ${limit} of ${limit} child runs started.` }
       }
     } catch (error) {
+      if (ctx.signal.aborted) return cancelledOutcome
       return { status: 'failed', error: error instanceof Error ? error.message : 'The child run could not start.' }
     }
     return { status: 'waiting-children' }
@@ -101,10 +106,14 @@ export class ChildRuns {
 
   /**
    * Reserves the child's dispatch and carries it as far as a started run. `itemKey` is null for a single
-   * child. Null when the dispatch is new and the root's tree has already started `limit` children.
+   * child. Null when the dispatch is new and the root's tree has already started `limit` children. An
+   * isolated child waits for its worktree first, the one made for this dispatch already if there is one.
    */
-  #dispatch(run: RunRecord, stepId: string, itemKey: string | null, workflow: LoadedWorkflow, inputs: Record<string, WorkflowValue>, limit: number): Dispatch | null {
+  async #dispatch(
+    run: RunRecord, ctx: StepHandlerContext, itemKey: string | null, workflow: LoadedWorkflow, inputs: Record<string, WorkflowValue>, limit: number,
+  ): Promise<Dispatch | null> {
     const { state } = this.#services
+    const { stepId } = ctx.step
     const callerKey = `${run.id}:${stepId}:${itemKey == null ? 'single' : `item:${hash(itemKey).slice(0, 16)}`}`
     const dispatch = state.reserveDispatch({
       callerKey,
@@ -117,7 +126,9 @@ export class ChildRuns {
     }, limit)
     if (!dispatch) return null
     if (dispatch.state === 'reserved') {
-      dispatch.worktreeId = run.worktreeId
+      dispatch.worktreeId = ctx.def.isolation === 'worktree'
+        ? (await this.#services.isolate(run, ctx.def, itemKey, ctx.signal)).worktreeId
+        : run.worktreeId
       dispatch.state = 'worktree-ready'
       state.updateDispatch(callerKey, { state: dispatch.state, worktreeId: dispatch.worktreeId })
     }

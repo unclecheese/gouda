@@ -105,6 +105,8 @@ export type WorkflowStepDef = {
   branches?: Record<string, string>
   /** `workflow` steps: the workflow to run, by id or by file name, the repo's first. */
   workflow?: string
+  /** Kinds that can work apart only: `worktree` runs the step in a new worktree branched from the run's. Defaults to shared. */
+  isolation?: 'shared' | 'worktree'
   // Kinds that run an agent only.
   budget?: WorkflowBudget
   condition?: WorkflowCondition
@@ -190,6 +192,8 @@ export type StepKindDescription = {
   runsAgent?: boolean
   /** True for a kind that waits on something other than this machine, such as a person or a child run, or does next to nothing, so it takes no slot. */
   slotless?: boolean
+  /** True for a kind whose steps may set `isolation = "worktree"` and work in a new worktree of their own. */
+  isolates?: boolean
   /** How the renderer draws the step's detail. Without one it shows the step's output. */
   body?: StepBodyHint
   fields: StepField[]
@@ -236,9 +240,14 @@ export type WorkflowStep = {
   error: string | null
   /** What the step's Claude turns, and those of the child runs it started, have spent across every attempt. */
   usage: Usage
+  /** The worktree an isolated step works in, once it has one. */
+  worktreeId?: string
   createdAt: number
   updatedAt: number
 }
+
+/** A worktree a run, or a run it started, made for one of its steps. */
+export type WorkflowRunWorktree = { id: string; name: string; branch: string }
 
 /** The run and step that started a child run. */
 export type WorkflowRunParent = { runId: string; worktreeId: string; name: string; stepId: string; stepName: string }
@@ -269,7 +278,12 @@ export type WorkflowRunDetail = WorkflowRun & {
   /** Set on a child run. */
   parent: WorkflowRunParent | null
   children: WorkflowChildRun[]
+  /** The worktrees the run and the runs it started made for their steps, that aren't archived. */
+  worktrees: WorkflowRunWorktree[]
 }
+
+/** `POST /v1/workflow-runs/:id/archive-worktrees`: archives the run tree's worktrees, refusing uncommitted changes unless `force`. */
+export type ArchiveRunWorktrees = { force?: boolean }
 
 /** `POST /v1/worktrees/:id/workflow-runs`. */
 export type StartWorkflowRun = { workflowId: string; inputs?: Record<string, WorkflowValue> }
@@ -329,6 +343,8 @@ export type StepHandlerContext = {
   def: WorkflowStepDef
   renderedPrompt: string
   signal: AbortSignal
+  /** The worktree the step works in: its run's, or its own when it's isolated. */
+  worktreeId: string
   /** The values this run started with, by declared input name. */
   inputs: Readonly<Record<string, WorkflowValue>>
   /** The outputs of this step's incoming edges, in `after` order, as `${steps.<id>.output}` renders them.

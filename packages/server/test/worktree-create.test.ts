@@ -146,3 +146,59 @@ test('worktree changes are announced', async () => {
   expect(worktree.projectId).toBe(project.id)
   events.close()
 })
+
+test('provisioning can be awaited, resolving ready once the worktree exists', async () => {
+  svc = await bootService()
+  const project = await addProject(svc, await initRepo())
+  const ops = svc.service.ctx.worktreeOps
+  const worktree = await ops.create(project.id, { name: 'awaited' })
+  expect(worktree.provisioning).toMatchObject({ status: 'running' })
+
+  const provisioned = await ops.provisioned(worktree.id)
+
+  expect(provisioned).toMatchObject({ status: 'ready', worktree: { id: worktree.id, provisioning: null } })
+  expect(git(worktree.path, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('awaited')
+  expect(await ops.provisioned(worktree.id)).toMatchObject({ status: 'ready' })
+})
+
+test('awaiting a provisioning that fails resolves with the reason', async () => {
+  svc = await bootService()
+  const project = await addProject(svc, await initRepo())
+  await svc.patch(`/v1/projects/${project.id}`, { postCreateCommand: 'exit 3' })
+  const ops = svc.service.ctx.worktreeOps
+  const worktree = await ops.create(project.id, { name: 'doomed' })
+
+  expect(await ops.provisioned(worktree.id)).toEqual({ status: 'failed', error: 'Post-create command exited with 3.' })
+  expect(await ops.provisioned(worktree.id)).toEqual({ status: 'failed', error: 'Post-create command exited with 3.' })
+})
+
+test('a worktree records what made it, and says it was created once it is ready', async () => {
+  svc = await bootService()
+  const project = await addProject(svc, await initRepo())
+  const events = await svc.events()
+  const origin = { kind: 'workflow', runId: 'run-1', stepId: 'build' } as const
+  const made = await svc.service.ctx.worktreeOps.create(project.id, { name: 'made', base: 'main' }, { origin })
+  const typed = await createWorktree(svc, project, { name: 'typed' })
+
+  const created = await events.next((m) => m.channel === 'worktrees:created' && (m.payload as { worktreeId: string }).worktreeId === made.id)
+  expect(created.payload).toEqual({ projectId: project.id, worktreeId: made.id, origin })
+  const listed = (await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[]
+  expect(listed.find((w) => w.id === made.id)).toMatchObject({ origin, provisioning: null })
+  expect(listed.find((w) => w.id === typed.id)!.origin).toBeUndefined()
+  const own = await events.next((m) => m.channel === 'worktrees:created' && (m.payload as { worktreeId: string }).worktreeId === typed.id)
+  expect(own.payload).toEqual({ projectId: project.id, worktreeId: typed.id, origin: null })
+  events.close()
+})
+
+test('a worktree whose provisioning fails is never announced as created', async () => {
+  svc = await bootService()
+  const project = await addProject(svc, await initRepo())
+  const events = await svc.events()
+  const failed = await createWorktree(svc, project, { name: 'bad', base: 'no-such-base' })
+  await createWorktree(svc, project, { name: 'good' })
+
+  const created = await events.next((m) => m.channel === 'worktrees:created')
+  expect((created.payload as { worktreeId: string }).worktreeId).not.toBe(failed.id)
+  expect(events.received.some((m) => m.channel === 'worktrees:created')).toBe(false)
+  events.close()
+})

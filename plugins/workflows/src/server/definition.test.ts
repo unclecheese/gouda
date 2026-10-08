@@ -199,6 +199,22 @@ describe('the agent-only fields', () => {
   })
 })
 
+describe('isolation', () => {
+  it('lets an agent step run in a worktree of its own, and a later step read its branch', () => {
+    expect(check({ name: 'w', steps: [{ name: 'spike', isolation: 'worktree' }, { name: 'go', kind: 'if', condition: { left: { step: 'spike', pointer: '/branch' }, op: 'present' }, branches: { true: 'yes', otherwise: 'no' } }, { name: 'yes' }, { name: 'no', after: ['go'] }] }))
+      .toEqual([])
+  })
+
+  it('refuses it on a kind that can’t work apart, and a value that isn’t shared or worktree', () => {
+    expect(check({ name: 'w', steps: [{ name: 'ok', kind: 'gate-human', isolation: 'worktree' }, { name: 'fix', kind: 'ci-loop', isolation: 'shared' }, { name: 'spike', isolation: 'fork' as never }] }))
+      .toEqual([
+        "step 'ok' is a 'gate-human' step, which can't run in a worktree of its own",
+        "step 'fix' is a 'ci-loop' step, which can't run in a worktree of its own",
+        "step 'spike' worktree must be one of shared, worktree",
+      ])
+  })
+})
+
 describe('the host checks a kind’s fields before its validator', () => {
   it('holds a ci-loop’s iteration ceiling to its range', () => {
     expect(check({ name: 'w', steps: [{ name: 'fix', kind: 'ci-loop', maxIterations: 9 }] }))

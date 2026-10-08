@@ -12,7 +12,7 @@ export type StepTurns = Pick<AgentsPlugin, 'executeTurn'>
  */
 export function turnRequest(ctx: StepHandlerContext, request: Pick<TurnRequest, 'prompt'> & Partial<TurnRequest>): TurnRequest {
   return {
-    worktreeId: ctx.run.worktreeId,
+    worktreeId: ctx.worktreeId,
     title: `${ctx.def.name} · ${ctx.run.name}`,
     origin: { kind: 'workflow', runId: ctx.run.id, stepId: ctx.step.stepId },
     signal: ctx.signal,

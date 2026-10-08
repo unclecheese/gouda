@@ -6,6 +6,7 @@ import { runSummary, type RunRecord } from '../store.ts'
 import { untakenSteps } from '../runs/graph.ts'
 import { admitTurn } from '../runs/budgets.ts'
 import { retryRecord } from '../runs/retry.ts'
+import type { IsolatedWorktree } from '../runs/isolation.ts'
 import { Semaphore } from '../runs/semaphore.ts'
 import { chosenBranch, unmatchedVerdict } from './decide.ts'
 import { prepareStep, type PreparedStep } from './prepare.ts'
@@ -20,6 +21,16 @@ type ExecutionServices = {
   finishRun(runId: string, status: FinishStatus, error?: string): Promise<void>
   /** Settles a step waiting on child runs that have all finished. */
   settleChildren(runId: string, stepId: string): Promise<void>
+  /** The ready worktree an isolated step works in. Throws with the reason when it can't be made. */
+  isolate(run: RunRecord, def: WorkflowStepDef, signal: AbortSignal): Promise<IsolatedWorktree>
+}
+
+/** An isolated step's output, with the worktree it worked in: added to its structured object, or beside its text as `result`. */
+function withWorktree(outcome: StepHandlerOutcome, worktree: IsolatedWorktree): StepHandlerOutcome {
+  if (outcome.status !== 'done') return outcome
+  const { structured } = outcome
+  const object = structured != null && typeof structured === 'object' && !Array.isArray(structured)
+  return { ...outcome, structured: object ? { ...structured, ...worktree } : { result: structured ?? outcome.result ?? null, ...worktree } }
 }
 
 /** Runs one step and records its outcome. The runner keeps the graph and the run's lifecycle. */
@@ -86,10 +97,13 @@ export class StepExecution {
     const root = run.rootRunId === run.id ? run : (state.run(run.rootRunId) ?? run)
     let outcome: StepHandlerOutcome | undefined
     try {
-      const work = () => this.#run(run, step, prepared, handler, controller)
+      // An agent step in a worktree of its own waits for it before it takes a slot.
+      const isolated = def.isolation === 'worktree' && entry?.describe.runsAgent ? await this.#isolate(run, step, def, controller.signal) : undefined
+      const work = () => this.#run(run, isolated?.step ?? step, prepared, handler, controller, isolated?.worktree.worktreeId ?? run.worktreeId)
       outcome = entry?.describe.slotless
         ? await work()
         : await this.#slots.use(controller.signal, work, { key: root.id, limit: root.def.maxConcurrency ?? MAX_CONCURRENT_STEPS })
+      if (isolated) outcome = withWorktree(outcome, isolated.worktree)
     } catch (error) {
       // Stopped while it waited for a slot, it never started, so it stays pending. Anything else fails it.
       if (!(error instanceof DOMException && error.name === 'AbortError')) {
@@ -104,7 +118,20 @@ export class StepExecution {
     await this.persist(run, step, def, outcome)
   }
 
-  async #run(run: RunRecord, step: WorkflowStep, prepared: PreparedStep, handler: StepHandler, controller: AbortController): Promise<StepHandlerOutcome> {
+  /**
+   * Makes, or finds, the step's own worktree, with the step running meanwhile. A step that moves to a
+   * new worktree, because its last one was archived, starts a new session there too.
+   */
+  async #isolate(run: RunRecord, step: WorkflowStep, def: WorkflowStepDef, signal: AbortSignal): Promise<{ step: WorkflowStep; worktree: IsolatedWorktree }> {
+    const { state } = this.#services
+    state.setStep(step.id, { status: 'running', error: null })
+    const worktree = await this.#services.isolate(run, def, signal)
+    if (worktree.worktreeId === step.worktreeId) return { step, worktree }
+    state.setStep(step.id, { worktreeId: worktree.worktreeId, ...(step.sessionId ? { sessionId: null } : {}) })
+    return { step: { ...step, worktreeId: worktree.worktreeId, sessionId: null }, worktree }
+  }
+
+  async #run(run: RunRecord, step: WorkflowStep, prepared: PreparedStep, handler: StepHandler, controller: AbortController, worktreeId: string): Promise<StepHandlerOutcome> {
     const { state } = this.#services
     if (run.deadlineAt != null && run.deadlineAt <= Date.now()) return { status: 'safety-rail', error: 'Workflow wall-time budget exhausted.' }
     const inputs = {
@@ -119,6 +146,7 @@ export class StepExecution {
       def: prepared.def,
       renderedPrompt: prepared.renderedPrompt,
       signal: controller.signal,
+      worktreeId,
       inputs: prepared.inputs,
       upstream: prepared.upstream,
       values: prepared.values,

@@ -106,7 +106,7 @@ const run = (id: string, name: string, extra: Partial<WorkflowRun> = {}): Workfl
   id, worktreeId: 'w1', workflowId: 'repo:review', name, status: 'done', posture: 'gated', error: null, usage: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, costUsd: 0, turns: 0 }, createdAt: Date.now() - 120_000, updatedAt: Date.now() - 60_000, ...extra,
 })
 const detail = (summary: WorkflowRun): WorkflowRunDetail => ({
-  ...summary, def: { formatVersion: 1, name: summary.name, steps: [] }, inputs: {}, outputs: null, deadlineAt: null, parent: null, children: [], steps: [],
+  ...summary, def: { formatVersion: 1, name: summary.name, steps: [] }, inputs: {}, outputs: null, deadlineAt: null, parent: null, children: [], worktrees: [], steps: [],
 })
 const feature: Worktree = { ...worktree, id: 'w2', name: 'feature', branch: 'feature', path: '/code/feature', isPrimary: false }
 

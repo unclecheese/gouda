@@ -114,6 +114,7 @@
 .wt-meta-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .wt-meta { font-size: 10.5px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wt-meta[data-error] { color: var(--bad); }
+.wt-origin { color: var(--muted); background: var(--surface-high); }
 .wt-indicator { align-self: center; display: grid; place-items: center; width: 10px; }
 .wt-docker { align-self: center; display: grid; place-items: center; color: var(--accent); }
 

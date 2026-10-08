@@ -29,9 +29,17 @@ export type Worktree = {
   archivedAt: number | null
   prNumber: number | null
   provisioning: ProvisioningState | null
+  /** Absent for a worktree a person made. */
+  origin?: WorktreeOrigin
   order: number
   createdAt: number
 }
+
+/** What made a worktree other than a person: a workflow step that runs in a worktree of its own, `key` naming the For-each item. */
+export type WorktreeOrigin = { kind: 'workflow'; runId: string; stepId: string; key?: string }
+
+/** `worktrees:created`, once a new worktree is ready to work in. */
+export type WorktreeCreated = { projectId: string; worktreeId: string; origin: WorktreeOrigin | null }
 
 export type SessionState = 'running' | 'needs_input' | 'idle' | 'error'
 

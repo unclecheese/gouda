@@ -54,6 +54,8 @@
   position: sticky; bottom: 0; flex: none; display: flex; align-items: center; gap: 8px; margin-top: auto; padding: 8px 14px;
   border-top: 1px solid var(--stroke-soft); background: var(--surface); font-size: 11px; color: var(--muted);
 }
+.workflows-archive-alert { flex: none; margin-top: auto; padding: 8px 14px; background: var(--surface); }
+.workflows-archive-alert + .workflows-footer { margin-top: 0; }
 .workflows-footer-elapsed { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--faint); }
 .workflows-footer-usage { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .workflows-footer .g-button, .workflows-step-head .g-button { flex: none; height: 22px; padding: 0 8px; font-size: 11px; }
@@ -65,6 +67,7 @@
 .workflows-step-meta { margin-left: auto; font-size: 11px; color: var(--muted); white-space: nowrap; }
 .workflows-step-usage { flex: none; padding: 0 16px 8px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .workflows-step-alert { flex: none; padding: 0 16px 8px; }
+.workflows-step-worktree { flex: none; padding: 0 16px 8px; font-size: 11.5px; color: var(--muted); }
 .workflows-step-body { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 16px 16px; }
 .workflows-command, .workflows-query { display: flex; flex-direction: column; gap: 12px; }
 .workflows-log, .workflows-code {
@@ -92,6 +95,7 @@
 .workflows-child-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workflows-child-head .g-button { flex: none; height: 22px; padding: 0 8px; font-size: 11px; }
 .workflows-child-usage { flex: none; font-size: 11px; color: var(--faint); white-space: nowrap; }
+.workflows-worktree { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
 .workflows-child-error { margin: 0; font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
 .workflows-child .workflows-output { padding-left: 0; }
 .workflows-condition { display: flex; flex-direction: column; gap: 10px; font-size: 12.5px; color: var(--ink); }

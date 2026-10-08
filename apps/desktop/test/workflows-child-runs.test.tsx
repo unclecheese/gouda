@@ -33,7 +33,7 @@ const step = (runId: string, stepId: string, extra: Partial<WorkflowStep> = {}):
   structured: null, sessionId: null, iteration: 0, error: null, usage: nothing, createdAt: started, updatedAt: started, ...extra,
 })
 const detail = (summary: WorkflowRun, steps: WorkflowStep[], extra: Partial<WorkflowRunDetail> = {}): WorkflowRunDetail => ({
-  ...summary, def: { formatVersion: 1, name: summary.name, steps: [] }, inputs: {}, outputs: null, deadlineAt: null, parent: null, children: [], steps, ...extra,
+  ...summary, def: { formatVersion: 1, name: summary.name, steps: [] }, inputs: {}, outputs: null, deadlineAt: null, parent: null, children: [], worktrees: [], steps, ...extra,
 })
 const childRun = (runId: string, name: string, extra: Partial<WorkflowChildRun> = {}): WorkflowChildRun => ({
   stepId: 'lint', key: null, runId, worktreeId: 'w1', name, status: 'running', error: null, result: null, outputs: null, usage: nothing, ...extra,

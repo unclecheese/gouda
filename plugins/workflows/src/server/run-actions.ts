@@ -1,5 +1,7 @@
 import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
+import type { ArchiveRunWorktrees } from '../contract.ts'
+import { LIVE_RUN } from '../statuses.ts'
 import type { WorkflowRunner } from './runs/runner.ts'
 
 const bodyOf = async (req: { json(): Promise<unknown> }): Promise<{ stepId: string; prompt?: unknown }> => {
@@ -8,7 +10,7 @@ const bodyOf = async (req: { json(): Promise<unknown> }): Promise<{ stepId: stri
   return { ...body, stepId: body.stepId }
 }
 
-/** Cancel, kill and retry. Each waits for the restart sweep, so it can't race it. */
+/** Cancel, kill, retry, and archiving a finished run's worktrees. Each waits for the restart sweep, so it can't race it. */
 export function runActionRoutes(ctx: ServiceContext, runner: WorkflowRunner): void {
   const { app } = ctx
   const existingRun = (runId: string) => {
@@ -41,5 +43,14 @@ export function runActionRoutes(ctx: ServiceContext, runner: WorkflowRunner): vo
     if (result.outcome === 'not-found') throw notFound('Step')
     if (result.outcome === 'refused') throw conflict('not_retryable', result.error)
     return c.json({ ok: true })
+  })
+
+  app.post('/v1/workflow-runs/:id/archive-worktrees', async (c) => {
+    await runner.reconciled
+    const run = existingRun(c.req.param('id'))
+    if (LIVE_RUN.has(run.status)) throw conflict('run_live', 'Wait for the run to finish before archiving its worktrees.')
+    const body = (await c.req.json().catch(() => ({}))) as ArchiveRunWorktrees
+    await runner.archiveWorktrees(run.id, body?.force === true)
+    return c.json(runner.detail(run.id))
   })
 }

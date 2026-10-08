@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, realpathSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
-import type { Project, Worktree } from '@gouda/protocol/domain.ts'
+import type { Project, Worktree, WorktreeOrigin } from '@gouda/protocol/domain.ts'
 import { baseBranchChoices } from '@gouda/core/command/base-choices.ts'
 import { branchFromName } from '@gouda/core/command/branch-name.ts'
 import type { CommandContext } from '@gouda/core/command/context.ts'
@@ -39,6 +39,9 @@ export type WorktreeChoices = {
 
 export type FreeBranch = { branch: string; remote: string | null; updatedAt: number }
 
+/** How a worktree's provisioning ended: ready to work in, or failed with the reason. */
+export type Provisioned = { status: 'ready'; worktree: Worktree } | { status: 'failed'; error: string }
+
 function canonical(path: string): string {
   try {
     return realpathSync(path)
@@ -56,7 +59,7 @@ export class WorktreeOps {
   readonly #worktrees: WorktreeStore
   readonly #settings: SettingsStore
   readonly #env: NodeJS.ProcessEnv
-  readonly #pending = new Set<Promise<void>>()
+  readonly #pending = new Map<string, Promise<Provisioned>>()
 
   constructor(deps: { git: Git; projects: ProjectStore; worktrees: WorktreeStore; settings: SettingsStore; env: NodeJS.ProcessEnv }) {
     this.#git = deps.git
@@ -85,12 +88,35 @@ export class WorktreeOps {
     }
   }
 
-  async create(projectId: string, input: CreateInput): Promise<Worktree> {
+  /** `origin` marks a new branch's worktree as made by something other than a person. */
+  async create(projectId: string, input: CreateInput, options: { origin?: WorktreeOrigin } = {}): Promise<Worktree> {
     const project = this.#projects.get(projectId)
-    if (input.kind === 'folder') return this.#createFolder(project, input)
-    if (input.kind === 'existing') return this.#adopt(project, input)
     if (input.kind === 'branch') return this.#createForBranch(project, input)
-    return this.#createNew(project, input)
+    if (input.kind !== 'folder' && input.kind !== 'existing') return this.#createNew(project, input, options.origin)
+    const worktree = input.kind === 'folder' ? await this.#createFolder(project, input) : await this.#adopt(project, input)
+    this.#worktrees.created(worktree)
+    return worktree
+  }
+
+  /**
+   * How the worktree's provisioning ends, waiting for it when it is still going. One left creating by a
+   * service that stopped part-way never finishes, so it reads as failed.
+   */
+  provisioned(id: string): Promise<Provisioned> {
+    return this.#pending.get(id) ?? Promise.resolve(this.#outcome(id))
+  }
+
+  #outcome(id: string): Provisioned {
+    let worktree
+    try {
+      worktree = this.#worktrees.get(id)
+    } catch {
+      return { status: 'failed', error: 'The worktree is gone.' }
+    }
+    const { provisioning } = worktree
+    if (!provisioning) return { status: 'ready', worktree }
+    if (provisioning.status === 'failed') return { status: 'failed', error: provisioning.error ?? 'Worktree creation failed.' }
+    return { status: 'failed', error: 'The worktree was still being created when Gouda stopped.' }
   }
 
   async #createFolder(project: Project, input: CreateInput): Promise<Worktree> {
@@ -147,7 +173,7 @@ export class WorktreeOps {
       isPrimary: false,
       provisioning: { status: 'running', log: '' },
     })
-    this.#track(this.#provision(project, worktree, '', free.remote ? `${free.remote}/${free.branch}` : undefined))
+    this.#track(worktree.id, this.#provision(project, worktree, '', free.remote ? `${free.remote}/${free.branch}` : undefined))
     return worktree
   }
 
@@ -156,7 +182,7 @@ export class WorktreeOps {
   }
 
   /** Inserts the row straight away in a provisioning state; the git work carries on in the background. */
-  #createNew(project: Project, input: CreateInput): Worktree {
+  #createNew(project: Project, input: CreateInput, origin: WorktreeOrigin | undefined): Worktree {
     const projectId = project.id
     const name = typeof input.name === 'string' ? input.name.trim() : ''
     if (!name) throw badRequest('invalid_name', 'Give the worktree a name.')
@@ -177,8 +203,9 @@ export class WorktreeOps {
       path: worktreePath(project.repoPath, branch),
       isPrimary: false,
       provisioning: { status: 'running', log: '' },
+      origin,
     })
-    this.#track(this.#provision(project, worktree, base))
+    this.#track(worktree.id, this.#provision(project, worktree, base))
     return worktree
   }
 
@@ -295,12 +322,18 @@ export class WorktreeOps {
 
   /** Waits for in-flight provisioning, so shutdown doesn't cut a git command short. */
   async drain(): Promise<void> {
-    await Promise.all([...this.#pending])
+    await Promise.all(this.#pending.values())
   }
 
-  #track(work: Promise<void>): void {
-    this.#pending.add(work)
-    void work.finally(() => this.#pending.delete(work))
+  /** Keeps the provisioning awaitable while it runs, and says the worktree was created once it is ready. */
+  #track(id: string, work: Promise<void>): void {
+    const done = work.catch(() => undefined).then(() => {
+      this.#pending.delete(id)
+      const outcome = this.#outcome(id)
+      if (outcome.status === 'ready') this.#worktrees.created(outcome.worktree)
+      return outcome
+    })
+    this.#pending.set(id, done)
   }
 
   /** `track` names a remote branch to check out as a new local one, instead of cutting from `base`. */

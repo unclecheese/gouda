@@ -31,7 +31,7 @@ const step = (stepId: string, extra: Partial<WorkflowStep> = {}): WorkflowStep =
   structured: null, sessionId: null, iteration: 0, error: null, usage: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, costUsd: 0, turns: 0 }, createdAt: started, updatedAt: started, ...extra,
 })
 const detail = (summary: WorkflowRun, steps: WorkflowStep[]): WorkflowRunDetail => ({
-  ...summary, def: { formatVersion: 1, name: summary.name, steps: [] }, inputs: {}, outputs: null, deadlineAt: null, parent: null, children: [], steps,
+  ...summary, def: { formatVersion: 1, name: summary.name, steps: [] }, inputs: {}, outputs: null, deadlineAt: null, parent: null, children: [], worktrees: [], steps,
 })
 
 function mount(summary: WorkflowRun, steps: WorkflowStep[], routes: Record<string, unknown> = {}) {

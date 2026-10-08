@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { Project, ProvisioningState, Worktree } from '@gouda/protocol/domain.ts'
+import type { Project, ProvisioningState, Worktree, WorktreeCreated, WorktreeOrigin } from '@gouda/protocol/domain.ts'
 import type { Database, Row } from './db.ts'
 import type { EventBus } from './events.ts'
 import { notFound } from './http.ts'
@@ -14,6 +14,7 @@ export const toWorktree = (row: Row): Worktree => ({
   archivedAt: (row.archived_at as number | null) ?? null,
   prNumber: (row.pr_number as number | null) ?? null,
   provisioning: row.provisioning ? (JSON.parse(row.provisioning as string) as ProvisioningState) : null,
+  ...(row.origin ? { origin: JSON.parse(row.origin as string) as WorktreeOrigin } : {}),
   order: row.sort as number,
   createdAt: row.created_at as number,
 })
@@ -45,14 +46,15 @@ export class WorktreeStore {
   }
 
   /** `nameCustom` marks a name the user typed; otherwise the name is the branch's and follows it. */
-  insert(input: Pick<Worktree, 'projectId' | 'name' | 'branch' | 'path' | 'isPrimary' | 'provisioning'> & { nameCustom?: boolean }): Worktree {
+  insert(input: Pick<Worktree, 'projectId' | 'name' | 'branch' | 'path' | 'isPrimary' | 'provisioning' | 'origin'> & { nameCustom?: boolean }): Worktree {
     const id = randomUUID()
     const order = this.#db.get<{ n: number }>('SELECT COALESCE(MAX(sort), -1) + 1 AS n FROM worktrees WHERE project_id = ?', input.projectId)?.n ?? 0
     this.#db.run(
-      `INSERT INTO worktrees (id, project_id, name, branch, path, is_primary, archived_at, pr_number, provisioning, sort, created_at, name_custom)
-       VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?)`,
+      `INSERT INTO worktrees (id, project_id, name, branch, path, is_primary, archived_at, pr_number, provisioning, sort, created_at, name_custom, origin)
+       VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?)`,
       id, input.projectId, input.name, input.branch, input.path, input.isPrimary ? 1 : 0,
       input.provisioning ? JSON.stringify(input.provisioning) : null, order, Date.now(), input.nameCustom ? 1 : 0,
+      input.origin ? JSON.stringify(input.origin) : null,
     )
     this.changed(input.projectId)
     return this.get(id)
@@ -90,5 +92,10 @@ export class WorktreeStore {
 
   changed(projectId: string): void {
     this.#events.publish('worktrees:changed', { projectId })
+  }
+
+  /** Says a new worktree is ready to work in. */
+  created(worktree: Worktree): void {
+    this.#events.publish('worktrees:created', { projectId: worktree.projectId, worktreeId: worktree.id, origin: worktree.origin ?? null } satisfies WorktreeCreated)
   }
 }

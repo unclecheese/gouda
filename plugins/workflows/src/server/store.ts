@@ -91,13 +91,14 @@ const MIGRATIONS = [
   );
   CREATE INDEX workflow_dispatches_parent ON workflow_dispatches(parent_run_id, parent_step_id);
   CREATE UNIQUE INDEX workflow_dispatches_child ON workflow_dispatches(child_run_id);`,
+  `ALTER TABLE workflow_steps ADD COLUMN worktree_id TEXT;`,
 ]
 
 /** The workflows a root run's tree can start, frozen when it started, by id. */
 export type WorkflowGraph = Record<string, LoadedWorkflow>
 
 /** A run with what it froze when it started, and where it sits in its tree, without its steps. */
-export type RunRecord = Omit<WorkflowRunDetail, 'steps' | 'parent' | 'children'> & {
+export type RunRecord = Omit<WorkflowRunDetail, 'steps' | 'parent' | 'children' | 'worktrees'> & {
   parentRunId: string | null
   parentStepId: string | null
   /** The top of the tree. A run nothing started is its own root. */
@@ -151,7 +152,7 @@ export type NewDispatch = Omit<Dispatch, 'worktreeId' | 'state' | 'createdAt' | 
 export type TurnOwner = { rootRunId: string; runId: string; stepId: string }
 
 export type RunPatch = Partial<Pick<RunRecord, 'status' | 'def' | 'outputs' | 'deadlineAt' | 'error'>>
-export type StepPatch = Partial<Pick<WorkflowStep, 'status' | 'inputs' | 'result' | 'structured' | 'sessionId' | 'iteration' | 'error'>>
+export type StepPatch = Partial<Pick<WorkflowStep, 'status' | 'inputs' | 'result' | 'structured' | 'sessionId' | 'iteration' | 'error' | 'worktreeId'>>
 
 const json = (text: unknown): unknown => (typeof text === 'string' ? JSON.parse(text) : null)
 // A patch leaves out the fields it doesn't set, so a null here clears the column.
@@ -225,6 +226,7 @@ const toStep = (row: Row): WorkflowStep => ({
   iteration: row.iteration as number,
   error: (row.error as string | null) ?? null,
   usage: toUsage(row),
+  ...(row.worktree_id ? { worktreeId: row.worktree_id as string } : {}),
   createdAt: row.created_at as number,
   updatedAt: row.updated_at as number,
 })
@@ -245,6 +247,7 @@ const STEP_COLUMNS: Record<keyof StepPatch, [string, (value: unknown) => unknown
   sessionId: ['session_id', (value) => value ?? null],
   iteration: ['iteration', (value) => value],
   error: ['error', (value) => value ?? null],
+  worktreeId: ['worktree_id', (value) => value ?? null],
 }
 
 export type DispatchPatch = Partial<Pick<Dispatch, 'state' | 'worktreeId'>>

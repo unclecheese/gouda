@@ -49,6 +49,7 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE projects ADD COLUMN icon_background INTEGER NOT NULL DEFAULT 0;`,
   `ALTER TABLE worktrees ADD COLUMN name_custom INTEGER NOT NULL DEFAULT 0;
   UPDATE worktrees SET name_custom = 1 WHERE is_primary = 0 AND name != branch;`,
+  `ALTER TABLE worktrees ADD COLUMN origin TEXT;`,
 ]
 
 const plain = <T>(row: unknown): T => (row && typeof row === 'object' ? { ...row } : row) as T

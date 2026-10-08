@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from 'solid-js'
-import { ConfirmButton, EmptyState, StatusDot } from '@gouda/ui/kit.tsx'
+import { ApiError } from '@gouda/ui/errors.ts'
+import { Alert, Button, ConfirmButton, EmptyState, StatusDot } from '@gouda/ui/kit.tsx'
 import type {
   StepKindDescription,
   WorkflowCatalog,
@@ -35,6 +36,10 @@ type WorkflowsToolProps = {
   sessions?: StepSessions
   /** Shows a run in another worktree. */
   onOpenRun?(worktreeId: string, runId: string): void
+  /** A worktree's name, for the ones steps made. */
+  worktreeName?(worktreeId: string): string | undefined
+  /** Goes to another worktree. */
+  onOpenWorktree?(worktreeId: string): void
   onError(error: unknown): void
 }
 
@@ -48,6 +53,8 @@ export function WorkflowsTool(props: WorkflowsToolProps) {
   const [kinds, setKinds] = createSignal<Record<string, StepKindDescription>>({})
   const [busy, setBusy] = createSignal(false)
   const [actionError, setActionError] = createSignal<string | null>(null)
+  // Why archiving the run's worktrees was refused: the ones with uncommitted changes.
+  const [archiveRefusal, setArchiveRefusal] = createSignal<string | null>(null)
   const [now, setNow] = createSignal(Date.now())
   const ticker = setInterval(() => setNow(Date.now()), 1000)
   onCleanup(() => clearInterval(ticker))
@@ -97,6 +104,7 @@ export function WorkflowsTool(props: WorkflowsToolProps) {
     setChosenStepId(null)
     setTails({})
     setActionError(null)
+    setArchiveRefusal(null)
     if (!runId) return
     rememberRun(props.worktreeId, runId)
     void loadDetail(runId)
@@ -162,6 +170,25 @@ export function WorkflowsTool(props: WorkflowsToolProps) {
     if (worktreeId === props.worktreeId) setSelectedRunId(runId)
     else props.onOpenRun?.(worktreeId, runId)
   }
+
+  /** Archives the worktrees the run's tree made. Uncommitted changes refuse it until `force`, and the refusal shows above the footer. */
+  const archiveWorktrees = async (force: boolean) => {
+    const runId = selectedRunId()
+    if (!runId) return
+    setBusy(true)
+    setArchiveRefusal(null)
+    try {
+      const next = await props.api.post<WorkflowRunDetail>(`/v1/workflow-runs/${encodeURIComponent(runId)}/archive-worktrees`, force ? { force } : {})
+      if (selectedRunId() === runId) setDetail(next)
+    } catch (error) {
+      if (selectedRunId() !== runId) return
+      if (error instanceof ApiError && error.code === 'worktree_dirty') setArchiveRefusal(error.message)
+      else props.onError(error)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const madeWorktrees = (run: WorkflowRun) => (detail()?.id === run.id && !isLiveRun(run) ? detail()!.worktrees.length : 0)
 
   /** Retry with an edited prompt. A refusal is the dialog's to show, so it throws. */
   const retryWithPrompt = (stepId: string, prompt: string) => post('retry', { stepId, prompt })
@@ -234,6 +261,15 @@ export function WorkflowsTool(props: WorkflowsToolProps) {
             </Show>
           </Show>
         </Show>
+        <Show when={archiveRefusal()}>
+          {(message) => (
+            <div class="workflows-archive-alert">
+              <Alert tone="warn" title="Uncommitted changes" actions={<Button variant="danger" disabled={busy()} onClick={() => void archiveWorktrees(true)}>Archive anyway</Button>}>
+                {`${message()} Archiving deletes them.`}
+              </Alert>
+            </div>
+          )}
+        </Show>
         <Show when={selectedRun()}>
           {(run) => (
             <div class="workflows-footer" aria-label="Run status">
@@ -246,6 +282,13 @@ export function WorkflowsTool(props: WorkflowsToolProps) {
               <span class="workflows-footer-elapsed">{runElapsed(run(), now())}</span>
               <Show when={isLiveRun(run())}>
                 <ConfirmButton variant="quiet" confirmLabel="Cancel run?" disabled={busy()} onConfirm={() => void act('cancel')}>Cancel run</ConfirmButton>
+              </Show>
+              <Show when={madeWorktrees(run())}>
+                {(count) => (
+                  <ConfirmButton variant="quiet" confirmLabel={`Archive ${count()} ${count() === 1 ? 'worktree' : 'worktrees'}?`} disabled={busy()} onConfirm={() => void archiveWorktrees(false)}>
+                    Archive child worktrees
+                  </ConfirmButton>
+                )}
               </Show>
             </div>
           )}
@@ -268,6 +311,8 @@ export function WorkflowsTool(props: WorkflowsToolProps) {
               onRetryWithPrompt={retryWithPrompt}
               sessions={props.sessions}
               openRun={openRun}
+              worktreeName={props.worktreeName}
+              openWorktree={props.onOpenWorktree}
               onError={props.onError}
             />
           )}
