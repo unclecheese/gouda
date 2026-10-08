@@ -35,7 +35,9 @@ type StepDetailProps = {
 /** One step: what it is, where it stands, and what it's doing, drawn by its kind. */
 export function StepDetail(props: StepDetailProps) {
   const [editing, setEditing] = createSignal<string | null>(null)
-  const frozenPrompt = (stepId: string) => props.run.def.steps.find((def) => def.id === stepId)?.prompt ?? ''
+  const frozenDef = (stepId: string) => props.run.def.steps.find((def) => def.id === stepId)
+  const frozenPrompt = (stepId: string) => frozenDef(stepId)?.prompt ?? ''
+  const budget = (step: WorkflowStep) => frozenDef(step.stepId)?.budget
   const shown = (step: WorkflowStep) => shownStatus(step, props.sessions?.list())
 
   return (
@@ -57,8 +59,8 @@ export function StepDetail(props: StepDetailProps) {
               <Button variant="filled" disabled={props.busy} onClick={() => props.onRetry(step().stepId)}>Retry</Button>
             </Show>
           </div>
-          <Show when={formatUsage(step().usage)}>
-            {(usage) => <div class="workflows-step-usage" title={usageDetail(step().usage)}>{usage()}</div>}
+          <Show when={formatUsage(step().usage, budget(step()))}>
+            {(usage) => <div class="workflows-step-usage" title={usageDetail(step().usage, budget(step()))}>{usage()}</div>}
           </Show>
           <Show when={props.error}>
             {(message) => <div class="workflows-step-alert"><Alert tone="danger">{message()}</Alert></div>}

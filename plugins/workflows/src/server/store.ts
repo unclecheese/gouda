@@ -51,6 +51,24 @@ const MIGRATIONS = [
   ALTER TABLE workflow_steps ADD COLUMN cost_usd REAL NOT NULL DEFAULT 0;
   ALTER TABLE workflow_steps ADD COLUMN turns INTEGER NOT NULL DEFAULT 0;`,
   `ALTER TABLE workflow_runs ADD COLUMN trigger_json TEXT;`,
+  // A turn is reserved before Claude is asked and settled with what it spent once it ends. `step_id` is the
+  // definition's. `retired_at` marks the turns of a step's earlier attempts, which its own budget no longer counts.
+  `CREATE TABLE workflow_turns (
+    id TEXT PRIMARY KEY,
+    root_run_id TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    step_id TEXT NOT NULL,
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    cost_usd REAL NOT NULL DEFAULT 0,
+    turns INTEGER NOT NULL DEFAULT 0,
+    reserved_at INTEGER NOT NULL,
+    settled_at INTEGER,
+    retired_at INTEGER
+  );
+  CREATE INDEX workflow_turns_root ON workflow_turns(root_run_id);
+  CREATE INDEX workflow_turns_run ON workflow_turns(run_id, step_id);`,
   `ALTER TABLE workflow_runs ADD COLUMN parent_run_id TEXT;
   ALTER TABLE workflow_runs ADD COLUMN parent_step_id TEXT;
   ALTER TABLE workflow_runs ADD COLUMN root_run_id TEXT;
@@ -128,6 +146,9 @@ export type Dispatch = {
 }
 
 export type NewDispatch = Omit<Dispatch, 'worktreeId' | 'state' | 'createdAt' | 'updatedAt'>
+
+/** Where a turn's spend lands: the run at the top of its tree, its run, and its step by definition id. */
+export type TurnOwner = { rootRunId: string; runId: string; stepId: string }
 
 export type RunPatch = Partial<Pick<RunRecord, 'status' | 'def' | 'outputs' | 'deadlineAt' | 'error'>>
 export type StepPatch = Partial<Pick<WorkflowStep, 'status' | 'inputs' | 'result' | 'structured' | 'sessionId' | 'iteration' | 'error'>>
@@ -314,10 +335,11 @@ export class WorkflowStore {
     return this.#db.all('SELECT * FROM workflow_runs WHERE parent_run_id = ? ORDER BY created_at, rowid', parentRunId).map(toRun)
   }
 
-  /** Removes a worktree's runs, their steps and the dispatches they made. */
+  /** Removes a worktree's runs, their steps, their turns and the dispatches they made. */
   deleteRuns(worktreeId: string): void {
     this.#db.transaction(() => {
       this.#db.run('DELETE FROM workflow_dispatches WHERE parent_run_id IN (SELECT id FROM workflow_runs WHERE worktree_id = ?)', worktreeId)
+      this.#db.run('DELETE FROM workflow_turns WHERE run_id IN (SELECT id FROM workflow_runs WHERE worktree_id = ?)', worktreeId)
       this.#db.run('DELETE FROM workflow_steps WHERE run_id IN (SELECT id FROM workflow_runs WHERE worktree_id = ?)', worktreeId)
       this.#db.run('DELETE FROM workflow_runs WHERE worktree_id = ?', worktreeId)
     })
@@ -369,14 +391,43 @@ export class WorkflowStore {
     this.#db.run(`UPDATE workflow_runs SET ${sql} WHERE id = ?`, ...params, id)
   }
 
-  /** Adds what a turn spent to the step and its run together. */
-  spend(runId: string, stepRowId: string, usage: Usage): void {
-    const add = 'input_tokens = input_tokens + ?, cache_read_tokens = cache_read_tokens + ?, output_tokens = output_tokens + ?, cost_usd = cost_usd + ?, turns = turns + ?'
+  reserveTurn(owner: TurnOwner): string {
+    const id = randomUUID()
+    this.#db.run('INSERT INTO workflow_turns (id, root_run_id, run_id, step_id, reserved_at) VALUES (?, ?, ?, ?, ?)', id, owner.rootRunId, owner.runId, owner.stepId, Date.now())
+    return id
+  }
+
+  /** Records what a reserved turn spent, and adds it to its step and run together. */
+  settleTurn(turnId: string, usage: Usage): void {
     const params = [usage.inputTokens, usage.cacheReadTokens, usage.outputTokens, usage.costUsd, usage.turns]
+    const add = 'input_tokens = input_tokens + ?, cache_read_tokens = cache_read_tokens + ?, output_tokens = output_tokens + ?, cost_usd = cost_usd + ?, turns = turns + ?'
     this.#db.transaction(() => {
-      this.#db.run(`UPDATE workflow_runs SET ${add} WHERE id = ?`, ...params, runId)
-      this.#db.run(`UPDATE workflow_steps SET ${add} WHERE id = ? AND run_id = ?`, ...params, stepRowId, runId)
+      const turn = this.#db.get<{ run_id: string; step_id: string }>('SELECT run_id, step_id FROM workflow_turns WHERE id = ? AND settled_at IS NULL', turnId)
+      if (!turn) return
+      this.#db.run(`UPDATE workflow_turns SET ${add}, settled_at = ? WHERE id = ?`, ...params, Date.now(), turnId)
+      this.#db.run(`UPDATE workflow_runs SET ${add} WHERE id = ?`, ...params, turn.run_id)
+      this.#db.run(`UPDATE workflow_steps SET ${add} WHERE run_id = ? AND step_id = ?`, ...params, turn.run_id, turn.step_id)
     })
+  }
+
+  /** Sets a step's turns so far apart from its next attempt's. */
+  retireTurns(runId: string, stepId: string): void {
+    this.#db.run('UPDATE workflow_turns SET retired_at = ? WHERE run_id = ? AND step_id = ? AND retired_at IS NULL', Date.now(), runId, stepId)
+  }
+
+  /**
+   * What a run's turns have spent, or with `stepId`, what that step's current attempt has. A turn still
+   * running counts as one turn that has spent nothing yet.
+   */
+  spent(runId: string, stepId?: string): Usage {
+    const row = this.#db.get(
+      `SELECT COALESCE(SUM(input_tokens), 0) AS input_tokens, COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens,
+        COALESCE(SUM(output_tokens), 0) AS output_tokens, COALESCE(SUM(cost_usd), 0) AS cost_usd,
+        COALESCE(SUM(CASE WHEN settled_at IS NULL THEN 1 ELSE turns END), 0) AS turns
+       FROM workflow_turns WHERE run_id = ?${stepId === undefined ? '' : ' AND step_id = ? AND retired_at IS NULL'}`,
+      runId, ...(stepId === undefined ? [] : [stepId]),
+    )
+    return toUsage(row!)
   }
 
   /** Writes the patch, only while the step's status is `expected` when one is given. Says whether it wrote. */

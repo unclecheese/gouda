@@ -282,6 +282,24 @@ test('the step detail and the run footer say what Claude spent, and steps that a
   expect(document.querySelector('.workflows-step-usage')).toBeNull()
 })
 
+test('a usage line says what it spent of each limit the run or step has', async () => {
+  const spent = run('r2', 'Ship it', { usage: { inputTokens: 12_400, cacheReadTokens: 40_200, outputTokens: 3_100, costUsd: 0.4215, turns: 3 } })
+  mount({
+    '/v1/workflow-runs/worktrees': ['w1'],
+    '/v1/worktrees/w1/workflow-runs': [spent],
+    '/v1/workflow-runs/r2': {
+      ...detail(spent, [step('plan', { kind: 'agent', status: 'done', usage: { inputTokens: 980, cacheReadTokens: 0, outputTokens: 1_250_000, costUsd: 0.3, turns: 1 } })]),
+      def: {
+        formatVersion: 1, name: 'Ship it', budget: { maxCostUsd: 1, maxTurns: 10 },
+        steps: [{ id: 'plan', name: 'Step plan', kind: 'agent', budget: { maxInputTokens: 50_000, maxOutputTokens: 2_000_000 } }],
+      },
+    },
+  })
+  await waitFor(() => expect(document.querySelector('.workflows-step-usage')?.textContent).toBe('$0.30 · 1 turn · 980 of 50k in, 1.3M of 2M out'))
+  expect(document.querySelector('.workflows-footer-usage')!.textContent).toBe('$0.42 of $1.00 · 3 of 10 turns · 12k in, 3k out')
+  expect(document.querySelector('.workflows-footer-usage')!.getAttribute('title')).toBe('$0.42 of $1.00 · 3 of 10 turns · 12k in, 3k out · 40k cache reads')
+})
+
 test('the run footer’s spend keeps up with the steps as they finish', async () => {
   const live = run('r2', 'Ship it', { status: 'running' })
   const fake = mount({

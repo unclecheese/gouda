@@ -4,6 +4,7 @@ import { TERMINAL_STEP, type FinishStatus } from '../../statuses.ts'
 import type { RunState } from '../runs/state.ts'
 import { runSummary, type RunRecord } from '../store.ts'
 import { untakenSteps } from '../runs/graph.ts'
+import { admitTurn } from '../runs/budgets.ts'
 import { retryRecord } from '../runs/retry.ts'
 import { Semaphore } from '../runs/semaphore.ts'
 import { chosenBranch, unmatchedVerdict } from './decide.ts'
@@ -124,7 +125,7 @@ export class StepExecution {
       emit: ({ event }) => state.emit(run.id, step.stepId, event),
       checkpoint: (progress) => state.setStep(step.id, progress),
       needsYou: () => this.#needsYou(run, step, prepared.def),
-      recordUsage: (usage) => state.spend(run.id, step.id, usage),
+      reserveTurn: () => admitTurn(state, run, step.stepId, prepared.def.budget),
     }
     const { timeoutMs } = prepared.def
     let timedOut = false

@@ -2,7 +2,7 @@ import type { Usage } from '@gouda/protocol/domain.ts'
 import type { EventBus } from '@gouda/server/events.ts'
 import type { WorkflowNotice, WorkflowRun, WorkflowRunChanged, WorkflowStep, WorkflowStepChanged, WorkflowStepEventMessage, WorkflowStepStatus } from '../../contract.ts'
 import { LIVE_RUN } from '../../statuses.ts'
-import type { Dispatch, DispatchPatch, NewDispatch, NewRun, RunPatch, RunRecord, StepPatch, WorkflowStore } from '../store.ts'
+import type { Dispatch, DispatchPatch, NewDispatch, NewRun, RunPatch, RunRecord, StepPatch, TurnOwner, WorkflowStore } from '../store.ts'
 
 /** Every run and step write goes through here, and the events go out only on a real status edge. */
 export class RunState {
@@ -116,9 +116,21 @@ export class RunState {
     return true
   }
 
-  /** Adds what a turn spent to a step and its run. Nothing hears of it until the step's status next moves. */
-  spend(runId: string, stepRowId: string, usage: Usage): void {
-    this.#store.spend(runId, stepRowId, usage)
+  reserveTurn(owner: TurnOwner): string {
+    return this.#store.reserveTurn(owner)
+  }
+
+  /** Adds what a turn spent to its step and run. Nothing hears of it until the step's status next moves. */
+  settleTurn(turnId: string, usage: Usage): void {
+    this.#store.settleTurn(turnId, usage)
+  }
+
+  retireTurns(runId: string, stepId: string): void {
+    this.#store.retireTurns(runId, stepId)
+  }
+
+  spent(runId: string, stepId?: string): Usage {
+    return this.#store.spent(runId, stepId)
   }
 
   notify(notice: WorkflowNotice): void {

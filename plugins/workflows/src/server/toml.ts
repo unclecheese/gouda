@@ -1,7 +1,8 @@
 // Workflow files: `.gouda/workflows/*.toml`, snake case, with nested typed values (a schema, a
 // typed default) as JSON in strings because TOML can't hold nulls or mixed arrays.
 import { parse } from 'smol-toml'
-import type { WorkflowBinding, WorkflowCondition, WorkflowDef, WorkflowInput, WorkflowOutput, WorkflowStepDef, WorkflowTrigger } from '../contract.ts'
+import { BUDGET_LIMITS } from '../budget.ts'
+import type { WorkflowBinding, WorkflowBudget, WorkflowCondition, WorkflowDef, WorkflowInput, WorkflowOutput, WorkflowStepDef, WorkflowTrigger } from '../contract.ts'
 
 const str = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() ? value.trim() : undefined)
 
@@ -61,6 +62,15 @@ function parseOutputs(value: unknown): WorkflowOutput[] | undefined {
   })
 }
 
+const BUDGET_KEYS: Record<string, keyof WorkflowBudget> = Object.fromEntries(BUDGET_LIMITS.map((limit) => [limit.file, limit.key]))
+
+// The limits are passed through as written, and a key it doesn't know as it is, for the definition's checks to name.
+function parseBudget(value: unknown): WorkflowBudget | undefined {
+  const raw = table(value)
+  if (!raw) return value as WorkflowBudget | undefined
+  return Object.fromEntries(Object.entries(raw).map(([key, limit]) => [Object.hasOwn(BUDGET_KEYS, key) ? BUDGET_KEYS[key]! : key, limit]))
+}
+
 // Passed through as written, like an output's `from`, so what's wrong with one is listed with the rest.
 function parseTriggers(value: unknown): WorkflowTrigger[] | undefined {
   if (!Array.isArray(value)) return undefined
@@ -108,6 +118,7 @@ function parseStep(value: unknown, index: number): WorkflowStepDef {
     policy: str(raw.policy),
     maxIterations: typeof raw.max_iterations === 'number' ? raw.max_iterations : undefined,
     branches: parseBranches(raw.branches),
+    budget: parseBudget(raw.budget),
     // As written, for the same reason as an output's `from`.
     condition: raw.condition as WorkflowCondition | undefined,
     workflow: str(raw.workflow),
@@ -128,6 +139,7 @@ export function parseWorkflowToml(text: string, file: string): WorkflowDef {
     posture: doc.posture as WorkflowDef['posture'],
     maxConcurrency: doc.max_concurrency as number | undefined,
     maxWallTimeMs: doc.max_wall_time_ms as number | undefined,
+    budget: parseBudget(doc.budget),
     inputs: parseInputs(doc.inputs),
     outputs: parseOutputs(doc.outputs),
     triggers: parseTriggers(doc.triggers),
