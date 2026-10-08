@@ -53,3 +53,8 @@ export type RunJob = { id: number; name: string; status: string | null; conclusi
 
 /** Published after a pull's mirror is refreshed or written. `repo` is `owner/name`, lower case. */
 export type PrSynced = { repo: string; number: number; headSha: string | null }
+
+/** A pull request as a trigger reads it: where it goes from and to, and the commit it is at. */
+export type PullRequestRef = { number: number; title: string; url: string; base: string | null; head: string; headSha: string | null }
+/** `github:pr-linked`, when a worktree that had no pull request gets an open one. */
+export type PrLinked = { worktreeId: string; pr: PullRequestRef }
