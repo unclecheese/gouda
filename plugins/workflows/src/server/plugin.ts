@@ -16,14 +16,17 @@ import { ifStep } from './steps/if.ts'
 import { policyStep, type ChecksSource } from './steps/policy.ts'
 import { WorkflowStore } from './store.ts'
 import { triggerRoutes } from './triggers/routes.ts'
-import { TriggerService } from './triggers/service.ts'
+import { TriggerService, type ChecksWatch } from './triggers/service.ts'
 import { TriggerStore } from './triggers/store.ts'
 
 export type WorkflowsPluginOptions = {
   /** The folder whose `.gouda/workflows` holds personal workflows. Defaults to the home folder. */
   home?: string
-  /** The github plugin's checks, which `gate-policy` and `ci-loop` read. Without it, those kinds can't run. */
-  github?: ChecksSource
+  /**
+   * The github plugin's checks, which `gate-policy` and `ci-loop` read and `checks-failed` triggers
+   * watch. Without it, those kinds can't run and those triggers never fire.
+   */
+  github?: ChecksSource & ChecksWatch
   /** How long `ci-loop` waits between reads of checks that are still running. */
   checksPollMs?: number
   /** How long `ci-loop` waits for checks to appear, or for a fix to be pushed, before it reads on. */
@@ -59,6 +62,7 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
         ctx,
         store: triggerStore,
         runner,
+        checks: options.github,
         listing: (path) => loadWorkflowFiles(path, home, validationCatalog(kinds)),
         unavailable: (workflow) => unavailableSteps(workflow, kinds),
       })
