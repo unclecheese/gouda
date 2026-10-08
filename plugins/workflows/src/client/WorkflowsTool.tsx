@@ -110,6 +110,7 @@ export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; se
   const selectedRun = createMemo(() => runs()?.find((run) => run.id === selectedRunId()))
   // The detail is reread as each step moves, and the list only as the run does, so the detail's spend is the fresher.
   const runUsage = (run: WorkflowRun) => (detail()?.id === run.id ? detail()!.usage : run.usage)
+  const runBudget = (run: WorkflowRun) => (detail()?.id === run.id ? detail()!.def.budget : undefined)
   const steps = () => detail()?.steps ?? []
   const rows = createMemo(() => {
     const current = detail()
@@ -212,8 +213,8 @@ export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; se
               <StatusDot tone={statusTone(run().status)} />
               <span>{statusLabel(run().status)}</span>
               <Show when={run().trigger}>{(trigger) => <span class="workflows-cause">{`Triggered: ${trigger().cause}`}</span>}</Show>
-              <Show when={formatUsage(runUsage(run()))}>
-                {(usage) => <span class="workflows-footer-usage" title={usageDetail(runUsage(run()))}>{usage()}</span>}
+              <Show when={formatUsage(runUsage(run()), runBudget(run()))}>
+                {(usage) => <span class="workflows-footer-usage" title={usageDetail(runUsage(run()), runBudget(run()))}>{usage()}</span>}
               </Show>
               <span class="workflows-footer-elapsed">{runElapsed(run(), now())}</span>
               <Show when={isLiveRun(run())}>

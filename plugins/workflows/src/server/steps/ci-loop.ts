@@ -67,6 +67,8 @@ export function ciLoopStep(checks: ChecksSource, agents: StepTurns, options: CiL
       staleSha = states.headSha
       const asked = [prompt, ...(unchanged ? [UNCHANGED] : []), `Failing checks:\n${states.failed}`].join('\n\n')
       const turn = await takeTurn(agents, ctx, { prompt: asked, sessionId })
+      // A round the budget refused never ran.
+      if (turn.status === 'over-budget' && turn.refused) ctx.checkpoint({ iteration: iteration - 1 })
       sessionId = turn.sessionId
       ctx.checkpoint({ sessionId })
       if (turn.status !== 'ok') return failedTurn(turn)
