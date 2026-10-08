@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import type { Usage } from '@gouda/protocol/domain.ts'
 import { openDatabase, type Database, type Row } from '@gouda/server/db.ts'
 import type { JsonValue, WorkflowDef, WorkflowPosture, WorkflowRun, WorkflowRunDetail, WorkflowRunStatus, WorkflowStep, WorkflowStepStatus, WorkflowValue } from '../contract.ts'
 
@@ -39,6 +40,16 @@ const MIGRATIONS = [
   );
   CREATE UNIQUE INDEX workflow_steps_run ON workflow_steps(run_id, step_id);`,
   `ALTER TABLE workflow_runs ADD COLUMN outputs_json TEXT;`,
+  `ALTER TABLE workflow_runs ADD COLUMN input_tokens INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE workflow_runs ADD COLUMN cache_read_tokens INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE workflow_runs ADD COLUMN output_tokens INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE workflow_runs ADD COLUMN cost_usd REAL NOT NULL DEFAULT 0;
+  ALTER TABLE workflow_runs ADD COLUMN turns INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE workflow_steps ADD COLUMN input_tokens INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE workflow_steps ADD COLUMN cache_read_tokens INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE workflow_steps ADD COLUMN output_tokens INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE workflow_steps ADD COLUMN cost_usd REAL NOT NULL DEFAULT 0;
+  ALTER TABLE workflow_steps ADD COLUMN turns INTEGER NOT NULL DEFAULT 0;`,
 ]
 
 /** A run with what it froze when it started, without its steps. */
@@ -53,6 +64,14 @@ const json = (text: unknown): unknown => (typeof text === 'string' ? JSON.parse(
 // A patch leaves out the fields it doesn't set, so a null here clears the column.
 const encode = (value: unknown): string | null => (value === undefined || value === null ? null : JSON.stringify(value))
 
+const toUsage = (row: Row): Usage => ({
+  inputTokens: row.input_tokens as number,
+  cacheReadTokens: row.cache_read_tokens as number,
+  outputTokens: row.output_tokens as number,
+  costUsd: row.cost_usd as number,
+  turns: row.turns as number,
+})
+
 const toRun = (row: Row): RunRecord => ({
   id: row.id as string,
   worktreeId: row.worktree_id as string,
@@ -65,6 +84,7 @@ const toRun = (row: Row): RunRecord => ({
   outputs: json(row.outputs_json) as Record<string, JsonValue> | null,
   deadlineAt: (row.deadline_at as number | null) ?? null,
   error: (row.error as string | null) ?? null,
+  usage: toUsage(row),
   createdAt: row.created_at as number,
   updatedAt: row.updated_at as number,
 })
@@ -85,6 +105,7 @@ const toStep = (row: Row): WorkflowStep => ({
   sessionId: (row.session_id as string | null) ?? null,
   iteration: row.iteration as number,
   error: (row.error as string | null) ?? null,
+  usage: toUsage(row),
   createdAt: row.created_at as number,
   updatedAt: row.updated_at as number,
 })
@@ -192,6 +213,16 @@ export class WorkflowStore {
   updateRun(id: string, patch: RunPatch): void {
     const { sql, params } = assignments(patch, RUN_COLUMNS)
     this.#db.run(`UPDATE workflow_runs SET ${sql} WHERE id = ?`, ...params, id)
+  }
+
+  /** Adds what a turn spent to the step and its run together. */
+  spend(runId: string, stepRowId: string, usage: Usage): void {
+    const add = 'input_tokens = input_tokens + ?, cache_read_tokens = cache_read_tokens + ?, output_tokens = output_tokens + ?, cost_usd = cost_usd + ?, turns = turns + ?'
+    const params = [usage.inputTokens, usage.cacheReadTokens, usage.outputTokens, usage.costUsd, usage.turns]
+    this.#db.transaction(() => {
+      this.#db.run(`UPDATE workflow_runs SET ${add} WHERE id = ?`, ...params, runId)
+      this.#db.run(`UPDATE workflow_steps SET ${add} WHERE id = ? AND run_id = ?`, ...params, stepRowId, runId)
+    })
   }
 
   /** Writes the patch, only while the step's status is `expected` when one is given. Says whether it wrote. */

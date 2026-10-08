@@ -44,6 +44,7 @@
   border-top: 1px solid var(--stroke-soft); background: var(--surface); font-size: 11px; color: var(--muted);
 }
 .workflows-footer-elapsed { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--faint); }
+.workflows-footer-usage { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .workflows-footer .g-button, .workflows-step-head .g-button { flex: none; height: 22px; padding: 0 8px; font-size: 11px; }
 
 .workflows-step { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -51,6 +52,7 @@
 .workflows-step-name { font-size: 13.5px; font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workflows-step-kind { font-size: 11px; color: var(--faint); white-space: nowrap; }
 .workflows-step-meta { margin-left: auto; font-size: 11px; color: var(--muted); white-space: nowrap; }
+.workflows-step-usage { flex: none; padding: 0 16px 8px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .workflows-step-alert { flex: none; padding: 0 16px 8px; }
 .workflows-step-body { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 16px 16px; }
 .workflows-command, .workflows-query { display: flex; flex-direction: column; gap: 12px; }

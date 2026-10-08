@@ -103,7 +103,7 @@ test('a failed read shows the error, and Refresh reads again', async () => {
 })
 
 const run = (id: string, name: string, extra: Partial<WorkflowRun> = {}): WorkflowRun => ({
-  id, worktreeId: 'w1', workflowId: 'repo:review', name, status: 'done', posture: 'gated', error: null, createdAt: Date.now() - 120_000, updatedAt: Date.now() - 60_000, ...extra,
+  id, worktreeId: 'w1', workflowId: 'repo:review', name, status: 'done', posture: 'gated', error: null, usage: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, costUsd: 0, turns: 0 }, createdAt: Date.now() - 120_000, updatedAt: Date.now() - 60_000, ...extra,
 })
 const detail = (summary: WorkflowRun): WorkflowRunDetail => ({
   ...summary, def: { formatVersion: 1, name: summary.name, steps: [] }, inputs: {}, outputs: null, deadlineAt: null, steps: [],

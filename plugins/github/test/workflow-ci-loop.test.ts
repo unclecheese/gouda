@@ -37,7 +37,7 @@ const OPEN: StubPull = { number: 7, title: 'Add widgets', state: 'open', head: '
  * A connected service whose workflows ask the fake agent and read the stub's checks, with acme/widgets'
  * primary worktree on `main`. A test kind, `test:halt`, fails its step once `halt` is called.
  */
-async function setup(pulls: StubPull[] = [OPEN]) {
+async function setup(pulls: StubPull[] = [OPEN], agentEnv: Record<string, string> = {}) {
   const home = temp('gouda-home-')
   const agentState = temp('gouda-fake-agent-')
   let halt!: () => void
@@ -45,7 +45,7 @@ async function setup(pulls: StubPull[] = [OPEN]) {
   env = await bootGitHub({
     plugins: (github) => {
       const agents = agentsPlugin({
-        launch: () => ({ file: process.execPath, args: [FAKE_AGENT], env: { FAKE_AGENT_STATE: agentState } }),
+        launch: () => ({ file: process.execPath, args: [FAKE_AGENT], env: { FAKE_AGENT_STATE: agentState, ...agentEnv } }),
         listClaudeSessions: async () => [],
       })
       const workflows = workflowsPlugin({ home, github, agents, checksPollMs: 10, checksGraceMs: 300 })
@@ -117,6 +117,16 @@ test('a ci-loop resumes the same session with the failing checks until they go g
   expect(await sessions()).toEqual([expect.objectContaining({
     id: step!.sessionId, title: 'Fix the checks · Fix CI', origin: { kind: 'workflow', runId: run.id, stepId: 'fix' },
   })])
+})
+
+test('each round of a ci-loop counts as a turn of the step’s spend', async () => {
+  const { worktree, agentState } = await setup([OPEN], { FAKE_AGENT_USAGE: JSON.stringify({ input: 800, output: 100, cost: 0.5 }) })
+  greenAfter(agentState, 2)
+
+  const run = await settled(await start(worktree, `${CI_LOOP}max_iterations = 4\n`))
+
+  expect(run.steps[0]!.usage).toEqual({ inputTokens: 1600, cacheReadTokens: 0, outputTokens: 200, costUsd: 1, turns: 2 })
+  expect(run.usage).toEqual(run.steps[0]!.usage)
 })
 
 test('a ci-loop waits for running checks to finish, then hands Claude only those that failed', async () => {

@@ -24,12 +24,13 @@ const worktree: Worktree = {
 }
 
 const started = Date.now() - 95_000
+const nothing = { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, costUsd: 0, turns: 0 }
 const run = (id: string, name: string, extra: Partial<WorkflowRun> = {}): WorkflowRun => ({
-  id, worktreeId: 'w1', workflowId: `repo:${id}`, name, status: 'done', posture: 'gated', error: null, createdAt: started, updatedAt: started + 72_000, ...extra,
+  id, worktreeId: 'w1', workflowId: `repo:${id}`, name, status: 'done', posture: 'gated', error: null, usage: nothing, createdAt: started, updatedAt: started + 72_000, ...extra,
 })
 const step = (stepId: string, extra: Partial<WorkflowStep> = {}): WorkflowStep => ({
   id: `row-${stepId}`, runId: 'r2', idx: 0, stepId, name: `Step ${stepId}`, kind: 'terminal:command', status: 'pending', inputs: null, result: null,
-  structured: null, sessionId: null, iteration: 0, error: null, createdAt: started, updatedAt: started, ...extra,
+  structured: null, sessionId: null, iteration: 0, error: null, usage: nothing, createdAt: started, updatedAt: started, ...extra,
 })
 const detail = (summary: WorkflowRun, steps: WorkflowStep[]): WorkflowRunDetail => ({
   ...summary, def: { formatVersion: 1, name: summary.name, steps: [] }, inputs: {}, outputs: null, deadlineAt: null, steps,
@@ -217,6 +218,44 @@ test('a run stopped at a limit says so, on the step that hit it and in the foote
   expect(screen.getByText('This step stopped at a limit')).toBeTruthy()
   expect(screen.getByText('Wall-time budget exhausted after 50ms.')).toBeTruthy()
   expect(document.querySelector('.workflows-footer')!.textContent).toMatch(/^Stopped at a limit/)
+})
+
+test('the step detail and the run footer say what Claude spent, and steps that asked nothing say nothing', async () => {
+  const spent = run('r2', 'Ship it', { usage: { inputTokens: 12_400, cacheReadTokens: 40_200, outputTokens: 3_100, costUsd: 0.4215, turns: 3 } })
+  mount({
+    '/v1/workflow-runs/worktrees': ['w1'],
+    '/v1/worktrees/w1/workflow-runs': [spent],
+    '/v1/workflow-runs/r2': detail(spent, [
+      step('lint', { status: 'done' }),
+      step('plan', { idx: 1, kind: 'agent', status: 'done', usage: { inputTokens: 980, cacheReadTokens: 0, outputTokens: 1_250_000, costUsd: 0.3, turns: 1 } }),
+    ]),
+  })
+  await waitFor(() => expect(document.querySelector('.workflows-step-name')?.textContent).toBe('Step plan'))
+  expect(document.querySelector('.workflows-step-usage')!.textContent).toBe('$0.30 · 1 turn · 980 in, 1.3M out')
+  expect(document.querySelector('.workflows-footer-usage')!.textContent).toBe('$0.42 · 3 turns · 12k in, 3k out')
+  expect(document.querySelector('.workflows-footer-usage')!.getAttribute('title')).toBe('$0.42 · 3 turns · 12k in, 3k out · 40k cache reads')
+  expect(document.querySelector('.workflows-step-usage')!.getAttribute('title')).toBe('$0.30 · 1 turn · 980 in, 1.3M out · 0 cache reads')
+
+  fireEvent.click(list('Workflow steps')[0]!)
+  await waitFor(() => expect(document.querySelector('.workflows-step-name')!.textContent).toBe('Step lint'))
+  expect(document.querySelector('.workflows-step-usage')).toBeNull()
+})
+
+test('the run footer’s spend keeps up with the steps as they finish', async () => {
+  const live = run('r2', 'Ship it', { status: 'running' })
+  const fake = mount({
+    '/v1/workflow-runs/worktrees': ['w1'],
+    '/v1/worktrees/w1/workflow-runs': [live],
+    '/v1/workflow-runs/r2': detail(live, [step('plan', { kind: 'agent', status: 'running' })]),
+  })
+  await waitFor(() => expect(document.querySelector('.workflows-step-name')?.textContent).toBe('Step plan'))
+  expect(document.querySelector('.workflows-footer-usage')).toBeNull()
+
+  const usage = { inputTokens: 2_000, cacheReadTokens: 0, outputTokens: 500, costUsd: 0.05, turns: 1 }
+  fake.routes['/v1/workflow-runs/r2'] = detail({ ...live, usage }, [step('plan', { kind: 'agent', status: 'done', usage })])
+  fake.emit('workflows:step-changed', { runId: 'r2', stepId: 'plan', status: 'done' })
+
+  await waitFor(() => expect(document.querySelector('.workflows-footer-usage')?.textContent).toBe('$0.05 · 1 turn · 2k in, 500 out'))
 })
 
 const session = (id: string, extra: Partial<Session> = {}): Session => ({
