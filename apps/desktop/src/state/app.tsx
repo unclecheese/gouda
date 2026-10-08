@@ -8,6 +8,7 @@ import type { DatabaseAvailability } from '@gouda/plugin-database/contract.ts'
 import type { DockerWorktreeSummary } from '@gouda/plugin-docker/contract.ts'
 import type { WorkflowNotice, WorkflowRunChanged } from '@gouda/plugin-workflows/contract.ts'
 import type { Toast } from '@gouda/ui/kit.tsx'
+import { createCommandRegistry, type CommandContext, type CommandRegistry } from '@gouda/ui/palette/commands.ts'
 import type { ApiClient } from '../api/client.ts'
 import { playNeedsInputChime } from './chime.ts'
 import { createEditorRequests } from './editor.ts'
@@ -126,6 +127,7 @@ function createApp(api: ApiClient) {
   unsubscribers.push(() => window.removeEventListener('focus', onFocus))
   onCleanup(() => unsubscribers.forEach((off) => off()))
   const editorRequests = createEditorRequests()
+  const commands: CommandRegistry<ShellContext> = createCommandRegistry<ShellContext>()
 
   return {
     api,
@@ -141,6 +143,7 @@ function createApp(api: ApiClient) {
     workflowRuns,
     noteWorkflowRun,
     editorRequests,
+    commands,
     sessionsFor,
     session,
     drafts,
@@ -159,6 +162,9 @@ function createApp(api: ApiClient) {
 }
 
 export type App = ReturnType<typeof createApp>
+
+/** What a palette command runs against: the selection when the palette opened, and the app it acts on. */
+export type ShellContext = CommandContext & { app: App }
 
 const AppContext = createContext<App>()
 
