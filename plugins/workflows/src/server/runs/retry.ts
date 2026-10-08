@@ -61,7 +61,7 @@ function childReopenings(state: RunState, reopening: Reopening, seen: Set<string
   const reopened = new Set(state.steps(run.id)
     .filter((row) => (row.stepId === stepId || row.status === 'cancelled') && !fresh.has(row.stepId))
     .map((row) => row.stepId))
-  return state.dispatches(run.id).flatMap((dispatch) => {
+  return state.dispatches.list(run.id).flatMap((dispatch) => {
     const child = reopened.has(dispatch.parentStepId) ? state.run(dispatch.childRunId) : undefined
     if (!child || seen.has(child.id) || child.status === 'done' || !TERMINAL_RUN.has(child.status)) return []
     if (cancelledOnly && child.status !== 'cancelled') return []
@@ -98,19 +98,19 @@ function reopen(state: RunState, reopening: Reopening): void {
     if (fresh.has(row.stepId) && row.status !== 'pending') {
       const { originalPrompt } = retryRecord(row.inputs)
       state.setStep(row.id, { status: 'pending', error: null, iteration: 0, inputs: originalPrompt == null ? null : { originalPrompt } })
-      state.retireTurns(run.id, row.stepId)
-      state.retireDispatches(run.id, row.stepId)
+      state.turns.retire(run.id, row.stepId)
+      state.dispatches.retire(run.id, row.stepId)
     } else if (row.stepId === stepId) {
       // A fresh allowance of iterations, in the same session, for a step that loops, and of its own budget.
       state.setStep(row.id, { status: 'pending', error: null, iteration: 0 })
-      state.retireTurns(run.id, row.stepId)
+      state.turns.retire(run.id, row.stepId)
     } else if ((row.status === 'skipped' && revived.has(row.stepId)) || row.status === 'cancelled') {
       state.setStep(row.id, { status: 'pending', error: null })
     }
   }
   state.setRun(run.id, { status: 'running', error: null })
-  const dispatch = state.dispatchOf(run.id)
-  if (dispatch?.state === 'terminal') state.updateDispatch(dispatch.callerKey, { state: 'run-started' })
+  const dispatch = state.dispatches.of(run.id)
+  if (dispatch?.state === 'terminal') state.dispatches.update(dispatch.callerKey, { state: 'run-started' })
 }
 
 /**

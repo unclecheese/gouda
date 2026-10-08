@@ -7,7 +7,7 @@ import { workflowEdges } from '../../workflow-edges.ts'
 import type { StepKindEntry } from '../kinds.ts'
 import { collectOutputs } from '../outputs.ts'
 import { StepExecution } from '../steps/execution.ts'
-import { runShown, type NewRun, type RunRecord, type WorkflowStore } from '../store.ts'
+import { runForDetail, type NewRun, type RunRecord, type WorkflowStore } from '../store.ts'
 import { ChildRuns, type NewChildRun } from './children.ts'
 import type { Handoffs } from './handoffs.ts'
 import type { Isolation, IsolatedWorktree, IsolationOwner } from './isolation.ts'
@@ -181,8 +181,8 @@ export class WorkflowRunner {
     if (!run) return undefined
     const worktrees = this.#treeWorktrees(run).map(({ id, name, branch }) => ({ id, name, branch }))
     const budgeted = new Set(run.def.steps.filter((def) => def.budget).map((def) => def.id))
-    const steps = this.state.steps(runId).map((step) => (budgeted.has(step.stepId) ? { ...step, attemptUsage: this.state.spent(runId, step.stepId) } : step))
-    return { ...runShown(run), steps, parent: this.children.parent(run), children: this.children.children(runId), worktrees }
+    const steps = this.state.steps(runId).map((step) => (budgeted.has(step.stepId) ? { ...step, attemptUsage: this.state.turns.spent(runId, step.stepId) } : step))
+    return { ...runForDetail(run), steps, parent: this.children.parent(run), children: this.children.children(runId), worktrees }
   }
 
   #isolate(worktreeId: string, owner: IsolationOwner, signal: AbortSignal): Promise<IsolatedWorktree> {
@@ -193,13 +193,7 @@ export class WorkflowRunner {
   /** The ready worktrees the run and every run below it made for their steps, that aren't archived. */
   #treeWorktrees(run: RunRecord) {
     if (!this.#isolation) return []
-    const tree = new Set<string>()
-    const walk = (runId: string) => {
-      tree.add(runId)
-      for (const child of this.state.childRuns(runId)) walk(child.id)
-    }
-    walk(run.id)
-    return this.#isolation.made(run.worktreeId, tree)
+    return this.#isolation.made(run.worktreeId, new Set(this.state.descendants(run.id)))
   }
 
   /**
@@ -243,7 +237,7 @@ export class WorkflowRunner {
         && (edges.get(step.stepId) ?? []).every((id) => settled.has(id)))
       if (!ready.length) {
         const busy = steps.some((step) => step.status === 'running' || step.status === 'waiting-gate' || step.status === 'waiting-children' || this.#starting.has(step.id))
-        if (!busy) await this.#drain(run, steps)
+        if (!busy) await this.#finishIdle(run, steps)
         return
       }
       const defs = new Map(run.def.steps.map((step) => [step.id, step]))
@@ -273,7 +267,7 @@ export class WorkflowRunner {
    * Ends a run with nothing left to do, once its named outputs check out: done, or finished with failures
    * when a step did. Outputs that don't check out fail the run, naming the first.
    */
-  async #drain(run: RunRecord, steps: readonly WorkflowStep[]): Promise<void> {
+  async #finishIdle(run: RunRecord, steps: readonly WorkflowStep[]): Promise<void> {
     let outputs
     try {
       outputs = collectOutputs(run.def, steps)

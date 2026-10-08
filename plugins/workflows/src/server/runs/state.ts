@@ -1,17 +1,25 @@
-import type { Usage } from '@gouda/protocol/domain.ts'
 import type { EventBus } from '@gouda/server/events.ts'
 import type { WorkflowNotice, WorkflowRun, WorkflowRunChanged, WorkflowStep, WorkflowStepChanged, WorkflowStepEventMessage, WorkflowStepStatus } from '../../contract.ts'
 import { LIVE_RUN } from '../../statuses.ts'
-import type { Dispatch, DispatchPatch, NewDispatch, NewRun, RunPatch, RunRecord, StepPatch, TurnOwner, WorkflowStore } from '../store.ts'
+import type { DispatchLedger } from '../dispatch-ledger.ts'
+import type { NewRun, RunPatch, RunRecord, StepPatch, WorkflowStore } from '../store.ts'
+import type { TurnLedger } from '../turn-ledger.ts'
 
-/** Every run and step write goes through here, and the events go out only on a real status edge. */
+/**
+ * Every run and step write goes through here, and the events go out only on a real status edge. The
+ * dispatch and turn ledgers are the store's own, since nobody hears of their writes.
+ */
 export class RunState {
   readonly #store: WorkflowStore
   readonly #events: EventBus
+  readonly dispatches: DispatchLedger
+  readonly turns: TurnLedger
 
   constructor(store: WorkflowStore, events: EventBus) {
     this.#store = store
     this.#events = events
+    this.dispatches = store.dispatches
+    this.turns = store.turns
   }
 
   /** Writes a new run and its pending steps. Nothing hears of it until it is announced. */
@@ -62,24 +70,14 @@ export class RunState {
     return this.#store.childRuns(parentRunId)
   }
 
-  reserveDispatches(dispatches: readonly NewDispatch[], limit: number): Dispatch[] | null {
-    return this.#store.reserveDispatches(dispatches, limit)
+  /** The ids of a run and every run below it. */
+  descendants(runId: string): string[] {
+    return this.#store.descendants(runId)
   }
 
-  retireDispatches(parentRunId: string, parentStepId: string): void {
-    this.#store.retireDispatches(parentRunId, parentStepId)
-  }
-
-  updateDispatch(callerKey: string, patch: DispatchPatch): void {
-    this.#store.updateDispatch(callerKey, patch)
-  }
-
-  dispatches(parentRunId: string, parentStepId?: string): Dispatch[] {
-    return this.#store.dispatches(parentRunId, parentStepId)
-  }
-
-  dispatchOf(childRunId: string): Dispatch | undefined {
-    return this.#store.dispatchOf(childRunId)
+  /** A run and each run above it, nearest first. */
+  ancestry(runId: string): RunRecord[] {
+    return this.#store.ancestry(runId)
   }
 
   /** A child run going in or out of needing you takes its parent with it. */
@@ -119,36 +117,6 @@ export class RunState {
       this.#events.publish('workflows:step-changed', { runId: before.runId, rootRunId, stepId: before.stepId, status: patch.status! } satisfies WorkflowStepChanged)
     }
     return true
-  }
-
-  reserveTurn(owner: TurnOwner): string {
-    return this.#store.reserveTurn(owner)
-  }
-
-  /** Adds what a turn spent to its step and run and those above them. Nothing hears of it until the step's status next moves. */
-  settleTurn(turnId: string, usage: Usage): void {
-    this.#store.settleTurn(turnId, usage)
-  }
-
-  /** Adds what a turn turns out to have spent once it has ended, the way settling it did. */
-  amendTurn(turnId: string, usage: Partial<Usage>): void {
-    this.#store.amendTurn(turnId, usage)
-  }
-
-  releaseTurn(turnId: string): void {
-    this.#store.releaseTurn(turnId)
-  }
-
-  releaseStaleTurns(): void {
-    this.#store.releaseStaleTurns()
-  }
-
-  retireTurns(runId: string, stepId: string): void {
-    this.#store.retireTurns(runId, stepId)
-  }
-
-  spent(runId: string, stepId?: string): Usage {
-    return this.#store.spent(runId, stepId)
   }
 
   notify(notice: WorkflowNotice): void {

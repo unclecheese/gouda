@@ -29,12 +29,12 @@ export async function reconcileRuns({ state, termination, finishRun }: RecoveryS
     } else {
       for (const step of state.steps(run.id)) {
         const unstarted = step.status === 'waiting-children'
-          && state.dispatches(run.id, step.stepId).some((dispatch) => dispatch.state !== 'terminal' && !state.run(dispatch.childRunId))
+          && state.dispatches.list(run.id, step.stepId).some((dispatch) => dispatch.state !== 'terminal' && !state.run(dispatch.childRunId))
         if (step.status === 'running' || unstarted) state.setStep(step.id, { status: 'pending', error: 'restarted: step re-queued after app restart' })
       }
       resumed.push(run)
     }
   }
-  state.releaseStaleTurns()
+  state.turns.releaseStale()
   return resumed
 }
