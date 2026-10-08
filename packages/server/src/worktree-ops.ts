@@ -322,7 +322,7 @@ export class WorktreeOps {
 
   /** Waits for in-flight provisioning, so shutdown doesn't cut a git command short. */
   async drain(): Promise<void> {
-    await Promise.all([...this.#pending.values()])
+    await Promise.all(this.#pending.values())
   }
 
   /** Keeps the provisioning awaitable while it runs, and says the worktree was created once it is ready. */
