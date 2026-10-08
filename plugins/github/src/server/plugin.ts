@@ -3,6 +3,7 @@ import type { PullRequest, Worktree } from '@gouda/protocol/domain.ts'
 import type { ContextSection } from '@gouda/plugin-agents/server/context.ts'
 import type { LineRange } from '@gouda/plugin-editor/contract/markers.ts'
 import type { LineMarkerProvider } from '@gouda/plugin-editor/server/plugin.ts'
+import { HttpError } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { AgentTool } from '@gouda/plugin-agents/server/tools.ts'
 import type { DevicePoll, PullDetail, PullFiles } from '../contract.ts'
@@ -62,7 +63,10 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
     pullDetail,
     pullFiles,
     checkStates: async (worktreeId) => {
-      const pull = await pullDetail(worktreeId).catch(() => null)
+      const pull = await pullDetail(worktreeId).catch((error: unknown) => {
+        if (error instanceof HttpError && error.code === 'pull_not_found') return null
+        throw error
+      })
       return pull ? checkStates(pull.checks, pull.pull?.headSha ?? null) : null
     },
     init(ctx) {
