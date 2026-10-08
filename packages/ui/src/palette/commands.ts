@@ -1,4 +1,4 @@
-import { createSignal } from 'solid-js'
+import { createSignal, untrack } from 'solid-js'
 import type { Project, Session, Worktree } from '@gouda/protocol/domain.ts'
 import { fuzzyScore } from '../fuzzy.ts'
 
@@ -50,9 +50,12 @@ export function createCommandRegistry<C extends CommandContext>() {
   const [commands, setCommands] = createSignal<readonly Command<C>[]>([])
   return {
     commands,
-    /** Adds the commands, refusing an id that's taken. The returned function takes them out again. */
+    /**
+     * Adds the commands, refusing an id that's taken. The returned function takes them out again, so an
+     * effect can re-register commands built from data as it changes.
+     */
     register(...added: Command<C>[]): () => void {
-      const ids = new Set(commands().map((c) => c.id))
+      const ids = new Set(untrack(commands).map((c) => c.id))
       for (const command of added) {
         if (ids.has(command.id)) throw new Error(`A palette command with id "${command.id}" is already registered.`)
         ids.add(command.id)
