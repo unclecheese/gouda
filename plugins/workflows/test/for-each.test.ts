@@ -401,3 +401,28 @@ test('a child whose worktree is deleted counts as failed, without holding up the
   expect(done.children.map((c) => [c.key, c.status])).toEqual([['a', 'done'], ['b', 'done']])
   expect(done.children[1]!.worktreeId).not.toBe(b!.worktreeId)
 })
+
+test('a child whose worktree can’t be made fails alone, the step finishes with failures, and a retry makes it again', async () => {
+  const { svc, worktree, write, start, settled, until } = await boot()
+  await svc.patch(`/v1/projects/${worktree.projectId}`, { postCreateCommand: 'case "$PWD" in *-b) exit 3;; esac' })
+  write('fix', FIX)
+  write('sweep', sweep(`${plan('[{ id = "a" }, { id = "b" }]')}${each('')}${REPORT}`))
+  const runId = await start('repo:sweep')
+
+  const run = await settled(runId)
+
+  expect(run.status).toBe('completed-with-failures')
+  expect(statuses(run)).toEqual([['plan', 'done'], ['each', 'completed-with-failures'], ['report', 'done']])
+  expect(outputOf(run).children.map((c) => [c.key, c.status, c.error ?? null])).toEqual([
+    ['a', 'done', null],
+    ['b', 'failed', "Couldn't make a worktree for it: Post-create command exited with 3."],
+  ])
+  expect(work).toEqual(['a'])
+
+  work.length = 0
+  expect(await svc.post(`/v1/workflow-runs/${runId}/retry`, { stepId: 'each' })).toEqual({ status: 200, body: { ok: true } })
+
+  const done = await until(runId, runIs('done'))
+  expect(work).toEqual(['b'])
+  expect(outputOf(done)).toMatchObject({ total: 2, done: 2, failed: 0 })
+})

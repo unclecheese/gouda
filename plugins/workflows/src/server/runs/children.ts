@@ -138,7 +138,8 @@ export class ChildRuns {
   /**
    * Reserves a dispatch for each child, all or none, and carries each as far as a started run, then
    * waits. Reserving stops at a limit when the new ones would take the root's tree past its child runs.
-   * A child that can't start fails the step, once every other has got as far as it can.
+   * A `workflow` step's child that can't start fails the step. A For-each item's leaves its dispatch
+   * dead with the reason, for the step to count as a child that failed once the rest have finished.
    */
   async #dispatch(tree: ChildTree, ctx: StepHandlerContext, items: readonly ChildItem[], isolated: boolean): Promise<StepHandlerOutcome> {
     const { run, workflow, limit } = tree
@@ -163,10 +164,13 @@ export class ChildRuns {
       return { status: 'safety-rail', error }
     }
     const carried = await Promise.allSettled(dispatches.map((dispatch, index) => this.#carry(run, ctx, dispatch, workflow, items[index]!, isolated)))
-    const failure = carried.find((result) => result.status === 'rejected')
-    if (!failure) return { status: 'waiting-children' }
+    const failures = carried.flatMap((result, index) => (result.status === 'rejected' ? [{ dispatch: dispatches[index]!, reason: result.reason as unknown }] : []))
+    if (!failures.length) return { status: 'waiting-children' }
     if (ctx.signal.aborted) return cancelledOutcome
-    return { status: 'failed', error: failure.reason instanceof Error ? failure.reason.message : 'The child run could not start.' }
+    const message = (reason: unknown) => (reason instanceof Error ? reason.message : 'The child run could not start.')
+    if (ctx.def.kind !== 'for-each') return { status: 'failed', error: message(failures[0]!.reason) }
+    for (const { dispatch, reason } of failures) this.#services.state.updateDispatch(dispatch.callerKey, { state: 'terminal', error: message(reason) })
+    return { status: 'waiting-children' }
   }
 
   /**
