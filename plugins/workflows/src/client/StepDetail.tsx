@@ -28,6 +28,7 @@ type StepDetailProps = {
   /** Throws when the retry is refused, so the dialog can say why. */
   onRetryWithPrompt(stepId: string, prompt: string): Promise<void>
   sessions?: StepSessions
+  openRun?(worktreeId: string, runId: string): void
   onError(error: unknown): void
 }
 
@@ -63,7 +64,7 @@ export function StepDetail(props: StepDetailProps) {
             {(title) => <div class="workflows-step-alert"><Alert title={title()}>{step().error}</Alert></div>}
           </Show>
           <div class="workflows-step-body">
-            <Dynamic component={stepBody(props.describe(step().kind)?.body)} api={props.api} run={props.run} step={step()} tail={props.tail} sessions={props.sessions} onError={props.onError} />
+            <Dynamic component={stepBody(props.describe(step().kind)?.body)} api={props.api} run={props.run} step={step()} tail={props.tail} sessions={props.sessions} openRun={props.openRun} onError={props.onError} />
           </div>
           <Show when={editing()}>
             {(stepId) => (

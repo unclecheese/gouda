@@ -65,7 +65,7 @@ export function WorkflowsTool(props: { transcripts: Transcripts }) {
     ),
     open,
   }
-  return <Show when={app.worktree()?.id} keyed>{(id) => <Tool api={app.api} worktreeId={id} sessions={sessions} onError={app.fail} />}</Show>
+  return <Show when={app.worktree()?.id} keyed>{(id) => <Tool api={app.api} worktreeId={id} sessions={sessions} onOpenRun={(worktreeId, runId) => openWorkflowRun(app, worktreeId, runId)} onError={app.fail} />}</Show>
 }
 
 /** The Workflows palette commands. A workflow picked in Start workflow… opens its start dialog, and its run opens in the Workflows tool. */
