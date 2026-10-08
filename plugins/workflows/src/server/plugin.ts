@@ -51,6 +51,7 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
     'gate-human': humanGate,
     if: ifStep,
     workflow: (ctx) => children!.runSingle(ctx),
+    'for-each': (ctx) => children!.runEach(ctx),
     ...(options.github ? { 'gate-policy': policyStep(options.github) } : {}),
     ...(options.agents ? { agent: agentStep(options.agents), decide: decideStep(options.agents) } : {}),
     ...(options.github && options.agents ? { 'ci-loop': ciLoopStep(options.github, options.agents, { pollMs: options.checksPollMs, graceMs: options.checksGraceMs }) } : {}),

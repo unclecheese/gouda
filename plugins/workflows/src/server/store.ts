@@ -115,6 +115,8 @@ export type RunParent = { runId: string; stepId: string; rootRunId: string; invo
 export type NewRun = {
   /** Chosen ahead by a dispatch, so starting the same child twice finds the first. */
   id?: string
+  /** The run's name, when it isn't the workflow's: a For-each item's title. */
+  name?: string
   worktreeId: string
   workflowId: string
   def: WorkflowDef
@@ -286,7 +288,7 @@ export class WorkflowStore {
         `INSERT INTO workflow_runs (id, worktree_id, workflow_id, name, status, posture, def_json, inputs_json, deadline_at, trigger_json,
            parent_run_id, parent_step_id, root_run_id, invocation_key, graph_json, created_at, updated_at)
          VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        id, run.worktreeId, run.workflowId, run.def.name, run.def.posture ?? 'gated', JSON.stringify(run.def), JSON.stringify(run.inputs), run.deadlineAt, encode(run.trigger),
+        id, run.worktreeId, run.workflowId, run.name ?? run.def.name, run.def.posture ?? 'gated', JSON.stringify(run.def), JSON.stringify(run.inputs), run.deadlineAt, encode(run.trigger),
         run.parent?.runId ?? null, run.parent?.stepId ?? null, run.parent?.rootRunId ?? id, run.parent?.invocationKey ?? null, encode(run.graph), now, now,
       )
       run.def.steps.forEach((step, idx) => {
@@ -349,27 +351,33 @@ export class WorkflowStore {
   }
 
   /**
-   * The dispatch for a caller key: the one already there when its fingerprint matches, else a new one,
-   * reserved, or null when its root's tree already has `limit` dispatches. Throws when the key was
-   * dispatched with different work.
+   * The dispatches for the caller keys, all together, in order: for each key, the one already there when
+   * its fingerprint matches, else a new one, reserved. Null, with nothing reserved, when the new ones
+   * would take their root's tree past `limit` dispatches. Throws when a key was dispatched with different work.
    */
-  reserveDispatch(dispatch: NewDispatch, limit: number): Dispatch | null {
+  reserveDispatches(dispatches: readonly NewDispatch[], limit: number): Dispatch[] | null {
     return this.#db.transaction(() => {
-      const existing = this.#db.get('SELECT * FROM workflow_dispatches WHERE caller_key = ?', dispatch.callerKey)
-      if (existing) {
-        const found = toDispatch(existing)
-        if (found.fingerprint !== dispatch.fingerprint) throw new Error('This step already started a child run with different inputs.')
-        return found
-      }
-      const taken = this.#db.get<{ count: number }>('SELECT COUNT(*) AS count FROM workflow_dispatches WHERE root_run_id = ?', dispatch.rootRunId)!.count
-      if (taken >= limit) return null
+      const found = dispatches.map((dispatch) => {
+        const existing = this.#db.get('SELECT * FROM workflow_dispatches WHERE caller_key = ?', dispatch.callerKey)
+        if (!existing) return null
+        const reserved = toDispatch(existing)
+        if (reserved.fingerprint !== dispatch.fingerprint) throw new Error('This step already started a child run with different inputs.')
+        return reserved
+      })
+      const fresh = dispatches.filter((_dispatch, index) => !found[index])
+      if (!fresh.length) return found as Dispatch[]
+      const taken = this.#db.get<{ count: number }>('SELECT COUNT(*) AS count FROM workflow_dispatches WHERE root_run_id = ?', fresh[0]!.rootRunId)!.count
+      if (taken + fresh.length > limit) return null
       const now = Date.now()
-      this.#db.run(
-        `INSERT INTO workflow_dispatches (caller_key, root_run_id, parent_run_id, parent_step_id, item_key, fingerprint, child_run_id, state, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?)`,
-        dispatch.callerKey, dispatch.rootRunId, dispatch.parentRunId, dispatch.parentStepId, dispatch.itemKey, dispatch.fingerprint, dispatch.childRunId, now, now,
-      )
-      return toDispatch(this.#db.get('SELECT * FROM workflow_dispatches WHERE caller_key = ?', dispatch.callerKey)!)
+      return dispatches.map((dispatch, index) => {
+        if (found[index]) return found[index]
+        this.#db.run(
+          `INSERT INTO workflow_dispatches (caller_key, root_run_id, parent_run_id, parent_step_id, item_key, fingerprint, child_run_id, state, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?)`,
+          dispatch.callerKey, dispatch.rootRunId, dispatch.parentRunId, dispatch.parentStepId, dispatch.itemKey, dispatch.fingerprint, dispatch.childRunId, now, now,
+        )
+        return toDispatch(this.#db.get('SELECT * FROM workflow_dispatches WHERE caller_key = ?', dispatch.callerKey)!)
+      })
     })
   }
 

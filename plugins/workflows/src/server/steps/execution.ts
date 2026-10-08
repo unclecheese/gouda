@@ -213,6 +213,11 @@ export class StepExecution {
       await this.#services.finishRun(run.id, outcome.status, `Step '${def.name}': ${outcome.error}`)
       return
     }
+    // The steps after it run on, to deal with the failures, and the run ends finished with failures.
+    if (outcome.status === 'completed-with-failures') {
+      state.setStep(step.id, { ...patch, status: outcome.status, error: outcome.error })
+      return
+    }
     const taken = def.branches ? chosenBranch(def, outcome.structured) : undefined
     if (def.branches && !taken) {
       const error = unmatchedVerdict(def, outcome.structured)

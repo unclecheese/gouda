@@ -103,9 +103,19 @@ export type WorkflowStepDef = {
   policy?: string
   maxIterations?: number
   branches?: Record<string, string>
-  /** `workflow` steps: the workflow to run, by id or by file name, the repo's first. */
+  /** `workflow` and `for-each` steps: the workflow to run, by id or by file name, the repo's first. */
   workflow?: string
-  /** Kinds that can work apart only: `worktree` runs the step in a new worktree branched from the run's. Defaults to shared. */
+  /** `for-each` steps: the list to run the workflow once per item of, read from an earlier step's structured output. */
+  items?: WorkflowBinding
+  /** `for-each` steps: the pointer into each item to the string or number that names it, unique in the list. Empty means the item itself. */
+  itemKey?: string
+  /** `for-each` steps: each child run's title, with `${name}` tokens read through `titleWith`. Defaults to "<workflow>: <key>". */
+  title?: string
+  titleWith?: Record<string, WorkflowBinding>
+  /**
+   * Kinds that can work apart only: `worktree` runs the step in a new worktree branched from the run's.
+   * Defaults to shared, except on a `for-each` step, whose children each default to a worktree of their own.
+   */
   isolation?: 'shared' | 'worktree'
   // Kinds that run an agent only.
   budget?: WorkflowBudget
@@ -201,7 +211,8 @@ export type StepKindDescription = {
 }
 
 export type WorkflowRunStatus = 'running' | 'gated' | 'cancelling' | 'done' | 'completed-with-failures' | 'failed' | 'safety-rail' | 'cancelled'
-export type WorkflowStepStatus = 'pending' | 'running' | 'waiting-gate' | 'waiting-children' | 'done' | 'failed' | 'skipped' | 'safety-rail' | 'cancelled'
+export type WorkflowStepStatus =
+  | 'pending' | 'running' | 'waiting-gate' | 'waiting-children' | 'done' | 'completed-with-failures' | 'failed' | 'skipped' | 'safety-rail' | 'cancelled'
 
 /** What started a run that no person did: which of the workflow's triggers, the event, and what happened, in words. */
 export type WorkflowRunTrigger = { index: number; on: WorkflowTriggerOn; cause: string; event: JsonValue }
@@ -258,6 +269,7 @@ export type WorkflowChildRun = {
   key: string | null
   runId: string
   worktreeId: string
+  /** The run's name: a For-each item's title. */
   name: string
   status: WorkflowRunStatus
   error: string | null
@@ -297,6 +309,21 @@ export type WorkflowStepEventMessage = { runId: string; stepId: string; event: R
 /** `workflows:notice`: something a person should hear about, in the words to tell them. `run-failed` also covers a
  *  run that finished with failures or stopped at a limit. */
 export type WorkflowNotice = { worktreeId: string; runId: string; stepId?: string; kind: 'gate' | 'run-done' | 'run-failed' | 'triggered'; message: string }
+
+/** One child a `for-each` step ran, as its output lists it. */
+export type ForEachChild = {
+  key: string
+  title: string
+  runId: string
+  worktreeId: string
+  status: WorkflowRunStatus
+  outputs: Record<string, JsonValue>
+  usage: Usage
+  error?: string
+}
+
+/** A `for-each` step's structured output: every child, in the list's order, and how many finished done. */
+export type ForEachOutput = { children: ForEachChild[]; total: number; done: number; failed: number }
 
 /** One trigger of a workflow the worktree can run, and whether it is switched on for the project. */
 export type WorkflowTriggerState = {
@@ -348,9 +375,9 @@ export type StepHandlerContext = {
   /** The values this run started with, by declared input name. */
   inputs: Readonly<Record<string, WorkflowValue>>
   /** The outputs of this step's incoming edges, in `after` order, as `${steps.<id>.output}` renders them.
-   *  Only steps that finished done appear. */
+   *  Only steps that finished appear. */
   upstream: readonly { id: string; name: string; output: string }[]
-  /** The structured outputs of this step's transitive predecessors that finished done, by step id: what a step binding reads. */
+  /** The structured outputs of this step's transitive predecessors that finished, by step id: what a step binding reads. */
   values: Readonly<Record<string, JsonValue>>
   emit(event: WorkflowStepEvent): void
   /** Saves progress on the step's row while it runs, so a step picked back up after a restart resumes
@@ -378,6 +405,8 @@ export type StepHandlerOutcome =
   | { status: 'waiting-gate'; inputs?: unknown }
   // Only the host's own kinds start child runs, which settle the step when they finish.
   | { status: 'waiting-children' }
+  // Only a For-each, some of whose children didn't finish done. It doesn't halt the run.
+  | ({ status: 'completed-with-failures'; error: string } & StepHandlerData)
   | { status: 'cancelled'; error?: string }
 
 /** What a handler answers when its signal stopped it. */

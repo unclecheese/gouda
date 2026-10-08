@@ -205,6 +205,7 @@ test('the catalog lists every kind with its description, and the host checks a c
     ['gate-policy', null, 'Check a policy'],
     ['ci-loop', null, 'Fix the checks'],
     ['workflow', null, 'Run a workflow'],
+    ['for-each', null, 'For each'],
     ['test:scripted', 'test', 'Scripted'],
   ])
 

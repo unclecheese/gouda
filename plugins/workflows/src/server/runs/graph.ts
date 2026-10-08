@@ -32,3 +32,18 @@ export function untakenSteps(def: WorkflowDef, decision: WorkflowStepDef, taken:
   for (const id of unreachableSteps(def, skipped, new Set([taken]))) skipped.add(id)
   return new Set([...skipped].filter((id) => status.get(id) === 'pending'))
 }
+
+/** Every step that waits on `id`, directly or through the steps between them. */
+export function successorSteps(def: WorkflowDef, id: string): Set<string> {
+  const edges = workflowEdges(def.steps)
+  const found = new Set<string>()
+  for (let changed = true; changed;) {
+    changed = false
+    for (const step of def.steps) {
+      if (found.has(step.id) || !(edges.get(step.id) ?? []).some((after) => after === id || found.has(after))) continue
+      found.add(step.id)
+      changed = true
+    }
+  }
+  return found
+}

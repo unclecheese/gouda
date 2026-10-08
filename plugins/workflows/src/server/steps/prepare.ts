@@ -1,4 +1,5 @@
 import type { JsonValue, WorkflowStep, WorkflowStepDef, WorkflowValue } from '../../contract.ts'
+import { FINISHED_STEP } from '../../statuses.ts'
 import { stepValues } from '../bindings.ts'
 import { workflowAncestors } from '../definition.ts'
 import type { RunRecord } from '../store.ts'
@@ -24,7 +25,7 @@ export type PreparedStep = {
 export function prepareStep(run: RunRecord, def: WorkflowStepDef, rows: readonly WorkflowStep[], edges: ReadonlyMap<string, string[]>): PreparedStep {
   const upstream = (edges.get(def.id) ?? []).flatMap((id) => {
     const row = rows.find((candidate) => candidate.stepId === id)
-    return row?.status === 'done' ? [{ id, name: row.name, output: stepOutput(row) }] : []
+    return row && FINISHED_STEP.has(row.status) ? [{ id, name: row.name, output: stepOutput(row) }] : []
   })
   const steps = rows.map((row) => ({ stepId: row.stepId, status: row.status, output: stepOutput(row) }))
   const rendered = renderWith(def.with, steps, run.inputs)
