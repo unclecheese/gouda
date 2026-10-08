@@ -31,6 +31,8 @@ export type ServiceContext = {
   dataDir: string
   dataKey: string
   env: NodeJS.ProcessEnv
+  /** Where the service listens, such as `http://127.0.0.1:4317`. Throws until it is listening. */
+  baseUrl(): string
   onClose(fn: () => void | Promise<void>): void
   onArchive(hook: ArchiveHook): void
   onDelete(hook: WorktreeHook): void
@@ -151,6 +153,10 @@ export function createService(options: ServiceOptions) {
     dataDir: options.dataDir,
     dataKey: options.dataKey,
     env: options.env,
+    baseUrl: () => {
+      if (!baseUrl) throw new Error('The service is not listening yet.')
+      return baseUrl
+    },
     onClose: (fn) => void closers.push(fn),
     onArchive: (hook) => worktreeOps.onArchive(hook),
     onDelete: (hook) => worktreeOps.onDelete(hook),
@@ -162,6 +168,7 @@ export function createService(options: ServiceOptions) {
   })()
 
   let server: Server | null = null
+  let baseUrl: string | null = null
   let closed = false
   let wss: WebSocketServer | null = null
 
@@ -202,7 +209,9 @@ export function createService(options: ServiceOptions) {
         socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n')
         socket.destroy()
       })
-      return { port: (server.address() as AddressInfo).port, token }
+      const { port: bound } = server.address() as AddressInfo
+      baseUrl = `http://127.0.0.1:${bound}`
+      return { port: bound, token }
     },
     async close(): Promise<void> {
       if (closed) return

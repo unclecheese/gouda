@@ -99,5 +99,5 @@ test('a worktree with no included notes sends no append', async () => {
   const secret = await write(worktree, 'Secret', 'hidden')
   await svc.post(`${base(worktree)}/${secret}/included`, { included: false })
   expect(await appendFor(worktree)).toBeUndefined()
-  expect(sessionStarts(agentState)).toEqual([{ method: 'new', meta: null }])
+  expect(sessionStarts(agentState).map((start) => start.meta?.systemPrompt)).toEqual([undefined])
 })

@@ -1,11 +1,13 @@
 import { join } from 'node:path'
 import type { Context } from 'hono'
 import type { ContextSection } from '@gouda/plugin-agents/server/context.ts'
+import type { AgentTool } from '@gouda/plugin-agents/server/tools.ts'
 import { badRequest } from '@gouda/server/http.ts'
-import type { ServerPlugin } from '@gouda/server/service.ts'
-import type { NoteLocation } from '../contract/notes.ts'
+import type { ServerPlugin, ServiceContext } from '@gouda/server/service.ts'
+import type { Note, NoteLocation, NoteScope, NoteSummary } from '../contract/notes.ts'
 import { notesSection } from './context.ts'
 import { NotesStore, type NoteInit } from './store.ts'
+import { notesTools } from './tools.ts'
 
 const bodyOf = async (c: Context): Promise<Record<string, unknown>> => {
   const body = await c.req.json().catch(() => null)
@@ -15,6 +17,10 @@ const bodyOf = async (c: Context): Promise<Record<string, unknown>> => {
 export type NotesPlugin = ServerPlugin & {
   /** The worktree's included notes, as a section of what Claude is told. */
   contextSection: ContextSection
+  /** Claude's tools for reading the session's notes. */
+  agentTools: AgentTool[]
+  list(location: NoteLocation): Promise<NoteSummary[]>
+  read(location: NoteLocation, slug: string): Promise<Note>
   /** Adds a paragraph to the end of a note, starting it if it doesn't exist yet. */
   append(location: NoteLocation, slug: string, text: string, init: NoteInit): Promise<void>
   setIncluded(location: NoteLocation, slug: string, included: boolean): Promise<void>
@@ -22,18 +28,31 @@ export type NotesPlugin = ServerPlugin & {
 
 export function notesPlugin(): NotesPlugin {
   let store: NotesStore | null = null
+  let started: ServiceContext | null = null
   const ready = (): NotesStore => {
     if (!store) throw new Error('The notes plugin has not started.')
     return store
   }
+  const locate = (scope: NoteScope, worktreeId: string): NoteLocation => {
+    if (scope === 'global') return { scope }
+    if (scope === 'worktree') return { scope, worktreeId }
+    if (!started) throw new Error('The notes plugin has not started.')
+    return { scope, projectId: started.worktrees.get(worktreeId).projectId }
+  }
+  const list = (location: NoteLocation) => ready().list(location)
+  const read = (location: NoteLocation, slug: string) => ready().read(location, slug)
   return {
     id: 'notes',
     contextSection: notesSection(() => store),
+    agentTools: notesTools({ locate, list, read }),
+    list,
+    read,
     append: (location, slug, text, init) => ready().append(location, slug, text, init),
     setIncluded: (location, slug, included) => ready().setIncluded(location, slug, included),
     init(ctx) {
       const notes = new NotesStore(join(ctx.dataDir, 'notes'), (location) => ctx.events.publish('notes:changed', location))
       store = notes
+      started = ctx
       const { app } = ctx
 
       const routes = (base: string, locate: (c: Context) => NoteLocation) => {
