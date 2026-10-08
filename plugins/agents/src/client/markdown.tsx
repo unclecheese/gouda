@@ -21,19 +21,28 @@ const decoded = (href: string) => {
   }
 }
 
+const isAbsolute = (path: string) => path.startsWith('/') || path.startsWith('~/')
+
 /**
  * Turns file paths in sanitised HTML into `a.file-link` anchors carrying `data-path`, and `data-line`
  * and `data-end-line` for a range. Text inside links and code blocks is left alone; inline code is
- * not. A markdown link to a local path is claimed the same way.
+ * not. A markdown link to a local path is claimed the same way. A relative path is linked only when
+ * `resolve` gives its absolute path.
  */
-export function linkFiles(html: string): string {
+export function linkFiles(html: string, resolve?: (relative: string) => string | undefined): string {
+  const located = (ref: FileRef): FileRef | null => {
+    if (isAbsolute(ref.path)) return ref
+    const path = resolve?.(ref.path)
+    return path ? { ...ref, path } : null
+  }
   const template = document.createElement('template')
   template.innerHTML = html
   for (const link of template.content.querySelectorAll('a')) {
     const href = decoded(link.getAttribute('href') ?? '')
-    if (!href.startsWith('/') && !href.startsWith('~/')) continue
-    const [ref] = findFileRefs(href)
-    mark(link, ref && ref.start === 0 && ref.end === href.length ? ref : { path: href })
+    const [found] = findFileRefs(href)
+    const whole = found && found.start === 0 && found.end === href.length ? located(found) : null
+    if (whole) mark(link, whole)
+    else if (isAbsolute(href)) mark(link, { path: href })
   }
   const walker = document.createTreeWalker(template.content, NodeFilter.SHOW_TEXT)
   const texts: Text[] = []
@@ -43,7 +52,7 @@ export function linkFiles(html: string): string {
   }
   for (const text of texts) {
     const value = text.data
-    const refs = findFileRefs(value)
+    const refs = findFileRefs(value).flatMap((ref) => located(ref) ?? [])
     if (!refs.length) continue
     const parts: Node[] = []
     let at = 0
@@ -61,11 +70,11 @@ export function linkFiles(html: string): string {
   return template.innerHTML
 }
 
-/** Rendered markdown. With `files`, file paths in it become links (see `linkFiles`). */
-export function Markdown(props: { text: string; class?: string; files?: boolean }) {
+/** Rendered markdown. With `files`, file paths in it become links, relative ones as `resolve` finds them (see `linkFiles`). */
+export function Markdown(props: { text: string; class?: string; files?: boolean; resolve?(relative: string): string | undefined }) {
   const html = createMemo(() => {
     const safe = DOMPurify.sanitize(marked.parse(props.text, { async: false }) as string)
-    return props.files ? linkFiles(safe) : safe
+    return props.files ? linkFiles(safe, props.resolve) : safe
   })
   return <div class={`g-markdown ${props.class ?? ''}`} innerHTML={html()} />
 }
