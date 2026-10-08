@@ -39,7 +39,7 @@ test('a retry brings back the steps skipped only because of the failed one, and 
     'failed',
     { fix: 'failed', left: 'skipped', side: 'done', other: 'skipped', join: 'skipped' },
   )
-  expect(retryStep(state, runId, 'fix')).toEqual({ outcome: 'retried' })
+  expect(retryStep(state, runId, 'fix')).toEqual({ outcome: 'retried', runIds: [runId] })
   expect(statuses()).toEqual({ fix: 'pending', left: 'pending', side: 'done', other: 'skipped', join: 'skipped' })
   expect(state.run(runId)).toMatchObject({ status: 'running', error: null })
 })
@@ -61,6 +61,6 @@ test('a retried step that loops starts a fresh allowance of iterations in the sa
   const row = state.steps(runId)[0]!
   state.setStep(row.id, { iteration: 3, sessionId: 's1' })
   state.setRun(runId, { status: 'safety-rail' })
-  expect(retryStep(state, runId, 'fix')).toEqual({ outcome: 'retried' })
+  expect(retryStep(state, runId, 'fix')).toEqual({ outcome: 'retried', runIds: [runId] })
   expect(state.steps(runId)[0]).toMatchObject({ status: 'pending', iteration: 0, sessionId: 's1' })
 })

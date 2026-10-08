@@ -43,6 +43,13 @@ export class RunTermination {
     }
   }
 
+  /** Cancels the child runs a run's steps started that are still live, and theirs. */
+  async cancelChildren(runId: string, reason: string): Promise<void> {
+    for (const child of this.#services.state.childRuns(runId)) {
+      if (!TERMINAL_RUN.has(child.status)) await this.cancel(child.id, reason)
+    }
+  }
+
   /** Stops one unsettled step, which fails it. That halts the run the way any failure does, so the step can be retried. */
   async kill(runId: string, stepId: string): Promise<void> {
     const { state } = this.#services

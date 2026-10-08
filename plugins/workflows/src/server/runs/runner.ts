@@ -141,10 +141,12 @@ export class WorkflowRunner {
     const edited = prompt === undefined ? undefined : { prompt, runsAgent: (kind: string) => this.#kinds.get(kind)?.describe.runsAgent === true }
     const result = retryStep(this.state, runId, stepId, edited)
     if (result.outcome !== 'retried') return result
-    const run = this.state.run(runId)!
-    this.armDeadline(run)
-    this.#settle(this.#handoffs.resume(run))
-    this.#settle(this.tick(runId))
+    for (const id of result.runIds) {
+      const run = this.state.run(id)!
+      this.armDeadline(run)
+      this.#settle(this.#handoffs.resume(run))
+      this.#settle(this.tick(id))
+    }
     return result
   }
 
@@ -282,6 +284,8 @@ export class WorkflowRunner {
     if (status !== 'done') this.#termination.halt(runId, error ?? 'The run stopped.')
     this.state.setRun(runId, { status, error: error ?? null })
     this.#stopSessions(runId)
+    // Whatever stops a run stops the child runs its steps started.
+    if (status !== 'done') await this.#termination.cancelChildren(runId, error ?? 'The run stopped.')
     await this.#handoffs.finish(run)
     // A child run's ending is told through the run that started it.
     const notice = run.parentRunId ? undefined : FINISHED_NOTICE[status]
