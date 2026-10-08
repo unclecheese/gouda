@@ -1,4 +1,5 @@
 import { Show } from 'solid-js'
+import type { Session } from '@gouda/protocol/domain.ts'
 import { answerRequest } from '@gouda/plugin-agents/client/api.ts'
 import { Transcript } from '@gouda/plugin-agents/client/Transcript.tsx'
 import type { Transcripts } from '@gouda/plugin-agents/client/transcripts.ts'
@@ -7,6 +8,7 @@ import { rememberRun } from '@gouda/plugin-workflows/client/view-state.ts'
 import { WorkflowsSection } from '@gouda/plugin-workflows/client/WorkflowsSection.tsx'
 import { WorkflowsTool as Tool } from '@gouda/plugin-workflows/client/WorkflowsTool.tsx'
 import { useApp, type App } from '../state/app.tsx'
+import { openExternal } from '../state/dialogs.ts'
 
 const worktreeOf = (app: App, id: string) => app.data.worktrees.find((w) => w.id === id)
 
@@ -35,6 +37,10 @@ export function Workflows() {
 
 export function WorkflowsTool(props: { transcripts: Transcripts }) {
   const app = useApp()
+  const open = (session: Session) => {
+    app.setUi('sessionByWorktree', session.worktreeId, session.id)
+    app.setUi({ tool: 'agent', section: null })
+  }
   const sessions: StepSessions = {
     list: () => app.data.sessions,
     view: (session) => (
@@ -43,12 +49,14 @@ export function WorkflowsTool(props: { transcripts: Transcripts }) {
         root={worktreeOf(app, session.worktreeId)?.path ?? ''}
         records={props.transcripts.records(session.id)}
         onAnswer={(requestId, resolution) => void answerRequest(app.api, session.id, requestId, resolution).catch(app.fail)}
+        onPeek={(target) => {
+          app.peeks.open(session.worktreeId, target)
+          open(session)
+        }}
+        onOpenUrl={(url) => void openExternal(url).catch(app.fail)}
       />
     ),
-    open: (session) => {
-      app.setUi('sessionByWorktree', session.worktreeId, session.id)
-      app.setUi({ tool: 'agent', section: null })
-    },
+    open,
   }
   return <Show when={app.worktree()?.id} keyed>{(id) => <Tool api={app.api} worktreeId={id} sessions={sessions} onError={app.fail} />}</Show>
 }

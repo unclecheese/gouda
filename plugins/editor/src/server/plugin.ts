@@ -1,15 +1,17 @@
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { readdir, readFile, writeFile } from 'node:fs/promises'
+import { readdir, readFile, realpath, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { relative } from 'node:path'
 import { badRequest, HttpError, notFound } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { Terminals } from '@gouda/plugin-terminal/server/terminals.ts'
-import type { EditorEntry, EditorFile, EditorFiles, EditorListing, EditorSaved, EditorWrite } from '../contract/editor.ts'
+import type { EditorEntry, EditorFile, EditorFiles, EditorListing, EditorSaved, EditorWrite, LocalFile } from '../contract/editor.ts'
 import type { WorkingLine } from '../contract/markers.ts'
 import type { SearchQuery, SearchResult } from '../contract/search.ts'
 import { resolveInRoot } from './confine.ts'
 import { previewType, readImage } from './image.ts'
+import { readLocalFile } from './local-file.ts'
 import { lineMarkers, uncommittedMarkers, workingLine, type LineMarkerProvider } from './markers.ts'
 import { ripgrepArgs, runRipgrep, SearchFailure } from './search.ts'
 
@@ -93,6 +95,13 @@ export function editorPlugin(options: EditorPluginOptions = {}): ServerPlugin {
           throw missing(error) ? notFound('File') : error
         })
         return c.json({ text: decode(bytes) } satisfies EditorFile)
+      })
+
+      app.get('/v1/worktrees/:id/editor/local-file', async (c) => {
+        const { projectId } = ctx.worktrees.get(c.req.param('id'))
+        const roots = await Promise.all(ctx.worktrees.list(projectId).map(async (w) => ({ id: w.id, path: await realpath(w.path).catch(() => '') })))
+        const file = await readLocalFile(c.req.query('path') ?? '', ctx.env.HOME || homedir(), roots.filter((r) => r.path))
+        return c.json(file satisfies LocalFile)
       })
 
       app.get('/v1/worktrees/:id/editor/image', async (c) => {

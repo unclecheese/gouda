@@ -1,10 +1,13 @@
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js'
 import type { Session } from '@gouda/protocol/domain.ts'
+import type { LocalFile } from '@gouda/plugin-editor/contract/editor.ts'
 import { Button, EmptyState } from '@gouda/ui/kit.tsx'
 import type { AgentCommand, RequestResolution } from '../contract/events.ts'
 import { answerRequest, type AgentsApi } from './api.ts'
 import { Composer } from './Composer.tsx'
 import type { Drafts } from './drafts.ts'
+import { FilePeek } from './FilePeek.tsx'
+import type { Peek, PeekTarget } from './peek.ts'
 import { SessionTabs } from './SessionTabs.tsx'
 import { Transcript } from './Transcript.tsx'
 import type { Transcripts } from './transcripts.ts'
@@ -23,6 +26,13 @@ export function AgentView(props: {
   onClose(id: string): void
   onOpenOrigin?(session: Session): void
   onError(error: unknown): void
+  /** The file the worktree's File peek shows, if it's open. */
+  peek: Peek | null
+  onPeek(target: PeekTarget): void
+  onClosePeek(): void
+  /** Reads a file for the peek by absolute or `~/` path. */
+  readFile(path: string): Promise<LocalFile>
+  onOpenUrl(url: string): void
 }) {
   const active = createMemo(() => props.sessions.find((s) => s.id === props.activeId) ?? props.sessions[0] ?? null)
 
@@ -81,12 +91,19 @@ export function AgentView(props: {
       >
         {(session) => (
           <>
-            <Transcript
-              session={session}
-              root={props.worktreePath}
-              records={props.transcripts.records(session.id)}
-              onAnswer={answer}
-            />
+            <div class="agent-body">
+              <Transcript
+                session={session}
+                root={props.worktreePath}
+                records={props.transcripts.records(session.id)}
+                onAnswer={answer}
+                onPeek={props.onPeek}
+                onOpenUrl={props.onOpenUrl}
+              />
+              <Show when={props.peek}>
+                {(peek) => <FilePeek peek={peek()} read={props.readFile} onClose={props.onClosePeek} />}
+              </Show>
+            </div>
             <Composer
               placeholder={`Tell Claude what to do in ${props.worktreeName}`}
               running={session.state === 'running'}
