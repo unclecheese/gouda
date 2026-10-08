@@ -20,7 +20,7 @@ export function ChildRunsBody(props: StepBodyProps) {
               <li class="workflows-child">
                 <div class="workflows-child-head">
                   <StatusDot tone={statusTone(child.status)} />
-                  <span class="workflows-child-name">{child.key == null ? child.name : `${child.name} · ${child.key}`}</span>
+                  <span class="workflows-child-name" title={child.key ?? undefined}>{child.name}</span>
                   <span class="workflows-status">{statusLabel(child.status)}</span>
                   <Show when={child.worktreeId !== props.run.worktreeId}>
                     <WorktreeLink worktreeId={child.worktreeId} name={props.worktreeName} open={props.openWorktree} />

@@ -38,7 +38,9 @@ const detail = (summary: WorkflowRun, steps: WorkflowStep[], extra: Partial<Work
 const childRun = (runId: string, name: string, extra: Partial<WorkflowChildRun> = {}): WorkflowChildRun => ({
   stepId: 'lint', key: null, runId, worktreeId: 'w1', name, status: 'running', error: null, result: null, outputs: null, usage: nothing, ...extra,
 })
-const catalog: WorkflowCatalog = { kinds: [{ id: 'workflow', pluginId: null, describe: BUILTIN_STEP_DESCRIPTIONS.workflow! }] }
+const catalog: WorkflowCatalog = {
+  kinds: ['workflow', 'for-each'].map((id) => ({ id, pluginId: null, describe: BUILTIN_STEP_DESCRIPTIONS[id]! })),
+}
 
 function mount(routes: Record<string, unknown>) {
   localStorage.setItem('gouda.ui', JSON.stringify({ tool: 'workflows', worktreeByProject: { p1: 'w1' } }))
@@ -149,4 +151,63 @@ test('opening a child run in another worktree switches to that worktree’s Work
   await waitFor(() => expect(runNames()).toEqual(['Other', 'Lint']))
   await waitFor(() => expect(stepName()).toBe('Step check'))
   expect(document.querySelector('[aria-label="Workflow runs"] [data-selected] .workflows-row-name')!.textContent).toBe('Lint')
+})
+
+const sweep = run('sweep', 'Sweep')
+const fixChild = (runId: string, key: string, extra: Partial<WorkflowChildRun> = {}) =>
+  childRun(runId, `Fix ${key.toUpperCase()}`, { stepId: 'each', key, ...extra })
+const sweepDetail = (summary: Partial<WorkflowRun>, eachStep: Partial<WorkflowStep>, children: WorkflowChildRun[]) =>
+  detail({ ...sweep, ...summary }, [step('sweep', 'each', { kind: 'for-each', name: 'Fix each', ...eachStep })], { children })
+const rowMeta = () => document.querySelector('[aria-label="Workflow steps"] .workflows-status')
+
+test('a For-each lists its children by title, and its row counts how many are done', async () => {
+  const fake = mount({
+    '/v1/worktrees/w1/workflow-runs': [sweep],
+    '/v1/workflow-runs/sweep': sweepDetail({}, { status: 'waiting-children' }, [
+      fixChild('a', 'a', { status: 'done' }), fixChild('b', 'b'), fixChild('c', 'c'),
+    ]),
+  })
+  await waitFor(() => expect(stepName()).toBe('Fix each'))
+  expect(document.querySelector('.workflows-step-kind')!.textContent).toBe('For each')
+  expect(rowMeta()!.textContent).toBe('1 of 3 done')
+  expect(rowMeta()!.getAttribute('title')).toBe('Waiting on child runs')
+  expect(childRows().map((row) => [row.querySelector('.workflows-child-name')!.textContent, row.querySelector('.workflows-child-name')!.getAttribute('title')])).toEqual([
+    ['Fix A', 'a'], ['Fix B', 'b'], ['Fix C', 'c'],
+  ])
+  expect(children().querySelector('.workflows-children-head')!.textContent).toBe('Child runs · 1 of 3 finished')
+
+  fake.routes['/v1/workflow-runs/sweep'] = sweepDetail(
+    { status: 'completed-with-failures', error: "Step 'Fix each': 1 of 3 child runs didn’t finish." },
+    { status: 'completed-with-failures', error: '1 of 3 child runs didn’t finish.' },
+    [fixChild('a', 'a', { status: 'done' }), fixChild('b', 'b', { status: 'failed', error: 'b is broken' }), fixChild('c', 'c', { status: 'done' })],
+  )
+  fake.routes['/v1/worktrees/w1/workflow-runs'] = [{ ...sweep, status: 'completed-with-failures' }]
+  fake.emit('workflows:run-changed', { worktreeId: 'w1', runId: 'sweep', status: 'completed-with-failures' })
+
+  await waitFor(() => expect(rowMeta()!.textContent).toBe('2 of 3 done'))
+  expect(document.querySelector('[aria-label="Workflow steps"] .g-status-dot')!.getAttribute('data-tone')).toBe('warn')
+  expect(document.querySelector('.workflows-step-meta')!.textContent).toMatch(/^Finished with failures/)
+  const alert = document.querySelector('.workflows-step-alert .g-alert')!
+  expect(alert.getAttribute('data-tone')).toBe('warn')
+  expect(alert.textContent).toBe('This step finished with failures1 of 3 child runs didn’t finish.')
+  expect(screen.getByText('Retry')).toBeTruthy()
+  expect(document.querySelector('.workflows-footer')!.textContent).toMatch(/^Finished with failures/)
+  expect(document.querySelector('.workflows-footer .g-status-dot')!.getAttribute('data-tone')).toBe('warn')
+  expect(document.querySelector('[aria-label="Workflow runs"] .g-status-dot')!.getAttribute('data-tone')).toBe('warn')
+})
+
+test('retrying a For-each that finished with failures asks for that step', async () => {
+  const fake = mount({
+    '/v1/worktrees/w1/workflow-runs': [{ ...sweep, status: 'completed-with-failures' }],
+    '/v1/workflow-runs/sweep': sweepDetail({ status: 'completed-with-failures' }, { status: 'completed-with-failures', error: '1 of 1 child runs didn’t finish.' }, [
+      fixChild('a', 'a', { status: 'failed' }),
+    ]),
+    'POST /v1/workflow-runs/sweep/retry': { ok: true },
+  })
+  await waitFor(() => expect(stepName()).toBe('Fix each'))
+
+  fireEvent.click(screen.getByText('Retry'))
+
+  await waitFor(() => expect(fake.calls.some((call) => call.method === 'POST' && call.path === '/v1/workflow-runs/sweep/retry')).toBe(true))
+  expect(fake.calls.find((call) => call.path === '/v1/workflow-runs/sweep/retry')!.body).toEqual({ stepId: 'each' })
 })
