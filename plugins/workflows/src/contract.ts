@@ -39,6 +39,15 @@ export type WorkflowOutput = {
   required?: boolean
 }
 
+/** `[budget]`, or an agent step's `budget`: what its Claude turns may spend before they stop at a safety rail. */
+export type WorkflowBudget = {
+  maxCostUsd?: number
+  maxTurns?: number
+  /** Tokens read afresh or written to the cache. Cache reads don't count. */
+  maxInputTokens?: number
+  maxOutputTokens?: number
+}
+
 // `${inputs.<name>}` reaches it from a prompt and from any string inside `with`.
 export type WorkflowInput = {
   name: string
@@ -66,6 +75,8 @@ export type WorkflowStepDef = {
   policy?: string
   maxIterations?: number
   branches?: Record<string, string>
+  // Kinds that run an agent only.
+  budget?: WorkflowBudget
   // A contributed kind's own configuration, straight off the file's `[steps.with]` table. The host
   // never looks inside it beyond the checks its `describe` states.
   with?: Record<string, unknown>
@@ -77,6 +88,7 @@ export type WorkflowDef = {
   posture?: WorkflowPosture
   maxConcurrency?: number
   maxWallTimeMs?: number
+  budget?: WorkflowBudget
   inputs?: WorkflowInput[]
   outputs?: WorkflowOutput[]
   steps: WorkflowStepDef[]
