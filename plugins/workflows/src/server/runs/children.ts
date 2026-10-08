@@ -156,6 +156,7 @@ export class ChildRuns {
       status: child.status,
       result: runResult(child, this.#services.state.steps(child.id)),
       outputs: child.outputs ?? {},
+      usage: child.usage,
       ...(child.error ? { error: child.error } : {}),
     }
     const structured = { child: summary, outputs: child.outputs ?? {} }
@@ -189,6 +190,7 @@ export class ChildRuns {
         error: child.error,
         result: runResult(child, state.steps(child.id)),
         outputs: child.outputs,
+        usage: child.usage,
       }]
     })
   }

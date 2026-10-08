@@ -1,7 +1,7 @@
 import { For, Show } from 'solid-js'
 import { Button, Fold, StatusDot } from '@gouda/ui/kit.tsx'
 import type { WorkflowChildRun } from '../../contract.ts'
-import { isLiveRun, outputText, statusLabel, statusTone } from '../run-display.ts'
+import { formatUsage, isLiveRun, outputText, statusLabel, statusTone, usageDetail } from '../run-display.ts'
 import type { StepBodyProps } from './bodies.ts'
 
 /** The runs a step started: how many have finished, and each one's status and result, with a way into it. */
@@ -21,6 +21,9 @@ export function ChildRunsBody(props: StepBodyProps) {
                   <StatusDot tone={statusTone(child.status)} />
                   <span class="workflows-child-name">{child.key == null ? child.name : `${child.name} · ${child.key}`}</span>
                   <span class="workflows-status">{statusLabel(child.status)}</span>
+                  <Show when={formatUsage(child.usage)}>
+                    {(usage) => <span class="workflows-child-usage" title={usageDetail(child.usage)}>{usage()}</span>}
+                  </Show>
                   <Show when={props.openRun}>
                     {(open) => <Button variant="quiet" onClick={() => open()(child.worktreeId, child.runId)}>Open run</Button>}
                   </Show>

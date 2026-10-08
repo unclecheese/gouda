@@ -74,13 +74,14 @@ test('a workflow step runs its child in the same worktree with bound inputs, and
     parent: { runId: parent.id, worktreeId: worktree.id, name: 'Ship', stepId: 'lint', stepName: 'Lint it' },
     children: [],
   })
-  const structured = { child: { runId: lint.id, worktreeId: worktree.id, status: 'done', result: '{"target":"src","mode":"quick","verdict":"clean"}', outputs: { verdict: 'clean' } }, outputs: { verdict: 'clean' } }
+  const usage = { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, costUsd: 0, turns: 0 }
+  const structured = { child: { runId: lint.id, worktreeId: worktree.id, status: 'done', result: '{"target":"src","mode":"quick","verdict":"clean"}', outputs: { verdict: 'clean' }, usage }, outputs: { verdict: 'clean' } }
   expect(parent.steps[1]).toMatchObject({ stepId: 'lint', status: 'done', structured })
   expect(parent.steps[2]!.structured).toEqual({ said: JSON.stringify(structured) })
   expect(parent.parent).toBeNull()
   expect(parent.children).toEqual([{
     stepId: 'lint', key: null, runId: lint.id, worktreeId: worktree.id, name: 'Lint', status: 'done', error: null,
-    result: '{"target":"src","mode":"quick","verdict":"clean"}', outputs: { verdict: 'clean' },
+    result: '{"target":"src","mode":"quick","verdict":"clean"}', outputs: { verdict: 'clean' }, usage,
   }])
 })
 

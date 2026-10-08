@@ -38,6 +38,7 @@ export const CHILD_RUN_SCHEMA = {
         status: { type: 'string' },
         result: { type: ['string', 'null'] },
         outputs: { type: 'object' },
+        usage: { type: 'object' },
       },
     },
     outputs: { type: 'object' },

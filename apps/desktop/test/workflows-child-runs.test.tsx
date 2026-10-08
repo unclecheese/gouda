@@ -36,7 +36,7 @@ const detail = (summary: WorkflowRun, steps: WorkflowStep[], extra: Partial<Work
   ...summary, def: { formatVersion: 1, name: summary.name, steps: [] }, inputs: {}, outputs: null, deadlineAt: null, parent: null, children: [], steps, ...extra,
 })
 const childRun = (runId: string, name: string, extra: Partial<WorkflowChildRun> = {}): WorkflowChildRun => ({
-  stepId: 'lint', key: null, runId, worktreeId: 'w1', name, status: 'running', error: null, result: null, outputs: null, ...extra,
+  stepId: 'lint', key: null, runId, worktreeId: 'w1', name, status: 'running', error: null, result: null, outputs: null, usage: nothing, ...extra,
 })
 const catalog: WorkflowCatalog = { kinds: [{ id: 'workflow', pluginId: null, describe: BUILTIN_STEP_DESCRIPTIONS.workflow! }] }
 
@@ -92,7 +92,7 @@ test('a workflow step lists its child run, which opens with a line back to the r
   expect(document.querySelector('.workflows-lineage')).toBeNull()
 })
 
-test('a child run finishing redraws the step that waits on it, with its result and outputs folded away', async () => {
+test('a child run finishing redraws the step that waits on it, with what it spent, and its result and outputs folded away', async () => {
   const fake = mount({
     '/v1/worktrees/w1/workflow-runs': [lint, ship],
     '/v1/workflow-runs/parent': parentDetail(),
@@ -102,7 +102,10 @@ test('a child run finishing redraws the step that waits on it, with its result a
   await waitFor(() => expect(childRows()).toHaveLength(1))
 
   fake.routes['/v1/workflow-runs/parent'] = parentDetail(
-    { status: 'failed', error: "Step 'Step check': 2 problems", result: 'checked 4 files', outputs: { verdict: 'dirty' } },
+    {
+      status: 'failed', error: "Step 'Step check': 2 problems", result: 'checked 4 files', outputs: { verdict: 'dirty' },
+      usage: { inputTokens: 12_000, cacheReadTokens: 0, outputTokens: 3_000, costUsd: 0.42, turns: 3 },
+    },
     { status: 'failed', error: "Child run 'Lint' failed: Step 'Step check': 2 problems" },
   )
   fake.emit('workflows:run-changed', { worktreeId: 'w1', runId: 'child', status: 'failed' })
@@ -110,6 +113,7 @@ test('a child run finishing redraws the step that waits on it, with its result a
   await waitFor(() => expect(children().querySelector('.workflows-children-head')!.textContent).toBe('Child runs · 1 of 1 finished'))
   const row = childRows()[0]!
   expect(within(row).getByText('Failed')).toBeTruthy()
+  expect(row.querySelector('.workflows-child-usage')!.textContent).toBe('$0.42 · 3 turns · 12k in, 3k out')
   expect(row.querySelector('.workflows-child-error')!.textContent).toBe("Step 'Step check': 2 problems")
   expect(screen.getByText('This step failed')).toBeTruthy()
   expect(row.querySelector('.workflows-code')).toBeNull()

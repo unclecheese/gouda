@@ -225,6 +225,7 @@ export type WorkflowChildRun = {
   /** The output of the step it finished on, cut short. */
   result: string | null
   outputs: Record<string, JsonValue> | null
+  usage: Usage
 }
 
 /** `GET /v1/workflow-runs/:id`: the run, the definition and inputs it froze when it started, and its steps. */
