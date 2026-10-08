@@ -4,9 +4,10 @@ import type { LoadedWorkflow, WorkflowLayer, WorkflowListing, WorkflowRun, Workf
 import { errorText, startRun, type WorkflowsApi } from './api.ts'
 import { pressable } from './pressable.ts'
 import { ago, statusLabel, statusTone } from './run-display.ts'
+import { TriggerCause } from './run-parts.tsx'
 import { StartDialog } from './StartDialog.tsx'
+import type { HostNavigation } from './steps/bodies.ts'
 import { TriggerRows } from './TriggerRows.tsx'
-import { rememberRun } from './view-state.ts'
 import './workflows.css'
 
 const LAYER: Record<WorkflowLayer, { label: string; title: string }> = {
@@ -24,9 +25,8 @@ export function WorkflowsSection(props: {
   worktreeId: string | null
   /** The worktree's project, whose trigger switches the section shows. */
   projectId: string | null
-  worktreeName(id: string): string | undefined
-  /** Shows the worktree's Workflows tool, on the run it last chose. */
-  onOpenRun(worktreeId: string): void
+  /** Where the host takes you: a run's worktree and its Workflows tool. */
+  navigation: HostNavigation
 }) {
   const [listing, setListing] = createSignal<WorkflowListing | null>(null)
   const [loading, setLoading] = createSignal(false)
@@ -106,10 +106,7 @@ export function WorkflowsSection(props: {
   // A deleted worktree takes its runs with it.
   onCleanup(props.api.on('worktrees:changed', () => void loadRecent()))
 
-  const open = (run: Pick<WorkflowRun, 'id' | 'worktreeId'>) => {
-    rememberRun(run.worktreeId, run.id)
-    props.onOpenRun(run.worktreeId)
-  }
+  const open = (run: Pick<WorkflowRun, 'id' | 'worktreeId'>) => props.navigation.openRun?.(run.worktreeId, run.id)
 
   // Refusals land in the dialog, which stays open to fix them.
   const start = async (workflow: LoadedWorkflow, inputs: Record<string, WorkflowValue>) => {
@@ -192,8 +189,8 @@ export function WorkflowsSection(props: {
                     <StatusDot tone={statusTone(run.status)} title={statusLabel(run.status)} />
                     <span class="workflows-row-name">{run.name}</span>
                     <span class="workflows-row-meta">
-                      <Show when={run.trigger}>{(trigger) => <span class="workflows-cause" title="Started by a trigger">{trigger().cause}</span>}</Show>
-                      <span>{props.worktreeName(run.worktreeId) ?? ''}</span>
+                      <TriggerCause trigger={run.trigger} />
+                      <span>{props.navigation.worktreeName?.(run.worktreeId) ?? ''}</span>
                       <span>{statusLabel(run.status)}</span>
                       <span>{ago(run.createdAt, Date.now())}</span>
                     </span>

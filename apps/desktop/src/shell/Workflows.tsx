@@ -7,7 +7,7 @@ import type { LoadedWorkflow, WorkflowValue } from '@gouda/plugin-workflows/cont
 import { startRun } from '@gouda/plugin-workflows/client/api.ts'
 import { workflowCommands } from '@gouda/plugin-workflows/client/commands.ts'
 import { StartDialog } from '@gouda/plugin-workflows/client/StartDialog.tsx'
-import type { StepSessions } from '@gouda/plugin-workflows/client/steps/bodies.ts'
+import type { HostNavigation, StepSessions } from '@gouda/plugin-workflows/client/steps/bodies.ts'
 import { rememberRun } from '@gouda/plugin-workflows/client/view-state.ts'
 import { WorkflowsSection } from '@gouda/plugin-workflows/client/WorkflowsSection.tsx'
 import { WorkflowsTool as Tool } from '@gouda/plugin-workflows/client/WorkflowsTool.tsx'
@@ -37,6 +37,13 @@ export function openWorkflowRun(app: App, worktreeId: string, runId?: string): v
   app.setUi({ tool: 'workflows', section: null })
 }
 
+/** Where a workflow's runs and worktrees take you in the shell. */
+const hostNavigation = (app: App): HostNavigation => ({
+  openRun: (worktreeId, runId) => openWorkflowRun(app, worktreeId, runId),
+  worktreeName: (worktreeId) => worktreeOf(app, worktreeId)?.name,
+  openWorktree: (worktreeId) => openWorktree(app, worktreeId),
+})
+
 export function Workflows() {
   const app = useApp()
   return (
@@ -44,8 +51,7 @@ export function Workflows() {
       api={app.api}
       worktreeId={app.worktree()?.id ?? null}
       projectId={app.worktree()?.projectId ?? null}
-      worktreeName={(id) => worktreeOf(app, id)?.name}
-      onOpenRun={(worktreeId) => openWorkflowRun(app, worktreeId)}
+      navigation={hostNavigation(app)}
     />
   )
 }
@@ -82,9 +88,7 @@ export function WorkflowsTool(props: { transcripts: Transcripts }) {
           api={app.api}
           worktreeId={id}
           sessions={sessions}
-          onOpenRun={(worktreeId, runId) => openWorkflowRun(app, worktreeId, runId)}
-          worktreeName={(worktreeId) => worktreeOf(app, worktreeId)?.name}
-          onOpenWorktree={(worktreeId) => openWorktree(app, worktreeId)}
+          navigation={hostNavigation(app)}
           onError={app.fail}
         />
       )}
