@@ -16,6 +16,8 @@ export function Transcript(props: {
   session: Session
   root: string
   records: AgentEventRecord[]
+  /** The worktree's files, relative to `root`; a relative path in Claude's text is linked when it's one of them. */
+  files?: ReadonlySet<string>
   onAnswer(requestId: string, resolution: RequestResolution): void
   /** A file link was clicked. */
   onPeek(target: PeekTarget): void
@@ -50,6 +52,8 @@ export function Transcript(props: {
     else if (/^https?:/i.test(link.getAttribute('href') ?? '')) props.onOpenUrl(link.getAttribute('href')!)
   }
 
+  const resolve = (relative: string) => (props.files?.has(relative) ? `${props.root}/${relative}` : undefined)
+
   const lastAgentEnd = () => {
     const last = blocks().at(-1)
     return last?.kind === 'agent' && last.endedAt ? last : null
@@ -77,7 +81,7 @@ export function Transcript(props: {
                     <>
                       <span class="speaker" data-agent>claude</span>
                       <For each={agent().items}>
-                        {(item) => <Item item={item} root={props.root} live={live()?.requestId} onAnswer={props.onAnswer} />}
+                        {(item) => <Item item={item} root={props.root} resolve={resolve} live={live()?.requestId} onAnswer={props.onAnswer} />}
                       </For>
                     </>
                   )}
@@ -113,15 +117,21 @@ export function Transcript(props: {
   )
 }
 
-function Item(props: { item: AgentItem; root: string; live: string | undefined; onAnswer(requestId: string, resolution: RequestResolution): void }) {
+function Item(props: {
+  item: AgentItem
+  root: string
+  resolve(relative: string): string | undefined
+  live: string | undefined
+  onAnswer(requestId: string, resolution: RequestResolution): void
+}) {
   return (
     <Switch>
-      <Match when={props.item.kind === 'text' && props.item}>{(item) => <Markdown class="agent-text" text={item().text} files />}</Match>
+      <Match when={props.item.kind === 'text' && props.item}>{(item) => <Markdown class="agent-text" text={item().text} files resolve={props.resolve} />}</Match>
       <Match when={props.item.kind === 'reasoning' && props.item}>
         {(item) => (
           <details class="reasoning">
             <summary>thinking</summary>
-            <Markdown text={item().text} files />
+            <Markdown text={item().text} files resolve={props.resolve} />
           </details>
         )}
       </Match>
@@ -183,6 +193,13 @@ function Item(props: { item: AgentItem; root: string; live: string | undefined; 
 function ToolRow(props: { tool: AgentToolCall; root: string }) {
   const [open, setOpen] = createSignal(false)
   const detail = () => props.tool.output ?? props.tool.input
+  const file = () => {
+    const path = props.tool.filePath
+    return path && (path.startsWith('/') || path.startsWith('~/') ? path : `${props.root}/${path}`)
+  }
+  const toggle = (event: MouseEvent) => {
+    if (!(event.target as Element).closest('a') && detail()) setOpen(!open())
+  }
   return (
     <>
       <div
@@ -190,11 +207,17 @@ function ToolRow(props: { tool: AgentToolCall; root: string }) {
         data-status={props.tool.status ?? 'completed'}
         data-expandable={detail() ? '' : undefined}
         title={props.tool.title}
-        onClick={() => detail() && setOpen(!open())}
+        onClick={toggle}
       >
         <span class="dot">●</span>
         <span class="verb">{toolVerb(props.tool)}</span>
-        <span class="subject">{toolSubject(props.tool, props.root)}</span>
+        <span class="subject">
+          <Show when={file()} fallback={toolSubject(props.tool, props.root)}>
+            {(path) => (
+              <a class="file-link" href="#" data-path={path()} data-line={props.tool.line}>{toolSubject(props.tool, props.root)}</a>
+            )}
+          </Show>
+        </span>
         <span class="meta">
           <Show when={props.tool.additions != null}>
             <span class="add">+{props.tool.additions}</span>

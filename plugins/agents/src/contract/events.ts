@@ -27,7 +27,11 @@ export type AgentToolCall = {
   /** Lines added and removed, summed across the call's file changes. */
   additions?: number
   deletions?: number
+  /** What the row is about: a file, folder, command, pattern or URL. */
   path?: string
+  /** The file the call reads or writes, when it names one, and the 1-based line it points at. */
+  filePath?: string
+  line?: number
   /** The row's own verb and subject, for a call that names them rather than leaving them to its kind and path. */
   verb?: string
   subject?: string

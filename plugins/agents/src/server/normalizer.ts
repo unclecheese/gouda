@@ -67,6 +67,18 @@ const toolPath = (update: { locations?: readonly ToolCallLocation[] | null; rawI
   return undefined
 }
 
+/**
+ * The file a call reads or writes, and the line it points at: a `file_path` or `notebook_path`
+ * parameter, or a location. A search's locations are the folders it searched, so they don't count.
+ */
+const toolFile = (update: { kind?: string | null; locations?: readonly ToolCallLocation[] | null; rawInput?: unknown }) => {
+  const input = asRecord(update.rawInput)
+  const named = [input?.file_path, input?.notebook_path].find((value): value is string => typeof value === 'string' && value !== '')
+  const location = update.kind === 'search' ? undefined : update.locations?.find((l) => !named || l.path === named)
+  const filePath = named ?? location?.path
+  return filePath ? { filePath, ...(location?.line != null ? { line: location.line } : {}) } : {}
+}
+
 function toolStatus(status: string | null | undefined): AgentToolCall['status'] {
   if (status === 'completed') return 'completed'
   if (status === 'failed') return 'failed'
@@ -156,6 +168,7 @@ export function normalizeAcpUpdate(update: SessionUpdate): AgentEvent[] {
             input: toolInput(update.rawInput),
             output: text || undefined,
             ...(path ? { path } : {}),
+            ...toolFile(update),
             ...(changes.length ? { additions, deletions } : {}),
           },
         },

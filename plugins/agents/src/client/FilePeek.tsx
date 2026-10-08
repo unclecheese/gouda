@@ -1,7 +1,8 @@
-import { createEffect, createMemo, createSignal, Match, on, onCleanup, Switch } from 'solid-js'
+import { createEffect, createMemo, createSignal, Match, on, onCleanup, Show, Switch } from 'solid-js'
 import type { LocalFile } from '@gouda/plugin-editor/contract/editor.ts'
 import { CodeEditor, type CodeViewState } from '@gouda/ui/code-editor/CodeEditor.tsx'
 import { CodeDocument } from '@gouda/ui/code-editor/document.ts'
+import { lineRange } from '@gouda/ui/code-editor/line-range.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
 import { IconButton } from '@gouda/ui/kit.tsx'
 import type { Peek } from './peek.ts'
@@ -9,10 +10,15 @@ import type { Peek } from './peek.ts'
 const MIN_WIDTH = 280
 const KEY_STEP = 16
 
-/** A read-only view of one local file beside the transcript, or why it can't be shown. */
+/**
+ * A read-only view of one local file beside the transcript, with the lines Claude pointed at
+ * highlighted, or why it can't be shown. A file in `worktreeId` can be opened in the Editor.
+ */
 export function FilePeek(props: {
   peek: Peek
+  worktreeId: string
   read(path: string): Promise<LocalFile>
+  onOpenInEditor(path: string, line?: number): void
   onClose(): void
   onReload(): void
   onBack(): void
@@ -53,6 +59,17 @@ export function FilePeek(props: {
     const shown = file()
     return shown && new CodeDocument(shown.realPath, { text: shown.text, path: shown.realPath, save: async () => {} })
   })
+
+  // A reload keeps the target, so the range scrolls into view once per target and a reload keeps the reader's place.
+  const target = createMemo(() => props.peek.target)
+  const range = createMemo(() => {
+    const { line, endLine } = target()
+    return line ? lineRange(line, endLine) : []
+  })
+  const editable = () => {
+    const shown = file()
+    return shown?.inWorktree === props.worktreeId ? shown.relativePath : undefined
+  }
 
   const [dragged, setDragged] = createSignal<number | null>(null)
   const width = () => dragged() ?? props.width
@@ -101,6 +118,9 @@ export function FilePeek(props: {
         <IconButton icon="chevron-left" title="Back" size={13} disabled={!props.peek.canGoBack} onClick={() => props.onBack()} />
         <IconButton icon="chevron-right" title="Forward" size={13} disabled={!props.peek.canGoForward} onClick={() => props.onForward()} />
         <span class="file-peek-path" title={path()}>{path()}</span>
+        <Show when={editable()}>
+          {(relative) => <IconButton icon="editor" title="Open in editor" size={13} onClick={() => props.onOpenInEditor(relative(), target().line)} />}
+        </Show>
         <IconButton icon="refresh" title="Reload" size={13} onClick={() => props.onReload()} />
         <IconButton icon="folder" title="Reveal in Finder" size={13} disabled={!file()} onClick={() => props.onReveal(file()!.realPath)} />
         <IconButton icon="copy" title="Copy path" size={13} onClick={() => void navigator.clipboard?.writeText(path()).catch(() => {})} />
@@ -108,7 +128,7 @@ export function FilePeek(props: {
       </div>
       <Switch>
         <Match when={error()}>{(message) => <div class="file-peek-message">{message()}</div>}</Match>
-        <Match when={document()}>{(shown) => <CodeEditor document={shown()} label={`Contents of ${path()}`} readOnly viewState={viewStates} />}</Match>
+        <Match when={document()}>{(shown) => <CodeEditor document={shown()} label={`Contents of ${path()}`} extensions={range()} readOnly viewState={viewStates} />}</Match>
       </Switch>
     </aside>
   )

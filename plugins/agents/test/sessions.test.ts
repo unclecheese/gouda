@@ -53,6 +53,23 @@ test('tool calls fold their updates and carry diff stats', async () => {
   expect(events).toContainEqual(expect.objectContaining({ type: 'file_change', path: 'src/a.ts', changeId: 't2' }))
 })
 
+test('a tool call keeps a file path, and its line, only when it names a file', async () => {
+  ;({ svc } = await bootWithAgents())
+  const session = await newSession(svc, await primaryWorktree(svc))
+  const events = await turn(svc, session.id, 'files')
+  const tools = events.flatMap((e) => (e.type === 'tool' ? [e.tool] : []))
+  expect(tools.map((t) => [t.id, t.filePath ?? null, t.line ?? null])).toEqual([
+    ['f1', '/tmp/q.sql', 3],
+    ['f2', '/repo/src/a.ts', 7],
+    ['f3', '/repo/nb.ipynb', null],
+    ['f4', null, null],
+    ['f5', null, null],
+    ['f6', null, null],
+    ['f7', null, null],
+  ])
+  expect(tools.map((t) => t.path)).toEqual(['/tmp/q.sql', '/repo/src/a.ts', '/repo/nb.ipynb', 'cat /tmp/q.sql', '/repo/src', '/repo/src', 'https://example.com/a.ts'])
+})
+
 test('plans are recorded', async () => {
   ;({ svc } = await bootWithAgents())
   const session = await newSession(svc, await primaryWorktree(svc))

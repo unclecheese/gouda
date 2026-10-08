@@ -9,6 +9,7 @@ import { WorkflowsSection } from '@gouda/plugin-workflows/client/WorkflowsSectio
 import { WorkflowsTool as Tool } from '@gouda/plugin-workflows/client/WorkflowsTool.tsx'
 import { useApp, type App } from '../state/app.tsx'
 import { openExternal } from '../state/dialogs.ts'
+import { createWorktreeFiles } from '../state/worktree-files.ts'
 
 const worktreeOf = (app: App, id: string) => app.data.worktrees.find((w) => w.id === id)
 
@@ -37,6 +38,7 @@ export function Workflows() {
 
 export function WorkflowsTool(props: { transcripts: Transcripts }) {
   const app = useApp()
+  const files = createWorktreeFiles(app, () => app.worktree()?.id)
   const open = (session: Session) => {
     app.setUi('sessionByWorktree', session.worktreeId, session.id)
     app.setUi({ tool: 'agent', section: null })
@@ -48,6 +50,7 @@ export function WorkflowsTool(props: { transcripts: Transcripts }) {
         session={session}
         root={worktreeOf(app, session.worktreeId)?.path ?? ''}
         records={props.transcripts.records(session.id)}
+        files={session.worktreeId === app.worktree()?.id ? files() : undefined}
         onAnswer={(requestId, resolution) => void answerRequest(app.api, session.id, requestId, resolution).catch(app.fail)}
         onPeek={(target) => {
           app.peeks.open(session.worktreeId, target)

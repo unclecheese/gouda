@@ -17,8 +17,11 @@ export function AgentView(props: {
   api: AgentsApi
   transcripts: Transcripts
   drafts: Drafts
+  worktreeId: string
   worktreeName: string
   worktreePath: string
+  /** The worktree's files, relative to its folder, for linking relative paths. */
+  worktreeFiles?: ReadonlySet<string>
   sessions: Session[]
   activeId: string | null
   onSelect(id: string): void
@@ -35,6 +38,8 @@ export function AgentView(props: {
   onPeekForward(): void
   /** Reads a file for the peek by absolute or `~/` path. */
   readFile(path: string): Promise<LocalFile>
+  /** Opens a file in the worktree, by its relative path, in the Editor. */
+  onOpenInEditor(path: string, line?: number): void
   onReveal(path: string): void
   /** The peek's width in pixels on this device, or null for the default. */
   peekWidth: number | null
@@ -57,7 +62,7 @@ export function AgentView(props: {
 
   const [written, setWritten] = createSignal<{ path: string } | null>(null)
   onCleanup(props.api.on('agents:event', ({ event }: AgentEventRecord) => {
-    if (event.type === 'tool' && event.tool.kind === 'edit' && event.tool.status === 'completed' && event.tool.path) setWritten({ path: event.tool.path })
+    if (event.type === 'tool' && event.tool.kind === 'edit' && event.tool.status === 'completed' && event.tool.filePath) setWritten({ path: event.tool.filePath })
   }))
 
   const send = async (text: string) => {
@@ -107,6 +112,7 @@ export function AgentView(props: {
               <Transcript
                 session={session}
                 root={props.worktreePath}
+                files={props.worktreeFiles}
                 records={props.transcripts.records(session.id)}
                 onAnswer={answer}
                 onPeek={props.onPeek}
@@ -116,7 +122,9 @@ export function AgentView(props: {
                 {(peek) => (
                   <FilePeek
                     peek={peek()}
+                    worktreeId={props.worktreeId}
                     read={props.readFile}
+                    onOpenInEditor={props.onOpenInEditor}
                     onClose={props.onClosePeek}
                     onReload={props.onReloadPeek}
                     onBack={props.onPeekBack}

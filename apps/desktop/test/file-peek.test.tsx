@@ -156,14 +156,14 @@ test("Claude finishing a Write or Edit of the open file reads it again, and Relo
   const reads = peekReads(fake.calls, '/private/tmp/scratch/query.sql')
 
   fake.routes[peekPath('/private/tmp/scratch/query.sql')] = file('/private/tmp/scratch/query.sql', 'select 2;\n')
-  fake.emit('agents:event', toolRow({ status: 'running', path: '/private/tmp/scratch/query.sql' }))
-  fake.emit('agents:event', toolRow({ status: 'completed', path: '/private/tmp/scratch/other.sql' }))
-  fake.emit('agents:event', toolRow({ kind: 'read', title: 'Read', status: 'completed', path: '/private/tmp/scratch/query.sql' }))
+  fake.emit('agents:event', toolRow({ status: 'running', filePath: '/private/tmp/scratch/query.sql' }))
+  fake.emit('agents:event', toolRow({ status: 'completed', filePath: '/private/tmp/scratch/other.sql' }))
+  fake.emit('agents:event', toolRow({ kind: 'read', title: 'Read', status: 'completed', filePath: '/private/tmp/scratch/query.sql' }))
   await settle()
   expect(peekReads(fake.calls, '/private/tmp/scratch/query.sql')).toBe(reads)
   expect(peekText()).toBe('select 1;\n')
 
-  fake.emit('agents:event', toolRow({ status: 'completed', path: '/private/tmp/scratch/query.sql' }))
+  fake.emit('agents:event', toolRow({ status: 'completed', filePath: '/private/tmp/scratch/query.sql' }))
   await waitFor(() => expect(peekText()).toBe('select 2;\n'))
 
   fake.routes[peekPath('/private/tmp/scratch/query.sql')] = file('/private/tmp/scratch/query.sql', 'select 3;\n')
