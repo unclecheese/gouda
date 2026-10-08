@@ -1,6 +1,6 @@
 export const SCRATCHPAD_SLUG = 'scratchpad'
 
-export type NoteAuthor = 'user' | 'agent' | 'workflow'
+export type NoteAuthor = 'user' | 'agent' | 'claude' | 'workflow'
 export type NoteKind = 'scratch' | 'plan' | 'finding' | 'handoff'
 export type NoteScope = 'worktree' | 'project' | 'global'
 

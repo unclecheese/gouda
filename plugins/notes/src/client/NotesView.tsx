@@ -8,7 +8,7 @@ import './notes.css'
 
 const SCOPES: NoteScope[] = ['worktree', 'project', 'global']
 const NEW_NOTE_LABEL: Record<NoteScope, string> = { worktree: 'New worktree note', project: 'New project note', global: 'New note for everywhere' }
-const AUTHOR_LABEL: Record<NoteAuthor, string> = { user: '', agent: 'By agent', workflow: 'From a workflow' }
+const AUTHOR_LABEL: Record<NoteAuthor, string> = { user: '', agent: 'By agent', claude: 'By Claude', workflow: 'From a workflow' }
 
 type Row = { note: NoteSummary; virtual?: boolean }
 

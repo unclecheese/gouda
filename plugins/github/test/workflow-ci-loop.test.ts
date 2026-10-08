@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import type { Session, Worktree } from '@gouda/protocol/domain.ts'
 import { agentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
-import { FAKE_AGENT, promptsReceived, sessionState } from '@gouda/plugin-agents/test/support.ts'
+import { FAKE_AGENT, promptsReceived, sessionStarts, sessionState } from '@gouda/plugin-agents/test/support.ts'
 import type { WorkflowRunDetail } from '@gouda/plugin-workflows/contract.ts'
 import { workflowsPlugin } from '@gouda/plugin-workflows/server/plugin.ts'
 import { waitFor } from '@gouda/server/test/helpers.ts'
@@ -113,6 +113,7 @@ test('a ci-loop resumes the same session with the failing checks until they go g
   const prompts = promptsReceived(agentState)
   expect(prompts.map((p) => p.text)).toEqual([`echo pushed a fix\n\n${FAILING}`, `echo pushed a fix\n\n${FAILING}`])
   expect(new Set(prompts.map((p) => p.sessionId)).size).toBe(1)
+  expect(sessionStarts(agentState).map((s) => s.mcpServers.map((m) => m.name))).toEqual([['gouda']])
   expect(await sessions()).toEqual([expect.objectContaining({
     id: step!.sessionId, title: 'Fix the checks · Fix CI', origin: { kind: 'workflow', runId: run.id, stepId: 'fix' },
   })])
