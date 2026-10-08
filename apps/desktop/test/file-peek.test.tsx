@@ -5,6 +5,7 @@ import type { AgentEventRecord, AgentToolCall } from '@gouda/plugin-agents/contr
 import type { LocalFile } from '@gouda/plugin-editor/contract/editor.ts'
 import { codeEditor } from '@gouda/ui/code-editor/testing.ts'
 import { ApiError } from '../src/api/client.ts'
+import { useApp, type App } from '../src/state/app.tsx'
 import { mountShell, worktree } from './editor-support.tsx'
 
 const opener = vi.hoisted(() => ({ openUrl: vi.fn(), revealItemInDir: vi.fn() }))
@@ -169,6 +170,29 @@ test("Claude finishing a Write or Edit of the open file reads it again, and Relo
   fake.routes[peekPath('/private/tmp/scratch/query.sql')] = file('/private/tmp/scratch/query.sql', 'select 3;\n')
   fireEvent.click(peek().getByTitle('Reload'))
   await waitFor(() => expect(peekText()).toBe('select 3;\n'))
+})
+
+test('another worktree’s peek changing leaves this one alone', async () => {
+  let app!: App
+  const fake = mountShell({
+    '/v1/sessions': [session],
+    '/v1/sessions/s1/events': said(MESSAGE),
+    '/v1/sessions/s1/commands': [],
+    [peekPath('/private/tmp/scratch/query.sql')]: file('/private/tmp/scratch/query.sql', 'select 1;\n'),
+  }, {
+    inside: () => {
+      app = useApp()
+      return null
+    },
+  })
+  await openPeek('/private/tmp/scratch/query.sql')
+  await waitFor(() => expect(peekText()).toBe('select 1;\n'))
+  const reads = peekReads(fake.calls, '/private/tmp/scratch/query.sql')
+
+  app.peeks.open('w2', { path: '/tmp/plan.md' })
+  app.peeks.close('w2')
+  await settle()
+  expect(peekReads(fake.calls, '/private/tmp/scratch/query.sql')).toBe(reads)
 })
 
 test('Back and Forward step through the files the peek showed, and opening a file drops the ones ahead', async () => {

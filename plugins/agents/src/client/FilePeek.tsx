@@ -5,7 +5,7 @@ import { CodeDocument } from '@gouda/ui/code-editor/document.ts'
 import { lineRange } from '@gouda/ui/code-editor/line-range.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
 import { IconButton } from '@gouda/ui/kit.tsx'
-import type { Peek } from './peek.ts'
+import type { Peek, PeekControls } from './peek.ts'
 
 const MIN_WIDTH = 280
 const KEY_STEP = 16
@@ -16,19 +16,10 @@ const KEY_STEP = 16
  */
 export function FilePeek(props: {
   peek: Peek
+  controls: PeekControls
   worktreeId: string
-  read(path: string): Promise<LocalFile>
-  onOpenInEditor(path: string, line?: number): void
-  onClose(): void
-  onReload(): void
-  onBack(): void
-  onForward(): void
-  onReveal(path: string): void
   /** The latest file Claude finished writing; the peek reloads when it's the one shown. */
   written: { path: string } | null
-  /** The width in pixels, or null for the default. */
-  width: number | null
-  onResize(width: number): void
 }) {
   let aside!: HTMLElement
   const [file, setFile] = createSignal<LocalFile | null>(null)
@@ -40,7 +31,7 @@ export function FilePeek(props: {
     onCleanup(() => (current = false))
     if (peek.target.path !== previous?.target.path) setFile(null)
     setError(null)
-    props.read(peek.target.path).then(
+    props.controls.read(peek.target.path).then(
       (next) => current && setFile(next),
       (failure: unknown) => {
         if (!current) return
@@ -51,7 +42,7 @@ export function FilePeek(props: {
   }))
 
   createEffect(on(() => props.written, (written) => {
-    if (written && [props.peek.target.path, file()?.path, file()?.realPath].includes(written.path)) props.onReload()
+    if (written && [props.peek.target.path, file()?.path, file()?.realPath].includes(written.path)) props.controls.reload()
   }, { defer: true }))
 
   const path = () => file()?.path ?? props.peek.target.path
@@ -72,7 +63,7 @@ export function FilePeek(props: {
   }
 
   const [dragged, setDragged] = createSignal<number | null>(null)
-  const width = () => dragged() ?? props.width
+  const width = () => dragged() ?? props.controls.width()
   const shownWidth = () => width() ?? aside.getBoundingClientRect().width
   let stopDrag: (() => void) | undefined
   onCleanup(() => stopDrag?.())
@@ -84,7 +75,7 @@ export function FilePeek(props: {
     const move = (moved: MouseEvent) => setDragged(widthAt(moved.clientX))
     const up = (released: MouseEvent) => {
       stopDrag?.()
-      props.onResize(widthAt(released.clientX))
+      props.controls.setWidth(widthAt(released.clientX))
     }
     stopDrag = () => {
       window.removeEventListener('mousemove', move)
@@ -99,7 +90,7 @@ export function FilePeek(props: {
     const by = event.key === 'ArrowLeft' ? KEY_STEP : event.key === 'ArrowRight' ? -KEY_STEP : 0
     if (!by) return
     event.preventDefault()
-    props.onResize(Math.max(MIN_WIDTH, Math.round(shownWidth() + by)))
+    props.controls.setWidth(Math.max(MIN_WIDTH, Math.round(shownWidth() + by)))
   }
 
   return (
@@ -115,16 +106,16 @@ export function FilePeek(props: {
         onKeyDown={onHandleKey}
       />
       <div class="file-peek-head">
-        <IconButton icon="chevron-left" title="Back" size={13} disabled={!props.peek.canGoBack} onClick={() => props.onBack()} />
-        <IconButton icon="chevron-right" title="Forward" size={13} disabled={!props.peek.canGoForward} onClick={() => props.onForward()} />
+        <IconButton icon="chevron-left" title="Back" size={13} disabled={!props.peek.canGoBack} onClick={() => props.controls.back()} />
+        <IconButton icon="chevron-right" title="Forward" size={13} disabled={!props.peek.canGoForward} onClick={() => props.controls.forward()} />
         <span class="file-peek-path" title={path()}>{path()}</span>
         <Show when={editable()}>
-          {(relative) => <IconButton icon="editor" title="Open in editor" size={13} onClick={() => props.onOpenInEditor(relative(), target().line)} />}
+          {(relative) => <IconButton icon="editor" title="Open in editor" size={13} onClick={() => props.controls.openInEditor(relative(), target().line)} />}
         </Show>
-        <IconButton icon="refresh" title="Reload" size={13} onClick={() => props.onReload()} />
-        <IconButton icon="folder" title="Reveal in Finder" size={13} disabled={!file()} onClick={() => props.onReveal(file()!.realPath)} />
+        <IconButton icon="refresh" title="Reload" size={13} onClick={() => props.controls.reload()} />
+        <IconButton icon="folder" title="Reveal in Finder" size={13} disabled={!file()} onClick={() => props.controls.reveal(file()!.realPath)} />
         <IconButton icon="copy" title="Copy path" size={13} onClick={() => void navigator.clipboard?.writeText(path()).catch(() => {})} />
-        <IconButton icon="x" title="Close" size={13} onClick={() => props.onClose()} />
+        <IconButton icon="x" title="Close" size={13} onClick={() => props.controls.close()} />
       </div>
       <Switch>
         <Match when={error()}>{(message) => <div class="file-peek-message">{message()}</div>}</Match>
