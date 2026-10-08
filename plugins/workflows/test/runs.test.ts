@@ -200,6 +200,7 @@ test('the catalog lists every kind with its description, and the host checks a c
   expect(catalog.kinds.map((kind) => [kind.id, kind.pluginId, kind.describe.label])).toEqual([
     ['agent', null, 'Ask an agent'],
     ['decide', null, 'Ask AI to decide'],
+    ['if', null, 'If / otherwise'],
     ['gate-human', null, 'Wait for a person'],
     ['gate-policy', null, 'Check a policy'],
     ['ci-loop', null, 'Fix the checks'],
