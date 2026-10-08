@@ -1,8 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import type { Project, Worktree } from '@gouda/protocol/domain.ts'
+import type { Project, Session, Worktree } from '@gouda/protocol/domain.ts'
 import type { WorkflowNotice, WorkflowRun, WorkflowRunDetail, WorkflowStep } from '@gouda/plugin-workflows/contract.ts'
 import { forgetRuns } from '@gouda/plugin-workflows/client/view-state.ts'
+import { ApiError } from '@gouda/ui/errors.ts'
 import { StaticServiceProvider } from '../src/api/service.tsx'
 import { AppProvider } from '../src/state/app.tsx'
 import { playNeedsInputChime } from '../src/state/chime.ts'
@@ -89,7 +90,7 @@ test('Reject asks "Reject?" before it answers', async () => {
 })
 
 test('an answer that lost to another one says so', async () => {
-  mount({ 'POST /v1/workflow-runs/r1/gate': new Error('This gate was already answered.') })
+  mount({ 'POST /v1/workflow-runs/r1/gate': new ApiError(409, 'gate_resolved', 'This gate was already answered.') })
   fireEvent.click(await screen.findByRole('button', { name: 'Approve' }))
   await screen.findByText('This gate was already answered.')
 })
@@ -126,4 +127,17 @@ test('a gate stays quiet when the needs-input sound is off', async () => {
   fake.emit('workflows:notice', notice('gate', 'Ship needs you: Approve the release'))
   expect(playNeedsInputChime).not.toHaveBeenCalled()
   await screen.findByText('Ship needs you: Approve the release')
+})
+
+test('a workflow session that stops to ask chimes once, for the run’s notice and not again for the session', async () => {
+  const asking: Session = {
+    id: 's1', worktreeId: 'w1', title: 'Plan · Ship', harness: 'claude', acpSessionId: null, state: 'running', order: 0, createdAt: 0, closedAt: null,
+    origin: { kind: 'workflow', runId: 'r1', stepId: 'plan' },
+  }
+  const fake = mount({ '/v1/sessions': [asking] })
+  await screen.findByText('Waiting for you.')
+
+  fake.emit('agents:session', { ...asking, state: 'needs_input' })
+  fake.emit('workflows:notice', { ...notice('gate', 'Ship needs you: Plan'), stepId: 'plan' })
+  expect(playNeedsInputChime).toHaveBeenCalledTimes(1)
 })
