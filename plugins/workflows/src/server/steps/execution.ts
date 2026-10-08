@@ -25,9 +25,13 @@ type ExecutionServices = {
   isolate(run: RunRecord, def: WorkflowStepDef, signal: AbortSignal): Promise<IsolatedWorktree>
 }
 
-/** An isolated step's output, with the worktree it worked in: added to its structured object, or beside its text as `result`. */
+/**
+ * An isolated step's output, with the worktree it worked in: added to its structured object, or beside its
+ * text as `result`. A step stopped at a limit after its turn keeps what the turn put out the same way.
+ */
 function withWorktree(outcome: StepHandlerOutcome, worktree: IsolatedWorktree): StepHandlerOutcome {
-  if (outcome.status !== 'done') return outcome
+  const output = outcome.status === 'done' || (outcome.status === 'safety-rail' && (outcome.result !== undefined || outcome.structured !== undefined))
+  if (!output) return outcome
   const { structured } = outcome
   const object = structured != null && typeof structured === 'object' && !Array.isArray(structured)
   return { ...outcome, structured: object ? { ...structured, ...worktree } : { result: structured ?? outcome.result ?? null, ...worktree } }

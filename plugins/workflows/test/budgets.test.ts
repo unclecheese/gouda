@@ -244,6 +244,25 @@ test('what a turn turns out to have spent once it has ended adds to its step, ev
   expect(sent(agentState)).toEqual(['echo two'])
 })
 
+test('a step whose turn takes it over a limit stops at the rail with what the turn put out, and a child stopped so reports its outputs', async () => {
+  const { write, start, settled, read } = await boot({ agents: true, agentEnv: SPEND })
+  write('kid', flow('Kid', `${agentStep('b', 'json {\\"file\\":\\"b.txt\\"}', `schema_json = '{"type":"object"}'\nbudget = { max_cost_usd = 0.2 }`)}
+[[outputs]]
+name = "file"
+schema_json = '{"type":"string"}'
+from = { step = "b", pointer = "/file" }
+`))
+  write('root', flow('Root', childStep('kid', 'kid')))
+
+  const root = await settled(await start('repo:root'))
+
+  const kid = await read(root.children[0]!.runId)
+  expect(kid.steps[0]).toMatchObject({ status: 'safety-rail', error: 'Step budget reached: $0.25 of $0.20.', structured: { file: 'b.txt' }, result: expect.stringContaining('b.txt') })
+  expect(kid).toMatchObject({ status: 'safety-rail', outputs: { file: 'b.txt' } })
+  expect(root.children[0]!.outputs).toEqual({ file: 'b.txt' })
+  expect(root.steps[0]).toMatchObject({ status: 'failed', structured: { child: { status: 'safety-rail', outputs: { file: 'b.txt' } } } })
+})
+
 describe('a tree of runs', () => {
   test('adds each child run’s spend to every run above it and to the step that started it', async () => {
     const { write, start, settled, read } = await boot({ agents: true, agentEnv: SPEND })

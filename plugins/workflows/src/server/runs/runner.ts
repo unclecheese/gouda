@@ -332,7 +332,9 @@ export class WorkflowRunner {
     // A run that finished with failures still finished: nothing of it is left going to stop.
     const stopped = status !== 'done' && status !== 'completed-with-failures'
     if (stopped) this.#termination.halt(runId, error ?? 'The run stopped.')
-    this.state.setRun(runId, { status, error: error ?? null })
+    // A run stopped at a limit still says what its steps got as far as, for the run that started it to read.
+    const outputs = status === 'safety-rail' ? collectOutputs(run.def, this.state.steps(runId), true) : undefined
+    this.state.setRun(runId, { status, error: error ?? null, ...(outputs ? { outputs } : {}) })
     this.#stopSessions(runId)
     // Whatever stops a run stops the child runs its steps started.
     if (stopped) await this.#termination.cancelChildren(runId, error ?? 'The run stopped.')
