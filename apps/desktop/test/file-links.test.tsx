@@ -56,12 +56,17 @@ test('worktree-relative paths are linked only when the worktree has that file', 
   expect(document.querySelector('.agent-text')!.textContent).toContain('src/missing.ts')
 })
 
-test('a line range opens the peek with those lines highlighted', async () => {
-  mount('Look at `src/a.ts:3-4`.')
+test('a line range opens the peek with those lines highlighted, and they stay highlighted through a reload', async () => {
+  const fake = mount('Look at `src/a.ts:3-4`.')
   await waitFor(() => expect(links().length).toBe(1))
   fireEvent.click(links()[0]!)
   await waitFor(() => expect(codeEditor(peekPanel()).text()).toBe(TEXT))
   await waitFor(() => expect(highlighted()).toEqual(['three', 'four']))
+
+  fake.routes[peekPath('/code/alpha/src/a.ts')] = { ...file('/code/alpha/src/a.ts', 'w1', 'src/a.ts'), text: `zero\n${TEXT}` }
+  fireEvent.click(peek().getByTitle('Reload'))
+  await waitFor(() => expect(codeEditor(peekPanel()).text()).toBe(`zero\n${TEXT}`))
+  expect(highlighted()).toEqual(['two', 'three'])
 })
 
 test('a single line highlights just that line, and no suffix highlights nothing', async () => {
