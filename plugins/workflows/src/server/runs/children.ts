@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { messageOf } from '@gouda/ui/errors.ts'
 import {
   cancelledOutcome,
+  type ForEachChild,
   type ForEachOutput,
   type JsonValue,
   type LoadedWorkflow,
@@ -18,11 +20,12 @@ import { FINISHED_STEP, TERMINAL_RUN } from '../../statuses.ts'
 import { workflowEdges } from '../../workflow-edges.ts'
 import { MISSING, readBinding } from '../bindings.ts'
 import { resolveWorkflowInputs } from '../definition.ts'
+import type { Dispatch } from '../dispatch-ledger.ts'
 import { buildRoster } from '../roster.ts'
 import { stepOutput } from '../steps/prepare.ts'
-import type { Dispatch, RunParent, RunRecord } from '../store.ts'
+import type { RunParent, RunRecord } from '../store.ts'
 import { DEFAULT_MAX_CHILDREN, findWorkflow } from '../tree.ts'
-import type { IsolatedWorktree } from './isolation.ts'
+import { ownerOf, type IsolatedWorktree, type IsolationOwner } from './isolation.ts'
 import { retryRecord } from './retry.ts'
 import type { RunState } from './state.ts'
 
@@ -51,17 +54,28 @@ type ChildServices = {
   /** Records a step's outcome the way a handler's is recorded. */
   persist(run: RunRecord, step: WorkflowStep, def: WorkflowStepDef, outcome: StepHandlerOutcome): Promise<void>
   tick(runId: string): void
-  /** The ready worktree an isolated child runs in, `key` naming the For-each item. Throws with the reason when it can't be made. */
-  isolate(run: RunRecord, def: WorkflowStepDef, key: string | null, signal: AbortSignal): Promise<IsolatedWorktree>
+  /** The ready worktree an isolated child runs in, branched from `worktreeId`. Throws with the reason when it can't be made. */
+  isolate(worktreeId: string, owner: IsolationOwner, signal: AbortSignal): Promise<IsolatedWorktree>
 }
 
 const hash = (text: string): string => createHash('sha256').update(text).digest('hex')
+
+/** A child run as its parent step's output names it, with `result` after its status when given, since templates render it in this order. */
+const childSummary = (child: RunRecord, result?: { result: string | null }) => ({
+  runId: child.id,
+  worktreeId: child.worktreeId,
+  status: child.status,
+  ...result,
+  outputs: child.outputs ?? {},
+  usage: child.usage,
+  ...(child.error ? { error: child.error } : {}),
+})
 
 /** The output of the last step that finished with nothing waiting on it, cut short. */
 function runResult(run: RunRecord, steps: readonly WorkflowStep[]): string | null {
   const waitedOn = new Set([...workflowEdges(run.def.steps).values()].flat())
   const last = steps.filter((step) => FINISHED_STEP.has(step.status) && !waitedOn.has(step.stepId)).at(-1)
-  return last ? stepOutput(last).slice(0, RESULT_CHARS) : null
+  return last ? stepOutput(last, run.def.steps.find((def) => def.id === last.stepId)).slice(0, RESULT_CHARS) : null
 }
 
 /**
@@ -85,7 +99,7 @@ export class ChildRuns {
     try {
       inputs = resolveWorkflowInputs(tree.workflow, this.#bound(ctx))
     } catch (error) {
-      return { status: 'failed', error: error instanceof Error ? error.message : 'The child’s inputs could not be read.' }
+      return { status: 'failed', error: messageOf(error, 'The child’s inputs could not be read.') }
     }
     return this.#dispatch(tree, ctx, [{ key: null, inputs }], ctx.def.isolation === 'worktree')
   }
@@ -106,7 +120,7 @@ export class ChildRuns {
       try {
         roster = buildRoster(ctx.def, tree.workflow, { inputs: ctx.inputs, steps: ctx.values })
       } catch (error) {
-        return { status: 'failed', error: error instanceof Error ? error.message : 'The list could not be read.' }
+        return { status: 'failed', error: messageOf(error, 'The list could not be read.') }
       }
       state.setStep(ctx.step.id, { inputs: { ...(record as object | null), roster } })
     }
@@ -137,14 +151,14 @@ export class ChildRuns {
   /**
    * Reserves a dispatch for each child, all or none, and carries each as far as a started run, then
    * waits. Reserving stops at a limit when the new ones would take the root's tree past its child runs.
-   * A child that can't start fails the step, once every other has got as far as it can.
+   * A `workflow` step's child that can't start fails the step. A For-each item's leaves its dispatch
+   * dead with the reason, for the step to count as a child that failed once the rest have finished.
    */
   async #dispatch(tree: ChildTree, ctx: StepHandlerContext, items: readonly ChildItem[], isolated: boolean): Promise<StepHandlerOutcome> {
     const { run, workflow, limit } = tree
     let dispatches
     try {
-      dispatches = this.#services.state.reserveDispatches(items.map((item) => ({
-        callerKey: `${run.id}:${ctx.step.stepId}:${item.key == null ? 'single' : `item:${hash(item.key).slice(0, 16)}`}`,
+      dispatches = this.#services.state.dispatches.reserve(items.map((item) => ({
         rootRunId: run.rootRunId,
         parentRunId: run.id,
         parentStepId: ctx.step.stepId,
@@ -153,7 +167,7 @@ export class ChildRuns {
         childRunId: randomUUID(),
       })), limit)
     } catch (error) {
-      return { status: 'failed', error: error instanceof Error ? error.message : 'The child run could not start.' }
+      return { status: 'failed', error: messageOf(error, 'The child run could not start.') }
     }
     if (!dispatches) {
       const error = items.length === 1 && items[0]!.key == null
@@ -161,24 +175,26 @@ export class ChildRuns {
         : `Child run limit reached: ${items.length} child runs would take the tree past ${limit}.`
       return { status: 'safety-rail', error }
     }
-    const carried = await Promise.allSettled(dispatches.map((dispatch, index) => this.#carry(run, ctx, dispatch, workflow, items[index]!, isolated)))
-    const failure = carried.find((result) => result.status === 'rejected')
-    if (!failure) return { status: 'waiting-children' }
+    const carried = await Promise.allSettled(dispatches.map((dispatch, index) => this.#startDispatch(run, ctx, dispatch, workflow, items[index]!, isolated)))
+    const failures = carried.flatMap((result, index) => (result.status === 'rejected' ? [{ dispatch: dispatches[index]!, reason: result.reason as unknown }] : []))
+    if (!failures.length) return { status: 'waiting-children' }
     if (ctx.signal.aborted) return cancelledOutcome
-    return { status: 'failed', error: failure.reason instanceof Error ? failure.reason.message : 'The child run could not start.' }
+    if (ctx.def.kind !== 'for-each') return { status: 'failed', error: messageOf(failures[0]!.reason, 'The child run could not start.') }
+    for (const { dispatch, reason } of failures) this.#services.state.dispatches.update(dispatch.callerKey, { state: 'terminal', error: messageOf(reason, 'The child run could not start.') })
+    return { status: 'waiting-children' }
   }
 
   /**
    * Carries a reserved dispatch as far as a started run. An isolated child waits for its worktree first,
    * the one made for this dispatch already if there is one.
    */
-  async #carry(run: RunRecord, ctx: StepHandlerContext, dispatch: Dispatch, workflow: LoadedWorkflow, item: ChildItem, isolated: boolean): Promise<void> {
+  async #startDispatch(run: RunRecord, ctx: StepHandlerContext, dispatch: Dispatch, workflow: LoadedWorkflow, item: ChildItem, isolated: boolean): Promise<void> {
     const { state } = this.#services
     const { callerKey } = dispatch
     if (dispatch.state === 'reserved') {
-      dispatch.worktreeId = isolated ? (await this.#services.isolate(run, ctx.def, item.key, ctx.signal)).worktreeId : run.worktreeId
+      dispatch.worktreeId = isolated ? (await this.#services.isolate(run.worktreeId, ownerOf(run, ctx.def, item.key), ctx.signal)).worktreeId : run.worktreeId
       dispatch.state = 'worktree-ready'
-      state.updateDispatch(callerKey, { state: dispatch.state, worktreeId: dispatch.worktreeId })
+      state.dispatches.update(callerKey, { state: dispatch.state, worktreeId: dispatch.worktreeId })
     }
     if (dispatch.state === 'worktree-ready') {
       if (!state.run(dispatch.childRunId)) {
@@ -186,15 +202,15 @@ export class ChildRuns {
         this.#services.startChild({ id: dispatch.childRunId, worktreeId: dispatch.worktreeId!, workflow, inputs: item.inputs, parent, name: item.title })
       }
       dispatch.state = 'run-started'
-      state.updateDispatch(callerKey, { state: dispatch.state })
+      state.dispatches.update(callerKey, { state: dispatch.state })
     }
   }
 
   /** A run ended. When something started it, its dispatch is done and the step waiting on it may settle. */
   async finished(run: RunRecord): Promise<void> {
     if (!run.parentRunId || !run.parentStepId) return
-    const dispatch = this.#services.state.dispatchOf(run.id)
-    if (dispatch && dispatch.state !== 'terminal') this.#services.state.updateDispatch(dispatch.callerKey, { state: 'terminal' })
+    const dispatch = this.#services.state.dispatches.of(run.id)
+    if (dispatch && dispatch.state !== 'terminal') this.#services.state.dispatches.update(dispatch.callerKey, { state: 'terminal' })
     await this.settle(run.parentRunId, run.parentStepId)
   }
 
@@ -209,25 +225,30 @@ export class ChildRuns {
     const step = state.step(runId, stepId)
     const def = run?.def.steps.find((candidate) => candidate.id === stepId)
     if (!run || !step || !def || step.status !== 'waiting-children') return
-    const dispatches = state.dispatches(runId, stepId)
+    const dispatches = state.dispatches.list(runId, stepId)
     const children = dispatches.map((dispatch) => state.run(dispatch.childRunId))
-    if (!children.length || children.some((child) => !child || !TERMINAL_RUN.has(child.status))) return
-    const outcome = def.kind === 'for-each' ? this.#eachOutcome(dispatches, children as RunRecord[]) : this.#outcome(children[0]!)
+    const unsettled = (child: RunRecord | undefined, index: number) => (child ? !TERMINAL_RUN.has(child.status) : dispatches[index]!.state !== 'terminal')
+    if (!children.length || children.some(unsettled)) return
+    const outcome = def.kind === 'for-each'
+      ? this.#eachOutcome(run, step, dispatches, children)
+      : children[0] ? this.#outcome(children[0]) : { status: 'failed' as const, error: dispatches[0]!.error ?? 'The child run is gone.' }
     await this.#services.persist(run, step, def, outcome)
     this.#services.tick(runId)
   }
 
-  #eachOutcome(dispatches: readonly Dispatch[], children: readonly RunRecord[]): StepHandlerOutcome {
-    const listed = children.map((child, index) => ({
-      key: dispatches[index]!.itemKey!,
-      title: child.name,
-      runId: child.id,
-      worktreeId: child.worktreeId,
-      status: child.status,
-      outputs: child.outputs ?? {},
-      usage: child.usage,
-      ...(child.error ? { error: child.error } : {}),
-    }))
+  /** Each item's child as the output lists it. A dead dispatch's child failed, with the reason it's dead. */
+  #eachOutcome(run: RunRecord, step: WorkflowStep, dispatches: readonly Dispatch[], children: readonly (RunRecord | undefined)[]): StepHandlerOutcome {
+    const roster = retryRecord(step.inputs).roster ?? []
+    const usage = { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, costUsd: 0, turns: 0 }
+    const listed = children.map((child, index): ForEachChild => {
+      const dispatch = dispatches[index]!
+      if (!child) {
+        const title = roster.find((entry) => entry.key === dispatch.itemKey)?.title ?? dispatch.itemKey!
+        const error = dispatch.error ?? 'The child run is gone.'
+        return { key: dispatch.itemKey!, title, runId: dispatch.childRunId, worktreeId: dispatch.worktreeId ?? run.worktreeId, status: 'failed', outputs: {}, usage, error }
+      }
+      return { key: dispatch.itemKey!, title: child.name, ...childSummary(child) }
+    })
     const done = listed.filter((child) => child.status === 'done').length
     const structured = { children: listed, total: listed.length, done, failed: listed.length - done } satisfies ForEachOutput
     if (done === listed.length) return { status: 'done', structured }
@@ -235,15 +256,7 @@ export class ChildRuns {
   }
 
   #outcome(child: RunRecord): StepHandlerOutcome {
-    const summary = {
-      runId: child.id,
-      worktreeId: child.worktreeId,
-      status: child.status,
-      result: runResult(child, this.#services.state.steps(child.id)),
-      outputs: child.outputs ?? {},
-      usage: child.usage,
-      ...(child.error ? { error: child.error } : {}),
-    }
+    const summary = childSummary(child, { result: runResult(child, this.#services.state.steps(child.id)) })
     const structured = { child: summary, outputs: child.outputs ?? {} }
     if (child.status === 'done') return { status: 'done', structured }
     const ended = CHILD_ENDED[child.status] ?? child.status
@@ -262,7 +275,7 @@ export class ChildRuns {
   /** The runs a run's steps started, in the order they were asked for. */
   children(runId: string): WorkflowChildRun[] {
     const { state } = this.#services
-    return state.dispatches(runId).flatMap((dispatch) => {
+    return state.dispatches.list(runId).flatMap((dispatch) => {
       const child = state.run(dispatch.childRunId)
       if (!child) return []
       return [{

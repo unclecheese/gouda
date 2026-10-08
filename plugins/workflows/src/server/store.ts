@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import type { Usage } from '@gouda/protocol/domain.ts'
 import { openDatabase, type Database, type Row } from '@gouda/server/db.ts'
 import type { JsonValue, LoadedWorkflow, WorkflowDef, WorkflowPosture, WorkflowRun, WorkflowRunDetail, WorkflowRunStatus, WorkflowRunTrigger, WorkflowStep, WorkflowStepStatus, WorkflowValue } from '../contract.ts'
+import { DispatchLedger } from './dispatch-ledger.ts'
+import { ANCESTORS, assignments, DESCENDANTS, toUsage, type Columns } from './sql.ts'
+import { TurnLedger } from './turn-ledger.ts'
 
 // Append-only. The rows are the checkpoint: a run is whatever these two tables say it is.
 const MIGRATIONS = [
@@ -92,6 +94,10 @@ const MIGRATIONS = [
   CREATE INDEX workflow_dispatches_parent ON workflow_dispatches(parent_run_id, parent_step_id);
   CREATE UNIQUE INDEX workflow_dispatches_child ON workflow_dispatches(child_run_id);`,
   `ALTER TABLE workflow_steps ADD COLUMN worktree_id TEXT;`,
+  `ALTER TABLE workflow_dispatches ADD COLUMN error TEXT;`,
+  // A step run again from scratch retires its dispatches, and its next ones take the next attempt.
+  `ALTER TABLE workflow_dispatches ADD COLUMN attempt INTEGER NOT NULL DEFAULT 1;
+  ALTER TABLE workflow_dispatches ADD COLUMN retired_at INTEGER;`,
 ]
 
 /** The workflows a root run's tree can start, frozen when it started, by id. */
@@ -127,46 +133,12 @@ export type NewRun = {
   trigger?: WorkflowRunTrigger
 }
 
-/** How far starting a child run has got. Each state is written before the next effect, so a restart picks up where it was. */
-export type DispatchState = 'reserved' | 'worktree-ready' | 'run-started' | 'terminal'
-
-/**
- * One child run a step asked for. The caller key is `<run>:<step>:single`, or `<run>:<step>:item:<hash of key>`
- * for a For-each item, and the fingerprint covers what the child was asked to do.
- */
-export type Dispatch = {
-  callerKey: string
-  rootRunId: string
-  parentRunId: string
-  parentStepId: string
-  itemKey: string | null
-  fingerprint: string
-  childRunId: string
-  worktreeId: string | null
-  state: DispatchState
-  createdAt: number
-  updatedAt: number
-}
-
-export type NewDispatch = Omit<Dispatch, 'worktreeId' | 'state' | 'createdAt' | 'updatedAt'>
-
-/** Where a turn's spend lands: the run at the top of its tree, its run, and its step by definition id. */
-export type TurnOwner = { rootRunId: string; runId: string; stepId: string }
-
 export type RunPatch = Partial<Pick<RunRecord, 'status' | 'def' | 'outputs' | 'deadlineAt' | 'error'>>
 export type StepPatch = Partial<Pick<WorkflowStep, 'status' | 'inputs' | 'result' | 'structured' | 'sessionId' | 'iteration' | 'error' | 'worktreeId'>>
 
 const json = (text: unknown): unknown => (typeof text === 'string' ? JSON.parse(text) : null)
 // A patch leaves out the fields it doesn't set, so a null here clears the column.
 const encode = (value: unknown): string | null => (value === undefined || value === null ? null : JSON.stringify(value))
-
-const toUsage = (row: Row): Usage => ({
-  inputTokens: row.input_tokens as number,
-  cacheReadTokens: row.cache_read_tokens as number,
-  outputTokens: row.output_tokens as number,
-  costUsd: row.cost_usd as number,
-  turns: row.turns as number,
-})
 
 const toRun = (row: Row): RunRecord => ({
   id: row.id as string,
@@ -191,27 +163,14 @@ const toRun = (row: Row): RunRecord => ({
   graph: json(row.graph_json) as WorkflowGraph | null,
 })
 
-/** A run as its detail shows it, without where it sits in its tree. */
-export const runShown = ({ parentRunId: _parent, parentStepId: _step, rootRunId: _root, invocationKey: _key, graph: _graph, ...run }: RunRecord) => run
+/** A run as its detail shows it: of where it sits in its tree, only a child run's root. */
+export const runForDetail = ({ parentRunId, parentStepId: _step, rootRunId, invocationKey: _key, graph: _graph, ...run }: RunRecord) =>
+  ({ ...run, ...(parentRunId ? { rootRunId } : {}) })
 
 export const runSummary = (record: RunRecord): WorkflowRun => {
-  const { def: _def, inputs: _inputs, outputs: _outputs, deadlineAt: _deadline, ...run } = runShown(record)
+  const { def: _def, inputs: _inputs, outputs: _outputs, deadlineAt: _deadline, ...run } = runForDetail(record)
   return run
 }
-
-const toDispatch = (row: Row): Dispatch => ({
-  callerKey: row.caller_key as string,
-  rootRunId: row.root_run_id as string,
-  parentRunId: row.parent_run_id as string,
-  parentStepId: row.parent_step_id as string,
-  itemKey: (row.item_key as string | null) ?? null,
-  fingerprint: row.fingerprint as string,
-  childRunId: row.child_run_id as string,
-  worktreeId: (row.worktree_id as string | null) ?? null,
-  state: row.state as DispatchState,
-  createdAt: row.created_at as number,
-  updatedAt: row.updated_at as number,
-})
 
 const toStep = (row: Row): WorkflowStep => ({
   id: row.id as string,
@@ -233,7 +192,7 @@ const toStep = (row: Row): WorkflowStep => ({
   updatedAt: row.updated_at as number,
 })
 
-const RUN_COLUMNS: Record<keyof RunPatch, [string, (value: unknown) => unknown]> = {
+const RUN_COLUMNS: Columns<RunPatch> = {
   status: ['status', (value) => value],
   def: ['def_json', encode],
   outputs: ['outputs_json', encode],
@@ -241,7 +200,7 @@ const RUN_COLUMNS: Record<keyof RunPatch, [string, (value: unknown) => unknown]>
   error: ['error', (value) => value ?? null],
 }
 
-const STEP_COLUMNS: Record<keyof StepPatch, [string, (value: unknown) => unknown]> = {
+const STEP_COLUMNS: Columns<StepPatch> = {
   status: ['status', (value) => value],
   inputs: ['inputs_json', encode],
   result: ['result_json', encode],
@@ -252,27 +211,16 @@ const STEP_COLUMNS: Record<keyof StepPatch, [string, (value: unknown) => unknown
   worktreeId: ['worktree_id', (value) => value ?? null],
 }
 
-export type DispatchPatch = Partial<Pick<Dispatch, 'state' | 'worktreeId'>>
-
-const DISPATCH_COLUMNS: Record<keyof DispatchPatch, [string, (value: unknown) => unknown]> = {
-  state: ['state', (value) => value],
-  worktreeId: ['worktree_id', (value) => value ?? null],
-}
-
-function assignments<P extends object>(patch: P, columns: Record<keyof P, [string, (value: unknown) => unknown]>) {
-  const entries = Object.entries(patch).filter(([key, value]) => value !== undefined && key in columns) as [keyof P, unknown][]
-  return {
-    sql: [...entries.map(([key]) => `${columns[key][0]} = ?`), 'updated_at = ?'].join(', '),
-    params: [...entries.map(([key, value]) => columns[key][1](value)), Date.now()] as (string | number | null)[],
-  }
-}
-
-/** The workflows plugin's own SQLite file. */
+/** The workflows plugin's own SQLite file: its runs and their steps, and the ledgers of the dispatches and turns they make. */
 export class WorkflowStore {
   readonly #db: Database
+  readonly dispatches: DispatchLedger
+  readonly turns: TurnLedger
 
   constructor(dataDir: string) {
     this.#db = openDatabase(dataDir, 'workflows.sqlite', MIGRATIONS)
+    this.dispatches = new DispatchLedger(this.#db)
+    this.turns = new TurnLedger(this.#db)
   }
 
   close(): void {
@@ -340,121 +288,33 @@ export class WorkflowStore {
     return this.#db.all('SELECT * FROM workflow_runs WHERE parent_run_id = ? ORDER BY created_at, rowid', parentRunId).map(toRun)
   }
 
-  /** Removes a worktree's runs, their steps, their turns and the dispatches they made. */
+  /** The ids of a run and every run below it. */
+  descendants(runId: string): string[] {
+    return this.#db.all<{ id: string }>(`${DESCENDANTS} SELECT id FROM descendants`, runId).map((row) => row.id)
+  }
+
+  /** A run and each run above it, nearest first. */
+  ancestry(runId: string): RunRecord[] {
+    return this.#db.all(`${ANCESTORS} SELECT r.* FROM ancestors JOIN workflow_runs r ON r.id = ancestors.run_id ORDER BY ancestors.depth`, runId, null).map(toRun)
+  }
+
+  /**
+   * Removes a worktree's runs, their steps, their turns and the dispatches they made. A run that a run
+   * elsewhere started leaves its dispatch dead, and what its turns spent moves to the nearest run above
+   * that stays, so the tree's budgets still hold it.
+   */
   deleteRuns(worktreeId: string): void {
     this.#db.transaction(() => {
-      this.#db.run('DELETE FROM workflow_dispatches WHERE parent_run_id IN (SELECT id FROM workflow_runs WHERE worktree_id = ?)', worktreeId)
-      this.#db.run('DELETE FROM workflow_turns WHERE run_id IN (SELECT id FROM workflow_runs WHERE worktree_id = ?)', worktreeId)
+      this.turns.dropRuns(worktreeId)
+      this.dispatches.dropRuns(worktreeId)
       this.#db.run('DELETE FROM workflow_steps WHERE run_id IN (SELECT id FROM workflow_runs WHERE worktree_id = ?)', worktreeId)
       this.#db.run('DELETE FROM workflow_runs WHERE worktree_id = ?', worktreeId)
     })
   }
 
-  /**
-   * The dispatches for the caller keys, all together, in order: for each key, the one already there when
-   * its fingerprint matches, else a new one, reserved. Null, with nothing reserved, when the new ones
-   * would take their root's tree past `limit` dispatches. Throws when a key was dispatched with different work.
-   */
-  reserveDispatches(dispatches: readonly NewDispatch[], limit: number): Dispatch[] | null {
-    return this.#db.transaction(() => {
-      const found = dispatches.map((dispatch) => {
-        const existing = this.#db.get('SELECT * FROM workflow_dispatches WHERE caller_key = ?', dispatch.callerKey)
-        if (!existing) return null
-        const reserved = toDispatch(existing)
-        if (reserved.fingerprint !== dispatch.fingerprint) throw new Error('This step already started a child run with different inputs.')
-        return reserved
-      })
-      const fresh = dispatches.filter((_dispatch, index) => !found[index])
-      if (!fresh.length) return found as Dispatch[]
-      const taken = this.#db.get<{ count: number }>('SELECT COUNT(*) AS count FROM workflow_dispatches WHERE root_run_id = ?', fresh[0]!.rootRunId)!.count
-      if (taken + fresh.length > limit) return null
-      const now = Date.now()
-      return dispatches.map((dispatch, index) => {
-        if (found[index]) return found[index]
-        this.#db.run(
-          `INSERT INTO workflow_dispatches (caller_key, root_run_id, parent_run_id, parent_step_id, item_key, fingerprint, child_run_id, state, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?)`,
-          dispatch.callerKey, dispatch.rootRunId, dispatch.parentRunId, dispatch.parentStepId, dispatch.itemKey, dispatch.fingerprint, dispatch.childRunId, now, now,
-        )
-        return toDispatch(this.#db.get('SELECT * FROM workflow_dispatches WHERE caller_key = ?', dispatch.callerKey)!)
-      })
-    })
-  }
-
-  updateDispatch(callerKey: string, patch: DispatchPatch): void {
-    const { sql, params } = assignments(patch, DISPATCH_COLUMNS)
-    this.#db.run(`UPDATE workflow_dispatches SET ${sql} WHERE caller_key = ?`, ...params, callerKey)
-  }
-
-  /** A run's dispatches, or one step's, oldest first. */
-  dispatches(parentRunId: string, parentStepId?: string): Dispatch[] {
-    return (parentStepId == null
-      ? this.#db.all('SELECT * FROM workflow_dispatches WHERE parent_run_id = ? ORDER BY created_at, rowid', parentRunId)
-      : this.#db.all('SELECT * FROM workflow_dispatches WHERE parent_run_id = ? AND parent_step_id = ? ORDER BY created_at, rowid', parentRunId, parentStepId)
-    ).map(toDispatch)
-  }
-
-  /** The dispatch that started a child run. */
-  dispatchOf(childRunId: string): Dispatch | undefined {
-    const row = this.#db.get('SELECT * FROM workflow_dispatches WHERE child_run_id = ?', childRunId)
-    return row ? toDispatch(row) : undefined
-  }
-
   updateRun(id: string, patch: RunPatch): void {
     const { sql, params } = assignments(patch, RUN_COLUMNS)
     this.#db.run(`UPDATE workflow_runs SET ${sql} WHERE id = ?`, ...params, id)
-  }
-
-  reserveTurn(owner: TurnOwner): string {
-    const id = randomUUID()
-    this.#db.run('INSERT INTO workflow_turns (id, root_run_id, run_id, step_id, reserved_at) VALUES (?, ?, ?, ?, ?)', id, owner.rootRunId, owner.runId, owner.stepId, Date.now())
-    return id
-  }
-
-  /**
-   * Records what a reserved turn spent, and adds it to its step and run together, then to each run above
-   * and the step there that started the run below.
-   */
-  settleTurn(turnId: string, usage: Usage): void {
-    const params = [usage.inputTokens, usage.cacheReadTokens, usage.outputTokens, usage.costUsd, usage.turns]
-    const add = 'input_tokens = input_tokens + ?, cache_read_tokens = cache_read_tokens + ?, output_tokens = output_tokens + ?, cost_usd = cost_usd + ?, turns = turns + ?'
-    this.#db.transaction(() => {
-      const turn = this.#db.get<{ run_id: string; step_id: string }>('SELECT run_id, step_id FROM workflow_turns WHERE id = ? AND settled_at IS NULL', turnId)
-      if (!turn) return
-      this.#db.run(`UPDATE workflow_turns SET ${add}, settled_at = ? WHERE id = ?`, ...params, Date.now(), turnId)
-      let at: { run_id: string; step_id: string } | undefined = turn
-      while (at) {
-        this.#db.run(`UPDATE workflow_runs SET ${add} WHERE id = ?`, ...params, at.run_id)
-        this.#db.run(`UPDATE workflow_steps SET ${add} WHERE run_id = ? AND step_id = ?`, ...params, at.run_id, at.step_id)
-        at = this.#db.get<{ run_id: string; step_id: string }>(
-          'SELECT parent_run_id AS run_id, parent_step_id AS step_id FROM workflow_runs WHERE id = ? AND parent_run_id IS NOT NULL', at.run_id,
-        )
-      }
-    })
-  }
-
-  /** Sets a step's turns so far apart from its next attempt's. */
-  retireTurns(runId: string, stepId: string): void {
-    this.#db.run('UPDATE workflow_turns SET retired_at = ? WHERE run_id = ? AND step_id = ? AND retired_at IS NULL', Date.now(), runId, stepId)
-  }
-
-  /**
-   * What the turns of a run and every run below it have spent, or with `stepId`, what that step's current
-   * attempt has. A turn still running counts as one turn that has spent nothing yet.
-   */
-  spent(runId: string, stepId?: string): Usage {
-    const sums = `SELECT COALESCE(SUM(input_tokens), 0) AS input_tokens, COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens,
-        COALESCE(SUM(output_tokens), 0) AS output_tokens, COALESCE(SUM(cost_usd), 0) AS cost_usd,
-        COALESCE(SUM(CASE WHEN settled_at IS NULL THEN 1 ELSE turns END), 0) AS turns
-       FROM workflow_turns`
-    const row = stepId === undefined
-      ? this.#db.get(
-        `WITH RECURSIVE tree(id) AS (SELECT ? UNION ALL SELECT r.id FROM workflow_runs r JOIN tree ON r.parent_run_id = tree.id)
-         ${sums} WHERE run_id IN (SELECT id FROM tree)`,
-        runId,
-      )
-      : this.#db.get(`${sums} WHERE run_id = ? AND step_id = ? AND retired_at IS NULL`, runId, stepId)
-    return toUsage(row!)
   }
 
   /** Writes the patch, only while the step's status is `expected` when one is given. Says whether it wrote. */

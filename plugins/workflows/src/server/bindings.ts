@@ -58,10 +58,10 @@ export function readPointer(value: JsonValue, pointer: string): BindingRead {
   return current
 }
 
-/** The structured outputs of the steps that finished, by step id, limited to `only` when given. */
-export function stepValues(rows: readonly WorkflowStep[], only?: ReadonlySet<string>): Record<string, JsonValue> {
+/** The structured outputs of the steps that finished, or ended in one of `statuses`, by step id, limited to `only` when given. */
+export function stepValues(rows: readonly WorkflowStep[], only?: ReadonlySet<string>, statuses = FINISHED_STEP): Record<string, JsonValue> {
   return Object.fromEntries(rows
-    .filter((row) => FINISHED_STEP.has(row.status) && row.structured != null && (!only || only.has(row.stepId)))
+    .filter((row) => statuses.has(row.status) && row.structured != null && (!only || only.has(row.stepId)))
     .map((row) => [row.stepId, row.structured as JsonValue]))
 }
 

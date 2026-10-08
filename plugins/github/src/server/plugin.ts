@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import type { PullRequest, Worktree } from '@gouda/protocol/domain.ts'
+import type { Worktree } from '@gouda/protocol/domain.ts'
 import type { ContextSection } from '@gouda/plugin-agents/server/context.ts'
 import type { LineRange } from '@gouda/plugin-editor/contract/markers.ts'
 import type { LineMarkerProvider } from '@gouda/plugin-editor/server/plugin.ts'
@@ -8,7 +8,7 @@ import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { AgentTool } from '@gouda/plugin-agents/server/tools.ts'
 import type { ChecksSettled, DevicePoll, PullDetail, PullFiles } from '../contract.ts'
 import { AccountStore } from './account.ts'
-import { GitHubClient, GitHubUnauthorized } from './client.ts'
+import { GitHubClient, GitHubUnauthorized, type RepoPull } from './client.ts'
 import { BlobStore } from './blobs.ts'
 import { checkStates, settledChecks, type CheckStates } from './checks.ts'
 import { CheckWatch } from './check-watch.ts'
@@ -18,7 +18,7 @@ import { pullRequestRanges, type PullPatch } from './line-markers.ts'
 import { PrMirror } from './mirror.ts'
 import { filesResource, PullService, type WorktreePull } from './pulls.ts'
 import { actionsRoutes, pullRoutes, repoRoutes } from './routes.ts'
-import { discoveredPull, linkPulls, PrLinks } from './pr-sync.ts'
+import { discoveredPull, linkPulls, PrLinks, pullRequestRef } from './pr-sync.ts'
 import { pullRequestTools } from './tools.ts'
 
 const DEFAULT_CLIENT_ID = 'Ov23liRC5Y5yDF7BTSeg'
@@ -51,6 +51,8 @@ export type GitHubPlugin = ServerPlugin & {
    * when its head commit's have all finished. Goes on until every watcher has stopped. Returns the way to stop.
    */
   watchChecks(worktreeId: string): () => void
+  /** Hears each read of the watched checks before it happens, so a watcher can change what it watches first. Returns the way to stop. */
+  onChecksPoll(listener: () => void): () => void
 }
 
 export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
@@ -68,7 +70,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       if (!detail || !pull?.headSha) return null
       const settled = settledChecks(detail.checks)
       if (!settled) return null
-      const pr = { number: detail.number, title: pull.title, url: detail.url, base: pull.baseRef, head: pull.headRef ?? '', headSha: pull.headSha }
+      const pr = pullRequestRef({ number: detail.number, title: pull.title, url: detail.url, base: pull.baseRef, head: pull.headRef, headSha: pull.headSha })
       return { worktreeId, pr, headSha: pull.headSha, ...settled }
     },
   })
@@ -85,6 +87,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       return pull ? checkStates(pull.checks, pull.pull?.headSha ?? null) : null
     },
     watchChecks: (worktreeId) => checkWatch.watch(worktreeId),
+    onChecksPoll: (listener) => checkWatch.onPoll(listener),
     init(ctx) {
       const client = new GitHubClient({
         apiBase: options.apiBase ?? 'https://api.github.com',
@@ -158,14 +161,14 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
           if (!token) return links.replace({})
           await client.user(token)
           const projects = ctx.projects.list().filter((p) => p.githubRepo)
-          const next: Record<string, PullRequest> = {}
+          const next: Record<string, RepoPull> = {}
           for (const project of projects) {
             const worktrees = ctx.worktrees.list(project.id)
             try {
               Object.assign(next, linkPulls(worktrees, await client.pulls(token, project.githubRepo!), project.githubRepo!))
             } catch (error) {
               if (error instanceof GitHubUnauthorized) throw error
-              const previous = links.all()
+              const previous = links.pulls()
               for (const worktree of worktrees) if (previous[worktree.id]) next[worktree.id] = previous[worktree.id]!
             }
           }

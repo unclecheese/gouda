@@ -78,6 +78,7 @@ function parseTriggers(value: unknown): WorkflowTrigger[] | undefined {
     const raw = table(item)
     if (!raw) throw new Error(`trigger ${index + 1} must be a table`)
     return {
+      ...(raw.id !== undefined ? { id: raw.id as string } : {}),
       on: raw.on as WorkflowTrigger['on'],
       ...(raw.branches !== undefined ? { branches: raw.branches as string[] } : {}),
       ...(raw.with !== undefined ? { with: raw.with as Record<string, WorkflowBinding> } : {}),

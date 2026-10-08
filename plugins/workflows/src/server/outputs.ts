@@ -1,11 +1,15 @@
 // `[[outputs]]`: the values a run promises its caller, checked when it has nothing left to do.
 import { z } from 'zod'
-import type { JsonValue, WorkflowDef, WorkflowOutput, WorkflowStep } from '../contract.ts'
+import type { JsonValue, WorkflowDef, WorkflowOutput, WorkflowStep, WorkflowStepStatus } from '../contract.ts'
+import { FINISHED_STEP } from '../statuses.ts'
 import { bindingProblems, MISSING, readBinding, stepValues, type BindingScope } from './bindings.ts'
 
 type JsonSchema = Parameters<typeof z.fromJSONSchema>[0]
 
 const OUTPUT_NAME_RE = /^[A-Za-z][A-Za-z0-9_]*$/
+
+// A step stopped at a limit after its turn kept what the turn put out, which a run cut short reports.
+const PARTIAL_STEP: ReadonlySet<WorkflowStepStatus> = new Set([...FINISHED_STEP, 'safety-rail'])
 
 function schemaOf(schema: object): z.ZodType | null {
   try {
@@ -35,15 +39,15 @@ export function outputProblems(outputs: readonly WorkflowOutput[], scope: Omit<B
 
 /**
  * A finished run's outputs, read from its steps. Throws naming the first required output that is
- * missing or doesn't match its schema. An optional one that is either is left out. Null when the
- * workflow declares none.
+ * missing or doesn't match its schema. An optional one that is either is left out, and with `partial`,
+ * for a run that stopped short, so is a required one. Null when the workflow declares none.
  */
-export function collectOutputs(def: WorkflowDef, rows: readonly WorkflowStep[]): Record<string, JsonValue> | null {
+export function collectOutputs(def: WorkflowDef, rows: readonly WorkflowStep[], partial = false): Record<string, JsonValue> | null {
   if (!def.outputs?.length) return null
-  const steps = stepValues(rows)
+  const steps = stepValues(rows, undefined, partial ? PARTIAL_STEP : FINISHED_STEP)
   const outputs: Record<string, JsonValue> = {}
   for (const output of def.outputs) {
-    const required = output.required !== false
+    const required = output.required !== false && !partial
     const value = readBinding(output.from, { steps })
     if (value === MISSING) {
       if (required) throw new Error(`Output '${output.name}' is missing.`)

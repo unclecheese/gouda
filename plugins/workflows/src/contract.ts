@@ -57,7 +57,11 @@ export type WorkflowOutput = {
   required?: boolean
 }
 
-/** `[budget]`, or an agent step's `budget`: what its Claude turns may spend before they stop at a safety rail. */
+/**
+ * `[budget]`, or an agent step's `budget`: what its Claude turns may spend before they stop at a safety rail.
+ * A turn starts while no limit is reached and counts what it spent once it ends, so steps running side by
+ * side can each take a limit over by up to one turn.
+ */
 export type WorkflowBudget = {
   maxCostUsd?: number
   maxTurns?: number
@@ -72,9 +76,10 @@ export type WorkflowTriggerOn = 'checks-failed' | 'pr-opened' | 'worktree-create
 /**
  * `[[triggers]]`: starts the workflow when `on` happens in a worktree whose branch matches one of
  * `branches`, or any branch when there are none. `with` fills the inputs and may read the event.
- * Nothing fires until the trigger is switched on for the project.
+ * Nothing fires until the trigger is switched on for the project. `id` names it, so its switch and
+ * what it fired for stay with it wherever the file moves it; without one, it is known by what it does.
  */
-export type WorkflowTrigger = { on: WorkflowTriggerOn; branches?: string[]; with?: Record<string, WorkflowBinding> }
+export type WorkflowTrigger = { id?: string; on: WorkflowTriggerOn; branches?: string[]; with?: Record<string, WorkflowBinding> }
 
 // `${inputs.<name>}` reaches it from a prompt and from any string inside `with`.
 export type WorkflowInput = {
@@ -119,6 +124,7 @@ export type WorkflowStepDef = {
   isolation?: 'shared' | 'worktree'
   // Kinds that run an agent only.
   budget?: WorkflowBudget
+  /** `if` steps: what picks the branch. */
   condition?: WorkflowCondition
   // A contributed kind's own configuration, straight off the file's `[steps.with]` table. The host
   // never looks inside it beyond the checks its `describe` states.
@@ -215,7 +221,7 @@ export type WorkflowStepStatus =
   | 'pending' | 'running' | 'waiting-gate' | 'waiting-children' | 'done' | 'completed-with-failures' | 'failed' | 'skipped' | 'safety-rail' | 'cancelled'
 
 /** What started a run that no person did: which of the workflow's triggers, the event, and what happened, in words. */
-export type WorkflowRunTrigger = { index: number; on: WorkflowTriggerOn; cause: string; event: JsonValue }
+export type WorkflowRunTrigger = { triggerId: string; on: WorkflowTriggerOn; cause: string; event: JsonValue }
 
 /** A run as lists show it. `GET /v1/worktrees/:id/workflow-runs` and `GET /v1/workflow-runs` answer these, newest first. */
 export type WorkflowRun = {
@@ -227,6 +233,8 @@ export type WorkflowRun = {
   posture: WorkflowPosture
   /** Present when a trigger started the run. */
   trigger?: WorkflowRunTrigger
+  /** Present on a child run: the run at the top of its tree. */
+  rootRunId?: string
   error: string | null
   /** What every Claude turn in the run and the runs below it has spent. */
   usage: Usage
@@ -251,6 +259,8 @@ export type WorkflowStep = {
   error: string | null
   /** What the step's Claude turns, and those of the child runs it started, have spent across every attempt. */
   usage: Usage
+  /** What the step's current attempt has spent, which its own budget holds. A run's detail sets it on a step with a budget. */
+  attemptUsage?: Usage
   /** The worktree an isolated step works in, once it has one. */
   worktreeId?: string
   createdAt: number
@@ -300,15 +310,17 @@ export type ArchiveRunWorktrees = { force?: boolean }
 /** `POST /v1/worktrees/:id/workflow-runs`. */
 export type StartWorkflowRun = { workflowId: string; inputs?: Record<string, WorkflowValue> }
 
-/** `workflows:run-changed`, on each run status edge. */
-export type WorkflowRunChanged = { worktreeId: string; runId: string; status: WorkflowRunStatus }
-/** `workflows:step-changed`, on each step status edge. */
-export type WorkflowStepChanged = { runId: string; stepId: string; status: WorkflowStepStatus }
+/** `workflows:run-changed`, on each run status edge, with the run at the top of its tree, itself for a root. */
+export type WorkflowRunChanged = { worktreeId: string; runId: string; rootRunId: string; status: WorkflowRunStatus }
+/** `workflows:step-changed`, on each step status edge, with the run at the top of its run's tree. */
+export type WorkflowStepChanged = { runId: string; rootRunId: string; stepId: string; status: WorkflowStepStatus }
 /** `workflows:step-event`: something a running step emitted, such as a chunk of a command's output. */
 export type WorkflowStepEventMessage = { runId: string; stepId: string; event: Record<string, unknown> }
 /** `workflows:notice`: something a person should hear about, in the words to tell them. `run-failed` also covers a
- *  run that finished with failures or stopped at a limit. */
-export type WorkflowNotice = { worktreeId: string; runId: string; stepId?: string; kind: 'gate' | 'run-done' | 'run-failed' | 'triggered'; message: string }
+ *  run that finished with failures or stopped at a limit, and `trigger-skipped` is a trigger that would have started
+ *  a run but couldn't. */
+export type WorkflowNotice = WorkflowRunNotice | { worktreeId: string; workflowId: string; kind: 'trigger-skipped'; message: string }
+export type WorkflowRunNotice = { worktreeId: string; runId: string; stepId?: string; kind: 'gate' | 'run-done' | 'run-failed' | 'triggered'; message: string }
 
 /** One child a `for-each` step ran, as its output lists it. */
 export type ForEachChild = {
@@ -328,7 +340,8 @@ export type ForEachOutput = { children: ForEachChild[]; total: number; done: num
 /** One trigger of a workflow the worktree can run, and whether it is switched on for the project. */
 export type WorkflowTriggerState = {
   workflowId: string
-  index: number
+  /** Its `id`, or one made from what it does. */
+  triggerId: string
   on: WorkflowTriggerOn
   branches: string[]
   enabled: boolean
@@ -338,7 +351,7 @@ export type WorkflowTriggerState = {
 /** `GET /v1/worktrees/:id/workflow-triggers`: the worktree's project's switches, for the workflows the worktree can run. */
 export type WorkflowTriggers = { paused: boolean; triggers: WorkflowTriggerState[] }
 /** `POST /v1/worktrees/:id/workflow-triggers`: switches one trigger on or off for the worktree's project. */
-export type SetWorkflowTrigger = { workflowId: string; index: number; enabled: boolean }
+export type SetWorkflowTrigger = { workflowId: string; triggerId: string; enabled: boolean }
 /** `POST /v1/worktrees/:id/workflow-triggers/pause`: stops, or lets back, every trigger in the worktree's project. */
 export type PauseWorkflowTriggers = { paused: boolean }
 /** `workflows:triggers-changed`, when a project's trigger switches change. */
@@ -358,9 +371,12 @@ export type WorkflowStepEvent = {
 /**
  * A Claude turn held to the step's and its run's budgets: refused, with the safety rail's words, when a
  * limit is already reached, or let through to `settle` with what it spent, which says the limit it went
- * over, if any.
+ * over, if any, or to `release` when it never said what it spent. `amend` adds what it turns out to have
+ * spent once it has ended.
  */
-export type TurnAdmission = { admitted: true; settle(usage: Usage): string | null } | { admitted: false; error: string }
+export type TurnAdmission =
+  | { admitted: true; settle(usage: Usage): string | null; release(): void; amend(usage: Partial<Usage>): void }
+  | { admitted: false; error: string }
 
 // What a kind's handler gets. Templates in the prompt and in `with` are already rendered, so a
 // handler never sees `${...}`.

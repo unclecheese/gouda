@@ -178,6 +178,27 @@ test('a worktree that had no pull request and gets an open one is announced once
   events.close()
 })
 
+test('a pull request unlinked and linked again isn’t announced again', async () => {
+  await boot()
+  await connect()
+  const project = await projectWithRemote()
+  const feature = await createWorktree(svc, project, { name: 'feature' })
+  const events = await svc.events()
+  const open = [{ number: 11, title: 'Now', state: 'open' as const, head: feature.branch }]
+  gh!.state.pulls.set('acme/widgets', open)
+  await svc.post('/v1/github/sync', {})
+  await events.next((m) => m.channel === 'github:pr-linked')
+
+  gh!.state.pulls.set('acme/widgets', [])
+  await svc.post('/v1/github/sync', {})
+  gh!.state.pulls.set('acme/widgets', open)
+  await svc.post('/v1/github/sync', {})
+
+  await waitFor(async () => (await prs())[feature.id]?.number === 11)
+  expect(events.received.filter((m) => m.channel === 'github:pr-linked')).toEqual([])
+  events.close()
+})
+
 test('a repo that fails to sync keeps its last links', async () => {
   await boot()
   await connect()

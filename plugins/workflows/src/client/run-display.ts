@@ -2,7 +2,7 @@
 // and the detail so the two can't disagree about what "running" looks like.
 import type { Session, Usage } from '@gouda/protocol/domain.ts'
 import type { Tone } from '@gouda/ui/kit.tsx'
-import type { JsonValue, WorkflowBudget, WorkflowRun, WorkflowRunStatus, WorkflowStep, WorkflowStepStatus } from '../contract.ts'
+import type { JsonValue, WorkflowBudget, WorkflowChildRun, WorkflowRun, WorkflowRunDetail, WorkflowRunStatus, WorkflowStep, WorkflowStepStatus } from '../contract.ts'
 import { LIVE_RUN, RETRYABLE_STEP } from '../statuses.ts'
 
 type Status = WorkflowRunStatus | WorkflowStepStatus
@@ -30,6 +30,13 @@ export const isLiveStep = (step: Pick<WorkflowStep, 'status'>): boolean =>
 export const isRetryable = (step: Pick<WorkflowStep, 'status'>): boolean => RETRYABLE_STEP.has(step.status)
 /** A step that never started: not reached yet, or on a branch not taken. */
 export const neverRan = (step: Pick<WorkflowStep, 'status'>): boolean => step.status === 'pending' || step.status === 'skipped'
+
+/** The runs a step started. */
+export const stepChildren = (run: WorkflowRunDetail, stepId: string): WorkflowChildRun[] => run.children.filter((child) => child.stepId === stepId)
+
+/** "2 of 5 done", or nothing before the first child starts. */
+export const childProgress = (children: readonly WorkflowChildRun[]): string =>
+  children.length ? `${children.filter((child) => child.status === 'done').length} of ${children.length} done` : ''
 
 /** The session a step's turns ran in: the one it recorded, else, while its first turn runs, the newest started for it. */
 export function stepSession(sessions: readonly Session[], runId: string, step: WorkflowStep): Session | undefined {

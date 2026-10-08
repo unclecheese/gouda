@@ -10,5 +10,5 @@ export class ApiError extends Error {
   }
 }
 
-/** The text to show for a caught error: its message, or the thrown value itself. */
-export const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+/** The text to show for a caught error: its message, else `fallback`, else the thrown value itself. */
+export const messageOf = (error: unknown, fallback?: string): string => (error instanceof Error ? error.message : (fallback ?? String(error)))

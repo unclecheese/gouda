@@ -1,3 +1,4 @@
+import { messageOf } from '@gouda/ui/errors.ts'
 import { cancelledOutcome, type StepHandler, type StepHandlerContext, type StepHandlerOutcome, type WorkflowStep, type WorkflowStepDef } from '../../contract.ts'
 import { stepUnavailable, type StepKindEntry } from '../kinds.ts'
 import { TERMINAL_STEP, type FinishStatus } from '../../statuses.ts'
@@ -6,7 +7,7 @@ import { runSummary, type RunRecord } from '../store.ts'
 import { untakenSteps } from '../runs/graph.ts'
 import { admitTurn } from '../runs/budgets.ts'
 import { retryRecord } from '../runs/retry.ts'
-import type { IsolatedWorktree } from '../runs/isolation.ts'
+import { ownerOf, type IsolatedWorktree, type IsolationOwner } from '../runs/isolation.ts'
 import { Semaphore } from '../runs/semaphore.ts'
 import { chosenBranch, unmatchedVerdict } from './decide.ts'
 import { prepareStep, type PreparedStep } from './prepare.ts'
@@ -21,13 +22,17 @@ type ExecutionServices = {
   finishRun(runId: string, status: FinishStatus, error?: string): Promise<void>
   /** Settles a step waiting on child runs that have all finished. */
   settleChildren(runId: string, stepId: string): Promise<void>
-  /** The ready worktree an isolated step works in. Throws with the reason when it can't be made. */
-  isolate(run: RunRecord, def: WorkflowStepDef, signal: AbortSignal): Promise<IsolatedWorktree>
+  /** The ready worktree an isolated step works in, branched from `worktreeId`. Throws with the reason when it can't be made. */
+  isolate(worktreeId: string, owner: IsolationOwner, signal: AbortSignal): Promise<IsolatedWorktree>
 }
 
-/** An isolated step's output, with the worktree it worked in: added to its structured object, or beside its text as `result`. */
+/**
+ * An isolated step's output, with the worktree it worked in: added to its structured object, or beside its
+ * text as `result`. A step stopped at a limit after its turn keeps what the turn put out the same way.
+ */
 function withWorktree(outcome: StepHandlerOutcome, worktree: IsolatedWorktree): StepHandlerOutcome {
-  if (outcome.status !== 'done') return outcome
+  const output = outcome.status === 'done' || (outcome.status === 'safety-rail' && (outcome.result !== undefined || outcome.structured !== undefined))
+  if (!output) return outcome
   const { structured } = outcome
   const object = structured != null && typeof structured === 'object' && !Array.isArray(structured)
   return { ...outcome, structured: object ? { ...structured, ...worktree } : { result: structured ?? outcome.result ?? null, ...worktree } }
@@ -86,7 +91,7 @@ export class StepExecution {
     try {
       prepared = prepareStep(run, def, rows, edges)
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'The step could not start.'
+      const message = messageOf(error, 'The step could not start.')
       state.setStep(step.id, { status: 'failed', error: message })
       await this.#services.finishRun(run.id, 'failed', `Step '${def.name}': ${message}`)
       return
@@ -107,7 +112,7 @@ export class StepExecution {
     } catch (error) {
       // Stopped while it waited for a slot, it never started, so it stays pending. Anything else fails it.
       if (!(error instanceof DOMException && error.name === 'AbortError')) {
-        outcome = { status: 'failed', error: error instanceof Error ? error.message : 'The step could not run.' }
+        outcome = { status: 'failed', error: messageOf(error, 'The step could not run.') }
       }
     } finally {
       this.#unregister(run.id, step.stepId, controller)
@@ -125,7 +130,7 @@ export class StepExecution {
   async #isolate(run: RunRecord, step: WorkflowStep, def: WorkflowStepDef, signal: AbortSignal): Promise<{ step: WorkflowStep; worktree: IsolatedWorktree }> {
     const { state } = this.#services
     state.setStep(step.id, { status: 'running', error: null })
-    const worktree = await this.#services.isolate(run, def, signal)
+    const worktree = await this.#services.isolate(run.worktreeId, ownerOf(run, def), signal)
     if (worktree.worktreeId === step.worktreeId) return { step, worktree }
     state.setStep(step.id, { worktreeId: worktree.worktreeId, ...(step.sessionId ? { sessionId: null } : {}) })
     return { step: { ...step, worktreeId: worktree.worktreeId, sessionId: null }, worktree }
@@ -167,7 +172,7 @@ export class StepExecution {
     } catch (error) {
       outcome = controller.signal.aborted
         ? cancelledOutcome
-        : { status: 'failed', error: error instanceof Error ? error.message : 'Step handler failed.' }
+        : { status: 'failed', error: messageOf(error, 'Step handler failed.') }
     } finally {
       clearTimeout(timer)
     }

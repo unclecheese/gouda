@@ -116,7 +116,7 @@ function createApp(api: ApiClient) {
     api.on('database:available', (next: DatabaseAvailability) => setDatabases(next)),
     api.on('workflows:run-changed', (payload: WorkflowRunChanged) => noteWorkflowRun(payload.worktreeId)),
     api.on('workflows:notice', (notice: WorkflowNotice) => {
-      notify(notice.kind === 'run-failed' ? 'error' : 'info', notice.message)
+      notify(notice.kind === 'run-failed' || notice.kind === 'trigger-skipped' ? 'error' : 'info', notice.message)
       if (notice.kind === 'gate' && settings()?.needsInputSound !== false) playNeedsInputChime()
     }),
     api.on('agents:sessions-changed', () => void loadSessions().catch(fail)),

@@ -266,16 +266,16 @@ test('recent runs refresh when a run changes, and say so when they can’t load'
   await openWorkflows()
   expect(await screen.findByText("Couldn't load recent runs.")).toBeTruthy()
   fake.routes['/v1/workflow-runs?limit=10'] = [run('r1', 'Review a PR')]
-  fake.emit('workflows:run-changed', { worktreeId: 'w1', runId: 'r1', status: 'running' })
+  fake.emit('workflows:run-changed', { worktreeId: 'w1', runId: 'r1', rootRunId: 'r1', status: 'running' })
   await waitFor(() => expect(document.querySelectorAll('[aria-label="Recent runs"] .workflows-row')).toHaveLength(1))
 })
 
-const triggered = (workflowId: string, index: number, extra: Partial<WorkflowTriggerState> = {}): WorkflowTriggerState => ({
-  workflowId, index, on: 'pr-opened', branches: [], enabled: false, problem: null, ...extra,
+const triggered = (workflowId: string, triggerId: string, extra: Partial<WorkflowTriggerState> = {}): WorkflowTriggerState => ({
+  workflowId, triggerId, on: 'pr-opened', branches: [], enabled: false, problem: null, ...extra,
 })
 
 test('each workflow lists its triggers with a switch, and a switch turns one on for the project', async () => {
-  const off: WorkflowTriggers = { paused: false, triggers: [triggered('repo:review', 0, { branches: ['release/*', 'main'] }), triggered('repo:review', 1)] }
+  const off: WorkflowTriggers = { paused: false, triggers: [triggered('repo:review', 'release', { branches: ['release/*', 'main'] }), triggered('repo:review', 'any')] }
   const fake = mount({
     '/v1/worktrees/w1/workflows': { workflows: [workflow('review', 'Review a PR', 'repo'), workflow('tidy', 'Tidy up', 'user')], errors: [] } satisfies WorkflowListing,
     '/v1/worktrees/w1/workflow-triggers': off,
@@ -293,12 +293,12 @@ test('each workflow lists its triggers with a switch, and a switch turns one on 
   expect(document.querySelector('.workflows-trigger-branches')!.textContent).toBe('on release/*, main')
 
   fireEvent.click(switches[0]!)
-  await waitFor(() => expect(fake.calls).toContainEqual({ method: 'POST', path: '/v1/worktrees/w1/workflow-triggers', body: { workflowId: 'repo:review', index: 0, enabled: true } }))
+  await waitFor(() => expect(fake.calls).toContainEqual({ method: 'POST', path: '/v1/worktrees/w1/workflow-triggers', body: { workflowId: 'repo:review', triggerId: 'release', enabled: true } }))
   await waitFor(() => expect(screen.getAllByRole<HTMLInputElement>('switch', { name: 'When a PR opens' }).map((input) => input.checked)).toEqual([true, false]))
 })
 
 test('Pause triggers stops the whole project, and a trigger whose workflow can’t run says so', async () => {
-  const state: WorkflowTriggers = { paused: false, triggers: [triggered('repo:review', 0, { enabled: true, problem: "Step 'Look' cannot run. Workflow step 'agent' is not available." })] }
+  const state: WorkflowTriggers = { paused: false, triggers: [triggered('repo:review', 'review', { enabled: true, problem: "Step 'Look' cannot run. Workflow step 'agent' is not available." })] }
   const fake = mount({
     '/v1/worktrees/w1/workflows': { workflows: [workflow('review', 'Review a PR', 'repo')], errors: [] } satisfies WorkflowListing,
     '/v1/worktrees/w1/workflow-triggers': state,
@@ -319,14 +319,19 @@ test('Pause triggers stops the whole project, and a trigger whose workflow can�
 test('a refused switch says why, and switches change when the project’s change elsewhere', async () => {
   const fake = mount({
     '/v1/worktrees/w1/workflows': { workflows: [workflow('review', 'Review a PR', 'repo')], errors: [] } satisfies WorkflowListing,
-    '/v1/worktrees/w1/workflow-triggers': { paused: false, triggers: [triggered('repo:review', 0)] } satisfies WorkflowTriggers,
+    '/v1/worktrees/w1/workflow-triggers': { paused: false, triggers: [triggered('repo:review', 'review')] } satisfies WorkflowTriggers,
     'POST /v1/worktrees/w1/workflow-triggers': new Error('Trigger not found.'),
   })
   await openWorkflows()
   fireEvent.click(await screen.findByRole('switch', { name: 'When a PR opens' }))
   expect(await screen.findByText('Trigger not found.')).toBeTruthy()
 
-  fake.routes['/v1/worktrees/w1/workflow-triggers'] = { paused: false, triggers: [triggered('repo:review', 0, { enabled: true })] } satisfies WorkflowTriggers
+  fake.routes['/v1/worktrees/w1/workflow-triggers'] = { paused: false, triggers: [triggered('repo:review', 'review', { enabled: true })] } satisfies WorkflowTriggers
+  const reads = () => fake.calls.filter((call) => call.path === '/v1/worktrees/w1/workflow-triggers' && call.method === 'GET').length
+  const before = reads()
+  fake.emit('workflows:triggers-changed', { projectId: 'p2' })
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(reads()).toBe(before)
   fake.emit('workflows:triggers-changed', { projectId: 'p1' })
   await waitFor(() => expect(screen.getByRole<HTMLInputElement>('switch', { name: 'When a PR opens' }).checked).toBe(true))
 })
@@ -344,7 +349,7 @@ test('without triggers there are no switches, and no Pause', async () => {
 test('a triggered run in Recent runs says what started it', async () => {
   mount({
     '/v1/worktrees/w1/workflows': { workflows: [], errors: [] } satisfies WorkflowListing,
-    '/v1/workflow-runs?limit=10': [run('r1', 'Review a PR', { trigger: { index: 0, on: 'pr-opened', cause: 'PR #8 opened', event: { pr: { number: 8 } } } })],
+    '/v1/workflow-runs?limit=10': [run('r1', 'Review a PR', { trigger: { triggerId: 'review', on: 'pr-opened', cause: 'PR #8 opened', event: { pr: { number: 8 } } } })],
   })
   await openWorkflows()
   const row = await waitFor(() => document.querySelector<HTMLElement>('[aria-label="Recent runs"] .workflows-row')!)

@@ -66,9 +66,9 @@ test('a live run can be cancelled from its footer, after a confirm', async () =>
 
   fake.routes['/v1/worktrees/w1/workflow-runs'] = [run('cancelled')]
   fake.routes['/v1/workflow-runs/r1'] = detail(run('cancelled'), [step('test', { status: 'cancelled', error: 'Run cancelled.' })])
-  fake.emit('workflows:run-changed', { worktreeId: 'w1', runId: 'r1', status: 'cancelled' })
+  fake.emit('workflows:run-changed', { worktreeId: 'w1', runId: 'r1', rootRunId: 'r1', status: 'cancelled' })
   await waitFor(() => expect(button('Cancel run')).toBeNull())
-  expect(screen.getByText('This step was cancelled')).toBeTruthy()
+  expect(await screen.findByText('This step was cancelled')).toBeTruthy()
 })
 
 test('a running step can be stopped on its own, which fails it for a retry', async () => {
@@ -78,7 +78,7 @@ test('a running step can be stopped on its own, which fails it for a retry', asy
 
   fake.routes['/v1/worktrees/w1/workflow-runs'] = [run('failed')]
   fake.routes['/v1/workflow-runs/r1'] = detail(run('failed'), [step('build', { status: 'done' }), step('test', { idx: 1, status: 'failed', error: 'Stopped.' })])
-  fake.emit('workflows:step-changed', { runId: 'r1', stepId: 'test', status: 'failed' })
+  fake.emit('workflows:step-changed', { runId: 'r1', rootRunId: 'r1', stepId: 'test', status: 'failed' })
   await screen.findByText('This step failed')
   expect(screen.getByText('Stopped.')).toBeTruthy()
   expect(button('Retry')).toBeTruthy()

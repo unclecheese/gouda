@@ -4,14 +4,17 @@ import { Alert, Button, EmptyState, StatusDot } from '@gouda/ui/kit.tsx'
 import type { StepKindDescription, WorkflowRunDetail, WorkflowStep, WorkflowStepStatus } from '../contract.ts'
 import type { WorkflowsApi } from './api.ts'
 import { RetryPromptDialog } from './RetryPromptDialog.tsx'
-import { formatUsage, isRetryable, shownStatus, statusLabel, statusTone, stepElapsed, usageDetail } from './run-display.ts'
-import { stepBody, type StepSessions } from './steps/bodies.ts'
+import { isRetryable, shownStatus, statusLabel, statusTone, stepElapsed } from './run-display.ts'
+import { UsageLine } from './run-parts.tsx'
+import { stepBody, type HostNavigation, type StepSessions } from './steps/bodies.ts'
 import { WorktreeLink } from './steps/WorktreeLink.tsx'
 
-/** What a stopped step's error is headed with: its status as a sentence. */
-const STOPPED_TITLE: Partial<Record<WorkflowStepStatus, string>> = {
-  failed: 'This step failed', 'safety-rail': 'This step stopped at a limit', cancelled: 'This step was cancelled',
-  'completed-with-failures': 'This step finished with failures',
+/** What a stopped step's error is headed with, its status as a sentence, and the tone it shows in. */
+const STOPPED: Partial<Record<WorkflowStepStatus, { title: string; tone: 'warn' | 'danger' }>> = {
+  failed: { title: 'This step failed', tone: 'danger' },
+  'safety-rail': { title: 'This step stopped at a limit', tone: 'danger' },
+  cancelled: { title: 'This step was cancelled', tone: 'danger' },
+  'completed-with-failures': { title: 'This step finished with failures', tone: 'warn' },
 }
 
 type StepDetailProps = {
@@ -30,9 +33,7 @@ type StepDetailProps = {
   /** Throws when the retry is refused, so the dialog can say why. */
   onRetryWithPrompt(stepId: string, prompt: string): Promise<void>
   sessions?: StepSessions
-  openRun?(worktreeId: string, runId: string): void
-  worktreeName?(worktreeId: string): string | undefined
-  openWorktree?(worktreeId: string): void
+  navigation: HostNavigation
   onError(error: unknown): void
 }
 
@@ -42,6 +43,8 @@ export function StepDetail(props: StepDetailProps) {
   const frozenDef = (stepId: string) => props.run.def.steps.find((def) => def.id === stepId)
   const frozenPrompt = (stepId: string) => frozenDef(stepId)?.prompt ?? ''
   const budget = (step: WorkflowStep) => frozenDef(step.stepId)?.budget
+  // A step's budget holds each attempt, so its line reads against the attempt it is on.
+  const spent = (step: WorkflowStep) => step.attemptUsage ?? step.usage
   const shown = (step: WorkflowStep) => shownStatus(step, props.sessions?.list())
 
   return (
@@ -63,29 +66,27 @@ export function StepDetail(props: StepDetailProps) {
               <Button variant="filled" disabled={props.busy} onClick={() => props.onRetry(step().stepId)}>Retry</Button>
             </Show>
           </div>
-          <Show when={formatUsage(step().usage, budget(step()))}>
-            {(usage) => <div class="workflows-step-usage" title={usageDetail(step().usage, budget(step()))}>{usage()}</div>}
-          </Show>
+          <UsageLine class="workflows-step-usage" usage={spent(step())} budget={budget(step())} />
           <Show when={step().worktreeId}>
             {(worktreeId) => (
               <div class="workflows-step-worktree">
                 {'Works in '}
-                <WorktreeLink worktreeId={worktreeId()} name={props.worktreeName} open={props.openWorktree} />
+                <WorktreeLink worktreeId={worktreeId()} navigation={props.navigation} />
               </div>
             )}
           </Show>
           <Show when={props.error}>
             {(message) => <div class="workflows-step-alert"><Alert tone="danger">{message()}</Alert></div>}
           </Show>
-          <Show when={step().error && STOPPED_TITLE[step().status]}>
-            {(title) => (
+          <Show when={step().error ? STOPPED[step().status] : undefined}>
+            {(stopped) => (
               <div class="workflows-step-alert">
-                <Alert tone={step().status === 'completed-with-failures' ? 'warn' : 'danger'} title={title()}>{step().error}</Alert>
+                <Alert tone={stopped().tone} title={stopped().title}>{step().error}</Alert>
               </div>
             )}
           </Show>
           <div class="workflows-step-body">
-            <Dynamic component={stepBody(props.describe(step().kind)?.body)} api={props.api} run={props.run} step={step()} tail={props.tail} sessions={props.sessions} openRun={props.openRun} worktreeName={props.worktreeName} openWorktree={props.openWorktree} onError={props.onError} />
+            <Dynamic component={stepBody(props.describe(step().kind)?.body)} api={props.api} run={props.run} step={step()} tail={props.tail} sessions={props.sessions} navigation={props.navigation} onError={props.onError} />
           </div>
           <Show when={editing()}>
             {(stepId) => (

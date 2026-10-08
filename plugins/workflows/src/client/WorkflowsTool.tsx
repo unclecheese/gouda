@@ -16,14 +16,18 @@ import { isWorkflowStepEvent } from '../step-events.ts'
 import { BUILTIN_STEP_DESCRIPTIONS } from '../step-fields.ts'
 import { errorText, type WorkflowsApi } from './api.ts'
 import { pressable } from './pressable.ts'
-import { ago, formatUsage, isLiveRun, isLiveStep, isRetryable, neverRan, outputText, runElapsed, shownStatus, statusLabel, statusTone, stepElapsed, usageDetail } from './run-display.ts'
+import { ago, childProgress, isLiveRun, isLiveStep, isRetryable, neverRan, runElapsed, shownStatus, statusLabel, statusTone, stepChildren, stepElapsed } from './run-display.ts'
+import { OutputList, TriggerCause, UsageLine } from './run-parts.tsx'
 import { StepDetail } from './StepDetail.tsx'
-import type { StepSessions } from './steps/bodies.ts'
+import type { HostNavigation, StepSessions } from './steps/bodies.ts'
 import { rememberedRun, rememberRun } from './view-state.ts'
 import './workflows.css'
 
 /** How much streamed output each step keeps. A command that prints a megabyte is still one whose tail you want to read. */
 const TAIL_CHARS = 4000
+
+/** How long a reread of the run waits for the rest of a burst of changes, such as a tree's steps all moving at once. */
+const RELOAD_MS = 100
 
 /** The step to show before anyone picks one: whatever needs attention, else whatever ran last. */
 function defaultStep(steps: readonly WorkflowStep[]): WorkflowStep | undefined {
@@ -34,12 +38,8 @@ type WorkflowsToolProps = {
   api: WorkflowsApi
   worktreeId: string
   sessions?: StepSessions
-  /** Shows a run in another worktree. */
-  onOpenRun?(worktreeId: string, runId: string): void
-  /** A worktree's name, for the ones steps made. */
-  worktreeName?(worktreeId: string): string | undefined
-  /** Goes to another worktree. */
-  onOpenWorktree?(worktreeId: string): void
+  /** Where the host takes you: runs in other worktrees, and the worktrees steps made. */
+  navigation?: HostNavigation
   onError(error: unknown): void
 }
 
@@ -94,6 +94,16 @@ export function WorkflowsTool(props: WorkflowsToolProps) {
     }
   }
 
+  let reload: ReturnType<typeof setTimeout> | undefined
+  const reloadDetail = () => {
+    reload ??= setTimeout(() => {
+      reload = undefined
+      const selected = selectedRunId()
+      if (selected) void loadDetail(selected)
+    }, RELOAD_MS)
+  }
+  onCleanup(() => clearTimeout(reload))
+
   createEffect(on(() => props.worktreeId, () => {
     setRuns(null)
     setSelectedRunId(null)
@@ -110,16 +120,17 @@ export function WorkflowsTool(props: WorkflowsToolProps) {
     void loadDetail(runId)
   }))
 
-  // A child run's status and spend show in the run that started it, so its changes redraw the parent too.
-  const showsRun = (runId: string) => runId === selectedRunId() || detail()?.children.some((child) => child.runId === runId)
+  // The spend of every run below a run shows in it, so a change anywhere in its tree redraws it.
+  const showsRun = ({ runId, rootRunId }: { runId: string; rootRunId: string }) => {
+    const shown = detail()
+    return runId === selectedRunId() || (shown != null && rootRunId === (shown.rootRunId ?? shown.id))
+  }
   onCleanup(props.api.on('workflows:run-changed', (payload: WorkflowRunChanged) => {
     if (payload.worktreeId === props.worktreeId) void loadRuns()
-    const selected = selectedRunId()
-    if (selected && showsRun(payload.runId)) void loadDetail(selected)
+    if (showsRun(payload)) reloadDetail()
   }))
   onCleanup(props.api.on('workflows:step-changed', (payload: WorkflowStepChanged) => {
-    const selected = selectedRunId()
-    if (selected && showsRun(payload.runId)) void loadDetail(selected)
+    if (showsRun(payload)) reloadDetail()
   }))
   onCleanup(props.api.on('workflows:step-event', (payload: WorkflowStepEventMessage) => {
     const event = payload.event
@@ -128,20 +139,21 @@ export function WorkflowsTool(props: WorkflowsToolProps) {
   }))
 
   const selectedRun = createMemo(() => runs()?.find((run) => run.id === selectedRunId()))
+  /** The run's detail, when it's the one loaded. */
+  const selectedDetail = (run: WorkflowRun) => (detail()?.id === run.id ? detail()! : undefined)
   // The detail is reread as each step moves, and the list only as the run does, so the detail's spend is the fresher.
-  const runUsage = (run: WorkflowRun) => (detail()?.id === run.id ? detail()!.usage : run.usage)
-  const runBudget = (run: WorkflowRun) => (detail()?.id === run.id ? detail()!.def.budget : undefined)
+  const runUsage = (run: WorkflowRun) => selectedDetail(run)?.usage ?? run.usage
   const steps = () => detail()?.steps ?? []
   const rows = createMemo(() => {
     const current = detail()
     return current ? orderSteps(current.def, current.steps) : []
   })
-  const outputs = createMemo(() => Object.entries(detail()?.outputs ?? {}))
+  const outputCount = () => Object.keys(detail()?.outputs ?? {}).length
   const stepName = (stepId: string) => steps().find((candidate) => candidate.stepId === stepId)?.name ?? stepId
-  /** How far a For-each has got, "2 of 5 done", once it has started its children. */
+  /** How far a For-each has got, once it has started its children. */
   const progress = (step: WorkflowStep) => {
-    const children = step.kind === 'for-each' ? (detail()?.children ?? []).filter((child) => child.stepId === step.stepId) : []
-    return children.length ? `${children.filter((child) => child.status === 'done').length} of ${children.length} done` : ''
+    const current = detail()
+    return step.kind === 'for-each' && current ? childProgress(stepChildren(current, step.stepId)) : ''
   }
   const step = createMemo(() => steps().find((candidate) => candidate.stepId === chosenStepId()) ?? defaultStep(rows().map((row) => row.step)))
   createEffect(on(() => step()?.stepId, () => setActionError(null), { defer: true }))
@@ -173,7 +185,14 @@ export function WorkflowsTool(props: WorkflowsToolProps) {
   /** Shows a run: here when it's this worktree's, else wherever the host takes it. */
   const openRun = (worktreeId: string, runId: string) => {
     if (worktreeId === props.worktreeId) setSelectedRunId(runId)
-    else props.onOpenRun?.(worktreeId, runId)
+    else props.navigation?.openRun?.(worktreeId, runId)
+  }
+  const navigation: HostNavigation = {
+    openRun,
+    worktreeName: (worktreeId) => props.navigation?.worktreeName?.(worktreeId),
+    get openWorktree() {
+      return props.navigation?.openWorktree
+    },
   }
 
   /** Archives the worktrees the run's tree made. Uncommitted changes refuse it until `force`, and the refusal shows above the footer. */
@@ -193,7 +212,7 @@ export function WorkflowsTool(props: WorkflowsToolProps) {
       setBusy(false)
     }
   }
-  const madeWorktrees = (run: WorkflowRun) => (detail()?.id === run.id && !isLiveRun(run) ? detail()!.worktrees.length : 0)
+  const madeWorktrees = (run: WorkflowRun) => (isLiveRun(run) ? 0 : (selectedDetail(run)?.worktrees.length ?? 0))
 
   /** Retry with an edited prompt. A refusal is the dialog's to show, so it throws. */
   const retryWithPrompt = (stepId: string, prompt: string) => post('retry', { stepId, prompt })
@@ -211,7 +230,7 @@ export function WorkflowsTool(props: WorkflowsToolProps) {
                     <StatusDot tone={statusTone(run.status)} title={statusLabel(run.status)} />
                     <span class="workflows-row-name">{run.name}</span>
                     <span class="workflows-row-meta">
-                      <Show when={run.trigger}>{(trigger) => <span class="workflows-cause" title="Started by a trigger">{trigger().cause}</span>}</Show>
+                      <TriggerCause trigger={run.trigger} />
                       <span>{ago(run.createdAt, now())}</span>
                     </span>
                   </li>
@@ -223,7 +242,7 @@ export function WorkflowsTool(props: WorkflowsToolProps) {
                 {(parent) => (
                   <p class="workflows-lineage">
                     {'Started by '}
-                    <button type="button" class="workflows-link" onClick={() => openRun(parent().worktreeId, parent().runId)}>{parent().name}</button>
+                    <button type="button" class="link-button" onClick={() => openRun(parent().worktreeId, parent().runId)}>{parent().name}</button>
                     {` · ${parent().stepName}`}
                   </p>
                 )}
@@ -252,18 +271,9 @@ export function WorkflowsTool(props: WorkflowsToolProps) {
                   )}
                 </For>
               </ul>
-              <Show when={outputs().length}>
-                <div class="workflows-heading">Outputs <span class="workflows-count">{outputs().length}</span></div>
-                <ul class="workflows-rows workflows-outputs" aria-label="Run outputs">
-                  <For each={outputs()}>
-                    {([name, value]) => (
-                      <li class="workflows-output">
-                        <span class="workflows-output-name">{name}</span>
-                        <span class="workflows-output-value">{outputText(value)}</span>
-                      </li>
-                    )}
-                  </For>
-                </ul>
+              <Show when={outputCount()}>
+                <div class="workflows-heading">Outputs <span class="workflows-count">{outputCount()}</span></div>
+                <OutputList outputs={detail()!.outputs ?? {}} label="Run outputs" />
               </Show>
             </Show>
           </Show>
@@ -282,10 +292,8 @@ export function WorkflowsTool(props: WorkflowsToolProps) {
             <div class="workflows-footer" aria-label="Run status">
               <StatusDot tone={statusTone(run().status)} />
               <span>{statusLabel(run().status)}</span>
-              <Show when={run().trigger}>{(trigger) => <span class="workflows-cause">{`Triggered: ${trigger().cause}`}</span>}</Show>
-              <Show when={formatUsage(runUsage(run()), runBudget(run()))}>
-                {(usage) => <span class="workflows-footer-usage" title={usageDetail(runUsage(run()), runBudget(run()))}>{usage()}</span>}
-              </Show>
+              <TriggerCause trigger={run().trigger} />
+              <UsageLine class="workflows-footer-usage" usage={runUsage(run())} budget={selectedDetail(run())?.def.budget} />
               <span class="workflows-footer-elapsed">{runElapsed(run(), now())}</span>
               <Show when={isLiveRun(run())}>
                 <ConfirmButton variant="quiet" confirmLabel="Cancel run?" disabled={busy()} onConfirm={() => void act('cancel')}>Cancel run</ConfirmButton>
@@ -317,9 +325,7 @@ export function WorkflowsTool(props: WorkflowsToolProps) {
               onRetry={(stepId) => void act('retry', stepId)}
               onRetryWithPrompt={retryWithPrompt}
               sessions={props.sessions}
-              openRun={openRun}
-              worktreeName={props.worktreeName}
-              openWorktree={props.onOpenWorktree}
+              navigation={navigation}
               onError={props.onError}
             />
           )}

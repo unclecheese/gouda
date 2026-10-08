@@ -1,15 +1,16 @@
 import type { AgentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
 import type { EventBus } from '@gouda/server/events.ts'
-import type { LoadedWorkflow, WorkflowDef, WorkflowNotice, WorkflowRunDetail, WorkflowStep, WorkflowStepDef, WorkflowValue } from '../../contract.ts'
+import { messageOf } from '@gouda/ui/errors.ts'
+import type { LoadedWorkflow, WorkflowDef, WorkflowRunNotice, WorkflowRunDetail, WorkflowStep, WorkflowValue } from '../../contract.ts'
 import { FINISHED_STEP, TERMINAL_RUN, type FinishStatus } from '../../statuses.ts'
 import { workflowEdges } from '../../workflow-edges.ts'
 import type { StepKindEntry } from '../kinds.ts'
 import { collectOutputs } from '../outputs.ts'
 import { StepExecution } from '../steps/execution.ts'
-import { runShown, type NewRun, type RunRecord, type WorkflowStore } from '../store.ts'
+import { runForDetail, type NewRun, type RunRecord, type WorkflowStore } from '../store.ts'
 import { ChildRuns, type NewChildRun } from './children.ts'
 import type { Handoffs } from './handoffs.ts'
-import type { Isolation, IsolatedWorktree } from './isolation.ts'
+import type { Isolation, IsolatedWorktree, IsolationOwner } from './isolation.ts'
 import { reconcileRuns } from './recovery.ts'
 import { retryStep, type RetryOutcome } from './retry.ts'
 import { RunState } from './state.ts'
@@ -17,7 +18,7 @@ import { RunTermination } from './termination.ts'
 
 export type GateResolution = 'resolved' | 'not-found' | 'already-resolved'
 
-const FINISHED_NOTICE: Partial<Record<FinishStatus, [WorkflowNotice['kind'], string]>> = {
+const FINISHED_NOTICE: Partial<Record<FinishStatus, [WorkflowRunNotice['kind'], string]>> = {
   done: ['run-done', 'finished'],
   failed: ['run-failed', 'failed'],
   'completed-with-failures': ['run-failed', 'finished with failures'],
@@ -66,14 +67,14 @@ export class WorkflowRunner {
       handoff: (run, stepName, text) => handoffs.write(run, stepName, text),
       finishRun: (runId, status, error) => this.finishRun(runId, status, error),
       settleChildren: (runId, stepId) => this.children.settle(runId, stepId),
-      isolate: (run, def, signal) => this.#isolate(run, def, null, signal),
+      isolate: (worktreeId, owner, signal) => this.#isolate(worktreeId, owner, signal),
     })
     this.children = new ChildRuns({
       state: this.state,
       startChild: (child) => this.#startChild(child),
       persist: (run, step, def, outcome) => this.#execution.persist(run, step, def, outcome),
       tick: (runId) => this.#settle(this.tick(runId)),
-      isolate: (run, def, key, signal) => this.#isolate(run, def, key, signal),
+      isolate: (worktreeId, owner, signal) => this.#isolate(worktreeId, owner, signal),
     })
     this.#termination = new RunTermination({
       state: this.state,
@@ -179,25 +180,20 @@ export class WorkflowRunner {
     const run = this.state.run(runId)
     if (!run) return undefined
     const worktrees = this.#treeWorktrees(run).map(({ id, name, branch }) => ({ id, name, branch }))
-    return { ...runShown(run), steps: this.state.steps(runId), parent: this.children.parent(run), children: this.children.children(runId), worktrees }
+    const budgeted = new Set(run.def.steps.filter((def) => def.budget).map((def) => def.id))
+    const steps = this.state.steps(runId).map((step) => (budgeted.has(step.stepId) ? { ...step, attemptUsage: this.state.turns.spent(runId, step.stepId) } : step))
+    return { ...runForDetail(run), steps, parent: this.children.parent(run), children: this.children.children(runId), worktrees }
   }
 
-  #isolate(run: RunRecord, def: WorkflowStepDef, key: string | null, signal: AbortSignal): Promise<IsolatedWorktree> {
+  #isolate(worktreeId: string, owner: IsolationOwner, signal: AbortSignal): Promise<IsolatedWorktree> {
     if (!this.#isolation) return Promise.reject(new Error('Steps can’t run in a worktree of their own here.'))
-    const owner = { runId: run.id, runName: run.name, stepId: def.id, stepName: def.name, ...(key == null ? {} : { key }) }
-    return this.#isolation.provide(run.worktreeId, owner, signal)
+    return this.#isolation.provide(worktreeId, owner, signal)
   }
 
   /** The ready worktrees the run and every run below it made for their steps, that aren't archived. */
   #treeWorktrees(run: RunRecord) {
     if (!this.#isolation) return []
-    const tree = new Set<string>()
-    const walk = (runId: string) => {
-      tree.add(runId)
-      for (const child of this.state.childRuns(runId)) walk(child.id)
-    }
-    walk(run.id)
-    return this.#isolation.made(run.worktreeId, tree)
+    return this.#isolation.made(run.worktreeId, new Set(this.state.descendants(run.id)))
   }
 
   /**
@@ -241,7 +237,7 @@ export class WorkflowRunner {
         && (edges.get(step.stepId) ?? []).every((id) => settled.has(id)))
       if (!ready.length) {
         const busy = steps.some((step) => step.status === 'running' || step.status === 'waiting-gate' || step.status === 'waiting-children' || this.#starting.has(step.id))
-        if (!busy) await this.#drain(run, steps)
+        if (!busy) await this.#finishIdle(run, steps)
         return
       }
       const defs = new Map(run.def.steps.map((step) => [step.id, step]))
@@ -254,7 +250,7 @@ export class WorkflowRunner {
         this.#starting.add(step.id)
         this.#settle(this.#execution.execute(run, step, def, steps, edges)
           .catch((error: unknown) => {
-            this.state.setStep(step.id, { status: 'failed', error: error instanceof Error ? error.message : 'Step failed.' })
+            this.state.setStep(step.id, { status: 'failed', error: messageOf(error, 'Step failed.') })
           })
           .finally(() => {
             this.#starting.delete(step.id)
@@ -271,12 +267,12 @@ export class WorkflowRunner {
    * Ends a run with nothing left to do, once its named outputs check out: done, or finished with failures
    * when a step did. Outputs that don't check out fail the run, naming the first.
    */
-  async #drain(run: RunRecord, steps: readonly WorkflowStep[]): Promise<void> {
+  async #finishIdle(run: RunRecord, steps: readonly WorkflowStep[]): Promise<void> {
     let outputs
     try {
       outputs = collectOutputs(run.def, steps)
     } catch (error) {
-      await this.finishRun(run.id, 'failed', error instanceof Error ? error.message : 'The run’s outputs could not be read.')
+      await this.finishRun(run.id, 'failed', messageOf(error, 'The run’s outputs could not be read.'))
       return
     }
     if (outputs) this.state.setRun(run.id, { outputs })
@@ -330,7 +326,9 @@ export class WorkflowRunner {
     // A run that finished with failures still finished: nothing of it is left going to stop.
     const stopped = status !== 'done' && status !== 'completed-with-failures'
     if (stopped) this.#termination.halt(runId, error ?? 'The run stopped.')
-    this.state.setRun(runId, { status, error: error ?? null })
+    // A run stopped at a limit still says what its steps got as far as, for the run that started it to read.
+    const outputs = status === 'safety-rail' ? collectOutputs(run.def, this.state.steps(runId), true) : undefined
+    this.state.setRun(runId, { status, error: error ?? null, ...(outputs ? { outputs } : {}) })
     this.#stopSessions(runId)
     // Whatever stops a run stops the child runs its steps started.
     if (stopped) await this.#termination.cancelChildren(runId, error ?? 'The run stopped.')

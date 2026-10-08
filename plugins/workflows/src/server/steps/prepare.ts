@@ -3,11 +3,16 @@ import { FINISHED_STEP } from '../../statuses.ts'
 import { stepValues } from '../bindings.ts'
 import { workflowAncestors } from '../definition.ts'
 import type { RunRecord } from '../store.ts'
+import { CHILD_KINDS } from '../tree.ts'
 import { renderTemplate, renderWith } from '../templates.ts'
 
-/** A step's output as text: its structured value when it has one, its result otherwise. */
-export function stepOutput(row: Pick<WorkflowStep, 'result' | 'structured'>): string {
-  if (row.structured != null) return typeof row.structured === 'string' ? row.structured : JSON.stringify(row.structured)
+/**
+ * A step's output as text: its structured value when it has one, its result otherwise. An isolated
+ * agent step without a schema puts out its text: the structured value beside it names its worktree for bindings.
+ */
+export function stepOutput(row: Pick<WorkflowStep, 'result' | 'structured'>, def?: WorkflowStepDef): string {
+  const text = def?.isolation === 'worktree' && def.schema == null && !CHILD_KINDS.has(def.kind)
+  if (row.structured != null && !text) return typeof row.structured === 'string' ? row.structured : JSON.stringify(row.structured)
   if (row.result == null) return ''
   return typeof row.result === 'string' ? row.result : JSON.stringify(row.result)
 }
@@ -23,11 +28,12 @@ export type PreparedStep = {
 
 /** Everything a step reads from the run before its handler starts. Throws with the reason when the step can't start. */
 export function prepareStep(run: RunRecord, def: WorkflowStepDef, rows: readonly WorkflowStep[], edges: ReadonlyMap<string, string[]>): PreparedStep {
+  const defs = new Map(run.def.steps.map((step) => [step.id, step]))
   const upstream = (edges.get(def.id) ?? []).flatMap((id) => {
     const row = rows.find((candidate) => candidate.stepId === id)
-    return row && FINISHED_STEP.has(row.status) ? [{ id, name: row.name, output: stepOutput(row) }] : []
+    return row && FINISHED_STEP.has(row.status) ? [{ id, name: row.name, output: stepOutput(row, defs.get(id)) }] : []
   })
-  const steps = rows.map((row) => ({ stepId: row.stepId, status: row.status, output: stepOutput(row) }))
+  const steps = rows.map((row) => ({ stepId: row.stepId, status: row.status, output: stepOutput(row, defs.get(row.stepId)) }))
   const rendered = renderWith(def.with, steps, run.inputs)
   return {
     def: rendered ? { ...def, with: rendered } : def,

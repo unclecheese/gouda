@@ -1,21 +1,17 @@
+import type { ChecksSettled, PrLinked } from '@gouda/plugin-github/contract.ts'
 import type { Worktree, WorktreeCreated } from '@gouda/protocol/domain.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
+import { messageOf } from '@gouda/ui/errors.ts'
 import type { JsonValue, LoadedWorkflow, WorkflowListing, WorkflowTriggerOn, WorkflowTriggers, WorkflowTriggersChanged } from '../../contract.ts'
 import { resolveWorkflowInputs } from '../definition.ts'
 import type { WorkflowRunner } from '../runs/runner.ts'
 import type { WorkflowGraph } from '../store.ts'
 import { workflowTree } from '../tree.ts'
-import { branchMatches, triggerInputs } from './definition.ts'
+import { branchMatches, triggerId, triggerInputs } from './definition.ts'
 import { triggerKey, type TriggerStore } from './store.ts'
 
 /** Something that happened in a worktree that a trigger may start a run for. `subject` is what it fires for at most once. */
 export type TriggerEvent = { on: WorkflowTriggerOn; worktreeId: string; subject: string; cause: string; event: JsonValue }
-
-type PullRequest = { number: number; [field: string]: JsonValue }
-/** `github:pr-linked`, as the github plugin publishes it. */
-type PrLinked = { worktreeId: string; pr: PullRequest }
-/** `github:checks-settled`, as the github plugin publishes it. */
-type ChecksSettled = { worktreeId: string; pr: PullRequest; headSha: string; state: 'green' | 'red'; failing: JsonValue[] }
 
 /** The bus events triggers listen for. Each reads its payload, with the worktree it names, as the trigger event it is, or null when it isn't one. */
 const SOURCES: Record<string, (payload: never, worktree: Worktree) => TriggerEvent | null> = {
@@ -31,8 +27,8 @@ const SOURCES: Record<string, (payload: never, worktree: Worktree) => TriggerEve
 // After any of these, a different set of worktrees may have checks a trigger waits on.
 const REWATCH = new Set(['workflows:triggers-changed', 'projects:changed', 'worktrees:changed', 'github:prs', 'git:status'])
 
-/** The github plugin's watching of a worktree's pull request checks, which `checks-failed` triggers fire on. */
-export type ChecksWatch = { watchChecks(worktreeId: string): () => void }
+/** The github plugin's watching of a worktree's pull request checks, which `checks-failed` triggers fire on, and its polls of them. */
+export type ChecksWatch = { watchChecks(worktreeId: string): () => void; onChecksPoll(listener: () => void): () => void }
 
 export type TriggerServiceOptions = {
   ctx: Pick<ServiceContext, 'projects' | 'worktrees' | 'events'>
@@ -47,8 +43,9 @@ export type TriggerServiceOptions = {
 
 /**
  * Starts the runs triggers ask for. A trigger fires only while it is switched on for the project and
- * the project isn't paused, on a matching branch, when the workflow can run, has no live run in the
- * worktree, and hasn't fired for the same subject before.
+ * the project isn't paused, on a matching branch, when the workflow has no live run in the worktree,
+ * and hasn't fired for the same subject before. One whose workflow can't run, or whose inputs can't
+ * be filled, says so and counts as fired.
  */
 export class TriggerService {
   readonly #options: TriggerServiceOptions
@@ -59,17 +56,23 @@ export class TriggerService {
     this.#options = options
   }
 
-  /** Listens for the events triggers fire on, and watches the checks they wait on. Returns the way to stop. */
+  /**
+   * Listens for the events triggers fire on, and watches the checks they wait on, looking again before
+   * each poll, since nothing says when a workflow file changes. Returns the way to stop.
+   */
   listen(): () => void {
+    const { checks } = this.#options
     const off = this.#options.ctx.events.subscribe((channel, payload) => {
       const source = SOURCES[channel]
       const event = source && this.#read(source, payload as { worktreeId: string })
       if (event) this.fire(event).catch((error: unknown) => console.error(error))
       if (REWATCH.has(channel)) this.#scheduleWatch()
     })
+    const offPoll = checks?.onChecksPoll(() => this.#refreshWatch(checks))
     this.#scheduleWatch()
     return () => {
       off()
+      offPoll?.()
       if (this.#rewatch) clearTimeout(this.#rewatch)
       for (const unwatch of this.#watching.values()) unwatch()
       this.#watching.clear()
@@ -91,12 +94,16 @@ export class TriggerService {
     if (!checks || this.#rewatch) return
     this.#rewatch = setTimeout(() => {
       this.#rewatch = null
-      try {
-        this.#watchChecks(checks)
-      } catch (error) {
-        console.error(error)
-      }
+      this.#refreshWatch(checks)
     }, 0)
+  }
+
+  #refreshWatch(checks: ChecksWatch): void {
+    try {
+      this.#watchChecks(checks)
+    } catch (error) {
+      console.error(error)
+    }
   }
 
   /** Watches the checks of each live, linked worktree with a switched-on `checks-failed` trigger for its branch, in a project that isn't paused. */
@@ -108,8 +115,8 @@ export class TriggerService {
       if (!enabled.size || store.paused(project.id)) continue
       for (const worktree of ctx.worktrees.list(project.id)) {
         if (worktree.archivedAt != null || worktree.prNumber == null) continue
-        const waits = listing(worktree.path).workflows.some((workflow) => (workflow.triggers ?? []).some((trigger, index) =>
-          trigger.on === 'checks-failed' && enabled.has(triggerKey(workflow.id, index)) && branchMatches(trigger, worktree.branch)))
+        const waits = listing(worktree.path).workflows.some((workflow) => (workflow.triggers ?? []).some((trigger) =>
+          trigger.on === 'checks-failed' && enabled.has(triggerKey(workflow.id, triggerId(trigger))) && branchMatches(trigger, worktree.branch)))
         if (waits) wanted.add(worktree.id)
       }
     }
@@ -135,20 +142,29 @@ export class TriggerService {
     const loaded = listing(worktree.path)
     for (const workflow of loaded.workflows) {
       const { graph } = workflowTree(workflow, loaded)
-      for (const [index, trigger] of (workflow.triggers ?? []).entries()) {
-        if (trigger.on !== event.on || !enabled.has(triggerKey(workflow.id, index)) || !branchMatches(trigger, worktree.branch)) continue
-        if (unavailable(workflow, graph).length) continue
+      for (const trigger of workflow.triggers ?? []) {
+        const id = triggerId(trigger)
+        if (trigger.on !== event.on || !enabled.has(triggerKey(workflow.id, id)) || !branchMatches(trigger, worktree.branch)) continue
         const live = runner.state.liveRuns().some((run) => run.worktreeId === worktree.id && run.workflowId === workflow.id)
-        const fire = { workflowId: workflow.id, worktreeId: worktree.id, index, subject: event.subject }
+        const fire = { workflowId: workflow.id, worktreeId: worktree.id, triggerId: id, subject: event.subject }
         if (live || store.hasFired(fire)) continue
+        const skip = (reason: string) => {
+          store.recordFire(fire, null)
+          runner.state.notify({ worktreeId: worktree.id, workflowId: workflow.id, kind: 'trigger-skipped', message: `${workflow.name} wasn't started: ${reason}` })
+        }
+        const problems = unavailable(workflow, graph)
+        if (problems.length) {
+          skip(problems.join(' '))
+          continue
+        }
         let inputs
         try {
           inputs = resolveWorkflowInputs(workflow, triggerInputs(trigger, event.event))
         } catch (error) {
-          console.error(`${workflow.name} wasn't started for ${event.cause}:`, error instanceof Error ? error.message : error)
+          skip(messageOf(error, 'its inputs could not be filled.').split('\n').join('; '))
           continue
         }
-        const runId = runner.start(worktree.id, workflow, inputs, { graph, trigger: { index, on: event.on, cause: event.cause, event: event.event } })
+        const runId = runner.start(worktree.id, workflow, inputs, { graph, trigger: { triggerId: id, on: event.on, cause: event.cause, event: event.event } })
         store.recordFire(fire, runId)
         runner.state.notify({ worktreeId: worktree.id, runId, kind: 'triggered', message: `${workflow.name} started: ${event.cause}` })
       }
@@ -164,12 +180,12 @@ export class TriggerService {
       paused: store.paused(worktree.projectId),
       triggers: loaded.workflows.flatMap((workflow) => {
         const problem = unavailable(workflow, workflowTree(workflow, loaded).graph).join('\n') || null
-        return (workflow.triggers ?? []).map((trigger, index) => ({
+        return (workflow.triggers ?? []).map((trigger) => ({
           workflowId: workflow.id,
-          index,
+          triggerId: triggerId(trigger),
           on: trigger.on,
           branches: trigger.branches ?? [],
-          enabled: enabled.has(triggerKey(workflow.id, index)),
+          enabled: enabled.has(triggerKey(workflow.id, triggerId(trigger))),
           problem,
         }))
       }),

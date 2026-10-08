@@ -190,6 +190,33 @@ test('a worktree records what made it, and says it was created once it is ready'
   events.close()
 })
 
+test('every kind of worktree records what made it, and says so when it is announced', async () => {
+  svc = await bootService()
+  const repo = await initRepo()
+  git(repo, 'branch', 'loose')
+  git(repo, 'worktree', 'add', '-q', join(repo, '..', 'adopted'), '-b', 'adopted')
+  const project = await addProject(svc, repo)
+  const folder = ((await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[]).find((w) => w.isPrimary)!
+  await svc.post(`/v1/worktrees/${folder.id}/archive`)
+  const events = await svc.events()
+  const ops = svc.service.ctx.worktreeOps
+  const origin = { kind: 'workflow', runId: 'run-1', stepId: 'build' } as const
+
+  const made = [
+    await ops.create(project.id, { kind: 'branch', branch: 'loose' }, { origin }),
+    await ops.create(project.id, { kind: 'existing', path: join(repo, '..', 'adopted') }, { origin }),
+    await ops.create(project.id, { kind: 'folder' }, { origin }),
+  ]
+
+  for (const worktree of made) {
+    const created = await events.next((m) => m.channel === 'worktrees:created' && (m.payload as { worktreeId: string }).worktreeId === worktree.id)
+    expect(created.payload).toEqual({ projectId: project.id, worktreeId: worktree.id, origin, base: null })
+  }
+  const listed = (await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[]
+  expect(made.map((worktree) => listed.find((w) => w.id === worktree.id)!.origin)).toEqual([origin, origin, origin])
+  events.close()
+})
+
 test('a worktree whose provisioning fails is never announced as created', async () => {
   svc = await bootService()
   const project = await addProject(svc, await initRepo())

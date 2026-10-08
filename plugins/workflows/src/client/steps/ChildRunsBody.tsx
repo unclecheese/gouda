@@ -1,19 +1,17 @@
 import { For, Show } from 'solid-js'
 import { Button, Fold, StatusDot } from '@gouda/ui/kit.tsx'
-import type { WorkflowChildRun } from '../../contract.ts'
-import { formatUsage, isLiveRun, outputText, statusLabel, statusTone, usageDetail } from '../run-display.ts'
+import { childProgress, statusLabel, statusTone, stepChildren } from '../run-display.ts'
+import { OutputList, UsageLine } from '../run-parts.tsx'
 import type { StepBodyProps } from './bodies.ts'
 import { WorktreeLink } from './WorktreeLink.tsx'
 
-/** The runs a step started: how many have finished, and each one's status and result, with a way into it. */
+/** The runs a step started: how many are done, and each one's status and result, with a way into it. */
 export function ChildRunsBody(props: StepBodyProps) {
-  const children = () => props.run.children.filter((child) => child.stepId === props.step.stepId)
-  const finished = () => children().filter((child) => !isLiveRun(child)).length
-  const outputs = (child: WorkflowChildRun) => Object.entries(child.outputs ?? {})
+  const children = () => stepChildren(props.run, props.step.stepId)
   return (
     <Show when={children().length} fallback={<p class="workflows-gate-outcome">No child runs yet.</p>}>
       <section class="workflows-children" aria-label="Child runs">
-        <div class="workflows-children-head">{`Child runs · ${finished()} of ${children().length} finished`}</div>
+        <div class="workflows-children-head">{`Child runs · ${childProgress(children())}`}</div>
         <ul class="workflows-rows">
           <For each={children()}>
             {(child) => (
@@ -23,27 +21,18 @@ export function ChildRunsBody(props: StepBodyProps) {
                   <span class="workflows-child-name" title={child.key ?? undefined}>{child.name}</span>
                   <span class="workflows-status">{statusLabel(child.status)}</span>
                   <Show when={child.worktreeId !== props.run.worktreeId}>
-                    <WorktreeLink worktreeId={child.worktreeId} name={props.worktreeName} open={props.openWorktree} />
+                    <WorktreeLink worktreeId={child.worktreeId} navigation={props.navigation} />
                   </Show>
-                  <Show when={formatUsage(child.usage)}>
-                    {(usage) => <span class="workflows-child-usage" title={usageDetail(child.usage)}>{usage()}</span>}
-                  </Show>
-                  <Show when={props.openRun}>
+                  <UsageLine class="workflows-child-usage" usage={child.usage} />
+                  <Show when={props.navigation.openRun}>
                     {(open) => <Button variant="quiet" onClick={() => open()(child.worktreeId, child.runId)}>Open run</Button>}
                   </Show>
                 </div>
                 <Show when={child.error}><p class="workflows-child-error">{child.error}</p></Show>
-                <Show when={child.result != null || outputs(child).length}>
+                <Show when={child.result != null || Object.keys(child.outputs ?? {}).length}>
                   <Fold title="Result" defaultOpen={false}>
                     <Show when={child.result}><pre class="workflows-code">{child.result}</pre></Show>
-                    <For each={outputs(child)}>
-                      {([name, value]) => (
-                        <div class="workflows-output">
-                          <span class="workflows-output-name">{name}</span>
-                          <span class="workflows-output-value">{outputText(value)}</span>
-                        </div>
-                      )}
-                    </For>
+                    <OutputList outputs={child.outputs ?? {}} />
                   </Fold>
                 </Show>
               </li>

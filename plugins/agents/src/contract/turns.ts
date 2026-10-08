@@ -29,6 +29,11 @@ export type TurnRequest = {
   signal: AbortSignal
   /** Each transcript row the turn writes or rewrites, as it happens. */
   onEvent?(record: AgentEventRecord): void
+  /**
+   * What Claude reports the turn spent after it has ended, as each report arrives, until the session's next
+   * turn starts: a cost update can land after the turn's response, or come later from a task the turn left running.
+   */
+  onLateUsage?(usage: Partial<Usage>): void
 }
 
 /**

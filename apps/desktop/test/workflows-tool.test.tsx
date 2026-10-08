@@ -71,7 +71,7 @@ test('the tool stays hidden until the worktree has a run', async () => {
   expect(tool()).toBeNull()
   expect(document.querySelector('.tool[title="Agent"]')!.hasAttribute('data-active')).toBe(true)
 
-  fake.emit('workflows:run-changed', { worktreeId: 'w1', runId: 'r1', status: 'running' })
+  fake.emit('workflows:run-changed', { worktreeId: 'w1', runId: 'r1', rootRunId: 'r1', status: 'running' })
   await waitFor(() => expect(tool()?.hasAttribute('data-active')).toBe(true))
 })
 
@@ -126,8 +126,8 @@ test('a command step streams its output while it runs, then shows the exit code 
     status: 'done', result: { durationMs: 4_000 }, structured: { exitCode: 0, stdout: 'running 3 tests\nok\n', stderr: 'warning: slow\n', truncated: false },
   })])
   fake.routes['/v1/worktrees/w1/workflow-runs'] = [{ ...live, status: 'done' }]
-  fake.emit('workflows:step-changed', { runId: 'r2', stepId: 'test', status: 'done' })
-  fake.emit('workflows:run-changed', { worktreeId: 'w1', runId: 'r2', status: 'done' })
+  fake.emit('workflows:step-changed', { runId: 'r2', rootRunId: 'r2', stepId: 'test', status: 'done' })
+  fake.emit('workflows:run-changed', { worktreeId: 'w1', runId: 'r2', rootRunId: 'r2', status: 'done' })
   await waitFor(() => expect(screen.getByText('Exit code')).toBeTruthy())
   const facts = document.querySelector('.workflows-command .g-facts')!
   expect(within(facts as HTMLElement).getByText('0')).toBeTruthy()
@@ -190,7 +190,7 @@ test('an if step shows what it compared and the branch it took, true or otherwis
   expect(document.querySelector('.workflows-condition-outcome')!.textContent).toBe('True, so it took Step ship and skipped Step hold.')
 
   fake.routes['/v1/workflow-runs/r2'] = { ...detail(done, [checked(false, 2), step('ship', { idx: 1, kind: 'agent', status: 'skipped' }), step('hold', { idx: 2, kind: 'agent', status: 'done' })]), def }
-  fake.emit('workflows:step-changed', { runId: 'r2', stepId: 'check', status: 'done' })
+  fake.emit('workflows:step-changed', { runId: 'r2', rootRunId: 'r2', stepId: 'check', status: 'done' })
   await waitFor(() => expect(document.querySelector('.workflows-condition-outcome')!.textContent).toBe('Not true, so it took Step hold and skipped Step ship.'))
   expect([...document.querySelectorAll('.workflows-check')].map((row) => row.textContent)).toEqual(['tests/failed (2)equals0No'])
 })
@@ -208,7 +208,7 @@ test('a finished run lists its named outputs, text as it is and anything else as
   const done = { ...live, status: 'done' as const }
   fake.routes['/v1/workflow-runs/r2'] = { ...detail(done, [step('judge', { status: 'done' })]), outputs: { verdict: 'ship', files: ['a.ts'] } }
   fake.routes['/v1/worktrees/w1/workflow-runs'] = [done]
-  fake.emit('workflows:run-changed', { worktreeId: 'w1', runId: 'r2', status: 'done' })
+  fake.emit('workflows:run-changed', { worktreeId: 'w1', runId: 'r2', rootRunId: 'r2', status: 'done' })
 
   const outputs = await screen.findByLabelText('Run outputs')
   const rows = [...outputs.querySelectorAll('.workflows-output')].map((row) => [
@@ -300,6 +300,23 @@ test('a usage line says what it spent of each limit the run or step has', async 
   expect(document.querySelector('.workflows-footer-usage')!.getAttribute('title')).toBe('$0.42 of $1.00 · 3 of 10 turns · 12k in, 3k out · 40k cache reads')
 })
 
+test('a retried step’s usage line says what this attempt spent of its own limit, and the footer what the run has in all', async () => {
+  const total = { inputTokens: 3_000, cacheReadTokens: 0, outputTokens: 900, costUsd: 0.6, turns: 3 }
+  const spent = run('r2', 'Ship it', { usage: total })
+  mount({
+    '/v1/workflow-runs/worktrees': ['w1'],
+    '/v1/worktrees/w1/workflow-runs': [spent],
+    '/v1/workflow-runs/r2': {
+      ...detail(spent, [step('plan', {
+        kind: 'agent', status: 'done', usage: total, attemptUsage: { inputTokens: 1_000, cacheReadTokens: 0, outputTokens: 300, costUsd: 0.2, turns: 1 },
+      })]),
+      def: { formatVersion: 1, name: 'Ship it', steps: [{ id: 'plan', name: 'Step plan', kind: 'agent', budget: { maxTurns: 2 } }] },
+    },
+  })
+  await waitFor(() => expect(document.querySelector('.workflows-step-usage')?.textContent).toBe('$0.20 · 1 of 2 turns · 1k in, 300 out'))
+  expect(document.querySelector('.workflows-footer-usage')!.textContent).toBe('$0.60 · 3 turns · 3k in, 900 out')
+})
+
 test('the run footer’s spend keeps up with the steps as they finish', async () => {
   const live = run('r2', 'Ship it', { status: 'running' })
   const fake = mount({
@@ -312,9 +329,27 @@ test('the run footer’s spend keeps up with the steps as they finish', async ()
 
   const usage = { inputTokens: 2_000, cacheReadTokens: 0, outputTokens: 500, costUsd: 0.05, turns: 1 }
   fake.routes['/v1/workflow-runs/r2'] = detail({ ...live, usage }, [step('plan', { kind: 'agent', status: 'done', usage })])
-  fake.emit('workflows:step-changed', { runId: 'r2', stepId: 'plan', status: 'done' })
+  fake.emit('workflows:step-changed', { runId: 'r2', rootRunId: 'r2', stepId: 'plan', status: 'done' })
 
   await waitFor(() => expect(document.querySelector('.workflows-footer-usage')?.textContent).toBe('$0.05 · 1 turn · 2k in, 500 out'))
+})
+
+test('a burst of step changes rereads the run once', async () => {
+  const live = run('r2', 'Ship it', { status: 'running' })
+  const fake = mount({
+    '/v1/workflow-runs/worktrees': ['w1'],
+    '/v1/worktrees/w1/workflow-runs': [live],
+    '/v1/workflow-runs/r2': detail(live, [step('plan', { kind: 'agent', status: 'running' })]),
+  })
+  await waitFor(() => expect(document.querySelector('.workflows-step-name')?.textContent).toBe('Step plan'))
+  const reads = () => fake.calls.filter((call) => call.path === '/v1/workflow-runs/r2').length
+  const before = reads()
+
+  for (const status of ['done', 'running', 'done', 'running', 'done'] as const) fake.emit('workflows:step-changed', { runId: 'r2', rootRunId: 'r2', stepId: 'plan', status })
+
+  await waitFor(() => expect(reads()).toBe(before + 1))
+  await new Promise((resolve) => setTimeout(resolve, 250))
+  expect(reads()).toBe(before + 1)
 })
 
 const session = (id: string, extra: Partial<Session> = {}): Session => ({
@@ -505,7 +540,7 @@ test('a capped query says the cap cut it, and a failed generate step still shows
 test('a triggered run says what started it in its row and its footer', async () => {
   const triggered = run('r2', 'Review', {
     status: 'running', createdAt: Date.now() - 20_000,
-    trigger: { index: 0, on: 'pr-opened', cause: 'PR #8 opened', event: { pr: { number: 8 } } },
+    trigger: { triggerId: 'review', on: 'pr-opened', cause: 'PR #8 opened', event: { pr: { number: 8 } } },
   })
   mount({
     '/v1/workflow-runs/worktrees': ['w1'],
@@ -514,5 +549,5 @@ test('a triggered run says what started it in its row and its footer', async () 
   })
   await waitFor(() => expect(metas('Workflow runs')).toEqual(['PR #8 openednow', '1m ago']))
   expect(list('Workflow runs')[0]!.querySelector('.workflows-cause')!.getAttribute('title')).toBe('Started by a trigger')
-  await waitFor(() => expect(document.querySelector('[aria-label="Run status"]')!.textContent).toContain('Triggered: PR #8 opened'))
+  await waitFor(() => expect(document.querySelector('[aria-label="Run status"]')!.textContent).toContain('PR #8 opened'))
 })

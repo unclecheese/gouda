@@ -9,14 +9,11 @@ const isOpen = (pr: PullRequest) => pr.state === 'open' || pr.state === 'draft'
 const sameRepo = (a: string | null, b: string) => a != null && a.toLowerCase() === b.toLowerCase()
 const ownPull = (pr: RepoPull, repo: string) => sameRepo(pr.headRepo, repo) && sameRepo(pr.baseRepo, repo)
 
-/** A link as sync finds it. One carried over from before has only what a link keeps. */
-type FoundPull = PullRequest & Partial<Pick<RepoPull, 'baseBranch' | 'headSha'>>
-
-const publicPull = ({ number, title, url, state, headBranch, updatedAt }: FoundPull): PullRequest =>
+const publicPull = ({ number, title, url, state, headBranch, updatedAt }: RepoPull): PullRequest =>
   ({ number, title, url, state, headBranch, updatedAt })
 
-const pullRef = (pr: FoundPull): PullRequestRef =>
-  ({ number: pr.number, title: pr.title, url: pr.url, base: pr.baseBranch ?? null, head: pr.headBranch, headSha: pr.headSha ?? null })
+/** A pull request as the github events carry it, and nothing more. */
+export const pullRequestRef = ({ number, title, url, base, head, headSha }: PullRequestRef): PullRequestRef => ({ number, title, url, base, head, headSha })
 
 /**
  * Picks each live worktree's pull request by head branch: open first, then the most recent. Only
@@ -51,10 +48,14 @@ export function discoveredPull(pulls: RepoPull[], repo: string, branch: string):
 
 /**
  * Holds the latest links, writes prNumber back to worktree rows, and announces changes. A worktree
- * whose row had no pull request and now has an open one is announced on its own, as `github:pr-linked`.
+ * whose row had no pull request and now has an open one is announced on its own, as `github:pr-linked`,
+ * once for each pull request while the service runs, however often it is unlinked and linked again.
  */
 export class PrLinks {
   #links: Record<string, PullRequest> = {}
+  #pulls: Record<string, RepoPull> = {}
+  /** The pull request last announced for each worktree. */
+  readonly #announced = new Map<string, number>()
   readonly #ctx: ServiceContext
 
   constructor(ctx: ServiceContext) {
@@ -65,11 +66,16 @@ export class PrLinks {
     return this.#links
   }
 
-  link(worktreeId: string, pr: FoundPull): void {
-    this.replace({ ...this.#links, [worktreeId]: pr })
+  /** The links as sync found them, for a sync that can't reach a repo to carry its links over whole. */
+  pulls(): Record<string, RepoPull> {
+    return this.#pulls
   }
 
-  replace(found: Record<string, FoundPull>): void {
+  link(worktreeId: string, pr: RepoPull): void {
+    this.replace({ ...this.#pulls, [worktreeId]: pr })
+  }
+
+  replace(found: Record<string, RepoPull>): void {
     const opened: PrLinked[] = []
     for (const project of this.#ctx.projects.list()) {
       for (const worktree of this.#ctx.worktrees.list(project.id)) {
@@ -77,9 +83,12 @@ export class PrLinks {
         const number = pr?.number ?? null
         if (worktree.prNumber === number) continue
         this.#ctx.worktrees.update(worktree.id, { prNumber: number })
-        if (worktree.prNumber == null && pr && isOpen(pr)) opened.push({ worktreeId: worktree.id, pr: pullRef(pr) })
+        if (worktree.prNumber != null || !pr || !isOpen(pr) || this.#announced.get(worktree.id) === pr.number) continue
+        this.#announced.set(worktree.id, pr.number)
+        opened.push({ worktreeId: worktree.id, pr: pullRequestRef({ ...pr, base: pr.baseBranch, head: pr.headBranch }) })
       }
     }
+    this.#pulls = found
     const next = Object.fromEntries(Object.entries(found).map(([worktreeId, pr]) => [worktreeId, publicPull(pr)]))
     if (JSON.stringify(next) !== JSON.stringify(this.#links)) {
       this.#links = next

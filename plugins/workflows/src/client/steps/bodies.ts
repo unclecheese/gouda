@@ -22,6 +22,16 @@ export type StepSessions = {
   open(session: Session): void
 }
 
+/** Where the host can take you from a run. Each is absent where the host can't. */
+export type HostNavigation = {
+  /** Shows a run in its worktree's Workflows tool. */
+  openRun?(worktreeId: string, runId: string): void
+  /** A worktree's name, for one the host knows. */
+  worktreeName?(worktreeId: string): string | undefined
+  /** Goes to a worktree, such as one a step made. */
+  openWorktree?(worktreeId: string): void
+}
+
 export type StepBodyProps = {
   run: WorkflowRunDetail
   step: WorkflowStep
@@ -30,12 +40,7 @@ export type StepBodyProps = {
   api: WorkflowsApi
   /** Absent where the host can't show sessions; agent steps then show their output. */
   sessions?: StepSessions
-  /** Shows another run, such as one this step started. */
-  openRun?(worktreeId: string, runId: string): void
-  /** A worktree's name, for one the host knows. */
-  worktreeName?(worktreeId: string): string | undefined
-  /** Goes to another worktree, such as one this step made. */
-  openWorktree?(worktreeId: string): void
+  navigation: HostNavigation
   onError(error: unknown): void
 }
 

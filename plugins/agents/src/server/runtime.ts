@@ -20,6 +20,8 @@ type Live = {
   ending: Promise<Usage> | null
   /** What the turn under way has spent so far. */
   spent: Usage
+  /** Told what the session's last turn turns out to have spent once it has ended. */
+  late: ((usage: Partial<Usage>) => void) | null
   /** The built-in tools the next driver starts the session with. A restriction also withholds Gouda's tools. */
   toolset?: string[]
   /** The running driver's way to Gouda's tools, revoked when it stops. */
@@ -144,7 +146,7 @@ export class AgentRuntime {
       claimed = true
       from = this.#lastSeq(sessionId)
       if (request.tools) this.#liveFor(sessionId).toolset = request.tools
-      turn = this.#start(sessionId, turnText(request.prompt, request.schema, request.context ?? [], block))
+      turn = this.#start(sessionId, turnText(request.prompt, request.schema, request.context ?? [], block), request.onLateUsage)
     } catch (error) {
       if (claimed) this.#observers.delete(sessionId)
       return ended(sessionId, 'error', { error: errorText(error) })
@@ -161,7 +163,7 @@ export class AgentRuntime {
         if (result.status !== 'malformed' || reminders === MAX_CONTINUATIONS || request.signal.aborted) return result
         from = this.#lastSeq(sessionId)
         try {
-          turn = this.#start(sessionId, continuationPrompt(request.schema))
+          turn = this.#start(sessionId, continuationPrompt(request.schema), request.onLateUsage)
         } catch {
           // A prompt someone queued in the session took the turn first.
           return result
@@ -204,8 +206,11 @@ export class AgentRuntime {
     return ended(sessionId, 'ok', { text, structured })
   }
 
-  /** Validates and starts a turn, returning the turn itself to whoever wants to wait on it. */
-  #start(sessionId: string, text: string): Promise<Usage> {
+  /**
+   * Validates and starts a turn, returning the turn itself to whoever wants to wait on it. `late` hears what
+   * the turn spends after it has ended, until the session's next turn starts.
+   */
+  #start(sessionId: string, text: string, late?: (usage: Partial<Usage>) => void): Promise<Usage> {
     const session = this.#session(sessionId)
     if (session.closedAt != null) throw conflict('session_closed', 'That session is closed.')
     if (!text.trim()) throw badRequest('empty_prompt', 'Say something first.')
@@ -217,6 +222,7 @@ export class AgentRuntime {
     live.planSeq = null
     live.message = null
     live.spent = NO_USAGE
+    live.late = late ?? null
     this.#write(sessionId, { type: 'user_message', text })
     this.#recompute(sessionId)
     live.ending = this.#runTurn(sessionId, text)
@@ -316,7 +322,7 @@ export class AgentRuntime {
   #liveFor(sessionId: string): Live {
     let live = this.#live.get(sessionId)
     if (!live) {
-      live = { driver: null, access: null, stopped: false, starting: null, turn: false, ending: null, spent: NO_USAGE, cancelled: false, pending: new Map(), queue: [], error: false, message: null, tools: new Map(), changes: new Map(), planSeq: null }
+      live = { driver: null, access: null, stopped: false, starting: null, turn: false, ending: null, spent: NO_USAGE, late: null, cancelled: false, pending: new Map(), queue: [], error: false, message: null, tools: new Map(), changes: new Map(), planSeq: null }
       this.#live.set(sessionId, live)
     }
     return live
@@ -346,10 +352,14 @@ export class AgentRuntime {
     return live.spent
   }
 
-  /** Adds to what the session has spent, and to the turn under way. */
+  /**
+   * Adds to what the session has spent, and to its turn: the one under way, or the last one, which Claude
+   * can go on reporting the cost of once its response is in.
+   */
   #spend(sessionId: string, live: Live, usage: Partial<Usage>): void {
     this.#deps.store.spend(sessionId, usage)
     if (live.turn) live.spent = addUsage(live.spent, usage)
+    else live.late?.(usage)
   }
 
   /**

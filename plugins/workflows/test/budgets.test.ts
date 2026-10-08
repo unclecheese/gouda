@@ -1,7 +1,11 @@
+import { DatabaseSync } from 'node:sqlite'
+import { join } from 'node:path'
 import { describe, expect, test } from 'vitest'
+import { NO_USAGE } from '@gouda/plugin-agents/contract/turns.ts'
 import { promptsReceived } from '@gouda/plugin-agents/test/support.ts'
+import { waitFor } from '@gouda/server/test/helpers.ts'
 import type { WorkflowListing } from '../src/contract.ts'
-import { boot, flow } from './support.ts'
+import { boot, flow, scripted, tempFolder } from './support.ts'
 
 test('a workflow and its agent, decide and ci-loop steps read their budgets', async () => {
   const { svc, worktree, write } = await boot()
@@ -183,7 +187,7 @@ describe('a step budget', () => {
     expect(res.status).toBe(200)
     const run = await settled(runId)
 
-    expect(run.steps[0]).toMatchObject({ status: 'done', result: 'fixed' })
+    expect(run.steps[0]).toMatchObject({ status: 'done', result: 'fixed', usage: { turns: 2 }, attemptUsage: { turns: 1 } })
     expect(sent(agentState)).toEqual(['fail', 'echo fixed'])
   })
 
@@ -223,6 +227,41 @@ name = "Run ${workflow}"
 kind = "workflow"
 workflow = "${workflow}"
 `
+
+test('what a turn turns out to have spent once it has ended adds to its step, every run above, and their budgets', async () => {
+  const { agentState, write, start, settled, read } = await boot({ agents: true, agentEnv: { ...SPEND, FAKE_AGENT_LATE_COST: '0.1' } })
+  write('kid', flow('Kid', `${agentStep('b', 'echo two')}${scripted('pause', 'delayMs = 300')}${agentStep('c', 'echo three')}`))
+  write('root', flow('Root', `[budget]\nmax_cost_usd = 0.3\n${childStep('kid', 'kid')}`))
+
+  const root = await settled(await start('repo:root'))
+
+  const kid = await read(root.children[0]!.runId)
+  expect(kid.steps.map((s) => [s.stepId, s.status])).toEqual([['b', 'done'], ['pause', 'done'], ['c', 'safety-rail']])
+  expect(kid.steps[2]!.error).toBe("Run 'Root' budget reached: $0.35 of $0.30.")
+  expect(kid.steps[0]!.usage.costUsd).toBeCloseTo(0.35, 6)
+  expect(root.usage.costUsd).toBeCloseTo(0.35, 6)
+  expect(root.steps[0]!.usage.costUsd).toBeCloseTo(0.35, 6)
+  expect(sent(agentState)).toEqual(['echo two'])
+})
+
+test('a step whose turn takes it over a limit stops at the rail with what the turn put out, and a child stopped so reports its outputs', async () => {
+  const { write, start, settled, read } = await boot({ agents: true, agentEnv: SPEND })
+  write('kid', flow('Kid', `${agentStep('b', 'json {\\"file\\":\\"b.txt\\"}', `schema_json = '{"type":"object"}'\nbudget = { max_cost_usd = 0.2 }`)}
+[[outputs]]
+name = "file"
+schema_json = '{"type":"string"}'
+from = { step = "b", pointer = "/file" }
+`))
+  write('root', flow('Root', childStep('kid', 'kid')))
+
+  const root = await settled(await start('repo:root'))
+
+  const kid = await read(root.children[0]!.runId)
+  expect(kid.steps[0]).toMatchObject({ status: 'safety-rail', error: 'Step budget reached: $0.25 of $0.20.', structured: { file: 'b.txt' }, result: expect.stringContaining('b.txt') })
+  expect(kid).toMatchObject({ status: 'safety-rail', outputs: { file: 'b.txt' } })
+  expect(root.children[0]!.outputs).toEqual({ file: 'b.txt' })
+  expect(root.steps[0]).toMatchObject({ status: 'failed', structured: { child: { status: 'safety-rail', outputs: { file: 'b.txt' } } } })
+})
 
 describe('a tree of runs', () => {
   test('adds each child run’s spend to every run above it and to the step that started it', async () => {
@@ -310,4 +349,58 @@ describe('a tree of runs', () => {
     expect(JSON.stringify(res.body)).toContain("Run 'Root' budget reached: 2 of 2 turns.")
     expect(sent(agentState)).toEqual(['echo one', 'echo two'])
   })
+
+  test('a child’s spend stays with the tree once its worktree is deleted', async () => {
+    const { svc, agentState, write, start, settled } = await boot({ agents: true, agentEnv: SPEND })
+    write('kid', flow('Kid', agentStep('b', 'fail')))
+    write('root', flow('Root', `[budget]\nmax_turns = 1\n${childStep('kid', 'kid')}isolation = "worktree"\n`))
+    const root = await settled(await start('repo:root'))
+    expect(root.status).toBe('failed')
+    const kidWorktree = root.children[0]!.worktreeId
+    expect((await svc.post(`/v1/worktrees/${kidWorktree}/archive`, { force: true })).status).toBe(200)
+    expect((await svc.del(`/v1/worktrees/${kidWorktree}`)).status).toBe(204)
+
+    const res = await svc.post(`/v1/workflow-runs/${root.id}/retry`, { stepId: 'kid' })
+
+    expect(res.status).toBe(409)
+    expect(JSON.stringify(res.body)).toContain('Run budget reached: 1 of 1 turn.')
+    expect(sent(agentState)).toEqual(['fail'])
+  })
+})
+
+test('a turn that throws gives back its place under the budget', async () => {
+  let calls = 0
+  const agents = {
+    executeTurn: async () => {
+      if (++calls === 1) throw new Error('The agents plugin has not started.')
+      return { status: 'ok' as const, text: 'done', structured: null, sessionId: 's1', usage: { ...NO_USAGE, turns: 1 } }
+    },
+    stopRunSessions: async () => {},
+  }
+  const { svc, write, start, settled, until } = await boot({ options: { agents } })
+  write('capped', flow('Capped', `[budget]\nmax_turns = 1\n${agentStep('a', 'echo one')}`))
+  const runId = await start('repo:capped')
+  expect(await settled(runId)).toMatchObject({ status: 'failed', error: "Step 'Step a': The agents plugin has not started." })
+
+  expect((await svc.post(`/v1/workflow-runs/${runId}/retry`, { stepId: 'a' })).status).toBe(200)
+
+  expect((await until(runId, (run) => run.status === 'done')).steps[0]).toMatchObject({ result: 'done', usage: { turns: 1 } })
+})
+
+test('a restart lets go of the turns the last service reserved and never settled', async () => {
+  const dataDir = tempFolder('gouda-restart-')
+  const first = await boot({ dataDir })
+  first.write('capped', flow('Capped', `[budget]\nmax_turns = 1\n${scripted('a', 'failFirst = true\nsay = "ok"')}`))
+  const runId = await first.start('repo:capped')
+  expect((await first.settled(runId)).status).toBe('failed')
+  await first.svc.close()
+  const db = new DatabaseSync(join(dataDir, 'workflows.sqlite'))
+  db.prepare("INSERT INTO workflow_turns (id, root_run_id, run_id, step_id, reserved_at) VALUES ('t1', ?, ?, 'a', 0)").run(runId, runId)
+  db.close()
+
+  const second = await boot({ dataDir, home: first.home })
+  await second.svc.get(`/v1/workflow-runs/${runId}`)
+
+  expect((await second.svc.post(`/v1/workflow-runs/${runId}/retry`, { stepId: 'a' })).status).toBe(200)
+  await waitFor(async () => second.log.includes('start a'))
 })

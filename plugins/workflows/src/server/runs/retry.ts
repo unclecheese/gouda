@@ -35,6 +35,15 @@ function refusal(state: RunState, { run, stepId }: Reopening, now: number): stri
   return null
 }
 
+/**
+ * The steps a reopening runs again from scratch: those after a step that finished with failures, which
+ * ran on what it put out and run again on what it puts out next.
+ */
+function freshSteps(state: RunState, { run, stepId }: Reopening): Set<string> {
+  const failures = stepId != null && state.step(run.id, stepId)?.status === 'completed-with-failures'
+  return failures ? successorSteps(run.def, stepId) : new Set()
+}
+
 /** The step a run that ended stopped on: the one that halted it, else one that finished with failures. */
 function stoppedStep(state: RunState, runId: string): string | null {
   const rows = state.steps(runId).filter((row) => RETRYABLE_STEP.has(row.status))
@@ -44,11 +53,15 @@ function stoppedStep(state: RunState, runId: string): string | null {
 /**
  * The child runs a reopening brings back with it, and theirs: each one that ended without finishing,
  * started by a step the reopening puts back to pending, or with `cancelledOnly`, each the halt
- * cancelled. A done child stays done.
+ * cancelled. A done child stays done, and a step run again from scratch starts new ones.
  */
-function childReopenings(state: RunState, { run, stepId }: Reopening, seen: Set<string>, cancelledOnly = false): Reopening[] {
-  const reopened = new Set(state.steps(run.id).filter((row) => row.stepId === stepId || row.status === 'cancelled').map((row) => row.stepId))
-  return state.dispatches(run.id).flatMap((dispatch) => {
+function childReopenings(state: RunState, reopening: Reopening, seen: Set<string>, cancelledOnly = false): Reopening[] {
+  const { run, stepId } = reopening
+  const fresh = freshSteps(state, reopening)
+  const reopened = new Set(state.steps(run.id)
+    .filter((row) => (row.stepId === stepId || row.status === 'cancelled') && !fresh.has(row.stepId))
+    .map((row) => row.stepId))
+  return state.dispatches.list(run.id).flatMap((dispatch) => {
     const child = reopened.has(dispatch.parentStepId) ? state.run(dispatch.childRunId) : undefined
     if (!child || seen.has(child.id) || child.status === 'done' || !TERMINAL_RUN.has(child.status)) return []
     if (cancelledOnly && child.status !== 'cancelled') return []
@@ -73,25 +86,31 @@ function ancestorReopenings(state: RunState, run: RunRecord, seen: Set<string>):
 }
 
 /**
- * Puts a run back to running from where the reopening says. A step that finished with failures had
- * the steps after it run on what it put out, so they run again on what it puts out next.
+ * Puts a run back to running from where the reopening says. A step run again from scratch forgets the
+ * roster it froze and the child runs it started, keeping only the prompt it was first given.
  */
-function reopen(state: RunState, { run, stepId }: Reopening): void {
+function reopen(state: RunState, reopening: Reopening): void {
+  const { run, stepId } = reopening
   const rows = state.steps(run.id)
   const revived = stepId == null ? new Set<string>() : unreachableSteps(run.def, new Set([stepId]))
-  const rerun = rows.some((row) => row.stepId === stepId && row.status === 'completed-with-failures') ? successorSteps(run.def, stepId!) : new Set<string>()
+  const fresh = freshSteps(state, reopening)
   for (const row of rows) {
-    if (row.stepId === stepId || (rerun.has(row.stepId) && row.status !== 'pending')) {
+    if (fresh.has(row.stepId) && row.status !== 'pending') {
+      const { originalPrompt } = retryRecord(row.inputs)
+      state.setStep(row.id, { status: 'pending', error: null, iteration: 0, inputs: originalPrompt == null ? null : { originalPrompt } })
+      state.turns.retire(run.id, row.stepId)
+      state.dispatches.retire(run.id, row.stepId)
+    } else if (row.stepId === stepId) {
       // A fresh allowance of iterations, in the same session, for a step that loops, and of its own budget.
       state.setStep(row.id, { status: 'pending', error: null, iteration: 0 })
-      state.retireTurns(run.id, row.stepId)
+      state.turns.retire(run.id, row.stepId)
     } else if ((row.status === 'skipped' && revived.has(row.stepId)) || row.status === 'cancelled') {
       state.setStep(row.id, { status: 'pending', error: null })
     }
   }
   state.setRun(run.id, { status: 'running', error: null })
-  const dispatch = state.dispatchOf(run.id)
-  if (dispatch?.state === 'terminal') state.updateDispatch(dispatch.callerKey, { state: 'run-started' })
+  const dispatch = state.dispatches.of(run.id)
+  if (dispatch?.state === 'terminal') state.dispatches.update(dispatch.callerKey, { state: 'run-started' })
 }
 
 /**
