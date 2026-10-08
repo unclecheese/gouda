@@ -6,7 +6,7 @@ import { useService } from './api/service.tsx'
 import { AppProvider, useApp } from './state/app.tsx'
 import { Shell } from './shell/Shell.tsx'
 import { findInFiles } from './state/editor.ts'
-import { closeSession, newSession } from './state/sessions.ts'
+import { runCommand } from './state/commands.ts'
 
 export function App() {
   const service = useService()
@@ -38,52 +38,47 @@ export function App() {
   )
 }
 
-type Command = 'palette' | 'settings' | 'new-session' | 'close-session' | 'notes' | 'pull-request' | 'context' | 'editor' | 'database' | 'go-to-file' | 'find-in-files'
+type Shortcut = 'palette' | 'settings' | 'new-session' | 'close-session' | 'notes' | 'pull-request' | 'context' | 'editor' | 'database' | 'go-to-file' | 'find-in-files'
 
-const KEYS: Record<string, Command> = { k: 'palette', ',': 'settings', t: 'new-session', w: 'close-session', '⇧d': 'notes', '⇧r': 'pull-request', '⇧x': 'context', '⇧e': 'editor', '⇧j': 'database', p: 'go-to-file', '⇧f': 'find-in-files' }
+const KEYS: Record<string, Shortcut> = { k: 'palette', ',': 'settings', t: 'new-session', w: 'close-session', '⇧d': 'notes', '⇧r': 'pull-request', '⇧x': 'context', '⇧e': 'editor', '⇧j': 'database', p: 'go-to-file', '⇧f': 'find-in-files' }
+
+/** The palette action each shortcut runs, so a shortcut and its palette entry are one action. */
+const COMMANDS: Record<Exclude<Shortcut, 'palette' | 'go-to-file' | 'find-in-files'>, string> = {
+  settings: 'settings',
+  'new-session': 'new-session',
+  'close-session': 'close-session',
+  notes: 'tool.notes',
+  'pull-request': 'tool.pr',
+  context: 'tool.context',
+  editor: 'tool.editor',
+  database: 'tool.database',
+}
 
 /** ⌘ shortcuts. In the app they arrive from the native menu; in a plain browser, from keydown. */
 function Shortcuts() {
   const app = useApp()
-  const run = (command: Command) => {
+  const run = (shortcut: Shortcut) => {
     if (document.querySelector('.g-overlay')) return
-    if (command === 'palette') app.setUi('palette', { at: null })
-    else if (command === 'settings') app.setUi('settingsOpen', true)
-    else if (command === 'new-session') void newSession(app)
-    else if (command === 'notes') app.setUi({ tool: 'notes', section: null })
-    else if (command === 'context') app.setUi({ tool: 'context', section: null })
-    else if (command === 'editor') app.setUi({ tool: 'editor', section: null })
-    else if (command === 'find-in-files') findInFiles(app)
-    else if (command === 'go-to-file') {
+    if (shortcut === 'palette') app.setUi('palette', { at: null })
+    else if (shortcut === 'find-in-files') findInFiles(app)
+    else if (shortcut === 'go-to-file') {
       const worktree = app.worktree()
       if (worktree && !worktree.archivedAt) app.setUi('goToFileOpen', true)
     }
-    else if (command === 'pull-request') {
-      const worktree = app.worktree()
-      if (worktree && app.data.prs[worktree.id]) app.setUi({ tool: 'pr', section: null })
-    }
-    else if (command === 'database') {
-      if (app.database(app.worktree()?.id)) app.setUi({ tool: 'database', section: null })
-    }
-    else if (command === 'close-session') {
-      if (app.ui.tool === 'editor') closeFocusedTab()
-      else if (app.ui.tool === 'agent') {
-        const session = app.session()
-        if (session) void closeSession(app, session.id)
-      }
-    }
+    else if (shortcut === 'close-session' && app.ui.tool === 'editor') closeFocusedTab()
+    else if (shortcut !== 'close-session' || app.ui.tool === 'agent') void runCommand(app, COMMANDS[shortcut])
   }
   const onKey = (event: KeyboardEvent) => {
-    const command = event.metaKey ? KEYS[event.shiftKey ? `⇧${event.key.toLowerCase()}` : event.key] : undefined
-    if (!command) return
+    const shortcut = event.metaKey ? KEYS[event.shiftKey ? `⇧${event.key.toLowerCase()}` : event.key] : undefined
+    if (!shortcut) return
     event.preventDefault()
-    run(command)
+    run(shortcut)
   }
   let unlisten: (() => void) | undefined
   let disposed = false
   onMount(() => {
     if (!('__TAURI_INTERNALS__' in window)) return window.addEventListener('keydown', onKey)
-    void listen<Command>('menu', (event) => run(event.payload)).then((off) => (disposed ? off() : (unlisten = off)))
+    void listen<Shortcut>('menu', (event) => run(event.payload)).then((off) => (disposed ? off() : (unlisten = off)))
   })
   onCleanup(() => {
     disposed = true

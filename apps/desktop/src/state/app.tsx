@@ -1,4 +1,4 @@
-import { createContext, createMemo, createSignal, onCleanup, useContext, type ParentProps } from 'solid-js'
+import { createContext, createEffect, createMemo, createSignal, on, onCleanup, useContext, type ParentProps } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
 import type { GitStatus, Project, PullRequest, Session, SessionState, Settings, Worktree } from '@gouda/protocol/domain.ts'
 import { mergeStates } from '@gouda/core/agent-state.ts'
@@ -41,6 +41,10 @@ function createApp(api: ApiClient) {
     const remembered = list.find((w) => w.id === ui.worktreeByProject[p.id])
     return remembered ?? list.find((w) => w.isPrimary) ?? list[0] ?? null
   })
+  // The File peek follows the worktree: it stays across session switches and closes when you leave.
+  createEffect(on(() => worktree()?.id, (id, left) => {
+    if (left && left !== id) peeks.close(left)
+  }))
 
   const sessionsFor = (worktreeId: string) =>
     data.sessions.filter((s) => s.worktreeId === worktreeId && s.closedAt == null).sort((a, b) => a.order - b.order)

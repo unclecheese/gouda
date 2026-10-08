@@ -18,6 +18,9 @@
 //   nojson           replies without a json block, and still has none when told to carry on
 //   slowjson <value> replies without a json block, then gives <value> in one when told to carry on
 //   refuse           declines the request
+//   mcp:<tool> <json> calls <tool> on the session's `gouda` MCP server with <json> as its input, as a real MCP
+//                    client over HTTP with the token it was given, and reports the call as a tool row the way
+//                    Claude's adapter does
 //
 // Only the first line of an echo or json argument counts, so material sent after the prompt doesn't come back.
 // A prompt starting "Your turn ended" is a caller telling Claude to carry on.
@@ -25,19 +28,21 @@
 // Session ids starting `ext-` stand for sessions started outside Gouda: loading one replays a short
 // history, the way Claude Code replays a resumed session.
 //
-// Each new or loaded session's `_meta` is appended to starts.jsonl in FAKE_AGENT_STATE, and each
-// prompt's text to prompts.jsonl.
+// Each new or loaded session's `_meta` and `mcpServers` are appended to starts.jsonl in FAKE_AGENT_STATE,
+// and each prompt's text to prompts.jsonl.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Readable, Writable } from 'node:stream'
 import * as acp from '@agentclientprotocol/sdk'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 
 const stateDir = process.env.FAKE_AGENT_STATE
 const statePath = stateDir ? join(stateDir, 'fake-agent.json') : null
 const load = (): Record<string, number> => (statePath && existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) : {})
 const save = (sessions: Record<string, number>) => statePath && writeFileSync(statePath, JSON.stringify(sessions))
-const recordStart = (method: 'new' | 'load', meta: unknown) =>
-  stateDir && appendFileSync(join(stateDir, 'starts.jsonl'), `${JSON.stringify({ method, meta: meta ?? null })}\n`)
+const recordStart = (method: 'new' | 'load', params: acp.NewSessionRequest | acp.LoadSessionRequest) =>
+  stateDir && appendFileSync(join(stateDir, 'starts.jsonl'), `${JSON.stringify({ method, meta: params._meta ?? null, mcpServers: params.mcpServers })}\n`)
 const recordPrompt = (sessionId: string, text: string) =>
   stateDir && appendFileSync(join(stateDir, 'prompts.jsonl'), `${JSON.stringify({ sessionId, text })}\n`)
 
@@ -47,6 +52,7 @@ class FakeAgent implements acp.Agent {
   readonly #turns = new Map<string, AbortController>()
   /** What a `slowjson` session gives when told to carry on. */
   readonly #later = new Map<string, string>()
+  readonly #mcpServers = new Map<string, acp.McpServer[]>()
 
   constructor(conn: acp.AgentSideConnection) {
     this.#conn = conn
@@ -61,8 +67,9 @@ class FakeAgent implements acp.Agent {
   }
 
   async newSession(params: acp.NewSessionRequest): Promise<acp.NewSessionResponse> {
-    recordStart('new', params._meta)
+    recordStart('new', params)
     const sessionId = `fake-${Math.random().toString(16).slice(2)}`
+    this.#mcpServers.set(sessionId, params.mcpServers)
     this.#sessions[sessionId] = 0
     save(this.#sessions)
     await this.#say(sessionId, `cwd=${params.cwd}`, 'boot')
@@ -72,7 +79,8 @@ class FakeAgent implements acp.Agent {
 
   async loadSession(params: acp.LoadSessionRequest): Promise<acp.LoadSessionResponse> {
     const { sessionId } = params
-    recordStart('load', params._meta)
+    recordStart('load', params)
+    this.#mcpServers.set(sessionId, params.mcpServers)
     if (sessionId.startsWith('ext-')) {
       const update = (u: acp.SessionNotification['update']) => this.#conn.sessionUpdate({ sessionId, update: u })
       await update({ sessionUpdate: 'user_message_chunk', messageId: 'u1', content: { type: 'text', text: 'Fix the ' } })
@@ -104,6 +112,10 @@ class FakeAgent implements acp.Agent {
       const arg = text.slice(command.length + 1)
       const rest = arg.split(' ')
       const value = arg.split('\n', 1)[0]!
+      if (command.startsWith('mcp:')) {
+        await this.#callGouda(sessionId, command.slice(4), value)
+        return { stopReason: 'end_turn' }
+      }
       if (text.startsWith('Your turn ended')) {
         const later = this.#later.get(sessionId)
         this.#later.delete(sessionId)
@@ -236,6 +248,28 @@ class FakeAgent implements acp.Agent {
       return { stopReason: 'end_turn' }
     } finally {
       this.#turns.delete(sessionId)
+    }
+  }
+
+  async #callGouda(sessionId: string, tool: string, input: string): Promise<void> {
+    const toolCallId = `mcp-${Math.random().toString(16).slice(2)}`
+    const args = input.trim() ? JSON.parse(input) : {}
+    await this.#update(sessionId, { sessionUpdate: 'tool_call', toolCallId, title: `mcp__gouda__${tool}`, kind: 'other', status: 'pending', rawInput: args })
+    const report = (status: 'completed' | 'failed', text: string) =>
+      this.#update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId, status, content: [{ type: 'content', content: { type: 'text', text } }] })
+    const server = this.#mcpServers.get(sessionId)?.find((s) => s.name === 'gouda')
+    if (!server || !('url' in server) || !('headers' in server)) return report('failed', 'No gouda MCP server.')
+    const client = new Client({ name: 'fake-agent', version: '0.0.0' })
+    const headers = Object.fromEntries(server.headers.map((h) => [h.name, h.value]))
+    try {
+      await client.connect(new StreamableHTTPClientTransport(new URL(server.url), { requestInit: { headers } }))
+      const result = await client.callTool({ name: tool, arguments: args })
+      const text = (result.content as { type: string; text?: string }[]).map((c) => c.text ?? '').join('\n')
+      await report(result.isError ? 'failed' : 'completed', text)
+    } catch (error) {
+      await report('failed', error instanceof Error ? error.message : String(error))
+    } finally {
+      await client.close().catch(() => undefined)
     }
   }
 

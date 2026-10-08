@@ -32,6 +32,9 @@ export type AgentToolCall = {
   /** The file the call reads or writes, when it names one, and the 1-based line it points at. */
   filePath?: string
   line?: number
+  /** The row's own verb and subject, for a call that names them rather than leaving them to its kind and path. */
+  verb?: string
+  subject?: string
 }
 
 export type AgentPlanEntry = { id: string; text: string; status: 'pending' | 'in_progress' | 'completed' }

@@ -5,10 +5,12 @@ const marked = Decoration.line({ class: 'cm-line-range' })
 const theme = EditorView.baseTheme({ '.cm-line-range': { backgroundColor: 'var(--accent-soft)' } })
 
 /**
- * Marks lines `from` to `to` (1-based, clamped to the document) with `cm-line-range`, and scrolls them
- * into view when an editor first shows them, without moving the cursor or taking focus.
+ * Marks lines `from` to `to` (1-based, clamped to the document) with `cm-line-range`. The first editor
+ * to show them scrolls them into view, without moving the cursor or taking focus; later documents
+ * given the same extension keep their own scroll position.
  */
 export function lineRange(from: number, to = from): Extension {
+  let revealed = false
   const span = (view: EditorView) => {
     const { doc } = view.state
     const clamp = (line: number) => Math.min(Math.max(1, Math.trunc(line)), doc.lines)
@@ -21,6 +23,8 @@ export function lineRange(from: number, to = from): Extension {
       live = true
       constructor(view: EditorView) {
         this.decorations = this.build(view)
+        if (revealed) return
+        revealed = true
         const { at } = span(view)
         queueMicrotask(() => this.live && view.dispatch({ effects: EditorView.scrollIntoView(at, { y: 'center' }) }))
       }

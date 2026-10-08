@@ -3,7 +3,7 @@ import { AgentView } from '@gouda/plugin-agents/client/AgentView.tsx'
 import { createTranscripts } from '@gouda/plugin-agents/client/transcripts.ts'
 import type { LocalFile } from '@gouda/plugin-editor/contract/editor.ts'
 import { useApp } from '../state/app.tsx'
-import { openExternal } from '../state/dialogs.ts'
+import { openExternal, revealFile } from '../state/dialogs.ts'
 import { openInEditor } from '../state/editor.ts'
 import { closeSession, newSession } from '../state/sessions.ts'
 import { createWorktreeFiles } from '../state/worktree-files.ts'
@@ -43,8 +43,14 @@ export function Agent(props: { transcripts: ReturnType<typeof createTranscripts>
           peek={app.peeks.get(worktree().id)}
           onPeek={(target) => app.peeks.open(worktree().id, target)}
           onClosePeek={() => app.peeks.close(worktree().id)}
+          onReloadPeek={() => app.peeks.reload(worktree().id)}
+          onPeekBack={() => app.peeks.back(worktree().id)}
+          onPeekForward={() => app.peeks.forward(worktree().id)}
           readFile={(path) => app.api.get<LocalFile>(`/v1/worktrees/${worktree().id}/editor/local-file?path=${encodeURIComponent(path)}`)}
           onOpenInEditor={(path, line) => openInEditor(app, { path, line })}
+          onReveal={(path) => void revealFile(path).catch(app.fail)}
+          peekWidth={app.peeks.width()}
+          onPeekWidth={app.peeks.setWidth}
           onOpenUrl={(url) => void openExternal(url).catch(app.fail)}
         />
       )}
