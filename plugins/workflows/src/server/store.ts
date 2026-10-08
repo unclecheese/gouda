@@ -403,7 +403,10 @@ export class WorkflowStore {
     return id
   }
 
-  /** Records what a reserved turn spent, and adds it to its step and run together. */
+  /**
+   * Records what a reserved turn spent, and adds it to its step and run together, then to each run above
+   * and the step there that started the run below.
+   */
   settleTurn(turnId: string, usage: Usage): void {
     const params = [usage.inputTokens, usage.cacheReadTokens, usage.outputTokens, usage.costUsd, usage.turns]
     const add = 'input_tokens = input_tokens + ?, cache_read_tokens = cache_read_tokens + ?, output_tokens = output_tokens + ?, cost_usd = cost_usd + ?, turns = turns + ?'
@@ -411,8 +414,14 @@ export class WorkflowStore {
       const turn = this.#db.get<{ run_id: string; step_id: string }>('SELECT run_id, step_id FROM workflow_turns WHERE id = ? AND settled_at IS NULL', turnId)
       if (!turn) return
       this.#db.run(`UPDATE workflow_turns SET ${add}, settled_at = ? WHERE id = ?`, ...params, Date.now(), turnId)
-      this.#db.run(`UPDATE workflow_runs SET ${add} WHERE id = ?`, ...params, turn.run_id)
-      this.#db.run(`UPDATE workflow_steps SET ${add} WHERE run_id = ? AND step_id = ?`, ...params, turn.run_id, turn.step_id)
+      let at: { run_id: string; step_id: string } | undefined = turn
+      while (at) {
+        this.#db.run(`UPDATE workflow_runs SET ${add} WHERE id = ?`, ...params, at.run_id)
+        this.#db.run(`UPDATE workflow_steps SET ${add} WHERE run_id = ? AND step_id = ?`, ...params, at.run_id, at.step_id)
+        at = this.#db.get<{ run_id: string; step_id: string }>(
+          'SELECT parent_run_id AS run_id, parent_step_id AS step_id FROM workflow_runs WHERE id = ? AND parent_run_id IS NOT NULL', at.run_id,
+        )
+      }
     })
   }
 
@@ -422,17 +431,21 @@ export class WorkflowStore {
   }
 
   /**
-   * What a run's turns have spent, or with `stepId`, what that step's current attempt has. A turn still
-   * running counts as one turn that has spent nothing yet.
+   * What the turns of a run and every run below it have spent, or with `stepId`, what that step's current
+   * attempt has. A turn still running counts as one turn that has spent nothing yet.
    */
   spent(runId: string, stepId?: string): Usage {
-    const row = this.#db.get(
-      `SELECT COALESCE(SUM(input_tokens), 0) AS input_tokens, COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens,
+    const sums = `SELECT COALESCE(SUM(input_tokens), 0) AS input_tokens, COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens,
         COALESCE(SUM(output_tokens), 0) AS output_tokens, COALESCE(SUM(cost_usd), 0) AS cost_usd,
         COALESCE(SUM(CASE WHEN settled_at IS NULL THEN 1 ELSE turns END), 0) AS turns
-       FROM workflow_turns WHERE run_id = ?${stepId === undefined ? '' : ' AND step_id = ? AND retired_at IS NULL'}`,
-      runId, ...(stepId === undefined ? [] : [stepId]),
-    )
+       FROM workflow_turns`
+    const row = stepId === undefined
+      ? this.#db.get(
+        `WITH RECURSIVE tree(id) AS (SELECT ? UNION ALL SELECT r.id FROM workflow_runs r JOIN tree ON r.parent_run_id = tree.id)
+         ${sums} WHERE run_id IN (SELECT id FROM tree)`,
+        runId,
+      )
+      : this.#db.get(`${sums} WHERE run_id = ? AND step_id = ? AND retired_at IS NULL`, runId, stepId)
     return toUsage(row!)
   }
 

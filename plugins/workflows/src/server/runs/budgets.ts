@@ -25,17 +25,28 @@ export function budgetBreach(scope: string, budget: WorkflowBudget | undefined, 
   return null
 }
 
-/** The run budget's limit the run has already reached, which no retry can get past. */
-export const runBudgetReached = (state: RunState, run: RunRecord): string | null => budgetBreach('Run', run.def.budget, state.spent(run.id), false)
+/**
+ * The first limit the run's tree or the tree of a run above it has reached, or with `past`, gone over. Each
+ * run's budget holds everything spent beneath it, so a child's own budget only tightens what's above.
+ */
+function treeBreach(state: RunState, run: RunRecord, past: boolean): string | null {
+  for (let at: RunRecord | undefined = run; at; at = at.parentRunId ? state.run(at.parentRunId) : undefined) {
+    const breach = budgetBreach(at === run ? 'Run' : `Run '${at.name}'`, at.def.budget, state.spent(at.id), past)
+    if (breach) return breach
+  }
+  return null
+}
+
+/** The limit the run or a run above it has already reached, which no retry can get past. */
+export const runBudgetReached = (state: RunState, run: RunRecord): string | null => treeBreach(state, run, false)
 
 /**
- * Lets a step's Claude turn start only while neither its run's budget nor its current attempt's is reached, and
- * reserves it so turns beside it count it. Settling records what it spent and names the limit it
- * took the run or step over.
+ * Lets a step's Claude turn start only while neither its current attempt's budget nor the budget of its run
+ * or any run above is reached, and reserves it so turns beside and below it count it. Settling records what
+ * it spent and names the limit it took the step or a run over.
  */
 export function admitTurn(state: RunState, run: RunRecord, stepId: string, budget: WorkflowBudget | undefined): TurnAdmission {
-  const breach = (past: boolean) =>
-    budgetBreach('Run', run.def.budget, state.spent(run.id), past) ?? budgetBreach('Step', budget, state.spent(run.id, stepId), past)
+  const breach = (past: boolean) => treeBreach(state, run, past) ?? budgetBreach('Step', budget, state.spent(run.id, stepId), past)
   const refused = breach(false)
   if (refused) return { admitted: false, error: refused }
   const turnId = state.reserveTurn({ rootRunId: run.rootRunId, runId: run.id, stepId })
