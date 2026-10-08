@@ -43,7 +43,8 @@ export const runBudgetReached = (state: RunState, run: RunRecord): string | null
 /**
  * Lets a step's Claude turn start only while neither its current attempt's budget nor the budget of its run
  * or any run above is reached, and reserves it so turns beside and below it count it. Settling records what
- * it spent and names the limit it took the step or a run over.
+ * it spent and names the limit it took the step or a run over. A reservation counts a turn but none of its
+ * spend, so turns that start side by side can each go over a cost or token limit by what one turn spends.
  */
 export function admitTurn(state: RunState, run: RunRecord, stepId: string, budget: WorkflowBudget | undefined): TurnAdmission {
   const breach = (past: boolean) => treeBreach(state, run, past) ?? budgetBreach('Step', budget, state.spent(run.id, stepId), past)

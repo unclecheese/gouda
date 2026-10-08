@@ -57,7 +57,11 @@ export type WorkflowOutput = {
   required?: boolean
 }
 
-/** `[budget]`, or an agent step's `budget`: what its Claude turns may spend before they stop at a safety rail. */
+/**
+ * `[budget]`, or an agent step's `budget`: what its Claude turns may spend before they stop at a safety rail.
+ * A turn starts while no limit is reached and counts what it spent once it ends, so steps running side by
+ * side can each take a limit over by up to one turn.
+ */
 export type WorkflowBudget = {
   maxCostUsd?: number
   maxTurns?: number
