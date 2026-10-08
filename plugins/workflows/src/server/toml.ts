@@ -1,7 +1,7 @@
 // Workflow files: `.gouda/workflows/*.toml`, snake case, with nested typed values (a schema, a
 // typed default) as JSON in strings because TOML can't hold nulls or mixed arrays.
 import { parse } from 'smol-toml'
-import type { WorkflowDef, WorkflowInput, WorkflowStepDef } from '../contract.ts'
+import type { WorkflowBinding, WorkflowDef, WorkflowInput, WorkflowOutput, WorkflowStepDef } from '../contract.ts'
 
 const str = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() ? value.trim() : undefined)
 
@@ -42,6 +42,23 @@ function parseInputs(value: unknown): WorkflowInput[] | undefined {
     }]
   })
   return inputs.length ? inputs : undefined
+}
+
+// `from` is passed through as written, so a bad binding is one of the definition's problems, with the
+// rest of them, rather than a parse error that hides them.
+function parseOutputs(value: unknown): WorkflowOutput[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  return value.map((item, index) => {
+    const raw = table(item)
+    const name = str(raw?.name) ?? ''
+    if (!raw) throw new Error(`output ${index + 1} must be a table`)
+    return {
+      name,
+      schema: (typeof raw.schema_json === 'string' ? json(raw.schema_json, `output '${name}' schema_json`) : undefined) as object,
+      from: raw.from as WorkflowBinding,
+      ...(raw.required !== undefined ? { required: raw.required as boolean } : {}),
+    }
+  })
 }
 
 function parseBranches(value: unknown): Record<string, string> | undefined {
@@ -95,6 +112,7 @@ export function parseWorkflowToml(text: string, file: string): WorkflowDef {
     maxConcurrency: doc.max_concurrency as number | undefined,
     maxWallTimeMs: doc.max_wall_time_ms as number | undefined,
     inputs: parseInputs(doc.inputs),
+    outputs: parseOutputs(doc.outputs),
     steps: rawSteps.map(parseStep),
   }
 }

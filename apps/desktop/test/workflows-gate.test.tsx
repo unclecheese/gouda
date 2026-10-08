@@ -35,7 +35,7 @@ const gate = (extra: Partial<WorkflowStep> = {}): WorkflowStep => ({
   structured: null, sessionId: null, iteration: 0, error: null, usage: { inputTokens: 0, outputTokens: 0, costUsd: 0, turns: 0 }, createdAt: Date.now() - 2_000, updatedAt: Date.now(), ...extra,
 })
 const detail = (summary: WorkflowRun, steps: WorkflowStep[]): WorkflowRunDetail => ({
-  ...summary, def: { formatVersion: 1, name: summary.name, steps: [] }, inputs: {}, deadlineAt: null, steps,
+  ...summary, def: { formatVersion: 1, name: summary.name, steps: [] }, inputs: {}, outputs: null, deadlineAt: null, steps,
 })
 
 function mount(routes: Record<string, unknown> = {}, sound: boolean | null = null) {

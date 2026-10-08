@@ -7,6 +7,14 @@ const PROMPT_FIELD: StepField = { id: 'prompt', label: 'Prompt', type: 'prompt',
 // every incoming edge's output after it.
 const OPTIONAL_PROMPT_FIELD: StepField = { ...PROMPT_FIELD, required: false, hint: 'Optional when the step appends its upstream outputs.' }
 
+/** What `decide` asks for when its step declares no schema of its own. */
+export const VERDICT_SCHEMA = {
+  type: 'object',
+  properties: { verdict: { type: 'string' } },
+  required: ['verdict'],
+  additionalProperties: true,
+}
+
 export const BUILTIN_STEP_DESCRIPTIONS: Readonly<Record<string, StepKindDescription>> = {
   agent: {
     label: 'Ask an agent',
@@ -30,7 +38,7 @@ export const BUILTIN_STEP_DESCRIPTIONS: Readonly<Record<string, StepKindDescript
       PROMPT_FIELD,
       { id: 'schema', label: 'Result schema', type: 'textarea', hint: 'JSON Schema. Defaults to one string field called verdict.' },
     ],
-    output: { description: 'The verdict, and whatever else the schema asked for.' },
+    output: { description: 'The verdict, and whatever else the schema asked for.', schema: VERDICT_SCHEMA },
   },
   'gate-human': {
     label: 'Wait for a person',

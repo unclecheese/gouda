@@ -15,7 +15,7 @@ import { isWorkflowStepEvent } from '../step-events.ts'
 import { BUILTIN_STEP_DESCRIPTIONS } from '../step-fields.ts'
 import { errorText, type WorkflowsApi } from './api.ts'
 import { pressable } from './pressable.ts'
-import { ago, formatUsage, isLiveRun, isLiveStep, isRetryable, neverRan, runElapsed, shownStatus, statusLabel, statusTone, stepElapsed } from './run-display.ts'
+import { ago, formatUsage, isLiveRun, isLiveStep, isRetryable, neverRan, outputText, runElapsed, shownStatus, statusLabel, statusTone, stepElapsed } from './run-display.ts'
 import { StepDetail } from './StepDetail.tsx'
 import type { StepSessions } from './steps/bodies.ts'
 import { rememberedRun, rememberRun } from './view-state.ts'
@@ -115,6 +115,7 @@ export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; se
     const current = detail()
     return current ? orderSteps(current.def, current.steps) : []
   })
+  const outputs = createMemo(() => Object.entries(detail()?.outputs ?? {}))
   const stepName = (stepId: string) => steps().find((candidate) => candidate.stepId === stepId)?.name ?? stepId
   const step = createMemo(() => steps().find((candidate) => candidate.stepId === chosenStepId()) ?? defaultStep(rows().map((row) => row.step)))
   createEffect(on(() => step()?.stepId, () => setActionError(null), { defer: true }))
@@ -186,6 +187,19 @@ export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; se
                   )}
                 </For>
               </ul>
+              <Show when={outputs().length}>
+                <div class="workflows-heading">Outputs <span class="workflows-count">{outputs().length}</span></div>
+                <ul class="workflows-rows workflows-outputs" aria-label="Run outputs">
+                  <For each={outputs()}>
+                    {([name, value]) => (
+                      <li class="workflows-output">
+                        <span class="workflows-output-name">{name}</span>
+                        <span class="workflows-output-value">{outputText(value)}</span>
+                      </li>
+                    )}
+                  </For>
+                </ul>
+              </Show>
             </Show>
           </Show>
         </Show>

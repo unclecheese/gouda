@@ -1,13 +1,7 @@
 import type { StepHandler, WorkflowStepDef } from '../../contract.ts'
+import { VERDICT_SCHEMA } from '../../step-fields.ts'
 import { upstreamMaterial } from './agent.ts'
 import { failedTurn, takeTurn, type StepTurns } from './turns.ts'
-
-const VERDICT_SCHEMA = {
-  type: 'object',
-  properties: { verdict: { type: 'string' } },
-  required: ['verdict'],
-  additionalProperties: true,
-}
 
 /**
  * `decide`: one Claude turn asked for a verdict, by default `{verdict: string}`, in the step's own

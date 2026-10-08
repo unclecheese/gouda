@@ -118,6 +118,7 @@ export class StepExecution {
       signal: controller.signal,
       inputs: prepared.inputs,
       upstream: prepared.upstream,
+      values: prepared.values,
       emit: ({ event }) => state.emit(run.id, step.stepId, event),
       checkpoint: (progress) => state.setStep(step.id, progress),
       needsYou: () => this.#needsYou(run, step, prepared.def),
