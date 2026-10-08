@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 import type { Worktree, WorktreeCreated } from '@gouda/protocol/domain.ts'
 import { waitFor } from '@gouda/server/test/helpers.ts'
 import { git } from '@gouda/server/test/repos.ts'
-import type { WorkflowRun, WorkflowRunDetail } from '../src/contract.ts'
+import type { WorkflowRun, WorkflowRunDetail, WorkflowTriggers } from '../src/contract.ts'
 import { boot, flow, scripted } from './support.ts'
 
 /** A personal workflow that sets a new worktree up, told its name, branch and base. */
@@ -33,9 +33,12 @@ async function setup() {
   const { svc, worktree, home, write } = booted
   write('setup', SETUP, home)
   const triggers = `/v1/worktrees/${worktree.id}/workflow-triggers`
+  const listed = async (workflowId: string) => ((await svc.get(triggers)).body as WorkflowTriggers).triggers.filter((trigger) => trigger.workflowId === workflowId)
   return {
     ...booted,
-    switchOn: () => svc.post(triggers, { workflowId: 'user:setup', index: 0, enabled: true }),
+    listed,
+    switch: (workflowId: string, triggerId: string, enabled = true) => svc.post(triggers, { workflowId, triggerId, enabled }),
+    switchOn: async () => svc.post(triggers, { workflowId: 'user:setup', triggerId: (await listed('user:setup'))[0]!.triggerId, enabled: true }),
     /** Makes a worktree through the route and waits until it is ready. */
     create: async (body: Record<string, unknown>) => {
       const res = await svc.post(`/v1/projects/${worktree.projectId}/worktrees`, body)
@@ -60,7 +63,7 @@ test('a new worktree starts a switched-on worktree-created trigger’s run in it
   const made = await t.create({ name: 'Feature', base: 'main' })
   const [run] = await waitFor(async () => (await t.runsIn(made)).length ? t.runsIn(made) : null)
 
-  const cause = { index: 0, on: 'worktree-created', cause: 'Feature created', event: { worktree: { name: 'Feature', branch: 'feature', base: 'main' } } }
+  const cause = { triggerId: expect.any(String), on: 'worktree-created', cause: 'Feature created', event: { worktree: { name: 'Feature', branch: 'feature', base: 'main' } } }
   expect(run).toMatchObject({ workflowId: 'user:setup', trigger: cause })
   const detail = await t.settled(run!.id)
   expect(detail).toMatchObject({ status: 'done', inputs: { branch: 'feature', base: 'main' }, trigger: cause })
@@ -101,4 +104,41 @@ test('a worktree a workflow makes never fires a worktree-created trigger', async
   await new Promise((resolve) => setTimeout(resolve, 100))
   const runs = (await t.svc.get(`/v1/worktrees/${childId}/workflow-runs`)).body as WorkflowRunDetail[]
   expect(runs.map((run) => run.workflowId)).toEqual(['user:check'])
+})
+
+const pair = (...triggers: string[]) => flow('Pair', `${triggers.join('')}${scripted('look', 'say = "looked"')}`)
+const byWhat = (branch: string) => `[[triggers]]\non = "worktree-created"\nbranches = ["${branch}"]\n`
+const byId = (branch: string) => `[[triggers]]\nid = "second"\non = "worktree-created"\nbranches = ["${branch}"]\n`
+
+test('a trigger keeps its switch and what it fired for when its file reorders the triggers, by its id, or without one by what it does', async () => {
+  const t = await setup()
+  t.write('pair', pair(byWhat('a/*'), byId('b/*')), t.home)
+  const [first, second] = await t.listed('user:pair')
+  expect(second!.triggerId).toBe('second')
+  await t.switch('user:pair', first!.triggerId)
+  const made = await t.create({ name: 'A one', branch: 'a/one' })
+  const [run] = await waitFor(async () => (await t.runsIn(made)).length ? t.runsIn(made) : null)
+  expect(run!.trigger).toMatchObject({ triggerId: first!.triggerId })
+  await t.settled(run!.id)
+
+  t.write('pair', pair(byId('b/*'), byWhat('a/*')), t.home)
+
+  const state = async () => (await t.listed('user:pair')).map((trigger) => [trigger.triggerId, trigger.branches, trigger.enabled])
+  expect(await state()).toEqual([['second', ['b/*'], false], [first!.triggerId, ['a/*'], true]])
+  t.svc.service.ctx.events.publish('worktrees:created', { projectId: made.projectId, worktreeId: made.id, origin: null, base: 'main' } satisfies WorktreeCreated)
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  expect(await t.runsIn(made)).toHaveLength(1)
+
+  await t.switch('user:pair', 'second')
+  t.write('pair', pair(byId('c/*'), byWhat('z/*')), t.home)
+  const [moved, changed] = await t.listed('user:pair')
+  expect([moved, changed].map((trigger) => [trigger!.branches, trigger!.enabled])).toEqual([[['c/*'], true], [['z/*'], false]])
+  expect(changed!.triggerId).not.toBe(first!.triggerId)
+})
+
+test('two triggers that do the same thing need ids to tell them apart', async () => {
+  const t = await setup()
+  t.write('pair', pair(byWhat('a/*'), byWhat('a/*')), t.home)
+  const { errors } = (await t.svc.get(`/v1/worktrees/${t.worktree.id}/workflows`)).body as { errors: { id: string; message: string }[] }
+  expect(errors.find((error) => error.id === 'user:pair')?.message).toBe('trigger 2 does what trigger 1 does: give one of them an id')
 })

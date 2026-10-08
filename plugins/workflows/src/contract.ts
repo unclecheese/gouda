@@ -72,9 +72,10 @@ export type WorkflowTriggerOn = 'checks-failed' | 'pr-opened' | 'worktree-create
 /**
  * `[[triggers]]`: starts the workflow when `on` happens in a worktree whose branch matches one of
  * `branches`, or any branch when there are none. `with` fills the inputs and may read the event.
- * Nothing fires until the trigger is switched on for the project.
+ * Nothing fires until the trigger is switched on for the project. `id` names it, so its switch and
+ * what it fired for stay with it wherever the file moves it; without one, it is known by what it does.
  */
-export type WorkflowTrigger = { on: WorkflowTriggerOn; branches?: string[]; with?: Record<string, WorkflowBinding> }
+export type WorkflowTrigger = { id?: string; on: WorkflowTriggerOn; branches?: string[]; with?: Record<string, WorkflowBinding> }
 
 // `${inputs.<name>}` reaches it from a prompt and from any string inside `with`.
 export type WorkflowInput = {
@@ -215,7 +216,7 @@ export type WorkflowStepStatus =
   | 'pending' | 'running' | 'waiting-gate' | 'waiting-children' | 'done' | 'completed-with-failures' | 'failed' | 'skipped' | 'safety-rail' | 'cancelled'
 
 /** What started a run that no person did: which of the workflow's triggers, the event, and what happened, in words. */
-export type WorkflowRunTrigger = { index: number; on: WorkflowTriggerOn; cause: string; event: JsonValue }
+export type WorkflowRunTrigger = { triggerId: string; on: WorkflowTriggerOn; cause: string; event: JsonValue }
 
 /** A run as lists show it. `GET /v1/worktrees/:id/workflow-runs` and `GET /v1/workflow-runs` answer these, newest first. */
 export type WorkflowRun = {
@@ -328,7 +329,8 @@ export type ForEachOutput = { children: ForEachChild[]; total: number; done: num
 /** One trigger of a workflow the worktree can run, and whether it is switched on for the project. */
 export type WorkflowTriggerState = {
   workflowId: string
-  index: number
+  /** Its `id`, or one made from what it does. */
+  triggerId: string
   on: WorkflowTriggerOn
   branches: string[]
   enabled: boolean
@@ -338,7 +340,7 @@ export type WorkflowTriggerState = {
 /** `GET /v1/worktrees/:id/workflow-triggers`: the worktree's project's switches, for the workflows the worktree can run. */
 export type WorkflowTriggers = { paused: boolean; triggers: WorkflowTriggerState[] }
 /** `POST /v1/worktrees/:id/workflow-triggers`: switches one trigger on or off for the worktree's project. */
-export type SetWorkflowTrigger = { workflowId: string; index: number; enabled: boolean }
+export type SetWorkflowTrigger = { workflowId: string; triggerId: string; enabled: boolean }
 /** `POST /v1/worktrees/:id/workflow-triggers/pause`: stops, or lets back, every trigger in the worktree's project. */
 export type PauseWorkflowTriggers = { paused: boolean }
 /** `workflows:triggers-changed`, when a project's trigger switches change. */

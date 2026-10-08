@@ -5,7 +5,7 @@ import { resolveWorkflowInputs } from '../definition.ts'
 import type { WorkflowRunner } from '../runs/runner.ts'
 import type { WorkflowGraph } from '../store.ts'
 import { workflowTree } from '../tree.ts'
-import { branchMatches, triggerInputs } from './definition.ts'
+import { branchMatches, triggerId, triggerInputs } from './definition.ts'
 import { triggerKey, type TriggerStore } from './store.ts'
 
 /** Something that happened in a worktree that a trigger may start a run for. `subject` is what it fires for at most once. */
@@ -108,8 +108,8 @@ export class TriggerService {
       if (!enabled.size || store.paused(project.id)) continue
       for (const worktree of ctx.worktrees.list(project.id)) {
         if (worktree.archivedAt != null || worktree.prNumber == null) continue
-        const waits = listing(worktree.path).workflows.some((workflow) => (workflow.triggers ?? []).some((trigger, index) =>
-          trigger.on === 'checks-failed' && enabled.has(triggerKey(workflow.id, index)) && branchMatches(trigger, worktree.branch)))
+        const waits = listing(worktree.path).workflows.some((workflow) => (workflow.triggers ?? []).some((trigger) =>
+          trigger.on === 'checks-failed' && enabled.has(triggerKey(workflow.id, triggerId(trigger))) && branchMatches(trigger, worktree.branch)))
         if (waits) wanted.add(worktree.id)
       }
     }
@@ -135,11 +135,12 @@ export class TriggerService {
     const loaded = listing(worktree.path)
     for (const workflow of loaded.workflows) {
       const { graph } = workflowTree(workflow, loaded)
-      for (const [index, trigger] of (workflow.triggers ?? []).entries()) {
-        if (trigger.on !== event.on || !enabled.has(triggerKey(workflow.id, index)) || !branchMatches(trigger, worktree.branch)) continue
+      for (const trigger of workflow.triggers ?? []) {
+        const id = triggerId(trigger)
+        if (trigger.on !== event.on || !enabled.has(triggerKey(workflow.id, id)) || !branchMatches(trigger, worktree.branch)) continue
         if (unavailable(workflow, graph).length) continue
         const live = runner.state.liveRuns().some((run) => run.worktreeId === worktree.id && run.workflowId === workflow.id)
-        const fire = { workflowId: workflow.id, worktreeId: worktree.id, index, subject: event.subject }
+        const fire = { workflowId: workflow.id, worktreeId: worktree.id, triggerId: id, subject: event.subject }
         if (live || store.hasFired(fire)) continue
         let inputs
         try {
@@ -148,7 +149,7 @@ export class TriggerService {
           console.error(`${workflow.name} wasn't started for ${event.cause}:`, error instanceof Error ? error.message : error)
           continue
         }
-        const runId = runner.start(worktree.id, workflow, inputs, { graph, trigger: { index, on: event.on, cause: event.cause, event: event.event } })
+        const runId = runner.start(worktree.id, workflow, inputs, { graph, trigger: { triggerId: id, on: event.on, cause: event.cause, event: event.event } })
         store.recordFire(fire, runId)
         runner.state.notify({ worktreeId: worktree.id, runId, kind: 'triggered', message: `${workflow.name} started: ${event.cause}` })
       }
@@ -164,12 +165,12 @@ export class TriggerService {
       paused: store.paused(worktree.projectId),
       triggers: loaded.workflows.flatMap((workflow) => {
         const problem = unavailable(workflow, workflowTree(workflow, loaded).graph).join('\n') || null
-        return (workflow.triggers ?? []).map((trigger, index) => ({
+        return (workflow.triggers ?? []).map((trigger) => ({
           workflowId: workflow.id,
-          index,
+          triggerId: triggerId(trigger),
           on: trigger.on,
           branches: trigger.branches ?? [],
-          enabled: enabled.has(triggerKey(workflow.id, index)),
+          enabled: enabled.has(triggerKey(workflow.id, triggerId(trigger))),
           problem,
         }))
       }),

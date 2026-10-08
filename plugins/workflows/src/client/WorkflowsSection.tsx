@@ -86,7 +86,7 @@ export function WorkflowsSection(props: {
     }
   }
   const switchTrigger = (trigger: WorkflowTriggerState, enabled: boolean) =>
-    void switchTriggers('workflow-triggers', { workflowId: trigger.workflowId, index: trigger.index, enabled })
+    void switchTriggers('workflow-triggers', { workflowId: trigger.workflowId, triggerId: trigger.triggerId, enabled })
   const triggersOf = (workflowId: string) => triggers()?.triggers.filter((trigger) => trigger.workflowId === workflowId) ?? []
 
   const loadRecent = () =>

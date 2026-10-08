@@ -61,11 +61,14 @@ async function setup(text = review(onPrOpened())) {
   const file = join(worktree.path, '.gouda', 'workflows', 'review.toml')
   writeFileSync(file, text)
   const triggers = `/v1/worktrees/${worktree.id}/workflow-triggers`
+  const listed = async () => (await env.svc.get(triggers)).body as WorkflowTriggers
   return {
     worktree,
     file,
-    triggers: async () => (await env.svc.get(triggers)).body as WorkflowTriggers,
-    switchOn: (index = 0, enabled = true) => env.svc.post(triggers, { workflowId: 'repo:review', index, enabled }),
+    triggers: listed,
+    /** Switches the review workflow's trigger at `position` in its file. */
+    switchOn: async (position = 0, enabled = true) =>
+      env.svc.post(triggers, { workflowId: 'repo:review', triggerId: (await listed()).triggers[position]?.triggerId ?? 'none', enabled }),
     pause: (paused: boolean) => env.svc.post(`${triggers}/pause`, { paused }),
     /** Makes `number` the worktree's only pull request, open, and syncs. */
     open: async (number: number) => {
@@ -95,7 +98,7 @@ test('a trigger is off until it is switched on, then a PR opening starts its run
   const t = await setup()
   expect(await t.triggers()).toEqual({
     paused: false,
-    triggers: [{ workflowId: 'repo:review', index: 0, on: 'pr-opened', branches: [], enabled: false, problem: null }],
+    triggers: [{ workflowId: 'repo:review', triggerId: expect.any(String), on: 'pr-opened', branches: [], enabled: false, problem: null }],
   })
   await t.open(7)
   expect(await t.runs()).toEqual([])
@@ -107,7 +110,7 @@ test('a trigger is off until it is switched on, then a PR opening starts its run
   await t.open(8)
   const [run] = await waitFor(async () => (await t.runs()).length ? t.runs() : null)
   const cause = {
-    index: 0,
+    triggerId: (await t.triggers()).triggers[0]!.triggerId,
     on: 'pr-opened',
     cause: 'PR #8 opened',
     event: { pr: { number: 8, title: 'Pull 8', url: 'https://github.com/acme/widgets/pull/8', base: 'main', head: 'main', headSha: 'sha8' } },
@@ -145,7 +148,7 @@ test('a trigger fires only on a branch its patterns match', async () => {
   await t.close()
   await t.open(8)
   const [run] = await waitFor(async () => (await t.runs()).length ? t.runs() : null)
-  expect(run!.trigger).toMatchObject({ index: 1 })
+  expect(run!.trigger).toMatchObject({ triggerId: (await t.triggers()).triggers[1]!.triggerId })
 })
 
 test('a trigger never starts a second run beside a live one, and never fires twice for the same pull request', async () => {
@@ -176,7 +179,7 @@ test('a trigger never starts a second run beside a live one, and never fires twi
 test('a workflow that can’t run here has its triggers flagged, and they are skipped', async () => {
   const t = await setup(review(onPrOpened(), 'prompt = "Review PR ${inputs.pr}"'))
   expect((await t.triggers()).triggers).toEqual([
-    { workflowId: 'repo:review', index: 0, on: 'pr-opened', branches: [], enabled: false, problem: "Step 'Look' cannot run. Workflow step 'agent' is not available." },
+    { workflowId: 'repo:review', triggerId: expect.any(String), on: 'pr-opened', branches: [], enabled: false, problem: "Step 'Look' cannot run. Workflow step 'agent' is not available." },
   ])
   await t.switchOn()
   await t.open(7)
@@ -200,7 +203,7 @@ test('a switched-on checks-failed trigger starts its run with the pull request a
   await t.switchOn()
   const [run] = await waitFor(async () => (await t.runs()).length ? t.runs() : null)
   const cause = {
-    index: 0,
+    triggerId: (await t.triggers()).triggers[0]!.triggerId,
     on: 'checks-failed',
     cause: 'checks failed on #7',
     event: {

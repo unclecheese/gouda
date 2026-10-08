@@ -15,12 +15,12 @@ export function triggerRoutes(ctx: ServiceContext, { triggers, store }: TriggerR
   app.post('/v1/worktrees/:id/workflow-triggers', async (c) => {
     const worktree = ctx.worktrees.get(c.req.param('id'))
     const body = (await c.req.json().catch(() => ({}))) as Partial<SetWorkflowTrigger>
-    if (typeof body.workflowId !== 'string' || !Number.isSafeInteger(body.index) || typeof body.enabled !== 'boolean') {
+    if (typeof body.workflowId !== 'string' || typeof body.triggerId !== 'string' || typeof body.enabled !== 'boolean') {
       throw badRequest('invalid_body', 'Say which trigger, and whether it is on.')
     }
     const current = triggers.triggers(worktree)
-    if (!current.triggers.some((trigger) => trigger.workflowId === body.workflowId && trigger.index === body.index)) throw notFound('Trigger')
-    store.setEnabled(worktree.projectId, body.workflowId, body.index!, body.enabled)
+    if (!current.triggers.some((trigger) => trigger.workflowId === body.workflowId && trigger.triggerId === body.triggerId)) throw notFound('Trigger')
+    store.setEnabled(worktree.projectId, body.workflowId, body.triggerId, body.enabled)
     triggers.changed(worktree.projectId)
     return c.json(triggers.triggers(worktree))
   })

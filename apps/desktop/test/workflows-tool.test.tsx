@@ -505,7 +505,7 @@ test('a capped query says the cap cut it, and a failed generate step still shows
 test('a triggered run says what started it in its row and its footer', async () => {
   const triggered = run('r2', 'Review', {
     status: 'running', createdAt: Date.now() - 20_000,
-    trigger: { index: 0, on: 'pr-opened', cause: 'PR #8 opened', event: { pr: { number: 8 } } },
+    trigger: { triggerId: 'review', on: 'pr-opened', cause: 'PR #8 opened', event: { pr: { number: 8 } } },
   })
   mount({
     '/v1/workflow-runs/worktrees': ['w1'],
