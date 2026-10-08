@@ -73,7 +73,7 @@ export function linkFiles(html: string, resolve?: (relative: string) => string |
 /** Rendered markdown. With `files`, file paths in it become links, relative ones as `resolve` finds them (see `linkFiles`). */
 export function Markdown(props: { text: string; class?: string; files?: boolean; resolve?(relative: string): string | undefined }) {
   const html = createMemo(() => {
-    const safe = DOMPurify.sanitize(marked.parse(props.text, { async: false }) as string)
+    const safe = DOMPurify.sanitize(marked.parse(props.text, { async: false }) as string, { ALLOW_DATA_ATTR: false })
     return props.files ? linkFiles(safe, props.resolve) : safe
   })
   return <div class={`g-markdown ${props.class ?? ''}`} innerHTML={html()} />
