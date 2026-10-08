@@ -7,7 +7,7 @@
 .workflows-rows { margin: 0; padding: 2px 0; list-style: none; }
 .workflows-heading {
   display: flex; align-items: center; gap: 8px; padding: 14px 14px 4px; font-size: 10.5px; text-transform: uppercase;
-  letter-spacing: 0.04em; color: var(--faint);
+  letter-spacing: 0.12em; color: var(--faint);
 }
 
 .workflows-row {
@@ -21,7 +21,7 @@
 .workflows-row[data-error] { align-items: flex-start; padding-top: 6px; padding-bottom: 6px; }
 .workflows-row[data-error] .workflows-row-icon { color: var(--warn-ink); margin-top: 2px; }
 .workflows-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.workflows-row-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workflows-row-name { flex: 1; min-width: 0; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workflows-row-reason { font-size: 11px; color: var(--muted); white-space: pre-line; overflow-wrap: anywhere; }
 .workflows-row-meta { flex: none; display: flex; align-items: center; gap: 6px; font-size: 10.5px; color: var(--faint); white-space: nowrap; }
 .workflows-row .g-button { height: 22px; padding: 0 6px; font-size: 11px; }

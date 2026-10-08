@@ -166,9 +166,9 @@
 .tab .tab-edit { width: 150px; min-width: 0; background: var(--surface-low); border: 1px solid var(--accent); border-radius: 4px; padding: 1px 5px; color: var(--ink); font: inherit; outline: none; }
 .tab .tab-badge {
   flex: none; height: 16px; padding: 0 6px; border-radius: 8px; font-size: 10px; font-weight: 600; color: var(--accent);
-  background: var(--accent-soft); transition: filter var(--ease);
+  background: var(--accent-soft); transition: color var(--ease);
 }
-.tab .tab-badge:hover { filter: brightness(1.15); }
+.tab .tab-badge:hover { color: var(--accent-hover); }
 .tab .tab-close { width: 16px; height: 16px; display: grid; place-items: center; border-radius: 4px; color: var(--faint); opacity: 0; transition: all var(--ease); }
 .tab:hover .tab-close, .tab[data-active] .tab-close { opacity: 1; }
 .tab .tab-close:hover { background: var(--surface-high); color: var(--ink); }
