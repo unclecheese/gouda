@@ -28,6 +28,9 @@ export type AgentToolCall = {
   additions?: number
   deletions?: number
   path?: string
+  /** The row's own verb and subject, for a call that names them rather than leaving them to its kind and path. */
+  verb?: string
+  subject?: string
 }
 
 export type AgentPlanEntry = { id: string; text: string; status: 'pending' | 'in_progress' | 'completed' }

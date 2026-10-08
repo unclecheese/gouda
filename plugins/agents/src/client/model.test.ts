@@ -48,6 +48,11 @@ test('tool rows read as verb and subject', () => {
   expect(toolSubject({ id: 'a', title: 'Thinking' })).toBe('Thinking')
 })
 
+test('a row that names its own verb and subject reads that way', () => {
+  const call = { id: 'a', title: 'Read note plan', kind: 'other', verb: 'read', subject: 'note plan' }
+  expect([toolVerb(call), toolSubject(call)]).toEqual(['read', 'note plan'])
+})
+
 test('an interrupt before any output still shows once', () => {
   const blocks = toBlocks([rec({ type: 'user_message', text: 'x' }), rec({ type: 'turn_completed', stopReason: 'cancelled' })])
   expect(blocks[1]).toMatchObject({ kind: 'agent', items: [{ kind: 'notice', message: 'Interrupted.' }] })

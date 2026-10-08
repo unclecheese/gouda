@@ -1,6 +1,6 @@
 // Adapted from acorn's startAcpSession (plugins/agents/src/server/drivers/acpSession.ts @ 4311a678e):
 // one ACP child per Gouda session, with parked permission and form requests answered from the UI.
-import type { Agent, Client, CreateElicitationRequest, CreateElicitationResponse, RequestPermissionResponse } from '@agentclientprotocol/sdk'
+import type { Agent, Client, CreateElicitationRequest, CreateElicitationResponse, McpServer, RequestPermissionResponse } from '@agentclientprotocol/sdk'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { Readable, Writable } from 'node:stream'
@@ -28,6 +28,9 @@ export type DriverOptions = {
   systemPrompt?: string | null
   /** The built-in tools the session may use. Absent means Claude's usual set. */
   tools?: string[]
+  mcpServers?: McpServer[]
+  /** Tools Claude may use without asking, such as `mcp__gouda__*`. */
+  allowedTools?: string[]
   onEvent(event: AgentEvent): void | Promise<void>
   /** The child went away without being asked to. */
   onClosed(error?: Error): void
@@ -147,14 +150,19 @@ export async function startAcpSession(launch: AcpLaunch, options: DriverOptions)
     ])
     const supportsLoad = initialized.agentCapabilities?.loadSession === true
     // Claude's ACP adapter reads `systemPrompt.append`, and the SDK options under `claudeCode.options`, from the session metadata.
+    const claudeOptions = {
+      ...(options.tools ? { tools: options.tools } : {}),
+      ...(options.allowedTools?.length ? { allowedTools: options.allowedTools } : {}),
+    }
     const fields = {
       ...(options.systemPrompt ? { systemPrompt: { append: options.systemPrompt } } : {}),
-      ...(options.tools ? { claudeCode: { options: { tools: options.tools } } } : {}),
+      ...(Object.keys(claudeOptions).length ? { claudeCode: { options: claudeOptions } } : {}),
     }
     const meta = Object.keys(fields).length ? { _meta: fields } : {}
+    const mcpServers = options.mcpServers ?? []
 
     const createSession = async () => {
-      const created = await agent.newSession({ cwd: options.cwd, mcpServers: [], ...meta })
+      const created = await agent.newSession({ cwd: options.cwd, mcpServers, ...meta })
       acpSessionId = created.sessionId
     }
     const startFresh = async (reason: string) => {
@@ -165,7 +173,7 @@ export async function startAcpSession(launch: AcpLaunch, options: DriverOptions)
       await startFresh("This Claude can't resume earlier sessions")
     } else if (acpSessionId) {
       try {
-        await agent.loadSession!({ sessionId: acpSessionId, cwd: options.cwd, mcpServers: [], ...meta })
+        await agent.loadSession!({ sessionId: acpSessionId, cwd: options.cwd, mcpServers, ...meta })
       } catch (error) {
         const code = error instanceof RequestError ? error.code : null
         if (code !== ACP_RESOURCE_NOT_FOUND && code !== ACP_INVALID_PARAMS) throw error

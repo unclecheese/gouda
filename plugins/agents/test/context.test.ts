@@ -66,8 +66,8 @@ test('the default sections reach Claude as a system prompt append when a session
   ])
   const worktree = await primaryWorktree(svc)
   await turn(svc, (await newSession(svc, worktree)).id, 'echo hi')
-  expect(sessionStarts(agentState)).toEqual([
-    { method: 'new', meta: { systemPrompt: { append: `${heading(worktree)}\n\n## docs\n- docs one\n\n## notes\n- Plan: Read it` } } },
+  expect(sessionStarts(agentState).map((start) => [start.method, start.meta?.systemPrompt])).toEqual([
+    ['new', { append: `${heading(worktree)}\n\n## docs\n- docs one\n\n## notes\n- Plan: Read it` }],
   ])
   expect(seen).toEqual([worktree.id])
 })
@@ -105,7 +105,7 @@ test('with nothing to say, a session starts without an append', async () => {
   const session = await newSession(svc, await primaryWorktree(svc))
   await waitFor(async () => sessionStarts(agentState).length === 1)
   await turn(svc, session.id, 'echo hi')
-  expect(sessionStarts(agentState)).toEqual([{ method: 'new', meta: null }])
+  expect(sessionStarts(agentState).map((start) => start.meta?.systemPrompt)).toEqual([undefined])
 })
 
 test('the context route reports every section, what it would add, and the block of the included ones', async () => {

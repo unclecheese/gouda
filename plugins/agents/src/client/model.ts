@@ -99,10 +99,11 @@ const VERBS: Record<string, string> = {
   read: 'read', edit: 'edit', delete: 'delete', move: 'move', search: 'search', execute: 'bash', think: 'think', fetch: 'fetch', switch_mode: 'mode', other: 'tool',
 }
 
-export const toolVerb = (tool: AgentToolCall): string => VERBS[tool.kind ?? 'other'] ?? 'tool'
+export const toolVerb = (tool: AgentToolCall): string => tool.verb ?? VERBS[tool.kind ?? 'other'] ?? 'tool'
 
 /** The row's middle column: a path or command when there is one, otherwise the title. */
 export function toolSubject(tool: AgentToolCall, root?: string): string {
+  if (tool.subject) return tool.subject
   if (tool.path) return root && tool.path.startsWith(`${root}/`) ? tool.path.slice(root.length + 1) : tool.path
   return tool.title || '…'
 }
