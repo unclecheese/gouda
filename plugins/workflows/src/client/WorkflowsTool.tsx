@@ -102,14 +102,16 @@ export function WorkflowsTool(props: WorkflowsToolProps) {
     void loadDetail(runId)
   }))
 
-  // A child run's status shows in the step that started it, so its changes redraw the parent too.
+  // A child run's status and spend show in the run that started it, so its changes redraw the parent too.
+  const showsRun = (runId: string) => runId === selectedRunId() || detail()?.children.some((child) => child.runId === runId)
   onCleanup(props.api.on('workflows:run-changed', (payload: WorkflowRunChanged) => {
     if (payload.worktreeId === props.worktreeId) void loadRuns()
     const selected = selectedRunId()
-    if (selected && (payload.runId === selected || detail()?.children.some((child) => child.runId === payload.runId))) void loadDetail(selected)
+    if (selected && showsRun(payload.runId)) void loadDetail(selected)
   }))
   onCleanup(props.api.on('workflows:step-changed', (payload: WorkflowStepChanged) => {
-    if (payload.runId === selectedRunId()) void loadDetail(payload.runId)
+    const selected = selectedRunId()
+    if (selected && showsRun(payload.runId)) void loadDetail(selected)
   }))
   onCleanup(props.api.on('workflows:step-event', (payload: WorkflowStepEventMessage) => {
     const event = payload.event
