@@ -147,34 +147,44 @@ describe('a run budget', () => {
   })
 })
 
-describe('a step budget', () => {
-  test.each(ONE_TURN_OVER)('stops the step once its turn takes $measure over, and a retry is refused before Claude is asked', async ({ key, crossed, over }) => {
-    const { svc, agentState, write, start, settled } = await boot({ agents: true, agentEnv: SPEND })
-    write('capped', flow('Capped', agentStep('a', 'echo one', `budget = { ${key} = ${crossed} }`) + agentStep('b', 'echo two')))
-    const runId = await start('repo:capped')
+test('a retry is refused while the run budget is spent, and the run stays where it stopped', async () => {
+  const { svc, agentState, write, start, settled } = await boot({ agents: true, agentEnv: SPEND })
+  write('capped', flow('Capped', `[budget]\nmax_cost_usd = 0.25\n${agentStep('a', 'echo one')}${agentStep('b', 'echo two')}`))
+  const runId = await start('repo:capped')
+  expect((await settled(runId)).steps[1]).toMatchObject({ status: 'safety-rail', error: 'Run budget reached: $0.25 of $0.25.' })
 
-    let run = await settled(runId)
+  const res = await svc.post(`/v1/workflow-runs/${runId}/retry`, { stepId: 'b' })
+
+  expect(res.status).toBe(409)
+  expect(JSON.stringify(res.body)).toContain('Run budget reached: $0.25 of $0.25.')
+  expect((await svc.get(`/v1/workflow-runs/${runId}`)).body).toMatchObject({ status: 'safety-rail' })
+  expect(sent(agentState)).toEqual(['echo one'])
+})
+
+describe('a step budget', () => {
+  test.each(ONE_TURN_OVER)('stops the step once its turn takes $measure over', async ({ key, crossed, over }) => {
+    const { write, start, settled } = await boot({ agents: true, agentEnv: SPEND })
+    write('capped', flow('Capped', agentStep('a', 'echo one', `budget = { ${key} = ${crossed} }`) + agentStep('b', 'echo two')))
+
+    const run = await settled(await start('repo:capped'))
+
     expect(run.status).toBe('safety-rail')
     expect(run.steps.map((s) => [s.stepId, s.status])).toEqual([['a', 'safety-rail'], ['b', 'pending']])
     expect(run.steps[0]!.error).toBe(`Step budget reached: ${over}.`)
-
-    await svc.post(`/v1/workflow-runs/${runId}/retry`, { stepId: 'a' })
-    run = await settled(runId)
-    expect(run.steps[0]).toMatchObject({ status: 'safety-rail', error: `Step budget reached: ${over}.` })
-    expect(sent(agentState)).toEqual(['echo one'])
   })
 
-  test('refuses a retry once the step has taken its turns', async () => {
+  test('applies to each attempt, so a retry starts the step’s spend again', async () => {
     const { svc, agentState, write, start, settled } = await boot({ agents: true, agentEnv: SPEND })
     write('capped', flow('Capped', agentStep('a', 'fail', 'budget = { max_turns = 1 }')))
     const runId = await start('repo:capped')
     expect((await settled(runId)).status).toBe('failed')
 
-    await svc.post(`/v1/workflow-runs/${runId}/retry`, { stepId: 'a', prompt: 'echo fixed' })
+    const res = await svc.post(`/v1/workflow-runs/${runId}/retry`, { stepId: 'a', prompt: 'echo fixed' })
+    expect(res.status).toBe(200)
     const run = await settled(runId)
 
-    expect(run.steps[0]).toMatchObject({ status: 'safety-rail', error: 'Step budget reached: 1 of 1 turn.' })
-    expect(sent(agentState)).toEqual(['fail'])
+    expect(run.steps[0]).toMatchObject({ status: 'done', result: 'fixed' })
+    expect(sent(agentState)).toEqual(['fail', 'echo fixed'])
   })
 
   test('holds only its own step, and the run’s other steps spend on', async () => {

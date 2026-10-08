@@ -51,7 +51,8 @@ const MIGRATIONS = [
   ALTER TABLE workflow_steps ADD COLUMN cost_usd REAL NOT NULL DEFAULT 0;
   ALTER TABLE workflow_steps ADD COLUMN turns INTEGER NOT NULL DEFAULT 0;`,
   `ALTER TABLE workflow_runs ADD COLUMN trigger_json TEXT;`,
-  // A turn is reserved before Claude is asked and settled with what it spent once it ends. `step_id` is the definition's.
+  // A turn is reserved before Claude is asked and settled with what it spent once it ends. `step_id` is the
+  // definition's. `retired_at` marks the turns of a step's earlier attempts, which its own budget no longer counts.
   `CREATE TABLE workflow_turns (
     id TEXT PRIMARY KEY,
     root_run_id TEXT NOT NULL,
@@ -63,7 +64,8 @@ const MIGRATIONS = [
     cost_usd REAL NOT NULL DEFAULT 0,
     turns INTEGER NOT NULL DEFAULT 0,
     reserved_at INTEGER NOT NULL,
-    settled_at INTEGER
+    settled_at INTEGER,
+    retired_at INTEGER
   );
   CREATE INDEX workflow_turns_root ON workflow_turns(root_run_id);
   CREATE INDEX workflow_turns_run ON workflow_turns(run_id, step_id);`,
@@ -256,13 +258,21 @@ export class WorkflowStore {
     })
   }
 
-  /** What a run's turns have spent, or one step's with `stepId`. A turn still running counts as one turn that has spent nothing yet. */
+  /** Sets a step's turns so far apart from its next attempt's. */
+  retireTurns(runId: string, stepId: string): void {
+    this.#db.run('UPDATE workflow_turns SET retired_at = ? WHERE run_id = ? AND step_id = ? AND retired_at IS NULL', Date.now(), runId, stepId)
+  }
+
+  /**
+   * What a run's turns have spent, or with `stepId`, what that step's current attempt has. A turn still
+   * running counts as one turn that has spent nothing yet.
+   */
   spent(runId: string, stepId?: string): Usage {
     const row = this.#db.get(
       `SELECT COALESCE(SUM(input_tokens), 0) AS input_tokens, COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens,
         COALESCE(SUM(output_tokens), 0) AS output_tokens, COALESCE(SUM(cost_usd), 0) AS cost_usd,
         COALESCE(SUM(CASE WHEN settled_at IS NULL THEN 1 ELSE turns END), 0) AS turns
-       FROM workflow_turns WHERE run_id = ?${stepId === undefined ? '' : ' AND step_id = ?'}`,
+       FROM workflow_turns WHERE run_id = ?${stepId === undefined ? '' : ' AND step_id = ? AND retired_at IS NULL'}`,
       runId, ...(stepId === undefined ? [] : [stepId]),
     )
     return toUsage(row!)

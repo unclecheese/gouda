@@ -25,8 +25,11 @@ export function budgetBreach(scope: string, budget: WorkflowBudget | undefined, 
   return null
 }
 
+/** The run budget's limit the run has already reached, which no retry can get past. */
+export const runBudgetReached = (state: RunState, run: RunRecord): string | null => budgetBreach('Run', run.def.budget, state.spent(run.id), false)
+
 /**
- * Lets a step's Claude turn start only while neither its run's budget nor its own is reached, and
+ * Lets a step's Claude turn start only while neither its run's budget nor its current attempt's is reached, and
  * reserves it so turns beside it count it. Settling records what it spent and names the limit it
  * took the run or step over.
  */

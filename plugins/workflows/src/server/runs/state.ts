@@ -89,6 +89,10 @@ export class RunState {
     this.#store.settleTurn(turnId, usage)
   }
 
+  retireTurns(runId: string, stepId: string): void {
+    this.#store.retireTurns(runId, stepId)
+  }
+
   spent(runId: string, stepId?: string): Usage {
     return this.#store.spent(runId, stepId)
   }

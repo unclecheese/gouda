@@ -136,7 +136,7 @@ test('a ci-loop’s step budget counts its rounds, and stops it before a round p
   const run = await settled(await start(worktree, `${CI_LOOP}max_iterations = 4\nbudget = { max_turns = 2 }\n`))
 
   expect(run.status).toBe('safety-rail')
-  expect(run.steps[0]).toMatchObject({ status: 'safety-rail', error: 'Step budget reached: 2 of 2 turns.', iteration: 3 })
+  expect(run.steps[0]).toMatchObject({ status: 'safety-rail', error: 'Step budget reached: 2 of 2 turns.', iteration: 2 })
   expect(run.steps[0]!.usage.turns).toBe(2)
   expect(promptsReceived(agentState)).toHaveLength(2)
 })

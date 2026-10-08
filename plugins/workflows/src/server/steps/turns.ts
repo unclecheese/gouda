@@ -23,8 +23,8 @@ export function turnRequest(ctx: StepHandlerContext, request: Pick<TurnRequest, 
   }
 }
 
-/** A turn the budgets stopped: refused before Claude was asked, or over a limit once it ended, with what it said. */
-export type OverBudget = { status: 'over-budget'; error: string; text: string; sessionId: string | undefined }
+/** A turn the budgets stopped: `refused` before Claude was asked, or over a limit once it ended, with what it said. */
+export type OverBudget = { status: 'over-budget'; error: string; refused: boolean; text: string; sessionId: string | undefined }
 
 /**
  * Runs a turn for the step under its budgets and records what it spent against the step, however the
@@ -32,10 +32,10 @@ export type OverBudget = { status: 'over-budget'; error: string; text: string; s
  */
 export async function takeTurn(agents: StepTurns, ctx: StepHandlerContext, request: Pick<TurnRequest, 'prompt'> & Partial<TurnRequest>): Promise<TurnResult | OverBudget> {
   const admission = ctx.reserveTurn()
-  if (!admission.admitted) return { status: 'over-budget', error: admission.error, text: '', sessionId: request.sessionId }
+  if (!admission.admitted) return { status: 'over-budget', error: admission.error, refused: true, text: '', sessionId: request.sessionId }
   const turn = await agents.executeTurn(turnRequest(ctx, request))
   const over = admission.settle(turn.usage)
-  return over && turn.status !== 'cancelled' ? { status: 'over-budget', error: over, text: turn.text, sessionId: turn.sessionId } : turn
+  return over && turn.status !== 'cancelled' ? { status: 'over-budget', error: over, refused: false, text: turn.text, sessionId: turn.sessionId } : turn
 }
 
 /** A turn that didn't end ok, as the step's outcome. */

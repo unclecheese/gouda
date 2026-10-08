@@ -1,3 +1,4 @@
+import { runBudgetReached } from './budgets.ts'
 import { unreachableSteps } from './graph.ts'
 import { RETRYABLE_RUN, RETRYABLE_STEP } from '../../statuses.ts'
 import type { RunState } from './state.ts'
@@ -29,14 +30,17 @@ export function retryStep(state: RunState, runId: string, stepId: string, edited
   if (!RETRYABLE_STEP.has(step.status)) return { outcome: 'refused', error: `Select a failed step to retry; this step is ${step.status}.` }
   if (run.deadlineAt != null && run.deadlineAt <= now) return { outcome: 'refused', error: 'The original workflow deadline has expired. Start a fresh run.' }
   if (edited && !edited.runsAgent(step.kind)) return { outcome: 'refused', error: 'Only a step that runs an agent takes an edited prompt.' }
+  const spent = runBudgetReached(state, run)
+  if (spent) return { outcome: 'refused', error: spent }
 
   if (edited) {
     const originalPrompt = retryRecord(step.inputs).originalPrompt ?? run.def.steps.find((def) => def.id === stepId)?.prompt ?? ''
     state.setStep(step.id, { inputs: { ...(step.inputs as object | null), originalPrompt } })
     state.setRun(runId, { def: { ...run.def, steps: run.def.steps.map((def) => (def.id === stepId ? { ...def, prompt: edited.prompt } : def)) } })
   }
-  // A fresh allowance of iterations, in the same session, for a step that loops.
+  // A fresh allowance of iterations, in the same session, for a step that loops, and of its own budget.
   state.setStep(step.id, { status: 'pending', error: null, iteration: 0 })
+  state.retireTurns(runId, stepId)
   const revived = unreachableSteps(run.def, new Set([stepId]))
   for (const row of state.steps(runId)) {
     if (row.id === step.id) continue
