@@ -4,7 +4,7 @@ import type { ContextSection } from '@gouda/plugin-agents/server/context.ts'
 import type { LineRange } from '@gouda/plugin-editor/contract/markers.ts'
 import type { LineMarkerProvider } from '@gouda/plugin-editor/server/plugin.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
-import type { DevicePoll } from '../contract.ts'
+import type { DevicePoll, PullDetail, PullFiles } from '../contract.ts'
 import { AccountStore } from './account.ts'
 import { GitHubClient, GitHubUnauthorized } from './client.ts'
 import { BlobStore } from './blobs.ts'
@@ -13,7 +13,7 @@ import { pullRequestSection, type ContextPull } from './context.ts'
 import { openGitHubDatabase } from './db.ts'
 import { pullRequestRanges, type PullPatch } from './line-markers.ts'
 import { PrMirror } from './mirror.ts'
-import { filesResource, PullService } from './pulls.ts'
+import { filesResource, PullService, type WorktreePull } from './pulls.ts'
 import { actionsRoutes, pullRoutes, repoRoutes } from './routes.ts'
 import { discoveredPull, linkPulls, PrLinks } from './pr-sync.ts'
 
@@ -35,6 +35,10 @@ export type GitHubPlugin = ServerPlugin & {
   contextSection: ContextSection
   /** The lines of a worktree's file that its pull request changes, as Editor gutter markers. */
   lineMarkers: LineMarkerProvider
+  /** The worktree's pull request, read fresh from GitHub (the mirror answers when it can't be reached), or null when it has none. */
+  pullDetail(worktreeId: string): Promise<WorktreePull<PullDetail> | null>
+  /** The files the worktree's pull request changes, with their patches, or null when it has none. */
+  pullFiles(worktreeId: string): Promise<WorktreePull<PullFiles> | null>
   /** The worktree's pull request checks, read fresh from GitHub, or null when it has no pull request. */
   checkStates(worktreeId: string): Promise<CheckStates | null>
 }
@@ -42,12 +46,20 @@ export type GitHubPlugin = ServerPlugin & {
 export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
   let pullFor: ((worktree: Worktree) => ContextPull | null) | null = null
   let markersFor: ((worktree: Worktree, path: string) => Promise<LineRange[]>) | null = null
-  let checksFor: ((worktreeId: string) => Promise<CheckStates | null>) | null = null
+  let detailFor: ((worktreeId: string) => Promise<WorktreePull<PullDetail> | null>) | null = null
+  let filesFor: ((worktreeId: string) => Promise<WorktreePull<PullFiles> | null>) | null = null
+  const pullDetail = async (worktreeId: string) => (await detailFor?.(worktreeId)) ?? null
+  const pullFiles = async (worktreeId: string) => (await filesFor?.(worktreeId)) ?? null
   return {
     id: 'github',
     contextSection: pullRequestSection((worktree) => pullFor?.(worktree) ?? null),
     lineMarkers: { kind: 'pull-request', ranges: async (worktree, path) => (await markersFor?.(worktree, path)) ?? [] },
-    checkStates: async (worktreeId) => (await checksFor?.(worktreeId)) ?? null,
+    pullDetail,
+    pullFiles,
+    checkStates: async (worktreeId) => {
+      const pull = await pullDetail(worktreeId).catch(() => null)
+      return pull ? checkStates(pull.checks, pull.pull?.headSha ?? null) : null
+    },
     init(ctx) {
       const client = new GitHubClient({
         apiBase: options.apiBase ?? 'https://api.github.com',
@@ -86,18 +98,25 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         return { headSha: detail.pull?.headSha ?? null, patch: files.files.find((file) => file.path === path)?.patch ?? null }
       }
       markersFor = async (worktree, path) => pullRequestRanges(ctx.git, worktree, path, await patchFor(worktree, path))
-      checksFor = async (worktreeId) => {
-        let found: ReturnType<typeof linked>
+      const linkedTo = (worktreeId: string) => {
         try {
-          found = linked(ctx.worktrees.get(worktreeId))
+          return linked(ctx.worktrees.get(worktreeId))
         } catch {
           return null
         }
+      }
+      detailFor = async (worktreeId) => {
+        const found = linkedTo(worktreeId)
         if (!found) return null
         const { link, repo } = found
-        // A policy is only as good as its read, so GitHub is asked again; the mirror answers when it can't be reached.
-        const detail = await pulls.detail(repo, link.number, { force: true }).catch(() => mirror.read(repo, link.number))
-        return detail ? checkStates(detail.checks, detail.pull?.headSha ?? null) : null
+        // A policy or Claude is only as good as its read, so GitHub is asked again; the mirror answers when it can't be reached.
+        return { ...(await pulls.detail(repo, link.number, { force: true })), number: link.number, url: link.url }
+      }
+      filesFor = async (worktreeId) => {
+        const found = linkedTo(worktreeId)
+        if (!found) return null
+        const { link, repo } = found
+        return { ...(await pulls.files(repo, link.number)), number: link.number, url: link.url }
       }
       const announce = () => ctx.events.publish('github:account', accounts.account())
 
@@ -176,7 +195,8 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         await Promise.all([syncing, ...discovering, pulls.drain()])
         pullFor = null
         markersFor = null
-        checksFor = null
+        detailFor = null
+        filesFor = null
         db.close()
       })
 

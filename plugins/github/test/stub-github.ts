@@ -44,6 +44,7 @@ export type StubDetail = {
   updatedAt: string | null
   mergeable: string | null
   mergeStateStatus: string | null
+  reviewDecision: string | null
   autoMergeRequest: { mergeMethod: string } | null
   labels: Array<{ name: string; color: string | null }>
   reviews: Array<{ id: string; author: Actor; state: string; bodyHTML: string | null; submittedAt: string | null }>
@@ -78,6 +79,7 @@ export const stubDetail = (number: number, extra: Partial<StubDetail> = {}): Stu
   updatedAt: '2026-10-01T00:00:00Z',
   mergeable: 'MERGEABLE',
   mergeStateStatus: 'CLEAN',
+  reviewDecision: null,
   autoMergeRequest: null,
   labels: [],
   reviews: [],

@@ -55,14 +55,14 @@ export class PrMirror {
     }
     this.#db.transaction(() => {
       this.#db.run(
-        `INSERT INTO pull_requests (repo, number, node_id, state, draft, title, body, head_sha, head_ref, base_ref, author, updated_at, mergeable, merge_state_status, auto_merge_enabled)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO pull_requests (repo, number, node_id, state, draft, title, body, head_sha, head_ref, base_ref, author, updated_at, mergeable, merge_state_status, review_decision, auto_merge_enabled)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (repo, number) DO UPDATE SET node_id = excluded.node_id, state = excluded.state, draft = excluded.draft, title = excluded.title,
            body = excluded.body, head_sha = excluded.head_sha, head_ref = excluded.head_ref, base_ref = excluded.base_ref, author = excluded.author,
-           updated_at = excluded.updated_at, mergeable = excluded.mergeable, merge_state_status = excluded.merge_state_status,
+           updated_at = excluded.updated_at, mergeable = excluded.mergeable, merge_state_status = excluded.merge_state_status, review_decision = excluded.review_decision,
            auto_merge_enabled = excluded.auto_merge_enabled`,
         repo, number, pr.id, pr.state.toLowerCase(), pr.isDraft ? 1 : 0, pr.title, pr.bodyHTML, pr.headRefOid, pr.headRefName, pr.baseRefName,
-        pr.author?.login ?? null, ms(pr.updatedAt), pr.mergeable ?? null, pr.mergeStateStatus ?? null, pr.autoMergeRequest ? 1 : 0,
+        pr.author?.login ?? null, ms(pr.updatedAt), pr.mergeable ?? null, pr.mergeStateStatus ?? null, pr.reviewDecision ?? null, pr.autoMergeRequest ? 1 : 0,
       )
       for (const table of CHILD_TABLES) this.#db.run(`DELETE FROM ${table} WHERE repo = ? AND number = ?`, repo, number)
       insert('pr_labels', ['name', 'color'], pr.labels.map((l) => [l.name, l.color]))
@@ -152,6 +152,7 @@ export class PrMirror {
         updatedAt: num(p.updated_at),
         mergeable: str(p.mergeable),
         mergeStateStatus: str(p.merge_state_status),
+        reviewDecision: str(p.review_decision),
         autoMergeEnabled: p.auto_merge_enabled === 1,
       },
       labels: rows('pr_labels').map((r) => ({ name: r.name as string, color: str(r.color) })),

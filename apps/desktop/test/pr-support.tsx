@@ -17,7 +17,7 @@ export function pullDetail(extra: { pull?: Partial<NonNullable<PullDetail['pull'
   return {
     pull: {
       number: 7, title: 'Add widgets', body: null, state: 'open', draft: false, author: 'octocat', headSha: 'abc123', headRef: 'feature', baseRef: 'main',
-      updatedAt: Date.now() - 3 * 3_600_000, mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN', autoMergeEnabled: false, ...pull,
+      updatedAt: Date.now() - 3 * 3_600_000, mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN', reviewDecision: null, autoMergeEnabled: false, ...pull,
     },
     labels: [], reviews: [], requestedReviewers: [], comments: [], commits: [], checks: [], threads: [],
     ...rest,

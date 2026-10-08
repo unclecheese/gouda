@@ -49,7 +49,7 @@ test('a cold read fetches the pull and answers from the mirror', async () => {
   expect(body.pull).toEqual({
     number: 7, title: 'Add widgets', body: '<p>Adds <a href="https://github.com/acme/widgets/issues/3">#3</a></p>', state: 'open', draft: false,
     author: 'octocat', headSha: 'abc123', headRef: 'feature', baseRef: 'main', updatedAt: Date.parse(at(1)), mergeable: 'MERGEABLE',
-    mergeStateStatus: 'CLEAN', autoMergeEnabled: false,
+    mergeStateStatus: 'CLEAN', reviewDecision: null, autoMergeEnabled: false,
   })
   expect(body.labels.map((l) => l.name)).toEqual(['bug', 'ui', 'a', 'b', 'c'])
   expect(body.reviews.map((r) => [r.author, r.state])).toEqual([['ana', 'APPROVED'], ['bo', 'COMMENTED'], ['cy', 'CHANGES_REQUESTED']])
