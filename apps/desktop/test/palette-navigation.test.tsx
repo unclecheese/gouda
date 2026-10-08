@@ -123,3 +123,19 @@ test('Archive worktree archives the selected worktree, and is hidden once it is 
   await palette()
   expect(titles()).not.toContain('Archive worktree')
 })
+
+test('⌘W runs Close session in the agent tool, and a failure shows as a toast', async () => {
+  const fake = mountShell({ '/v1/sessions': [session], '/v1/sessions/s1/events': [], 'POST /v1/sessions/s1/close': new Error('The session is busy.') }, { app: true })
+  await waitFor(() => expect(document.querySelector('.main-title')).toBeTruthy())
+  fireEvent.keyDown(window, { key: 'w', metaKey: true })
+  await waitFor(() => expect(fake.calls).toContainEqual({ method: 'POST', path: '/v1/sessions/s1/close', body: undefined }))
+  expect(await screen.findByText('The session is busy.')).toBeTruthy()
+})
+
+test("a shortcut whose palette entry is hidden does nothing: ⌘⇧R with no pull request", async () => {
+  mountShell({}, { app: true })
+  await waitFor(() => expect(document.querySelector('.main-title')).toBeTruthy())
+  fireEvent.keyDown(window, { key: 'r', metaKey: true, shiftKey: true })
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(document.querySelector('.tool[aria-pressed="true"]')!.getAttribute('title')).toBe('Agent')
+})

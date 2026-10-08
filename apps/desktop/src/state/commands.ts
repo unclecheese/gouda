@@ -1,8 +1,8 @@
 import type { Project, Worktree } from '@gouda/protocol/domain.ts'
 import type { Command } from '@gouda/ui/palette/commands.ts'
 import { SECTIONS } from '../shell/SectionsRail.tsx'
-import { TOOLS } from '../shell/ToolsRail.tsx'
-import type { ShellContext } from './app.tsx'
+import { shownTool, TOOLS } from '../shell/ToolsRail.tsx'
+import type { App, ShellContext } from './app.tsx'
 import { canStartSession, endSession, startSession } from './sessions.ts'
 import { archiveWorktree } from './worktrees.ts'
 import type { ToolId } from './ui.ts'
@@ -116,4 +116,21 @@ export function navigationCommands(projects: readonly Project[], worktrees: read
       },
     })),
   ]
+}
+
+/** The selection on screen now, which the palette captures when it opens. */
+export function shellContext(app: App): ShellContext {
+  return { app, project: app.project(), worktree: app.worktree(), session: app.session(), tool: shownTool(app).id }
+}
+
+/** Runs the palette action `id` outside the palette, as a shortcut does: not when it's hidden, and a failure toasts. */
+export async function runCommand(app: App, id: string): Promise<void> {
+  const command = app.commands.commands().find((c) => c.id === id)
+  const ctx = shellContext(app)
+  if (command?.kind !== 'action' || command.when?.(ctx) === false) return
+  try {
+    await command.run(ctx)
+  } catch (error) {
+    app.fail(error)
+  }
 }
