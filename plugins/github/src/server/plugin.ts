@@ -6,11 +6,12 @@ import type { LineMarkerProvider } from '@gouda/plugin-editor/server/plugin.ts'
 import { HttpError } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { AgentTool } from '@gouda/plugin-agents/server/tools.ts'
-import type { DevicePoll, PullDetail, PullFiles } from '../contract.ts'
+import type { ChecksSettled, DevicePoll, PullDetail, PullFiles } from '../contract.ts'
 import { AccountStore } from './account.ts'
 import { GitHubClient, GitHubUnauthorized } from './client.ts'
 import { BlobStore } from './blobs.ts'
-import { checkStates, type CheckStates } from './checks.ts'
+import { checkStates, settledChecks, type CheckStates } from './checks.ts'
+import { CheckWatch } from './check-watch.ts'
 import { pullRequestSection, type ContextPull } from './context.ts'
 import { openGitHubDatabase } from './db.ts'
 import { pullRequestRanges, type PullPatch } from './line-markers.ts'
@@ -22,6 +23,7 @@ import { pullRequestTools } from './tools.ts'
 
 const DEFAULT_CLIENT_ID = 'Ov23liRC5Y5yDF7BTSeg'
 const SYNC_INTERVAL_MS = 3 * 60_000
+const CHECKS_WATCH_MS = 60_000
 
 export type GitHubPluginOptions = {
   apiBase?: string
@@ -31,6 +33,8 @@ export type GitHubPluginOptions = {
   syncIntervalMs?: number
   /** The clock pull freshness is judged by, for tests. */
   now?: () => number
+  /** How often a watched worktree's pull request checks are read. */
+  checksWatchMs?: number
 }
 
 export type GitHubPlugin = ServerPlugin & {
@@ -42,6 +46,11 @@ export type GitHubPlugin = ServerPlugin & {
   agentTools: AgentTool[]
   /** The worktree's pull request checks, read fresh from GitHub, or null when it has no pull request. */
   checkStates(worktreeId: string): Promise<CheckStates | null>
+  /**
+   * Reads the worktree's pull request checks every so often, and publishes `github:checks-settled`
+   * when its head commit's have all finished. Goes on until every watcher has stopped. Returns the way to stop.
+   */
+  watchChecks(worktreeId: string): () => void
 }
 
 export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
@@ -51,6 +60,18 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
   let filesFor: ((worktreeId: string) => Promise<WorktreePull<PullFiles> | null>) | null = null
   const pullDetail = async (worktreeId: string) => (await detailFor?.(worktreeId)) ?? null
   const pullFiles = async (worktreeId: string) => (await filesFor?.(worktreeId)) ?? null
+  const checkWatch = new CheckWatch({
+    intervalMs: options.checksWatchMs ?? CHECKS_WATCH_MS,
+    read: async (worktreeId): Promise<ChecksSettled | null> => {
+      const detail = await pullDetail(worktreeId)
+      const pull = detail?.pull
+      if (!detail || !pull?.headSha) return null
+      const settled = settledChecks(detail.checks)
+      if (!settled) return null
+      const pr = { number: detail.number, title: pull.title, url: detail.url, base: pull.baseRef, head: pull.headRef ?? '', headSha: pull.headSha }
+      return { worktreeId, pr, headSha: pull.headSha, ...settled }
+    },
+  })
   return {
     id: 'github',
     contextSection: pullRequestSection((worktree) => pullFor?.(worktree) ?? null),
@@ -63,6 +84,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       })
       return pull ? checkStates(pull.checks, pull.pull?.headSha ?? null) : null
     },
+    watchChecks: (worktreeId) => checkWatch.watch(worktreeId),
     init(ctx) {
       const client = new GitHubClient({
         apiBase: options.apiBase ?? 'https://api.github.com',
@@ -191,7 +213,9 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
           void sync()
         }, 2_000)
       }
+      checkWatch.start(ctx.events)
       ctx.onClose(async () => {
+        await checkWatch.stop()
         if (timer) clearInterval(timer)
         if (relink) clearTimeout(relink)
         offWorktrees()
