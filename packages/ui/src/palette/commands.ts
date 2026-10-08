@@ -103,17 +103,23 @@ export function commandRows<C extends CommandContext>(commands: readonly Command
 }
 
 /**
- * A search `query` over a list loaded once per palette opening and ranked on every query. A failed
- * load fails each query, and the next opening loads afresh.
+ * `load`, run once per palette opening and shared by every call in it. A failed load fails each call,
+ * and the next opening loads afresh.
  */
+export function oncePerOpening<C extends CommandContext, T>(load: (ctx: C) => Promise<T>): (ctx: C) => Promise<T> {
+  const loaded = new WeakMap<C, Promise<T>>()
+  return (ctx) => {
+    let value = loaded.get(ctx)
+    if (!value) loaded.set(ctx, (value = load(ctx)))
+    return value
+  }
+}
+
+/** A search `query` over a list loaded once per palette opening (see `oncePerOpening`) and ranked on every query. */
 export function localSearch<C extends CommandContext, T>(
   load: (ctx: C) => Promise<readonly T[]>,
   rank: (list: readonly T[], text: string) => readonly SearchItem[],
 ): SearchCommand<C>['query'] {
-  const loaded = new WeakMap<C, Promise<readonly T[]>>()
-  return async (text, ctx) => {
-    let list = loaded.get(ctx)
-    if (!list) loaded.set(ctx, (list = load(ctx)))
-    return rank(await list, text)
-  }
+  const list = oncePerOpening(load)
+  return async (text, ctx) => rank(await list(ctx), text)
 }

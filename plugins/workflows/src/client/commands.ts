@@ -1,5 +1,5 @@
 import { rankBy } from '@gouda/ui/fuzzy.ts'
-import type { Command, CommandContext, SearchItem } from '@gouda/ui/palette/commands.ts'
+import { oncePerOpening, type Command, type CommandContext, type SearchItem } from '@gouda/ui/palette/commands.ts'
 import type { LoadedWorkflow, WorkflowListing } from '../contract.ts'
 import type { WorkflowsApi } from './api.ts'
 
@@ -17,12 +17,7 @@ function rankWorkflows(listing: WorkflowListing, query: string): SearchItem[] {
  * and picking one hands it to `start`, which asks for its inputs.
  */
 export function workflowCommands<C extends CommandContext>(deps: { api: Pick<WorkflowsApi, 'get'>; start(ctx: C, workflow: LoadedWorkflow): void }): Command<C>[] {
-  const listings = new WeakMap<C, Promise<WorkflowListing>>()
-  const listing = (ctx: C) => {
-    let loaded = listings.get(ctx)
-    if (!loaded) listings.set(ctx, (loaded = deps.api.get<WorkflowListing>(`/v1/worktrees/${encodeURIComponent(ctx.worktree!.id)}/workflows`)))
-    return loaded
-  }
+  const listing = oncePerOpening((ctx: C) => deps.api.get<WorkflowListing>(`/v1/worktrees/${encodeURIComponent(ctx.worktree!.id)}/workflows`))
   return [
     {
       kind: 'search',
