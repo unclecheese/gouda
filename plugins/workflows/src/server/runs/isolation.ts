@@ -8,7 +8,11 @@ import type { ServiceContext } from '@gouda/server/service.ts'
 export type IsolatedWorktree = { worktreeId: string; branch: string }
 
 /** What a worktree is made for: a run's step, and the For-each item's key. The names title it in the sidebar. */
-export type IsolationOwner = { runId: string; runName: string; stepId: string; stepName: string; key?: string }
+export type IsolationOwner = { runId: string; runName: string; stepId: string; stepName: string; key: string | null }
+
+/** The owner of a run's step's worktree, `key` naming the For-each item. */
+export const ownerOf = (run: { id: string; name: string }, def: { id: string; name: string }, key: string | null = null): IsolationOwner =>
+  ({ runId: run.id, runName: run.name, stepId: def.id, stepName: def.name, key })
 
 /** How many taken names a new branch steps past, `-2`, `-3` and on, before giving up. */
 const MAX_SUFFIX = 100
@@ -16,7 +20,7 @@ const MAX_SUFFIX = 100
 const slug = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
 
 const madeFor = (origin: WorktreeOrigin | undefined, owner: IsolationOwner): boolean =>
-  origin?.kind === 'workflow' && origin.runId === owner.runId && origin.stepId === owner.stepId && (origin.key ?? null) === (owner.key ?? null)
+  origin?.kind === 'workflow' && origin.runId === owner.runId && origin.stepId === owner.stepId && (origin.key ?? null) === owner.key
 
 function abortable<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
   if (!signal) return work
@@ -56,10 +60,10 @@ export class Isolation {
    */
   async #make(parent: Worktree, owner: IsolationOwner): Promise<Worktree> {
     const base = (await this.#ctx.git.currentBranch(parent.path)) ?? parent.branch
-    const stem = [base, 'wf', owner.runId.slice(0, 8), slug(owner.stepId), ...(owner.key == null ? [] : [slug(owner.key)])].filter(Boolean).join('-')
+    const stem = [base, 'wf', owner.runId.slice(0, 8), slug(owner.stepId), slug(owner.key ?? '')].filter(Boolean).join('-')
     const taken = new Set([...await this.#ctx.git.localBranches(parent.path), ...this.#ctx.worktrees.list(parent.projectId).map((worktree) => worktree.branch)])
     const origin: WorktreeOrigin = { kind: 'workflow', runId: owner.runId, stepId: owner.stepId, ...(owner.key == null ? {} : { key: owner.key }) }
-    const name = `${owner.runName}: ${owner.stepName}${owner.key == null ? '' : ` · ${owner.key}`}`
+    const name = [`${owner.runName}: ${owner.stepName}`, owner.key].filter((part) => part != null).join(' · ')
     for (let suffix = 1; suffix <= MAX_SUFFIX; suffix++) {
       const branch = suffix === 1 ? stem : `${stem}-${suffix}`
       if (taken.has(branch)) continue

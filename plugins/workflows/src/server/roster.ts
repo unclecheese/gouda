@@ -1,6 +1,7 @@
 // A `for-each` step's roster: one entry per item of its list, each with its key, its child run's title
 // and the inputs the child gets. Pure, and built whole before any child starts, so a bad list fails
 // the step without half-running it.
+import { messageOf } from '@gouda/ui/errors.ts'
 import type { JsonValue, WorkflowBinding, WorkflowDef, WorkflowStepDef, WorkflowValue } from '../contract.ts'
 import { MISSING, readBinding, readPointer, type BindingContext } from './bindings.ts'
 import { resolveWorkflowInputs } from './definition.ts'
@@ -74,7 +75,7 @@ export function buildRoster(def: WorkflowStepDef, child: WorkflowDef, context: O
       }
       return [{ key, title: title || tidy(`${child.name}: ${key}`), inputs: resolveWorkflowInputs(child, bound) }]
     } catch (error) {
-      problems.push(`item '${key}': ${error instanceof Error ? error.message.split('\n').join(', ') : 'it could not be read'}`)
+      problems.push(`item '${key}': ${messageOf(error, 'it could not be read').split('\n').join(', ')}`)
       return []
     }
   })

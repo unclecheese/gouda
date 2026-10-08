@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { messageOf } from '@gouda/ui/errors.ts'
 import type { LoadedWorkflow, WorkflowFileError, WorkflowLayer, WorkflowListing } from '../contract.ts'
 import { validateWorkflow, type WorkflowValidationCatalog } from './definition.ts'
 import { parseWorkflowToml } from './toml.ts'
@@ -25,7 +26,7 @@ function scan(base: string | null, layer: WorkflowLayer, catalog: WorkflowValida
     try {
       def = parseWorkflowToml(readFileSync(join(workflowsDir(base), entry), 'utf8'), file)
     } catch (error) {
-      fail(error instanceof Error ? error.message : 'unreadable workflow file')
+      fail(messageOf(error, 'unreadable workflow file'))
       continue
     }
     const problems = validateWorkflow(def, catalog)

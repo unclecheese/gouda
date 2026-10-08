@@ -1,5 +1,6 @@
 // `if` conditions: comparisons over bindings, grouped by all and any. Pure, so the validator and the
 // handler agree on what a condition means.
+import { messageOf } from '@gouda/ui/errors.ts'
 import type { ConditionCheck, ConditionOperand, ConditionOperator, JsonValue, WorkflowBinding, WorkflowCondition } from '../contract.ts'
 import { MISSING, readBinding, type BindingContext, type BindingRead } from './bindings.ts'
 
@@ -67,7 +68,7 @@ export function evaluateCondition(condition: WorkflowCondition, context: Binding
       checks.push({ op, left: operand(left, leftValue), ...(right ? { right: operand(right, rightValue) } : {}), matched })
       return matched
     } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error)
+      const reason = messageOf(error)
       const hint = reason.endsWith('is missing') ? ". Test it with 'missing' or 'present', or give it a fallback" : ''
       throw new Error(`Comparing ${operandText(left)}${right ? ` with ${operandText(right)}` : ''}: ${reason}${hint}.`)
     }

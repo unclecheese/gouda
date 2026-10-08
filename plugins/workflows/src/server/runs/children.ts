@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { messageOf } from '@gouda/ui/errors.ts'
 import {
   cancelledOutcome,
   type ForEachChild,
@@ -23,7 +24,7 @@ import { buildRoster } from '../roster.ts'
 import { stepOutput } from '../steps/prepare.ts'
 import type { Dispatch, RunParent, RunRecord } from '../store.ts'
 import { DEFAULT_MAX_CHILDREN, findWorkflow } from '../tree.ts'
-import type { IsolatedWorktree } from './isolation.ts'
+import { ownerOf, type IsolatedWorktree, type IsolationOwner } from './isolation.ts'
 import { retryRecord } from './retry.ts'
 import type { RunState } from './state.ts'
 
@@ -52,11 +53,22 @@ type ChildServices = {
   /** Records a step's outcome the way a handler's is recorded. */
   persist(run: RunRecord, step: WorkflowStep, def: WorkflowStepDef, outcome: StepHandlerOutcome): Promise<void>
   tick(runId: string): void
-  /** The ready worktree an isolated child runs in, `key` naming the For-each item. Throws with the reason when it can't be made. */
-  isolate(run: RunRecord, def: WorkflowStepDef, key: string | null, signal: AbortSignal): Promise<IsolatedWorktree>
+  /** The ready worktree an isolated child runs in, branched from `worktreeId`. Throws with the reason when it can't be made. */
+  isolate(worktreeId: string, owner: IsolationOwner, signal: AbortSignal): Promise<IsolatedWorktree>
 }
 
 const hash = (text: string): string => createHash('sha256').update(text).digest('hex')
+
+/** A child run as its parent step's output names it, with `result` after its status when given, since templates render it in this order. */
+const childSummary = (child: RunRecord, result?: { result: string | null }) => ({
+  runId: child.id,
+  worktreeId: child.worktreeId,
+  status: child.status,
+  ...result,
+  outputs: child.outputs ?? {},
+  usage: child.usage,
+  ...(child.error ? { error: child.error } : {}),
+})
 
 /** The output of the last step that finished with nothing waiting on it, cut short. */
 function runResult(run: RunRecord, steps: readonly WorkflowStep[]): string | null {
@@ -86,7 +98,7 @@ export class ChildRuns {
     try {
       inputs = resolveWorkflowInputs(tree.workflow, this.#bound(ctx))
     } catch (error) {
-      return { status: 'failed', error: error instanceof Error ? error.message : 'The child’s inputs could not be read.' }
+      return { status: 'failed', error: messageOf(error, 'The child’s inputs could not be read.') }
     }
     return this.#dispatch(tree, ctx, [{ key: null, inputs }], ctx.def.isolation === 'worktree')
   }
@@ -107,7 +119,7 @@ export class ChildRuns {
       try {
         roster = buildRoster(ctx.def, tree.workflow, { inputs: ctx.inputs, steps: ctx.values })
       } catch (error) {
-        return { status: 'failed', error: error instanceof Error ? error.message : 'The list could not be read.' }
+        return { status: 'failed', error: messageOf(error, 'The list could not be read.') }
       }
       state.setStep(ctx.step.id, { inputs: { ...(record as object | null), roster } })
     }
@@ -154,7 +166,7 @@ export class ChildRuns {
         childRunId: randomUUID(),
       })), limit)
     } catch (error) {
-      return { status: 'failed', error: error instanceof Error ? error.message : 'The child run could not start.' }
+      return { status: 'failed', error: messageOf(error, 'The child run could not start.') }
     }
     if (!dispatches) {
       const error = items.length === 1 && items[0]!.key == null
@@ -166,9 +178,8 @@ export class ChildRuns {
     const failures = carried.flatMap((result, index) => (result.status === 'rejected' ? [{ dispatch: dispatches[index]!, reason: result.reason as unknown }] : []))
     if (!failures.length) return { status: 'waiting-children' }
     if (ctx.signal.aborted) return cancelledOutcome
-    const message = (reason: unknown) => (reason instanceof Error ? reason.message : 'The child run could not start.')
-    if (ctx.def.kind !== 'for-each') return { status: 'failed', error: message(failures[0]!.reason) }
-    for (const { dispatch, reason } of failures) this.#services.state.updateDispatch(dispatch.callerKey, { state: 'terminal', error: message(reason) })
+    if (ctx.def.kind !== 'for-each') return { status: 'failed', error: messageOf(failures[0]!.reason, 'The child run could not start.') }
+    for (const { dispatch, reason } of failures) this.#services.state.updateDispatch(dispatch.callerKey, { state: 'terminal', error: messageOf(reason, 'The child run could not start.') })
     return { status: 'waiting-children' }
   }
 
@@ -180,7 +191,7 @@ export class ChildRuns {
     const { state } = this.#services
     const { callerKey } = dispatch
     if (dispatch.state === 'reserved') {
-      dispatch.worktreeId = isolated ? (await this.#services.isolate(run, ctx.def, item.key, ctx.signal)).worktreeId : run.worktreeId
+      dispatch.worktreeId = isolated ? (await this.#services.isolate(run.worktreeId, ownerOf(run, ctx.def, item.key), ctx.signal)).worktreeId : run.worktreeId
       dispatch.state = 'worktree-ready'
       state.updateDispatch(callerKey, { state: dispatch.state, worktreeId: dispatch.worktreeId })
     }
@@ -235,16 +246,7 @@ export class ChildRuns {
         const error = dispatch.error ?? 'The child run is gone.'
         return { key: dispatch.itemKey!, title, runId: dispatch.childRunId, worktreeId: dispatch.worktreeId ?? run.worktreeId, status: 'failed', outputs: {}, usage, error }
       }
-      return {
-        key: dispatch.itemKey!,
-        title: child.name,
-        runId: child.id,
-        worktreeId: child.worktreeId,
-        status: child.status,
-        outputs: child.outputs ?? {},
-        usage: child.usage,
-        ...(child.error ? { error: child.error } : {}),
-      }
+      return { key: dispatch.itemKey!, title: child.name, ...childSummary(child) }
     })
     const done = listed.filter((child) => child.status === 'done').length
     const structured = { children: listed, total: listed.length, done, failed: listed.length - done } satisfies ForEachOutput
@@ -253,15 +255,7 @@ export class ChildRuns {
   }
 
   #outcome(child: RunRecord): StepHandlerOutcome {
-    const summary = {
-      runId: child.id,
-      worktreeId: child.worktreeId,
-      status: child.status,
-      result: runResult(child, this.#services.state.steps(child.id)),
-      outputs: child.outputs ?? {},
-      usage: child.usage,
-      ...(child.error ? { error: child.error } : {}),
-    }
+    const summary = childSummary(child, { result: runResult(child, this.#services.state.steps(child.id)) })
     const structured = { child: summary, outputs: child.outputs ?? {} }
     if (child.status === 'done') return { status: 'done', structured }
     const ended = CHILD_ENDED[child.status] ?? child.status

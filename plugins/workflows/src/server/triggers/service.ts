@@ -1,6 +1,7 @@
 import type { ChecksSettled, PrLinked } from '@gouda/plugin-github/contract.ts'
 import type { Worktree, WorktreeCreated } from '@gouda/protocol/domain.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
+import { messageOf } from '@gouda/ui/errors.ts'
 import type { JsonValue, LoadedWorkflow, WorkflowListing, WorkflowTriggerOn, WorkflowTriggers, WorkflowTriggersChanged } from '../../contract.ts'
 import { resolveWorkflowInputs } from '../definition.ts'
 import type { WorkflowRunner } from '../runs/runner.ts'
@@ -160,7 +161,7 @@ export class TriggerService {
         try {
           inputs = resolveWorkflowInputs(workflow, triggerInputs(trigger, event.event))
         } catch (error) {
-          skip(error instanceof Error ? error.message.split('\n').join('; ') : 'its inputs could not be filled.')
+          skip(messageOf(error, 'its inputs could not be filled.').split('\n').join('; '))
           continue
         }
         const runId = runner.start(worktree.id, workflow, inputs, { graph, trigger: { triggerId: id, on: event.on, cause: event.cause, event: event.event } })
