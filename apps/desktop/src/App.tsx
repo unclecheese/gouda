@@ -1,6 +1,9 @@
 import { listen } from '@tauri-apps/api/event'
 import { onCleanup, onMount, Show } from 'solid-js'
+import { OPEN_CONTEXT } from '@gouda/plugin-agents/client/commands.ts'
 import { GO_TO_FILE } from '@gouda/plugin-editor/client/commands.ts'
+import { OPEN_PULL_REQUEST } from '@gouda/plugin-github/client/commands.ts'
+import { OPEN_NOTES } from '@gouda/plugin-notes/client/commands.ts'
 import { closeFocusedTab } from '@gouda/plugin-editor/client/session.ts'
 import { Button, EmptyState, Spinner } from '@gouda/ui/kit.tsx'
 import { useService } from './api/service.tsx'
@@ -48,9 +51,9 @@ const COMMANDS: Record<Exclude<Shortcut, 'palette' | 'go-to-file' | 'find-in-fil
   settings: 'settings',
   'new-session': 'new-session',
   'close-session': 'close-session',
-  notes: 'tool.notes',
-  'pull-request': 'tool.pr',
-  context: 'tool.context',
+  notes: OPEN_NOTES,
+  'pull-request': OPEN_PULL_REQUEST,
+  context: OPEN_CONTEXT,
   editor: 'tool.editor',
   database: 'tool.database',
 }

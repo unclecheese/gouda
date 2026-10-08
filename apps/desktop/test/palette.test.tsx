@@ -53,8 +53,8 @@ const action = (id: string, title: string, extra: Partial<Command<ShellContext>>
 test('⌘K opens the palette at the root, each entry with its shortcut', async () => {
   mountShell({}, { app: true })
   await palette()
-  expect(titles()).toEqual(expect.arrayContaining(['Open Agent', 'Open Notes', 'Open Editor', 'Show GitHub', 'Show Workflows', 'Open settings', 'Project settings…', 'New session']))
-  const notes = rows().find((row) => row.textContent?.startsWith('Open Notes'))!
+  expect(titles()).toEqual(expect.arrayContaining(['Open Agent', 'Open notes', 'Open Editor', 'Show GitHub', 'Show Workflows', 'Open settings', 'Project settings…', 'New session']))
+  const notes = rows().find((row) => row.textContent?.startsWith('Open notes'))!
   expect(notes.querySelector('.g-kbd')!.textContent).toBe('⌘⇧D')
   expect(rows()[0]!.getAttribute('aria-selected')).toBe('true')
 })
@@ -72,9 +72,9 @@ test('typing fuzzy-matches titles and keywords, best first', async () => {
   mountShell({}, { app: true })
   await palette()
   type('notes')
-  expect(titles()).toEqual(['Open Notes'])
+  expect(titles()).toEqual(['Open notes'])
   type('flows')
-  expect(titles()).toEqual(['Show Workflows'])
+  expect(titles()).toEqual(['Show Workflows', 'Start workflow…'])
   type('preferences')
   expect(titles()).toEqual(['Open settings'])
   type('zzzz')
@@ -91,8 +91,8 @@ test('arrows move the selection round the list, hovering moves it too, and Enter
   expect(selected()).toBe(titles().at(-1))
   key('ArrowDown')
   expect(selected()).toBe(first)
-  fireEvent.mouseMove(rows().find((row) => row.textContent?.startsWith('Open Notes'))!)
-  expect(selected()).toBe('Open Notes')
+  fireEvent.mouseMove(rows().find((row) => row.textContent?.startsWith('Open notes'))!)
+  expect(selected()).toBe('Open notes')
   key('Enter')
   await waitFor(closed)
   await waitFor(() => expect(document.querySelector('.tool[aria-pressed="true"]')!.getAttribute('title')).toBe('Notes'))
@@ -126,8 +126,8 @@ test('entries whose when is false are hidden: no New session for an archived wor
   mountShell({ '/v1/worktrees': [{ ...worktree, archivedAt: 1 }] }, { app: true })
   await palette()
   expect(titles()).not.toContain('New session')
-  expect(titles()).not.toContain('Open Pull request')
-  expect(titles()).toContain('Open Notes')
+  expect(titles()).not.toContain('Open pull request')
+  expect(titles()).toContain('Open notes')
 })
 
 test('Escape closes the palette at the root', async () => {

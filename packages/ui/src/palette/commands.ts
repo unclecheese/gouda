@@ -30,7 +30,8 @@ export type ActionCommand<C> = CommandCommon<C> & { kind: 'action'; run(ctx: C):
 /** Opens a frame listing the commands that name it as their `parentId`. */
 export type GroupCommand<C> = CommandCommon<C> & { kind: 'group' }
 
-export type SearchItem = { id: string; title: string; subtitle?: string; badge?: string }
+/** A search frame's row. A `disabled` one shows, its badge saying why, but can't be picked. */
+export type SearchItem = { id: string; title: string; subtitle?: string; badge?: string; disabled?: boolean }
 
 /**
  * Opens a frame whose rows come from `query`. The frame ranks nothing itself; `query` answers in order.

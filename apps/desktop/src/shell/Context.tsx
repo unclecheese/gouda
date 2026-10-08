@@ -1,9 +1,10 @@
-import { Show } from 'solid-js'
+import { onCleanup, Show } from 'solid-js'
 import type { ContextJump } from '@gouda/plugin-agents/contract/context.ts'
+import { agentCommands } from '@gouda/plugin-agents/client/commands.ts'
 import { ContextView } from '@gouda/plugin-agents/client/ContextView.tsx'
 import type { NoteScope } from '@gouda/plugin-notes/contract/notes.ts'
 import { rememberSelection } from '@gouda/plugin-notes/client/model.ts'
-import { useApp } from '../state/app.tsx'
+import { useApp, type ShellContext } from '../state/app.tsx'
 
 export function Context() {
   const app = useApp()
@@ -25,4 +26,15 @@ export function Context() {
       )}
     </Show>
   )
+}
+
+/** The agents' palette commands: Send context to the session on screen, and Open Context. */
+export function AgentCommands() {
+  const app = useApp()
+  onCleanup(app.commands.register(...agentCommands<ShellContext>({
+    api: app.api,
+    openContext: (ctx) => ctx.app.setUi({ tool: 'context', section: null }),
+    notify: (message) => app.notify('info', message),
+  })))
+  return null
 }

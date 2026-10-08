@@ -84,7 +84,7 @@ export function Palette<C extends CommandContext>(props: { commands: readonly Co
   }
   const pick = (item: SearchItem | undefined) => {
     const shown = search()
-    if (item && shown) return attempt(() => shown.select(item, context))
+    if (item && !item.disabled && shown) return attempt(() => shown.select(item, context))
   }
   const onKey = (event: KeyboardEvent) => {
     if (event.key === 'Escape') back()
@@ -151,6 +151,7 @@ export function Palette<C extends CommandContext>(props: { commands: readonly Co
                     class="g-palette-row"
                     role="option"
                     aria-selected={index() === cursor()}
+                    aria-disabled={item.disabled ? 'true' : undefined}
                     onMouseMove={() => setCursor(index())}
                     onClick={() => void pick(item)}
                   >

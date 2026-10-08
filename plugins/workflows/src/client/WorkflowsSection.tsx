@@ -1,7 +1,7 @@
 import { createEffect, createSignal, For, on, onCleanup, Show } from 'solid-js'
 import { Alert, Badge, Button, Icon, IconButton, StatusDot } from '@gouda/ui/kit.tsx'
-import type { LoadedWorkflow, WorkflowLayer, WorkflowListing, WorkflowRun, WorkflowRunDetail, WorkflowValue } from '../contract.ts'
-import { errorText, type WorkflowsApi } from './api.ts'
+import type { LoadedWorkflow, WorkflowLayer, WorkflowListing, WorkflowRun, WorkflowValue } from '../contract.ts'
+import { errorText, startRun, type WorkflowsApi } from './api.ts'
 import { pressable } from './pressable.ts'
 import { ago, statusLabel, statusTone } from './run-display.ts'
 import { StartDialog } from './StartDialog.tsx'
@@ -77,8 +77,7 @@ export function WorkflowsSection(props: {
   const start = async (workflow: LoadedWorkflow, inputs: Record<string, WorkflowValue>) => {
     const worktreeId = props.worktreeId
     if (!worktreeId) return
-    const body = { workflowId: workflow.id, ...(Object.keys(inputs).length ? { inputs } : {}) }
-    open(await props.api.post<WorkflowRunDetail>(`/v1/worktrees/${encodeURIComponent(worktreeId)}/workflow-runs`, body))
+    open(await startRun(props.api, worktreeId, workflow, inputs))
   }
 
   const workflows = () => listing()?.workflows ?? []

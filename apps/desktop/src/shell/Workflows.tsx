@@ -1,13 +1,17 @@
-import { Show } from 'solid-js'
+import { createSignal, onCleanup, Show } from 'solid-js'
 import type { Session } from '@gouda/protocol/domain.ts'
 import { answerRequest } from '@gouda/plugin-agents/client/api.ts'
 import { Transcript } from '@gouda/plugin-agents/client/Transcript.tsx'
 import type { Transcripts } from '@gouda/plugin-agents/client/transcripts.ts'
+import type { LoadedWorkflow, WorkflowValue } from '@gouda/plugin-workflows/contract.ts'
+import { startRun } from '@gouda/plugin-workflows/client/api.ts'
+import { workflowCommands } from '@gouda/plugin-workflows/client/commands.ts'
+import { StartDialog } from '@gouda/plugin-workflows/client/StartDialog.tsx'
 import type { StepSessions } from '@gouda/plugin-workflows/client/steps/bodies.ts'
 import { rememberRun } from '@gouda/plugin-workflows/client/view-state.ts'
 import { WorkflowsSection } from '@gouda/plugin-workflows/client/WorkflowsSection.tsx'
 import { WorkflowsTool as Tool } from '@gouda/plugin-workflows/client/WorkflowsTool.tsx'
-import { useApp, type App } from '../state/app.tsx'
+import { useApp, type App, type ShellContext } from '../state/app.tsx'
 import { openExternal } from '../state/dialogs.ts'
 import { createWorktreeFiles } from '../state/worktree-files.ts'
 
@@ -62,4 +66,23 @@ export function WorkflowsTool(props: { transcripts: Transcripts }) {
     open,
   }
   return <Show when={app.worktree()?.id} keyed>{(id) => <Tool api={app.api} worktreeId={id} sessions={sessions} onError={app.fail} />}</Show>
+}
+
+/** The Workflows palette commands. A workflow picked in Start workflow… opens its start dialog, and its run opens in the Workflows tool. */
+export function WorkflowsCommands() {
+  const app = useApp()
+  const [starting, setStarting] = createSignal<{ worktreeId: string; workflow: LoadedWorkflow } | null>(null)
+  onCleanup(app.commands.register(...workflowCommands<ShellContext>({
+    api: app.api,
+    start: (ctx, workflow) => setStarting({ worktreeId: ctx.worktree!.id, workflow }),
+  })))
+  const start = async (worktreeId: string, workflow: LoadedWorkflow, inputs: Record<string, WorkflowValue>) => {
+    const run = await startRun(app.api, worktreeId, workflow, inputs)
+    openWorkflowRun(app, worktreeId, run.id)
+  }
+  return (
+    <Show when={starting()} keyed>
+      {(pick) => <StartDialog workflow={pick.workflow} start={(inputs) => start(pick.worktreeId, pick.workflow, inputs)} onClose={() => setStarting(null)} />}
+    </Show>
+  )
 }
