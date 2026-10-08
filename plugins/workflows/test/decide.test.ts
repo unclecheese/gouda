@@ -3,8 +3,8 @@ import { promptsReceived, sessionStarts } from '@gouda/plugin-agents/test/suppor
 import type { WorkflowListing } from '../src/contract.ts'
 import { boot as bootService, statuses } from './support.ts'
 
-async function boot() {
-  const booted = await bootService({ agents: true })
+async function boot(agentEnv?: Record<string, string>) {
+  const booted = await bootService({ agents: true, agentEnv })
   return { ...booted, write: (file: string, lines: string[]) => booted.write(file, lines.join('\n')) }
 }
 
@@ -108,4 +108,14 @@ test('a decision whose branch names a missing step, or one beside it, is a file 
     'repo:beside': "step 'Route' branch 'yes' target 'beside' does not wait on step 'Route'",
     'repo:missing': "step 'Route' branch 'yes' has invalid target 'nowhere'",
   })
+})
+
+test('a decision records what its turn spent', async () => {
+  const { write, start, settled } = await boot({ FAKE_AGENT_USAGE: JSON.stringify({ input: 500, output: 20, cost: 0.125 }) })
+  write('route', ['format_version = 1', 'name = "Route"', ...route('yes', { yes: 'apply' }), ...step('apply', ['route'])])
+
+  const run = await settled(await start('repo:route'))
+
+  expect(run.steps[0]!.usage).toEqual({ inputTokens: 500, cacheReadTokens: 0, outputTokens: 20, costUsd: 0.125, turns: 1 })
+  expect(run.usage).toEqual({ inputTokens: 1000, cacheReadTokens: 0, outputTokens: 40, costUsd: 0.25, turns: 2 })
 })

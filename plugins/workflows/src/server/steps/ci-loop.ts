@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { cancelledOutcome, type StepHandler } from '../../contract.ts'
 import type { CheckStates, ChecksSource } from './policy.ts'
-import { failedTurn, turnRequest, type StepTurns } from './turns.ts'
+import { failedTurn, takeTurn, type StepTurns } from './turns.ts'
 
 export const DEFAULT_CI_ITERATIONS = 3
 export const MAX_CI_ITERATIONS = 8
@@ -66,7 +66,7 @@ export function ciLoopStep(checks: ChecksSource, agents: StepTurns, options: CiL
       ctx.checkpoint({ iteration })
       staleSha = states.headSha
       const asked = [prompt, ...(unchanged ? [UNCHANGED] : []), `Failing checks:\n${states.failed}`].join('\n\n')
-      const turn = await agents.executeTurn(turnRequest(ctx, { prompt: asked, sessionId }))
+      const turn = await takeTurn(agents, ctx, { prompt: asked, sessionId })
       sessionId = turn.sessionId
       ctx.checkpoint({ sessionId })
       if (turn.status !== 'ok') return failedTurn(turn)

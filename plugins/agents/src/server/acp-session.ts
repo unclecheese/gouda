@@ -36,10 +36,13 @@ export type DriverOptions = {
   onClosed(error?: Error): void
 }
 
+/** The tokens a turn read afresh or wrote to the cache, read from the cache, and wrote. */
+export type TurnTokens = { inputTokens: number; cacheReadTokens: number; outputTokens: number }
+
 export type DriverSession = {
   readonly acpSessionId: string
   readonly busy: boolean
-  sendTurn(text: string): Promise<{ stopReason?: string }>
+  sendTurn(text: string): Promise<{ stopReason?: string; tokens?: TurnTokens }>
   cancel(): Promise<void>
   resolveRequest(requestId: string, resolution: unknown): void
   stop(): Promise<void>
@@ -201,7 +204,10 @@ export async function startAcpSession(launch: AcpLaunch, options: DriverOptions)
       active = true
       try {
         const response = await agent.prompt({ sessionId: acpSessionId!, prompt: [{ type: 'text', text }] })
-        return { stopReason: response.stopReason }
+        const { usage } = response
+        if (!usage) return { stopReason: response.stopReason }
+        const tokens = { inputTokens: usage.inputTokens + (usage.cachedWriteTokens ?? 0), cacheReadTokens: usage.cachedReadTokens ?? 0, outputTokens: usage.outputTokens }
+        return { stopReason: response.stopReason, tokens }
       } catch (error) {
         // The stream closes a moment before a dying agent exits. Waiting for the exit lets the session
         // report why it died, once, rather than a bare closed connection first.

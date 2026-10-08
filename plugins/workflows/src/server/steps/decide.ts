@@ -1,7 +1,7 @@
 import type { StepHandler, WorkflowStepDef } from '../../contract.ts'
 import { VERDICT_SCHEMA } from '../../step-fields.ts'
 import { upstreamMaterial } from './agent.ts'
-import { failedTurn, turnRequest, type StepTurns } from './turns.ts'
+import { failedTurn, takeTurn, type StepTurns } from './turns.ts'
 
 /**
  * `decide`: one Claude turn asked for a verdict, by default `{verdict: string}`, in the step's own
@@ -11,13 +11,13 @@ import { failedTurn, turnRequest, type StepTurns } from './turns.ts'
 export function decideStep(agents: StepTurns): StepHandler {
   return async (ctx) => {
     if (!ctx.renderedPrompt.trim()) return { status: 'failed', error: 'The step has no prompt to send.' }
-    const turn = await agents.executeTurn(turnRequest(ctx, {
+    const turn = await takeTurn(agents, ctx, {
       prompt: ctx.renderedPrompt,
       schema: ctx.def.schema ?? VERDICT_SCHEMA,
       context: upstreamMaterial(ctx),
       sessionId: ctx.step.sessionId ?? undefined,
       tools: [],
-    }))
+    })
     if (turn.status !== 'ok') return failedTurn(turn)
     const data = { result: turn.text, structured: turn.structured, sessionId: turn.sessionId }
     if (typeof verdictOf(turn.structured) !== 'string') return { ...data, status: 'failed', error: `Decision '${ctx.def.name}' returned no verdict.` }

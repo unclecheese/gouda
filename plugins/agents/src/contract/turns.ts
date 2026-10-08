@@ -1,5 +1,5 @@
 // One Claude turn run on another plugin's behalf and awaited, the way a workflow step asks an agent.
-import type { SessionOrigin } from '@gouda/protocol/domain.ts'
+import type { SessionOrigin, Usage } from '@gouda/protocol/domain.ts'
 import type { AgentEventRecord } from './events.ts'
 
 /** Something the turn should read alongside its prompt, such as an earlier step's output. */
@@ -46,6 +46,18 @@ export type TurnResult = {
   sessionId: string
   /** Why a turn that isn't `ok` ended the way it did. */
   error?: string
+  /** What the turn spent, the reminders to carry on included, as one turn. */
+  usage: Usage
 }
 
 export type ExecuteTurn = (request: TurnRequest) => Promise<TurnResult>
+
+export const NO_USAGE: Usage = { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, costUsd: 0, turns: 0 }
+
+export const addUsage = (a: Usage, b: Partial<Usage>): Usage => ({
+  inputTokens: a.inputTokens + (b.inputTokens ?? 0),
+  cacheReadTokens: a.cacheReadTokens + (b.cacheReadTokens ?? 0),
+  outputTokens: a.outputTokens + (b.outputTokens ?? 0),
+  costUsd: a.costUsd + (b.costUsd ?? 0),
+  turns: a.turns + (b.turns ?? 0),
+})
