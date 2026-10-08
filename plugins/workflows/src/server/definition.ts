@@ -8,6 +8,7 @@ import type {
   WorkflowStepDef,
   WorkflowValue,
 } from '../contract.ts'
+import { BUDGET_LIMITS } from '../budget.ts'
 import { readStepField } from '../step-fields.ts'
 import { workflowEdges } from '../workflow-edges.ts'
 import { bindingProblems } from './bindings.ts'
@@ -123,6 +124,17 @@ export class WorkflowValidationError extends Error {
 
 const positiveInteger = (value: unknown): boolean => Number.isSafeInteger(value) && (value as number) > 0
 
+/** What is wrong with a budget, `what` naming it: a limit that isn't positive, or a key that isn't a limit. */
+function budgetProblems(what: string, budget: unknown): string[] {
+  if (!budget || typeof budget !== 'object' || Array.isArray(budget)) return [`${what} must be a table`]
+  return Object.entries(budget).flatMap(([key, value]) => {
+    const limit = BUDGET_LIMITS.find((candidate) => candidate.key === key)
+    if (!limit) return [`${what} cannot take ${key}`]
+    if (limit.noun) return positiveInteger(value) ? [] : [`${what} ${limit.file} must be a positive integer`]
+    return typeof value === 'number' && Number.isFinite(value) && value > 0 ? [] : [`${what} ${limit.file} must be a positive number`]
+  })
+}
+
 /**
  * The checks a description states, applied by the host before the kind's own validator runs. A
  * validator can then assume the shape and check the meaning.
@@ -174,6 +186,7 @@ export function validateWorkflow(def: WorkflowDef, catalog: WorkflowValidationCa
     errors.push('max_concurrency must be an integer from 1 to 4')
   }
   if (def.maxWallTimeMs != null && !positiveInteger(def.maxWallTimeMs)) errors.push('max_wall_time_ms must be a positive integer')
+  if (def.budget !== undefined) errors.push(...budgetProblems('budget', def.budget))
 
   const indexes = new Map<string, number>()
   for (const [index, step] of def.steps.entries()) {
@@ -245,6 +258,10 @@ export function validateWorkflow(def: WorkflowDef, catalog: WorkflowValidationCa
       }) ?? []))
     }
     if (step.inputs != null && described && !described.runsAgent) errors.push(`${label} is a '${kind}' step, which cannot take inputs`)
+    if (step.budget !== undefined) {
+      if (described && !described.runsAgent) errors.push(`${label} is a '${kind}' step, which cannot take a budget`)
+      else errors.push(...budgetProblems(`${label} budget`, step.budget))
+    }
     const strings = templatedStrings(step)
     for (const expression of strings.flatMap(invalidTemplateExpressions)) {
       errors.push(`${label} has invalid template expression '${expression}'`)

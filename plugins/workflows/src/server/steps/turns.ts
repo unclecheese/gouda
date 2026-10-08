@@ -23,15 +23,24 @@ export function turnRequest(ctx: StepHandlerContext, request: Pick<TurnRequest, 
   }
 }
 
-/** Runs a turn for the step and records what it spent against the step, however the turn ended. */
-export async function takeTurn(agents: StepTurns, ctx: StepHandlerContext, request: Pick<TurnRequest, 'prompt'> & Partial<TurnRequest>): Promise<TurnResult> {
+/** A turn the budgets stopped: `refused` before Claude was asked, or over a limit once it ended, with what it said. */
+export type OverBudget = { status: 'over-budget'; error: string; refused: boolean; text: string; sessionId: string | undefined }
+
+/**
+ * Runs a turn for the step under its budgets and records what it spent against the step, however the
+ * turn ended. A turn that went over a limit reads as over budget, unless it was cancelled.
+ */
+export async function takeTurn(agents: StepTurns, ctx: StepHandlerContext, request: Pick<TurnRequest, 'prompt'> & Partial<TurnRequest>): Promise<TurnResult | OverBudget> {
+  const admission = ctx.reserveTurn()
+  if (!admission.admitted) return { status: 'over-budget', error: admission.error, refused: true, text: '', sessionId: request.sessionId }
   const turn = await agents.executeTurn(turnRequest(ctx, request))
-  ctx.recordUsage(turn.usage)
-  return turn
+  const over = admission.settle(turn.usage)
+  return over && turn.status !== 'cancelled' ? { status: 'over-budget', error: over, refused: false, text: turn.text, sessionId: turn.sessionId } : turn
 }
 
 /** A turn that didn't end ok, as the step's outcome. */
-export const failedTurn = (turn: TurnResult): StepHandlerOutcome =>
-  turn.status === 'cancelled'
-    ? cancelledOutcome
-    : { status: 'failed', error: turn.error ?? `Claude's turn ended ${turn.status}.`, result: turn.text || undefined, sessionId: turn.sessionId }
+export function failedTurn(turn: TurnResult | OverBudget): StepHandlerOutcome {
+  if (turn.status === 'cancelled') return cancelledOutcome
+  if (turn.status === 'over-budget') return { status: 'safety-rail', error: turn.error, result: turn.text || undefined, sessionId: turn.sessionId }
+  return { status: 'failed', error: turn.error ?? `Claude's turn ended ${turn.status}.`, result: turn.text || undefined, sessionId: turn.sessionId }
+}

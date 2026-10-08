@@ -57,6 +57,15 @@ export type WorkflowOutput = {
   required?: boolean
 }
 
+/** `[budget]`, or an agent step's `budget`: what its Claude turns may spend before they stop at a safety rail. */
+export type WorkflowBudget = {
+  maxCostUsd?: number
+  maxTurns?: number
+  /** Tokens read afresh or written to the cache. Cache reads don't count. */
+  maxInputTokens?: number
+  maxOutputTokens?: number
+}
+
 /** What starts a workflow on its own, as a `[[triggers]]` table names it. */
 export type WorkflowTriggerOn = 'checks-failed' | 'pr-opened'
 
@@ -94,6 +103,8 @@ export type WorkflowStepDef = {
   policy?: string
   maxIterations?: number
   branches?: Record<string, string>
+  // Kinds that run an agent only.
+  budget?: WorkflowBudget
   condition?: WorkflowCondition
   // A contributed kind's own configuration, straight off the file's `[steps.with]` table. The host
   // never looks inside it beyond the checks its `describe` states.
@@ -106,6 +117,7 @@ export type WorkflowDef = {
   posture?: WorkflowPosture
   maxConcurrency?: number
   maxWallTimeMs?: number
+  budget?: WorkflowBudget
   inputs?: WorkflowInput[]
   outputs?: WorkflowOutput[]
   triggers?: WorkflowTrigger[]
@@ -277,6 +289,13 @@ export type WorkflowStepEvent = {
   event: Record<string, unknown>
 }
 
+/**
+ * A Claude turn held to the step's and its run's budgets: refused, with the safety rail's words, when a
+ * limit is already reached, or let through to `settle` with what it spent, which says the limit it went
+ * over, if any.
+ */
+export type TurnAdmission = { admitted: true; settle(usage: Usage): string | null } | { admitted: false; error: string }
+
 // What a kind's handler gets. Templates in the prompt and in `with` are already rendered, so a
 // handler never sees `${...}`.
 export type StepHandlerContext = {
@@ -298,8 +317,8 @@ export type StepHandlerContext = {
   checkpoint(progress: { iteration?: number; sessionId?: string }): void
   /** Tells the person the step is waiting on them, the way a gate does, such as when Claude asks permission. */
   needsYou(): void
-  /** Adds what a Claude turn spent to the step and its run. */
-  recordUsage(usage: Usage): void
+  /** Reserves a Claude turn against the budgets before it starts. Its `settle` adds what it spent to the step and its run. */
+  reserveTurn(): TurnAdmission
 }
 
 type StepHandlerData = {
