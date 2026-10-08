@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { openDatabase, type Database, type Row } from '@gouda/server/db.ts'
-import type { JsonValue, WorkflowDef, WorkflowPosture, WorkflowRun, WorkflowRunDetail, WorkflowRunStatus, WorkflowStep, WorkflowStepStatus, WorkflowValue } from '../contract.ts'
+import type { JsonValue, WorkflowDef, WorkflowPosture, WorkflowRun, WorkflowRunDetail, WorkflowRunStatus, WorkflowRunTrigger, WorkflowStep, WorkflowStepStatus, WorkflowValue } from '../contract.ts'
 
 // Append-only. The rows are the checkpoint: a run is whatever these two tables say it is.
 const MIGRATIONS = [
@@ -39,12 +39,13 @@ const MIGRATIONS = [
   );
   CREATE UNIQUE INDEX workflow_steps_run ON workflow_steps(run_id, step_id);`,
   `ALTER TABLE workflow_runs ADD COLUMN outputs_json TEXT;`,
+  `ALTER TABLE workflow_runs ADD COLUMN trigger_json TEXT;`,
 ]
 
 /** A run with what it froze when it started, without its steps. */
 export type RunRecord = Omit<WorkflowRunDetail, 'steps'>
 
-export type NewRun = { worktreeId: string; workflowId: string; def: WorkflowDef; inputs: Record<string, WorkflowValue>; deadlineAt: number | null }
+export type NewRun = { worktreeId: string; workflowId: string; def: WorkflowDef; inputs: Record<string, WorkflowValue>; deadlineAt: number | null; trigger?: WorkflowRunTrigger }
 
 export type RunPatch = Partial<Pick<RunRecord, 'status' | 'def' | 'outputs' | 'deadlineAt' | 'error'>>
 export type StepPatch = Partial<Pick<WorkflowStep, 'status' | 'inputs' | 'result' | 'structured' | 'sessionId' | 'iteration' | 'error'>>
@@ -60,6 +61,7 @@ const toRun = (row: Row): RunRecord => ({
   name: row.name as string,
   status: row.status as WorkflowRunStatus,
   posture: row.posture as WorkflowPosture,
+  ...(row.trigger_json ? { trigger: json(row.trigger_json) as WorkflowRunTrigger } : {}),
   def: json(row.def_json) as WorkflowDef,
   inputs: json(row.inputs_json) as Record<string, WorkflowValue>,
   outputs: json(row.outputs_json) as Record<string, JsonValue> | null,
@@ -133,9 +135,9 @@ export class WorkflowStore {
     const now = Date.now()
     this.#db.transaction(() => {
       this.#db.run(
-        `INSERT INTO workflow_runs (id, worktree_id, workflow_id, name, status, posture, def_json, inputs_json, deadline_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?)`,
-        id, run.worktreeId, run.workflowId, run.def.name, run.def.posture ?? 'gated', JSON.stringify(run.def), JSON.stringify(run.inputs), run.deadlineAt, now, now,
+        `INSERT INTO workflow_runs (id, worktree_id, workflow_id, name, status, posture, def_json, inputs_json, deadline_at, trigger_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?)`,
+        id, run.worktreeId, run.workflowId, run.def.name, run.def.posture ?? 'gated', JSON.stringify(run.def), JSON.stringify(run.inputs), run.deadlineAt, encode(run.trigger), now, now,
       )
       run.def.steps.forEach((step, idx) => {
         this.#db.run(

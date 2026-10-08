@@ -1,4 +1,4 @@
-import type { StepFieldType, StepHandler, StepKindContribution, StepKindDescription, StepValidator, WorkflowCatalog, WorkflowStepDef } from '../contract.ts'
+import type { StepFieldType, StepHandler, StepKindContribution, StepKindDescription, StepValidator, WorkflowCatalog, WorkflowDef, WorkflowStepDef } from '../contract.ts'
 import { BUILTIN_STEP_DESCRIPTIONS } from '../step-fields.ts'
 import { stepKindPluginId, unknownStepKind, type WorkflowValidationCatalog } from './definition.ts'
 
@@ -82,6 +82,10 @@ export function stepUnavailable(def: WorkflowStepDef, lookup: (kind: string) => 
   if (entry?.handler) return null
   return entry ? `Step '${def.name}' cannot run. Workflow step '${def.kind}' is not available.` : unknownStepKind(def)
 }
+
+/** Why each of a workflow's steps that can't run on this service can't. */
+export const unavailableSteps = (workflow: Pick<WorkflowDef, 'steps'>, kinds: ReadonlyMap<string, StepKindEntry>): string[] =>
+  workflow.steps.flatMap((step) => stepUnavailable(step, (kind) => kinds.get(kind)) ?? [])
 
 export const workflowCatalog = (kinds: ReadonlyMap<string, StepKindEntry>): WorkflowCatalog => ({
   kinds: [...kinds].map(([id, entry]) => ({ id, pluginId: stepKindPluginId(id) ?? null, describe: entry.describe })),
