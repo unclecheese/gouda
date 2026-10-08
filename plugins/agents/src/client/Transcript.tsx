@@ -3,6 +3,7 @@ import type { Session } from '@gouda/protocol/domain.ts'
 import { Icon } from '@gouda/ui/kit.tsx'
 import type { AgentEventRecord, AgentToolCall, RequestResolution } from '../contract/events.ts'
 import { Markdown } from './markdown.tsx'
+import type { PeekTarget } from './peek.ts'
 import { currentActivity, formatDuration, lastPromptAt, pendingRequest, toBlocks, toolSubject, toolVerb, type AgentItem } from './model.ts'
 import { RequestCard, resolutionLabel } from './RequestCard.tsx'
 
@@ -16,6 +17,10 @@ export function Transcript(props: {
   root: string
   records: AgentEventRecord[]
   onAnswer(requestId: string, resolution: RequestResolution): void
+  /** A file link was clicked. */
+  onPeek(target: PeekTarget): void
+  /** A web link was clicked. */
+  onOpenUrl(url: string): void
 }) {
   let scroller: HTMLDivElement | undefined
   let pinned = true
@@ -35,13 +40,23 @@ export function Transcript(props: {
     pinned = true
   }))
 
+  // Links never navigate the app: file links open the peek and web links open outside it.
+  const onClick = (event: MouseEvent) => {
+    const link = (event.target as Element).closest('a')
+    if (!link) return
+    event.preventDefault()
+    const { path, line, endLine } = link.dataset
+    if (path) props.onPeek({ path, ...(line && { line: Number(line) }), ...(endLine && { endLine: Number(endLine) }) })
+    else if (/^https?:/i.test(link.getAttribute('href') ?? '')) props.onOpenUrl(link.getAttribute('href')!)
+  }
+
   const lastAgentEnd = () => {
     const last = blocks().at(-1)
     return last?.kind === 'agent' && last.endedAt ? last : null
   }
 
   return (
-    <div class="transcript" ref={scroller} onScroll={onScroll}>
+    <div class="transcript" ref={scroller} onScroll={onScroll} onClick={onClick}>
       <div class="transcript-inner">
         <div class="session-line">session · {props.session.title} · started {clock(props.session.createdAt)}</div>
         <For each={blocks()}>
@@ -101,12 +116,12 @@ export function Transcript(props: {
 function Item(props: { item: AgentItem; root: string; live: string | undefined; onAnswer(requestId: string, resolution: RequestResolution): void }) {
   return (
     <Switch>
-      <Match when={props.item.kind === 'text' && props.item}>{(item) => <Markdown class="agent-text" text={item().text} />}</Match>
+      <Match when={props.item.kind === 'text' && props.item}>{(item) => <Markdown class="agent-text" text={item().text} files />}</Match>
       <Match when={props.item.kind === 'reasoning' && props.item}>
         {(item) => (
           <details class="reasoning">
             <summary>thinking</summary>
-            <Markdown text={item().text} />
+            <Markdown text={item().text} files />
           </details>
         )}
       </Match>

@@ -3,10 +3,11 @@ import { Icon, type IconName } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
 import type { SectionId } from '../state/ui.ts'
 
-const SECTIONS: Array<{ id: SectionId; icon: IconName; label: string }> = [
+/** `label` fits under the rail's icon; `name` is the section's full name where there's room. */
+export const SECTIONS: Array<{ id: SectionId; icon: IconName; label: string; name?: string }> = [
   { id: 'github', icon: 'github', label: 'GitHub' },
   { id: 'docker', icon: 'docker', label: 'Docker' },
-  { id: 'workflows', icon: 'workflows', label: 'Flows' },
+  { id: 'workflows', icon: 'workflows', label: 'Flows', name: 'Workflows' },
   { id: 'archive', icon: 'archive', label: 'Archive' },
 ]
 

@@ -1,4 +1,4 @@
-import type { Extension } from '@codemirror/state'
+import { EditorState, type Extension } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { createEffect, on, onCleanup, onMount } from 'solid-js'
 import { hostExtensions, type CodeDocument } from './document.ts'
@@ -23,13 +23,19 @@ export function CodeEditor(props: {
   extensions?: Extension
   /** The accessible name of the text area. */
   label: string
+  /** Shows the document without letting it be edited; it can still be selected and copied. */
+  readOnly?: boolean
   /** Gets each document's view state when the editor leaves it, and puts it back, clamped to the text, when it returns. */
   viewState?: CodeViewStateStore
 }) {
   let parent!: HTMLDivElement
   let view: EditorView | undefined
   let shown: CodeDocument | undefined
-  const own = (): Extension => [EditorView.contentAttributes.of({ 'aria-label': props.label }), props.extensions ?? []]
+  const own = (): Extension => [
+    EditorView.contentAttributes.of({ 'aria-label': props.label }),
+    props.readOnly ? EditorState.readOnly.of(true) : [],
+    props.extensions ?? [],
+  ]
 
   const leave = (view: EditorView, document: CodeDocument) => {
     const { anchor, head } = view.state.selection.main

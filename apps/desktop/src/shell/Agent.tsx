@@ -1,7 +1,9 @@
 import { onCleanup, Show } from 'solid-js'
 import { AgentView } from '@gouda/plugin-agents/client/AgentView.tsx'
 import { createTranscripts } from '@gouda/plugin-agents/client/transcripts.ts'
+import type { LocalFile } from '@gouda/plugin-editor/contract/editor.ts'
 import { useApp } from '../state/app.tsx'
+import { openExternal } from '../state/dialogs.ts'
 import { closeSession, newSession } from '../state/sessions.ts'
 import { openWorkflowRun } from './Workflows.tsx'
 
@@ -30,6 +32,11 @@ export function Agent(props: { transcripts: ReturnType<typeof createTranscripts>
           onClose={(id) => void closeSession(app, id)}
           onOpenOrigin={(session) => session.origin && openWorkflowRun(app, session.worktreeId, session.origin.runId)}
           onError={app.fail}
+          peek={app.peeks.get(worktree().id)}
+          onPeek={(target) => app.peeks.open(worktree().id, target)}
+          onClosePeek={() => app.peeks.close(worktree().id)}
+          readFile={(path) => app.api.get<LocalFile>(`/v1/worktrees/${worktree().id}/editor/local-file?path=${encodeURIComponent(path)}`)}
+          onOpenUrl={(url) => void openExternal(url).catch(app.fail)}
         />
       )}
     </Show>

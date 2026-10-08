@@ -1,0 +1,99 @@
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, expect, test } from 'vitest'
+import type { Worktree } from '@gouda/protocol/domain.ts'
+import { addProject } from '@gouda/server/test/helpers.ts'
+import { initRepo } from '@gouda/server/test/repos.ts'
+import { bootService, type TestService } from '@gouda/server/testkit'
+import { MAX_LOCAL_FILE_BYTES, type LocalFile } from '../src/contract/editor.ts'
+import { editorPlugin } from '../src/server/plugin.ts'
+
+let svc: TestService
+afterEach(async () => svc?.close())
+
+async function setup() {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'gouda-home-')))
+  svc = await bootService({ plugins: [editorPlugin()], env: { ...process.env, HOME: home } })
+  const repo = await initRepo()
+  mkdirSync(join(repo, 'src'))
+  writeFileSync(join(repo, 'src', 'a.ts'), 'export const a = 1\n')
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'gouda-scratch-')))
+  writeFileSync(join(scratch, 'query.sql'), 'select 1;\n')
+  const project = await addProject(svc, repo)
+  const worktree = ((await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[])[0]!
+  const peek = (path: string) => svc.get(`/v1/worktrees/${worktree.id}/editor/local-file?path=${encodeURIComponent(path)}`)
+  return { home, repo, scratch, worktree, peek }
+}
+
+test('a file outside the project reads with no worktree', async () => {
+  const { scratch, peek } = await setup()
+  const path = join(scratch, 'query.sql')
+  const res = await peek(path)
+  expect(res).toEqual({
+    status: 200,
+    body: { path, realPath: path, text: 'select 1;\n', size: 10, mtime: statSync(path).mtimeMs, inWorktree: null } satisfies LocalFile,
+  })
+})
+
+test('a file inside a worktree says which one, and where in it', async () => {
+  const { repo, worktree, peek } = await setup()
+  const res = await peek(join(repo, 'src', 'a.ts'))
+  expect(res.body).toMatchObject({ text: 'export const a = 1\n', inWorktree: worktree.id, relativePath: 'src/a.ts' })
+})
+
+test('a symlink resolves to its target, which decides the worktree', async () => {
+  const { repo, scratch, worktree, peek } = await setup()
+  const link = join(scratch, 'a-link.ts')
+  symlinkSync(join(repo, 'src', 'a.ts'), link)
+  expect((await peek(link)).body).toMatchObject({ path: link, realPath: join(repo, 'src', 'a.ts'), inWorktree: worktree.id, relativePath: 'src/a.ts' })
+})
+
+test('~/ expands to the home folder', async () => {
+  const { home, peek } = await setup()
+  writeFileSync(join(home, 'notes.md'), '# hi\n')
+  expect((await peek('~/notes.md')).body).toMatchObject({ path: join(home, 'notes.md'), text: '# hi\n', inWorktree: null })
+})
+
+test('a relative path is refused', async () => {
+  const { peek } = await setup()
+  expect(await peek('src/a.ts')).toMatchObject({ status: 400, body: { error: 'invalid_path' } })
+})
+
+test('a missing file is not_found, through a dangling symlink too', async () => {
+  const { scratch, peek } = await setup()
+  symlinkSync(join(scratch, 'gone.sql'), join(scratch, 'dangling.sql'))
+  expect(await peek(join(scratch, 'nope.sql'))).toMatchObject({ status: 404, body: { error: 'not_found' } })
+  expect(await peek(join(scratch, 'dangling.sql'))).toMatchObject({ status: 404, body: { error: 'not_found' } })
+})
+
+test('directories and devices are not files', async () => {
+  const { scratch, peek } = await setup()
+  expect(await peek(scratch)).toMatchObject({ status: 422, body: { error: 'not_a_file', message: 'This is a folder, not a file.' } })
+  expect(await peek('/dev/null')).toMatchObject({ status: 422, body: { error: 'not_a_file' } })
+})
+
+test('binary and non-UTF-8 files are refused', async () => {
+  const { scratch, peek } = await setup()
+  writeFileSync(join(scratch, 'blob.bin'), Buffer.from([65, 0, 66]))
+  writeFileSync(join(scratch, 'latin1.txt'), Buffer.from([0xc3, 0x28]))
+  for (const name of ['blob.bin', 'latin1.txt']) {
+    expect(await peek(join(scratch, name))).toMatchObject({ status: 422, body: { error: 'unsupported_text' } })
+  }
+})
+
+test('a file over the cap is refused, one at the cap reads', async () => {
+  const { scratch, peek } = await setup()
+  writeFileSync(join(scratch, 'big.txt'), 'x'.repeat(MAX_LOCAL_FILE_BYTES + 1))
+  writeFileSync(join(scratch, 'edge.txt'), 'x'.repeat(MAX_LOCAL_FILE_BYTES))
+  expect(await peek(join(scratch, 'big.txt'))).toMatchObject({ status: 422, body: { error: 'file_too_large' } })
+  expect((await peek(join(scratch, 'edge.txt'))).status).toBe(200)
+})
+
+test.skipIf(process.getuid?.() === 0)('a file without read permission says so', async () => {
+  const { scratch, peek } = await setup()
+  const path = join(scratch, 'locked.sql')
+  writeFileSync(path, 'secret')
+  chmodSync(path, 0o000)
+  expect(await peek(path)).toMatchObject({ status: 403, body: { error: 'unreadable' } })
+})

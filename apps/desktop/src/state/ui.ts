@@ -16,6 +16,10 @@ export type UiState = {
   mode: SidebarMode
   settingsOpen: boolean
   goToFileOpen: boolean
+  /** The open command palette, and the group frame it opened at. */
+  palette: { at: string | null } | null
+  /** The project whose settings dialog is open. */
+  projectSettingsId: string | null
 }
 
 const KEY = 'gouda.ui'
@@ -30,12 +34,14 @@ const DEFAULTS: UiState = {
   mode: 'mine',
   settingsOpen: false,
   goToFileOpen: false,
+  palette: null,
+  projectSettingsId: null,
 }
 
 function load(): UiState {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<UiState>
-    return { ...DEFAULTS, ...saved, settingsOpen: false, goToFileOpen: false }
+    return { ...DEFAULTS, ...saved, settingsOpen: false, goToFileOpen: false, palette: null, projectSettingsId: null }
   } catch {
     return { ...DEFAULTS }
   }

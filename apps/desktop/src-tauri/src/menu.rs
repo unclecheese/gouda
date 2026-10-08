@@ -54,6 +54,8 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         "View",
         true,
         &[
+            &MenuItem::with_id(app, "palette", "Command Palette…", true, Some("CmdOrCtrl+K"))?,
+            &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "pull-request", "Pull Request", true, Some("CmdOrCtrl+Shift+R"))?,
             &MenuItem::with_id(app, "notes", "Notes", true, Some("CmdOrCtrl+Shift+D"))?,
             &MenuItem::with_id(app, "context", "Context", true, Some("CmdOrCtrl+Shift+X"))?,
@@ -71,7 +73,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
 }
 
 pub fn forward<R: Runtime>(app: &AppHandle<R>, id: &str) {
-    if matches!(id, "settings" | "new-session" | "close-session" | "notes" | "pull-request" | "context" | "editor" | "database" | "go-to-file" | "find-in-files") {
+    if matches!(id, "palette" | "settings" | "new-session" | "close-session" | "notes" | "pull-request" | "context" | "editor" | "database" | "go-to-file" | "find-in-files") {
         let _ = app.emit("menu", id);
     }
 }
