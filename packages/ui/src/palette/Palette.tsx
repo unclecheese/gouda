@@ -113,12 +113,7 @@ export function Palette<C extends CommandContext>(props: { commands: readonly Co
             aria-controls="g-palette-list"
             spellcheck={false}
             autocomplete="off"
-            onInput={(e) => {
-              setQuery(e.currentTarget.value)
-              setCursor(0)
-              setError(null)
-              list.scrollTop = 0
-            }}
+            onInput={(e) => reset(e.currentTarget.value)}
           />
           <div class="g-palette-list" id="g-palette-list" role="listbox" aria-label={search() ? 'Results' : 'Commands'} ref={list}>
             <Show
