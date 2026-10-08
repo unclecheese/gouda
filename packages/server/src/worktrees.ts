@@ -95,7 +95,7 @@ export class WorktreeStore {
   }
 
   /** Says a new worktree is ready to work in. */
-  created(worktree: Worktree): void {
-    this.#events.publish('worktrees:created', { projectId: worktree.projectId, worktreeId: worktree.id, origin: worktree.origin ?? null } satisfies WorktreeCreated)
+  created(worktree: Worktree, base: string | null): void {
+    this.#events.publish('worktrees:created', { projectId: worktree.projectId, worktreeId: worktree.id, origin: worktree.origin ?? null, base } satisfies WorktreeCreated)
   }
 }

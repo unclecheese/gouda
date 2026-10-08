@@ -94,7 +94,7 @@ export class WorktreeOps {
     if (input.kind === 'branch') return this.#createForBranch(project, input)
     if (input.kind !== 'folder' && input.kind !== 'existing') return this.#createNew(project, input, options.origin)
     const worktree = input.kind === 'folder' ? await this.#createFolder(project, input) : await this.#adopt(project, input)
-    this.#worktrees.created(worktree)
+    this.#worktrees.created(worktree, null)
     return worktree
   }
 
@@ -173,7 +173,7 @@ export class WorktreeOps {
       isPrimary: false,
       provisioning: { status: 'running', log: '' },
     })
-    this.#track(worktree.id, this.#provision(project, worktree, '', free.remote ? `${free.remote}/${free.branch}` : undefined))
+    this.#track(worktree.id, this.#provision(project, worktree, '', free.remote ? `${free.remote}/${free.branch}` : undefined), null)
     return worktree
   }
 
@@ -205,7 +205,7 @@ export class WorktreeOps {
       provisioning: { status: 'running', log: '' },
       origin,
     })
-    this.#track(worktree.id, this.#provision(project, worktree, base))
+    this.#track(worktree.id, this.#provision(project, worktree, base), base)
     return worktree
   }
 
@@ -326,11 +326,11 @@ export class WorktreeOps {
   }
 
   /** Keeps the provisioning awaitable while it runs, and says the worktree was created once it is ready. */
-  #track(id: string, work: Promise<void>): void {
+  #track(id: string, work: Promise<void>, base: string | null): void {
     const done = work.catch(() => undefined).then(() => {
       this.#pending.delete(id)
       const outcome = this.#outcome(id)
-      if (outcome.status === 'ready') this.#worktrees.created(outcome.worktree)
+      if (outcome.status === 'ready') this.#worktrees.created(outcome.worktree, base)
       return outcome
     })
     this.#pending.set(id, done)
