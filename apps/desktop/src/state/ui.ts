@@ -20,6 +20,10 @@ export type UiState = {
   palette: { at: string | null } | null
   /** The project whose settings dialog is open. */
   projectSettingsId: string | null
+  /** The project the new-worktree dialog is open for. */
+  newWorktreeProjectId: string | null
+  /** The worktree the resume-session dialog is open for. */
+  resumeWorktreeId: string | null
 }
 
 const KEY = 'gouda.ui'
@@ -36,12 +40,14 @@ const DEFAULTS: UiState = {
   goToFileOpen: false,
   palette: null,
   projectSettingsId: null,
+  newWorktreeProjectId: null,
+  resumeWorktreeId: null,
 }
 
 function load(): UiState {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<UiState>
-    return { ...DEFAULTS, ...saved, settingsOpen: false, goToFileOpen: false, palette: null, projectSettingsId: null }
+    return { ...DEFAULTS, ...saved, settingsOpen: false, goToFileOpen: false, palette: null, projectSettingsId: null, newWorktreeProjectId: null, resumeWorktreeId: null }
   } catch {
     return { ...DEFAULTS }
   }

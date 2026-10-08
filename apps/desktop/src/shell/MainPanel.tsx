@@ -1,5 +1,4 @@
 import { createSignal, Match, Show, Switch, type JSX } from 'solid-js'
-import type { Worktree } from '@gouda/protocol/domain.ts'
 import { openExternal } from '../state/dialogs.ts'
 import { Button, ComingSoon, ContextMenu, EmptyState, Icon, Pill, PillAction, PillSegment } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
@@ -22,7 +21,6 @@ export type MainSlots = {
   workflows: () => JSX.Element
   workflowsTool: () => JSX.Element
   usage: () => JSX.Element
-  onResumeSession(worktree: Worktree): void
 }
 
 const SECTION_TITLES = { github: 'GitHub' } as const
@@ -76,7 +74,7 @@ export function MainPanel(props: MainSlots) {
                           label: 'Resume session…',
                           icon: 'history',
                           disabled: worktree().provisioning != null || worktree().archivedAt != null,
-                          onSelect: () => props.onResumeSession(worktree()),
+                          onSelect: () => app.setUi('resumeWorktreeId', worktree().id),
                         },
                       ]}
                     />

@@ -6,7 +6,7 @@ import { useApp } from '../state/app.tsx'
 import { relativeTime } from '../views/time.ts'
 
 export function Sidebar(props: {
-  onNewWorktree(): void
+  onNewWorktree(project: Project): void
   onProjectSettings(project: Project): void
   onAddProject(): void
   onWorktreeContextMenu(worktree: Worktree, event: MouseEvent): void
@@ -41,7 +41,7 @@ export function Sidebar(props: {
                 <span class="path" title={project().repoPath}>{tildify(project().repoPath)}</span>
               </div>
               <IconButton icon="settings" title="Project settings" onClick={() => props.onProjectSettings(project())} />
-              <IconButton icon="square-pen" title="New worktree" accent onClick={() => props.onNewWorktree()} />
+              <IconButton icon="square-pen" title="New worktree" accent onClick={() => props.onNewWorktree(project())} />
             </div>
             <div class="sidebar-segments">
               <SegmentedControl
