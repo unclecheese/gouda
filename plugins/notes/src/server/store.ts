@@ -1,7 +1,7 @@
 // Notes are plain Markdown files with a frontmatter block, written atomically (temp file, then rename). The last writer wins.
 import { mkdir, readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { badRequest, notFound } from '@gouda/server/http.ts'
+import { badRequest, HttpError, notFound } from '@gouda/server/http.ts'
 import { SCRATCHPAD_SLUG, type Note, type NoteAuthor, type NoteKind, type NoteLocation, type NoteSummary } from '../contract/notes.ts'
 
 type NoteMeta = Omit<Note, 'slug' | 'body'>
@@ -121,9 +121,21 @@ export class NotesStore {
 
   async #load(location: NoteLocation, slug: string): Promise<{ file: string; meta: NoteMeta; body: string }> {
     const file = this.#file(location, slug)
-    const text = await readFile(file, 'utf8').catch(() => null)
+    const text = await readFile(file, 'utf8').catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null
+      throw error
+    })
     if (text == null) throw notFound('Note')
     return { file, ...parseNote(text, slug) }
+  }
+
+  async #loadIfAny(location: NoteLocation, slug: string): Promise<{ file: string; meta: NoteMeta; body: string } | null> {
+    try {
+      return await this.#load(location, slug)
+    } catch (error) {
+      if (error instanceof HttpError && error.status === 404) return null
+      throw error
+    }
   }
 
   #fresh(location: NoteLocation, init: NoteInit): NoteMeta {
@@ -194,7 +206,7 @@ export class NotesStore {
         const { meta } = await this.#load(location, slug)
         return this.#write(file, serializeNote(meta, body))
       }
-      const existing = await this.#load(location, slug).catch(() => null)
+      const existing = await this.#loadIfAny(location, slug)
       const meta = existing
         ? { ...existing.meta, title: writer.title ?? existing.meta.title, author: writer.author, originSessionId: writer.originSessionId ?? null }
         : this.#fresh(location, { ...writer, title: writer.title ?? slug })
@@ -207,7 +219,7 @@ export class NotesStore {
   async append(location: NoteLocation, slug: string, text: string, init: NoteInit): Promise<void> {
     const file = this.#file(location, slug)
     await this.#serial(file, async () => {
-      const existing = await this.#load(location, slug).catch(() => null)
+      const existing = await this.#loadIfAny(location, slug)
       const meta = existing?.meta ?? this.#fresh(location, init)
       const before = existing?.body.trim() ? existing.body.replace(/\n*$/, '\n\n') : ''
       await this.#write(file, serializeNote(meta, before + text.replace(/\n*$/, '\n')))
