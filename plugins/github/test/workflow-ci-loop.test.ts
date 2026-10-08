@@ -125,7 +125,7 @@ test('each round of a ci-loop counts as a turn of the step’s spend', async () 
 
   const run = await settled(await start(worktree, `${CI_LOOP}max_iterations = 4\n`))
 
-  expect(run.steps[0]!.usage).toEqual({ inputTokens: 1600, outputTokens: 200, costUsd: 1, turns: 2 })
+  expect(run.steps[0]!.usage).toEqual({ inputTokens: 1600, cacheReadTokens: 0, outputTokens: 200, costUsd: 1, turns: 2 })
   expect(run.usage).toEqual(run.steps[0]!.usage)
 })
 

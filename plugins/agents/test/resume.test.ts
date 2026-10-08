@@ -50,7 +50,7 @@ test('a session keeps what its turns spent across a restart, and a resumed Claud
   await turn(second, session.id, 'echo three')
 
   const [resumed] = (await second.get('/v1/sessions')).body as Session[]
-  expect(resumed!.usage).toEqual({ inputTokens: 3000, outputTokens: 1200, costUsd: 0.75, turns: 3 })
+  expect(resumed!.usage).toEqual({ inputTokens: 3000, cacheReadTokens: 0, outputTokens: 1200, costUsd: 0.75, turns: 3 })
 })
 
 test('a session whose Claude starts afresh counts its new running cost from nothing', async () => {
@@ -64,7 +64,7 @@ test('a session whose Claude starts afresh counts its new running cost from noth
   await turn(second, session.id, 'echo two')
 
   const [fresh] = (await second.get('/v1/sessions')).body as Session[]
-  expect(fresh!.usage).toEqual({ inputTokens: 2000, outputTokens: 800, costUsd: 0.5, turns: 2 })
+  expect(fresh!.usage).toEqual({ inputTokens: 2000, cacheReadTokens: 0, outputTokens: 800, costUsd: 0.5, turns: 2 })
 })
 
 test('a session the agent no longer has starts fresh and says so', async () => {

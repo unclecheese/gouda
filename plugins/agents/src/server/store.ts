@@ -30,6 +30,7 @@ const MIGRATIONS = [
   `CREATE TABLE context_selection (worktree_id TEXT PRIMARY KEY, selection TEXT NOT NULL);`,
   `ALTER TABLE sessions ADD COLUMN origin TEXT;`,
   `ALTER TABLE sessions ADD COLUMN input_tokens INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE sessions ADD COLUMN cache_read_tokens INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE sessions ADD COLUMN output_tokens INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE sessions ADD COLUMN cost_usd REAL NOT NULL DEFAULT 0;
   ALTER TABLE sessions ADD COLUMN turns INTEGER NOT NULL DEFAULT 0;
@@ -50,7 +51,12 @@ const toSession = (row: Row): Session => ({
   createdAt: row.created_at as number,
   closedAt: (row.closed_at as number | null) ?? null,
   ...(row.origin ? { origin: JSON.parse(row.origin as string) as SessionOrigin } : {}),
-  ...(row.turns ? { usage: { inputTokens: row.input_tokens as number, outputTokens: row.output_tokens as number, costUsd: row.cost_usd as number, turns: row.turns as number } } : {}),
+  ...(row.turns ? {
+    usage: {
+      inputTokens: row.input_tokens as number, cacheReadTokens: row.cache_read_tokens as number, outputTokens: row.output_tokens as number,
+      costUsd: row.cost_usd as number, turns: row.turns as number,
+    },
+  } : {}),
 })
 
 export class SessionStore {
@@ -135,8 +141,9 @@ export class SessionStore {
   /** Adds to what the session has spent. */
   spend(id: string, usage: Partial<Usage>): void {
     this.db.run(
-      'UPDATE sessions SET input_tokens = input_tokens + ?, output_tokens = output_tokens + ?, cost_usd = cost_usd + ?, turns = turns + ? WHERE id = ?',
-      usage.inputTokens ?? 0, usage.outputTokens ?? 0, usage.costUsd ?? 0, usage.turns ?? 0, id,
+      `UPDATE sessions SET input_tokens = input_tokens + ?, cache_read_tokens = cache_read_tokens + ?, output_tokens = output_tokens + ?,
+        cost_usd = cost_usd + ?, turns = turns + ? WHERE id = ?`,
+      usage.inputTokens ?? 0, usage.cacheReadTokens ?? 0, usage.outputTokens ?? 0, usage.costUsd ?? 0, usage.turns ?? 0, id,
     )
   }
 

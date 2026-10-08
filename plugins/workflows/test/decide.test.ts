@@ -116,6 +116,6 @@ test('a decision records what its turn spent', async () => {
 
   const run = await settled(await start('repo:route'))
 
-  expect(run.steps[0]!.usage).toEqual({ inputTokens: 500, outputTokens: 20, costUsd: 0.125, turns: 1 })
-  expect(run.usage).toEqual({ inputTokens: 1000, outputTokens: 40, costUsd: 0.25, turns: 2 })
+  expect(run.steps[0]!.usage).toEqual({ inputTokens: 500, cacheReadTokens: 0, outputTokens: 20, costUsd: 0.125, turns: 1 })
+  expect(run.usage).toEqual({ inputTokens: 1000, cacheReadTokens: 0, outputTokens: 40, costUsd: 0.25, turns: 2 })
 })

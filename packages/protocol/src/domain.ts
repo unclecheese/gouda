@@ -38,8 +38,8 @@ export type SessionState = 'running' | 'needs_input' | 'idle' | 'error'
 /** What started a session other than a person: a workflow step's turns run in a session of their own. */
 export type SessionOrigin = { kind: 'workflow'; runId: string; stepId: string }
 
-/** What Claude turns spent. Input counts every token Claude read, cached or not. */
-export type Usage = { inputTokens: number; outputTokens: number; costUsd: number; turns: number }
+/** What Claude turns spent. Input counts tokens Claude read afresh or wrote to its cache; cache reads, re-sent each turn and cheap, count apart. */
+export type Usage = { inputTokens: number; cacheReadTokens: number; outputTokens: number; costUsd: number; turns: number }
 
 export type Session = {
   id: string

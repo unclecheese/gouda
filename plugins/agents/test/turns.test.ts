@@ -150,9 +150,9 @@ const verdict = { type: 'object', properties: { verdict: { type: 'string' } }, r
 
 /** What the fake agent says each turn spent. Claude counts cache reads and writes apart from the rest of what it read. */
 const SPEND = { FAKE_AGENT_USAGE: JSON.stringify({ input: 1000, cachedRead: 3000, cachedWrite: 500, output: 400, cost: 0.25 }) }
-const TURN_SPEND = { inputTokens: 4500, outputTokens: 400, costUsd: 0.25, turns: 1 }
+const TURN_SPEND = { inputTokens: 1500, cacheReadTokens: 3000, outputTokens: 400, costUsd: 0.25, turns: 1 }
 
-test('a turn says what it spent: every token Claude read, what it wrote, and the cost of that turn alone', async () => {
+test('a turn says what it spent: what Claude read afresh or cached, what it read from the cache, what it wrote, and the cost of that turn alone', async () => {
   const { agents, request } = await boot(SPEND)
 
   const first = await agents.executeTurn(request('echo one'))
@@ -164,14 +164,14 @@ test('a turn says what it spent: every token Claude read, what it wrote, and the
 
 test('a turn that failed or was cancelled still says what it spent', async () => {
   const { agents, request } = await boot(SPEND)
-  expect((await agents.executeTurn(request('fail'))).usage).toEqual({ inputTokens: 0, outputTokens: 0, costUsd: 0, turns: 1 })
-  expect((await agents.executeTurn(request('   '))).usage).toEqual({ inputTokens: 0, outputTokens: 0, costUsd: 0, turns: 0 })
+  expect((await agents.executeTurn(request('fail'))).usage).toEqual({ inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, costUsd: 0, turns: 1 })
+  expect((await agents.executeTurn(request('   '))).usage).toEqual({ inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, costUsd: 0, turns: 0 })
 })
 
 test('a turn told to carry on counts what the reminders spent, as one turn', async () => {
   const { agents, request } = await boot(SPEND)
   const result = await agents.executeTurn(request('slowjson {"verdict":"fail"}', { schema: verdict }))
-  expect(result.usage).toEqual({ inputTokens: 9000, outputTokens: 800, costUsd: 0.5, turns: 1 })
+  expect(result.usage).toEqual({ inputTokens: 3000, cacheReadTokens: 6000, outputTokens: 800, costUsd: 0.5, turns: 1 })
 })
 
 test('a turn with a schema is told to end with a fenced json block, and resolves with the value', async () => {

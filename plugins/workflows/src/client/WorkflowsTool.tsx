@@ -15,7 +15,7 @@ import { isWorkflowStepEvent } from '../step-events.ts'
 import { BUILTIN_STEP_DESCRIPTIONS } from '../step-fields.ts'
 import { errorText, type WorkflowsApi } from './api.ts'
 import { pressable } from './pressable.ts'
-import { ago, formatUsage, isLiveRun, isLiveStep, isRetryable, neverRan, outputText, runElapsed, shownStatus, statusLabel, statusTone, stepElapsed } from './run-display.ts'
+import { ago, formatUsage, isLiveRun, isLiveStep, isRetryable, neverRan, outputText, runElapsed, shownStatus, statusLabel, statusTone, stepElapsed, usageDetail } from './run-display.ts'
 import { StepDetail } from './StepDetail.tsx'
 import type { StepSessions } from './steps/bodies.ts'
 import { rememberedRun, rememberRun } from './view-state.ts'
@@ -109,7 +109,7 @@ export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; se
 
   const selectedRun = createMemo(() => runs()?.find((run) => run.id === selectedRunId()))
   // The detail is reread as each step moves, and the list only as the run does, so the detail's spend is the fresher.
-  const runUsage = (run: WorkflowRun) => formatUsage(detail()?.id === run.id ? detail()!.usage : run.usage)
+  const runUsage = (run: WorkflowRun) => (detail()?.id === run.id ? detail()!.usage : run.usage)
   const steps = () => detail()?.steps ?? []
   const rows = createMemo(() => {
     const current = detail()
@@ -208,8 +208,8 @@ export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; se
             <div class="workflows-footer" aria-label="Run status">
               <StatusDot tone={statusTone(run().status)} />
               <span>{statusLabel(run().status)}</span>
-              <Show when={runUsage(run())}>
-                {(usage) => <span class="workflows-footer-usage" title={usage()}>{usage()}</span>}
+              <Show when={formatUsage(runUsage(run()))}>
+                {(usage) => <span class="workflows-footer-usage" title={usageDetail(runUsage(run()))}>{usage()}</span>}
               </Show>
               <span class="workflows-footer-elapsed">{runElapsed(run(), now())}</span>
               <Show when={isLiveRun(run())}>

@@ -24,11 +24,11 @@ const worktree: Worktree = {
 
 const started = Date.now() - 30_000
 const run = (status: WorkflowRun['status']): WorkflowRun => ({
-  id: 'r1', worktreeId: 'w1', workflowId: 'repo:ship', name: 'Ship it', status, posture: 'gated', error: null, usage: { inputTokens: 0, outputTokens: 0, costUsd: 0, turns: 0 }, createdAt: started, updatedAt: started + 10_000,
+  id: 'r1', worktreeId: 'w1', workflowId: 'repo:ship', name: 'Ship it', status, posture: 'gated', error: null, usage: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, costUsd: 0, turns: 0 }, createdAt: started, updatedAt: started + 10_000,
 })
 const step = (stepId: string, extra: Partial<WorkflowStep> = {}): WorkflowStep => ({
   id: `row-${stepId}`, runId: 'r1', idx: 0, stepId, name: `Step ${stepId}`, kind: 'terminal:command', status: 'pending', inputs: null, result: null,
-  structured: null, sessionId: null, iteration: 0, error: null, usage: { inputTokens: 0, outputTokens: 0, costUsd: 0, turns: 0 }, createdAt: started, updatedAt: started, ...extra,
+  structured: null, sessionId: null, iteration: 0, error: null, usage: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, costUsd: 0, turns: 0 }, createdAt: started, updatedAt: started, ...extra,
 })
 const detail = (summary: WorkflowRun, steps: WorkflowStep[]): WorkflowRunDetail => ({
   ...summary, def: { formatVersion: 1, name: summary.name, steps: [] }, inputs: {}, outputs: null, deadlineAt: null, steps,

@@ -4,7 +4,7 @@ import { Alert, Button, EmptyState, StatusDot } from '@gouda/ui/kit.tsx'
 import type { StepKindDescription, WorkflowRunDetail, WorkflowStep, WorkflowStepStatus } from '../contract.ts'
 import type { WorkflowsApi } from './api.ts'
 import { RetryPromptDialog } from './RetryPromptDialog.tsx'
-import { formatUsage, isRetryable, shownStatus, statusLabel, statusTone, stepElapsed } from './run-display.ts'
+import { formatUsage, isRetryable, shownStatus, statusLabel, statusTone, stepElapsed, usageDetail } from './run-display.ts'
 import { stepBody, type StepSessions } from './steps/bodies.ts'
 
 /** What a stopped step's error is headed with: its status as a sentence. */
@@ -57,7 +57,7 @@ export function StepDetail(props: StepDetailProps) {
             </Show>
           </div>
           <Show when={formatUsage(step().usage)}>
-            {(usage) => <div class="workflows-step-usage">{usage()}</div>}
+            {(usage) => <div class="workflows-step-usage" title={usageDetail(step().usage)}>{usage()}</div>}
           </Show>
           <Show when={props.error}>
             {(message) => <div class="workflows-step-alert"><Alert tone="danger">{message()}</Alert></div>}

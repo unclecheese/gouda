@@ -52,10 +52,11 @@ export type TurnResult = {
 
 export type ExecuteTurn = (request: TurnRequest) => Promise<TurnResult>
 
-export const NO_USAGE: Usage = { inputTokens: 0, outputTokens: 0, costUsd: 0, turns: 0 }
+export const NO_USAGE: Usage = { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, costUsd: 0, turns: 0 }
 
 export const addUsage = (a: Usage, b: Partial<Usage>): Usage => ({
   inputTokens: a.inputTokens + (b.inputTokens ?? 0),
+  cacheReadTokens: a.cacheReadTokens + (b.cacheReadTokens ?? 0),
   outputTokens: a.outputTokens + (b.outputTokens ?? 0),
   costUsd: a.costUsd + (b.costUsd ?? 0),
   turns: a.turns + (b.turns ?? 0),

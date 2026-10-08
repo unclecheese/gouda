@@ -41,10 +41,12 @@ const MIGRATIONS = [
   CREATE UNIQUE INDEX workflow_steps_run ON workflow_steps(run_id, step_id);`,
   `ALTER TABLE workflow_runs ADD COLUMN outputs_json TEXT;`,
   `ALTER TABLE workflow_runs ADD COLUMN input_tokens INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE workflow_runs ADD COLUMN cache_read_tokens INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE workflow_runs ADD COLUMN output_tokens INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE workflow_runs ADD COLUMN cost_usd REAL NOT NULL DEFAULT 0;
   ALTER TABLE workflow_runs ADD COLUMN turns INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE workflow_steps ADD COLUMN input_tokens INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE workflow_steps ADD COLUMN cache_read_tokens INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE workflow_steps ADD COLUMN output_tokens INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE workflow_steps ADD COLUMN cost_usd REAL NOT NULL DEFAULT 0;
   ALTER TABLE workflow_steps ADD COLUMN turns INTEGER NOT NULL DEFAULT 0;`,
@@ -64,6 +66,7 @@ const encode = (value: unknown): string | null => (value === undefined || value 
 
 const toUsage = (row: Row): Usage => ({
   inputTokens: row.input_tokens as number,
+  cacheReadTokens: row.cache_read_tokens as number,
   outputTokens: row.output_tokens as number,
   costUsd: row.cost_usd as number,
   turns: row.turns as number,
@@ -214,8 +217,8 @@ export class WorkflowStore {
 
   /** Adds what a turn spent to the step and its run together. */
   spend(runId: string, stepRowId: string, usage: Usage): void {
-    const add = 'input_tokens = input_tokens + ?, output_tokens = output_tokens + ?, cost_usd = cost_usd + ?, turns = turns + ?'
-    const params = [usage.inputTokens, usage.outputTokens, usage.costUsd, usage.turns]
+    const add = 'input_tokens = input_tokens + ?, cache_read_tokens = cache_read_tokens + ?, output_tokens = output_tokens + ?, cost_usd = cost_usd + ?, turns = turns + ?'
+    const params = [usage.inputTokens, usage.cacheReadTokens, usage.outputTokens, usage.costUsd, usage.turns]
     this.#db.transaction(() => {
       this.#db.run(`UPDATE workflow_runs SET ${add} WHERE id = ?`, ...params, runId)
       this.#db.run(`UPDATE workflow_steps SET ${add} WHERE id = ? AND run_id = ?`, ...params, stepRowId, runId)

@@ -73,6 +73,9 @@ export function formatUsage(usage: Usage): string {
   return `$${usage.costUsd.toFixed(2)} · ${turns} · ${formatTokens(usage.inputTokens)} in, ${formatTokens(usage.outputTokens)} out`
 }
 
+/** The usage line with the cache reads it leaves out, for its tooltip. */
+export const usageDetail = (usage: Usage): string => `${formatUsage(usage)} · ${formatTokens(usage.cacheReadTokens)} cache reads`
+
 /** "now", "5m ago", "3h ago", "2d ago". */
 export function ago(at: number, now: number): string {
   const minutes = Math.floor((now - at) / 60_000)
