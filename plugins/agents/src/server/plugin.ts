@@ -6,8 +6,10 @@ import type { ExecuteTurn } from '../contract/turns.ts'
 import { listClaudeSessions } from './claude-sessions.ts'
 import { CONTEXT_TRAILER, ContextSections, type ContextSection } from './context.ts'
 import { claudeLaunch, type AcpLaunch } from './harness.ts'
+import { MCP_PATH, McpEndpoint } from './mcp.ts'
 import { AgentRuntime } from './runtime.ts'
 import { SessionStore } from './store.ts'
+import { AgentTools, type AgentTool } from './tools.ts'
 
 export type AgentsPluginOptions = {
   /** Replaces the Claude launch, for tests. */
@@ -16,6 +18,8 @@ export type AgentsPluginOptions = {
   listClaudeSessions?: (cwd: string) => Promise<ExternalSession[]>
   /** What Claude is told about a worktree, appended to its system prompt whenever a session starts or resumes. */
   sections?: ContextSection[]
+  /** Gouda's tools for Claude, from other plugins' `agentTools`. */
+  tools?: AgentTool[]
 }
 
 export type AgentsPlugin = ServerPlugin & {
@@ -26,6 +30,7 @@ export type AgentsPlugin = ServerPlugin & {
 }
 
 export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
+  const tools = new AgentTools(options.tools ?? [])
   let started: AgentRuntime | null = null
   const ready = (): AgentRuntime => {
     if (!started) throw new Error('The agents plugin has not started.')
@@ -43,6 +48,7 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
         const project = ctx.projects.get(worktree.projectId)
         return sections.assemble(worktree, project.githubRepo ?? project.name, sections.include(include, store.selection(worktree.id)))
       }
+      const mcp = new McpEndpoint(tools, ctx.baseUrl)
       const runtime = new AgentRuntime({
         store,
         events: ctx.events,
@@ -50,6 +56,8 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
         cwdFor: (worktreeId) => ctx.worktrees.get(worktreeId).path,
         contextFor: async (worktreeId) => (await contextOf(worktreeId)).block || null,
         launch: options.launch ?? (() => claudeLaunch(ctx.env, ctx.settings.get().claudePath)),
+        grantTools: (caller) => mcp.grant(caller),
+        labelTool: (call) => tools.label(call),
       })
       started = runtime
       ctx.onArchive((worktree) => runtime.stopWorktree(worktree.id))
@@ -68,6 +76,7 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
       }
 
       const { app } = ctx
+      app.all(MCP_PATH, (c) => mcp.handle(c.req.raw))
       app.get('/v1/worktrees/:id/claude-sessions', async (c) => {
         const { open, sessions } = await resumable(c.req.param('id'))
         return c.json(sessions.filter((s) => !open.has(s.id)))

@@ -106,7 +106,7 @@ test('a turn resolves even when its listener throws', async () => {
 test('a turn can be held to a set of tools, which the session starts with', async () => {
   const { agents, agentState, request } = await boot()
   await agents.executeTurn(request('echo hi', { tools: [] }))
-  expect(sessionStarts(agentState)).toEqual([{ method: 'new', meta: { claudeCode: { options: { tools: [] } } } }])
+  expect(sessionStarts(agentState).map((start) => start.meta)).toEqual([{ claudeCode: { options: { tools: [] } } }])
 })
 
 test('stopping a run’s sessions ends their Claude processes, and the next turn picks the session back up', async () => {
@@ -226,5 +226,5 @@ test('material and the worktree’s selected context follow the prompt, and stay
 
   const [sent] = promptsReceived(booted.agentState).map((p) => p.text)
   expect(sent).toMatch(/^echo hi\n\n## Output of Plan\n<pasted_content id="\w+">\nthe plan\n<\/pasted_content id="\w+">\n\n# Worktree: .*\n\n## Notes\n- Plan$/)
-  expect(sessionStarts(booted.agentState)).toEqual([{ method: 'new', meta: null }])
+  expect(sessionStarts(booted.agentState).map((start) => start.meta?.systemPrompt)).toEqual([undefined])
 })

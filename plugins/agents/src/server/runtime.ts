@@ -7,6 +7,8 @@ import type { TurnRequest, TurnResult, TurnStatus } from '../contract/turns.ts'
 import { startAcpSession, type DriverSession } from './acp-session.ts'
 import type { AcpLaunch } from './harness.ts'
 import { HarnessUnavailable } from './harness.ts'
+import type { ToolAccess } from './mcp.ts'
+import type { AgentToolCaller } from './tools.ts'
 import { continuationPrompt, MAX_CONTINUATIONS, parseStructuredResult, turnText, validResultSchema } from './result-contract.ts'
 import type { NewSession, SessionStore } from './store.ts'
 
@@ -16,8 +18,10 @@ type Live = {
   turn: boolean
   /** The turn under way, settling once it has ended. */
   ending: Promise<void> | null
-  /** The built-in tools the next driver starts the session with. */
+  /** The built-in tools the next driver starts the session with. A restriction also withholds Gouda's tools. */
   toolset?: string[]
+  /** The running driver's way to Gouda's tools, revoked when it stops. */
+  access: ToolAccess | null
   /** Set when an interrupt arrives before the turn reached the agent. */
   cancelled: boolean
   pending: Map<string, number>
@@ -39,6 +43,10 @@ export type RuntimeDeps = {
   contextFor(worktreeId: string): Promise<string | null>
   launch(): AcpLaunch
   env: NodeJS.ProcessEnv
+  /** Opens Gouda's tools to a session's Claude while its driver runs. */
+  grantTools?(caller: AgentToolCaller): ToolAccess
+  /** How a tool call reads in the transcript, for calls to Gouda's own tools. */
+  labelTool?(tool: AgentToolCall): AgentToolCall
 }
 
 const REFUSED = "Claude declined this request. Rephrase the step's prompt."
@@ -299,7 +307,7 @@ export class AgentRuntime {
   #liveFor(sessionId: string): Live {
     let live = this.#live.get(sessionId)
     if (!live) {
-      live = { driver: null, starting: null, turn: false, ending: null, cancelled: false, pending: new Map(), queue: [], error: false, message: null, tools: new Map(), changes: new Map(), planSeq: null }
+      live = { driver: null, access: null, starting: null, turn: false, ending: null, cancelled: false, pending: new Map(), queue: [], error: false, message: null, tools: new Map(), changes: new Map(), planSeq: null }
       this.#live.set(sessionId, live)
     }
     return live
@@ -341,22 +349,34 @@ export class AgentRuntime {
     const session = this.#session(sessionId)
     live.starting = (async () => {
       const launch = this.#deps.launch()
-      const driver = await startAcpSession(launch, {
-        cwd: this.#deps.cwdFor(session.worktreeId),
-        env: this.#deps.env,
-        acpSessionId: session.acpSessionId,
-        // A workflow's turns carry the worktree's context themselves, so its sessions don't repeat it here.
-        systemPrompt: session.origin ? null : await this.#deps.contextFor(session.worktreeId),
-        tools: live.toolset,
-        replay: session.acpSessionId != null && this.#deps.store.events(sessionId).length === 0,
-        onEvent: (event) => this.#onEvent(sessionId, event),
-        onClosed: (error) => {
-          live.driver = null
-          live.pending.clear()
-          if (error) this.#fail(sessionId, error)
-          this.#recompute(sessionId)
-        },
-      })
+      // A workflow's turns carry the worktree's context themselves, so its sessions don't repeat it here.
+      const systemPrompt = session.origin ? null : await this.#deps.contextFor(session.worktreeId)
+      const access = live.toolset ? null : (this.#deps.grantTools?.({ sessionId, worktreeId: session.worktreeId, origin: session.origin ?? null }) ?? null)
+      live.access = access
+      let driver: DriverSession
+      try {
+        driver = await startAcpSession(launch, {
+          cwd: this.#deps.cwdFor(session.worktreeId),
+          env: this.#deps.env,
+          acpSessionId: session.acpSessionId,
+          systemPrompt,
+          tools: live.toolset,
+          mcpServers: access?.mcpServers,
+          allowedTools: access?.allowedTools,
+          replay: session.acpSessionId != null && this.#deps.store.events(sessionId).length === 0,
+          onEvent: (event) => this.#onEvent(sessionId, event),
+          onClosed: (error) => {
+            live.driver = null
+            live.pending.clear()
+            this.#revoke(live)
+            if (error) this.#fail(sessionId, error)
+            this.#recompute(sessionId)
+          },
+        })
+      } catch (error) {
+        this.#revoke(live)
+        throw error
+      }
       live.driver = driver
       if (driver.acpSessionId !== session.acpSessionId) {
         this.#publishSession(this.#deps.store.update(sessionId, { acpSessionId: driver.acpSessionId }))
@@ -382,7 +402,13 @@ export class AgentRuntime {
     live.queue = []
     live.turn = false
     await driver?.stop()
+    this.#revoke(live)
     this.#live.delete(sessionId)
+  }
+
+  #revoke(live: Live): void {
+    live.access?.revoke()
+    live.access = null
   }
 
   #fail(sessionId: string, error: unknown): void {
@@ -427,13 +453,14 @@ export class AgentRuntime {
       }
       case 'tool': {
         live.message = null
-        const seq = live.tools.get(event.tool.id)
+        const tool = this.#deps.labelTool?.(event.tool) ?? event.tool
+        const seq = live.tools.get(tool.id)
         if (seq != null) {
           const record = this.#deps.store.event(sessionId, seq)!
           const previous = (record.event as { tool: AgentToolCall }).tool
-          this.#rewrite({ ...record, event: { type: 'tool', tool: { ...previous, ...defined(event.tool) } } })
+          this.#rewrite({ ...record, event: { type: 'tool', tool: { ...previous, ...defined(tool) } } })
         } else {
-          live.tools.set(event.tool.id, this.#write(sessionId, event).seq)
+          live.tools.set(tool.id, this.#write(sessionId, { type: 'tool', tool }).seq)
         }
         return
       }
