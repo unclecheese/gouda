@@ -7,10 +7,12 @@ import type { Session, Worktree } from '@gouda/protocol/domain.ts'
 import { addProject, waitFor } from '@gouda/server/test/helpers.ts'
 import { initRepo } from '@gouda/server/test/repos.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
-import type { AgentEventRecord } from '../src/contract/events.ts'
+import type { McpServer } from '@agentclientprotocol/sdk'
+import type { AgentEventRecord, AgentToolCall } from '../src/contract/events.ts'
 import { agentsPlugin, type AgentsPlugin } from '../src/server/plugin.ts'
 import type { ExternalSession } from '../src/contract/external.ts'
 import type { ContextSection } from '../src/server/context.ts'
+import type { AgentTool } from '../src/server/tools.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 
 export const FAKE_AGENT = fileURLToPath(new URL('./fake-agent.ts', import.meta.url))
@@ -22,18 +24,23 @@ export async function bootWithAgents(options: {
   launch?: Parameters<typeof agentsPlugin>[0]
   claudeSessions?: ExternalSession[]
   sections?: ContextSection[]
+  tools?: AgentTool[]
   /** Further plugins, or a function making them from the agents plugin for those that call it. */
   plugins?: ServerPlugin[] | ((agents: AgentsPlugin) => ServerPlugin[])
 } = {}) {
   const agentState = options.agentState ?? (await mkdtemp(join(tmpdir(), 'gouda-fake-agent-')))
   const fake = { launch: () => ({ file: process.execPath, args: [FAKE_AGENT], env: { FAKE_AGENT_STATE: agentState, ...options.agentEnv } }) }
-  const agents = agentsPlugin({ ...(options.launch ?? fake), listClaudeSessions: async () => options.claudeSessions ?? [], sections: options.sections })
+  const agents = agentsPlugin({ ...(options.launch ?? fake), listClaudeSessions: async () => options.claudeSessions ?? [], sections: options.sections, tools: options.tools })
   const others = typeof options.plugins === 'function' ? options.plugins(agents) : (options.plugins ?? [])
   const svc = await bootService({ dataDir: options.dataDir, plugins: [agents, ...others] })
   return { svc, agentState, agents }
 }
 
-export type SessionStart = { method: 'new' | 'load'; meta: { systemPrompt?: { append?: string }; claudeCode?: { options?: { tools?: string[] } } } | null }
+export type SessionStart = {
+  method: 'new' | 'load'
+  meta: { systemPrompt?: { append?: string }; claudeCode?: { options?: { tools?: string[]; allowedTools?: string[] } } } | null
+  mcpServers: McpServer[]
+}
 
 /**
  * The sessions the fake agent was asked to start or load, with the metadata each one carried. A line
@@ -87,4 +94,22 @@ export async function turn(svc: TestService, sessionId: string, text: string) {
     return events.filter((e) => e.type === 'turn_completed').length > before || events.at(-1)?.type === 'error'
   })
   return transcript(svc, sessionId)
+}
+
+/**
+ * Has the fake agent call one of Gouda's tools over MCP in a turn of its own, and returns the call as
+ * the transcript shows it: `output` is the tool's text, and a `failed` status an error result.
+ */
+export async function callTool(svc: TestService, sessionId: string, tool: string, input: object = {}): Promise<AgentToolCall> {
+  const events = await turn(svc, sessionId, `mcp:${tool} ${JSON.stringify(input)}`)
+  const call = events.flatMap((e) => (e.type === 'tool' ? [e.tool] : [])).at(-1)
+  if (!call) throw new Error(`The turn made no tool call: ${JSON.stringify(events.at(-1))}`)
+  return call
+}
+
+/** The URL and bearer token the fake agent was last given for Gouda's MCP server. */
+export const goudaServer = (agentState: string): { url: string; authorization: string } => {
+  const server = sessionStarts(agentState).at(-1)?.mcpServers.find((s) => s.name === 'gouda')
+  if (!server || !('url' in server)) throw new Error('No session was given the gouda MCP server.')
+  return { url: server.url, authorization: server.headers.find((h) => h.name === 'Authorization')!.value }
 }

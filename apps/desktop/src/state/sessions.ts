@@ -46,9 +46,10 @@ function focusComposer(): void {
 }
 
 export async function closeSession(app: App, sessionId: string): Promise<void> {
-  try {
-    await app.api.post(`/v1/sessions/${sessionId}/close`)
-  } catch (error) {
-    app.fail(error)
-  }
+  await endSession(app, sessionId).catch(app.fail)
+}
+
+/** Closes the session. Throws, so the caller can say why it failed. */
+export async function endSession(app: App, sessionId: string): Promise<void> {
+  await app.api.post(`/v1/sessions/${sessionId}/close`)
 }

@@ -1,5 +1,4 @@
 import { createSignal, Show } from 'solid-js'
-import type { Worktree } from '@gouda/protocol/domain.ts'
 import { ContextMenu, ToastStack, type ContextMenuItem } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
 import { addProject as pickProject, removeProject, reorderProjects } from '../state/projects.ts'
@@ -38,8 +37,6 @@ import './shell.css'
 export function Shell() {
   const app = useApp()
   const [menu, setMenu] = createSignal<{ x: number; y: number; items: ContextMenuItem[] } | null>(null)
-  const [creating, setCreating] = createSignal(false)
-  const [resuming, setResuming] = createSignal<Worktree | null>(null)
   const transcripts = createAgentTranscripts()
   const addProject = () => void pickProject(app)
   return (
@@ -58,7 +55,7 @@ export function Shell() {
           />
         </Show>
         <SectionsRail top={app.ui.railCollapsed ? <CollapsedProject onAdd={addProject} /> : undefined} />
-        <Sidebar onNewWorktree={() => setCreating(true)} onProjectSettings={(project) => app.setUi('projectSettingsId', project.id)} onAddProject={addProject} onWorktreeContextMenu={(worktree, e) => setMenu({ x: e.clientX, y: e.clientY, items: worktreeMenu(app, worktree) })} />
+        <Sidebar onNewWorktree={(project) => app.setUi('newWorktreeProjectId', project.id)} onProjectSettings={(project) => app.setUi('projectSettingsId', project.id)} onAddProject={addProject} onWorktreeContextMenu={(worktree, e) => setMenu({ x: e.clientX, y: e.clientY, items: worktreeMenu(app, worktree) })} />
         <MainPanel
           agent={() => <Agent transcripts={transcripts} />}
           changes={() => <Changes />}
@@ -74,7 +71,6 @@ export function Shell() {
           workflows={() => <Workflows />}
           workflowsTool={() => <WorkflowsTool transcripts={transcripts} />}
           usage={() => <UsageMeter limits={app.limits()} />}
-          onResumeSession={setResuming}
         />
         <ToolsRail />
       </div>
@@ -84,8 +80,8 @@ export function Shell() {
       <ArchiveDialog />
       <GoToFile />
       <Palette />
-      <Show when={creating() && app.project()}>
-        {(project) => <NewWorktreeDialog project={project()} onClose={() => setCreating(false)} />}
+      <Show when={app.data.projects.find((p) => p.id === app.ui.newWorktreeProjectId)}>
+        {(project) => <NewWorktreeDialog project={project()} onClose={() => app.setUi('newWorktreeProjectId', null)} />}
       </Show>
       <Show when={app.data.projects.find((p) => p.id === app.ui.projectSettingsId)}>
         {(project) => (
@@ -96,7 +92,9 @@ export function Shell() {
           />
         )}
       </Show>
-      <Show when={resuming()}>{(worktree) => <ResumeSessionDialog worktree={worktree()} onClose={() => setResuming(null)} />}</Show>
+      <Show when={app.data.worktrees.find((w) => w.id === app.ui.resumeWorktreeId)}>
+        {(worktree) => <ResumeSessionDialog worktree={worktree()} onClose={() => app.setUi('resumeWorktreeId', null)} />}
+      </Show>
       <Show when={app.ui.settingsOpen}>
         <SettingsDialog
           github={() => <GitHubSettings api={app.api} onOpen={(url) => void openExternal(url).catch(app.fail)} onError={app.fail} />}

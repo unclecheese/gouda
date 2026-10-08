@@ -1,0 +1,90 @@
+// The service's MCP endpoint. Claude runs in its own process, so it reaches Gouda's tools over HTTP,
+// with a token minted for its session. Each request is answered by a server built for that session.
+import { randomBytes, timingSafeEqual } from 'node:crypto'
+import type { McpServer } from '@agentclientprotocol/sdk'
+import { Server } from '@modelcontextprotocol/sdk/server/index.js'
+import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
+import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js'
+import { z } from 'zod'
+import { HttpError } from '@gouda/server/http.ts'
+import { GOUDA_SERVER, ToolError, type AgentToolCaller, type AgentTools } from './tools.ts'
+
+export const MCP_PATH = '/mcp'
+
+/** What a session's Claude is started with to reach Gouda's tools, until the access is revoked. */
+export type ToolAccess = { mcpServers: McpServer[]; allowedTools: string[]; revoke(): void }
+
+const failed = (text: string): CallToolResult => ({ isError: true, content: [{ type: 'text', text }] })
+
+const unauthorized = () => Response.json({ error: 'unauthorized' }, { status: 401 })
+
+export class McpEndpoint {
+  readonly #tools: AgentTools
+  readonly #baseUrl: () => string
+  readonly #callers = new Map<string, AgentToolCaller>()
+
+  constructor(tools: AgentTools, baseUrl: () => string) {
+    this.#tools = tools
+    this.#baseUrl = baseUrl
+  }
+
+  /** Mints a token for a session's Claude, and the MCP server entry that carries it. */
+  grant(caller: AgentToolCaller): ToolAccess {
+    const token = randomBytes(32).toString('hex')
+    this.#callers.set(token, caller)
+    return {
+      mcpServers: [{ type: 'http', name: GOUDA_SERVER, url: `${this.#baseUrl()}${MCP_PATH}`, headers: [{ name: 'Authorization', value: `Bearer ${token}` }] }],
+      allowedTools: [`mcp__${GOUDA_SERVER}__*`],
+      revoke: () => void this.#callers.delete(token),
+    }
+  }
+
+  async handle(request: Request): Promise<Response> {
+    const caller = this.#caller(request.headers.get('authorization') ?? '')
+    if (!caller) return unauthorized()
+    // Stateless: there is no stream to resume and nothing to end.
+    if (request.method !== 'POST') return Response.json({ error: 'method_not_allowed' }, { status: 405, headers: { allow: 'POST' } })
+    const server = this.#server(caller)
+    const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true })
+    await server.connect(transport)
+    try {
+      return await transport.handleRequest(request)
+    } finally {
+      await server.close()
+    }
+  }
+
+  #caller(header: string): AgentToolCaller | null {
+    const presented = Buffer.from(header.startsWith('Bearer ') ? header.slice(7) : '')
+    for (const [token, caller] of this.#callers) {
+      const known = Buffer.from(token)
+      if (known.length === presented.length && timingSafeEqual(known, presented)) return caller
+    }
+    return null
+  }
+
+  #server(caller: AgentToolCaller): Server {
+    const server = new Server({ name: GOUDA_SERVER, version: '0.1.0' }, { capabilities: { tools: {} } })
+    server.setRequestHandler(ListToolsRequestSchema, () => ({
+      tools: this.#tools.list().map((tool) => {
+        const { $schema: _, ...inputSchema } = z.toJSONSchema(tool.input, { io: 'input' }) as { $schema?: string; type: 'object' }
+        return { name: tool.name, description: tool.description, inputSchema, annotations: { readOnlyHint: tool.risk === 'read' } }
+      }),
+    }))
+    server.setRequestHandler(CallToolRequestSchema, async (request, extra): Promise<CallToolResult> => {
+      const tool = this.#tools.get(request.params.name)
+      if (!tool) return failed(`Gouda has no tool named ${request.params.name}.`)
+      const input = tool.input.safeParse(request.params.arguments ?? {})
+      if (!input.success) return failed(z.prettifyError(input.error))
+      try {
+        const result = await tool.handler(input.data, { ...caller, signal: extra.signal })
+        return { content: [{ type: 'text', text: typeof result === 'string' ? result : JSON.stringify(result, null, 2) }] }
+      } catch (error) {
+        if (error instanceof ToolError || error instanceof HttpError) return failed(error.message)
+        console.error(error)
+        return failed(`${tool.name} failed: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    })
+    return server
+  }
+}
