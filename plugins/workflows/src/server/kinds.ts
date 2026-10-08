@@ -1,12 +1,17 @@
 import type { StepFieldType, StepHandler, StepKindContribution, StepKindDescription, StepValidator, WorkflowCatalog, WorkflowDef, WorkflowStepDef } from '../contract.ts'
 import { BUILTIN_STEP_DESCRIPTIONS } from '../step-fields.ts'
+import { parsePointer } from './bindings.ts'
 import { conditionProblems } from './conditions.ts'
 import { stepKindPluginId, unknownStepKind, type WorkflowValidationCatalog } from './definition.ts'
+import { TITLE_NAME_RE, titleProblems } from './roster.ts'
 import type { WorkflowGraph } from './store.ts'
 
-export const BUILTIN_STEP_KINDS = ['agent', 'decide', 'if', 'gate-human', 'gate-policy', 'ci-loop', 'workflow'] as const
+export const BUILTIN_STEP_KINDS = ['agent', 'decide', 'if', 'gate-human', 'gate-policy', 'ci-loop', 'workflow', 'for-each'] as const
 export type BuiltinStepKind = (typeof BUILTIN_STEP_KINDS)[number]
 export const BUILTIN_POLICIES = ['checks-green'] as const
+
+/** What a For-each's titles and inputs may read: the item, beside what any step may. */
+const ITEM_SOURCES = ['literal', 'input', 'step', 'item'] as const
 
 export const BUILTIN_STEP_VALIDATORS: Partial<Record<BuiltinStepKind, StepValidator>> = {
   'gate-policy': (step, { label, policies }) => {
@@ -44,6 +49,24 @@ export const BUILTIN_STEP_VALIDATORS: Partial<Record<BuiltinStepKind, StepValida
   workflow: (step, { label, bindingProblems }) => {
     if (step.with == null) return []
     return Object.entries(step.with).flatMap(([name, binding]) => bindingProblems(`${label} input '${name}'`, binding))
+  },
+  'for-each': (step, { label, bindingProblems }) => {
+    const errors = step.items === undefined
+      ? [`${label} needs items, such as { step = "plan", pointer = "/tests" }`]
+      : bindingProblems(`${label} items`, step.items, ['step'])
+    if (step.itemKey === undefined) errors.push(`${label} needs an item key, such as "/id"`)
+    else if (!parsePointer(step.itemKey)) errors.push(`${label} item key '${String(step.itemKey)}' is not a valid JSON pointer`)
+    const titleWith = step.titleWith ?? {}
+    if (typeof titleWith !== 'object' || Array.isArray(titleWith)) errors.push(`${label} title_with must be a table of bindings`)
+    else {
+      for (const [name, binding] of Object.entries(titleWith)) {
+        if (!TITLE_NAME_RE.test(name)) errors.push(`${label} title_with has invalid name '${name}'`)
+        errors.push(...bindingProblems(`${label} title '${name}'`, binding, ITEM_SOURCES))
+      }
+      errors.push(...titleProblems(label, step.title, new Set(Object.keys(titleWith))))
+    }
+    for (const [name, binding] of Object.entries(step.with ?? {})) errors.push(...bindingProblems(`${label} input '${name}'`, binding, ITEM_SOURCES))
+    return errors
   },
 }
 

@@ -19,7 +19,7 @@ afterEach(() => {
 const step = (id: string, after?: string[]): WorkflowStepDef => ({ id, name: id, kind: 'test:scripted', ...(after ? { after } : {}) })
 
 /** A run of `steps`, settled as `status` with each step in the status given. */
-function runWith(steps: WorkflowStepDef[], status: 'failed' | 'done', rows: Record<string, WorkflowStepStatus>) {
+function runWith(steps: WorkflowStepDef[], status: 'failed' | 'done' | 'completed-with-failures', rows: Record<string, WorkflowStepStatus>) {
   const dir = mkdtempSync(join(tmpdir(), 'gouda-retry-'))
   const store = new WorkflowStore(dir)
   stores.push({ store, dir })
@@ -63,4 +63,14 @@ test('a retried step that loops starts a fresh allowance of iterations in the sa
   state.setRun(runId, { status: 'safety-rail' })
   expect(retryStep(state, runId, 'fix')).toEqual({ outcome: 'retried', runIds: [runId] })
   expect(state.steps(runId)[0]).toMatchObject({ status: 'pending', iteration: 0, sessionId: 's1' })
+})
+
+test('retrying a step that finished with failures runs the steps after it again, on what it puts out next', () => {
+  const { state, runId, statuses } = runWith(
+    [step('each', []), step('check', ['each']), step('yes', ['check']), step('no', ['check']), step('side', [])],
+    'completed-with-failures',
+    { each: 'completed-with-failures', check: 'done', yes: 'done', no: 'skipped', side: 'done' },
+  )
+  expect(retryStep(state, runId, 'each')).toEqual({ outcome: 'retried', runIds: [runId] })
+  expect(statuses()).toEqual({ each: 'pending', check: 'pending', yes: 'pending', no: 'pending', side: 'done' })
 })

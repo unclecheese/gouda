@@ -11,6 +11,7 @@ import { WorktreeLink } from './steps/WorktreeLink.tsx'
 /** What a stopped step's error is headed with: its status as a sentence. */
 const STOPPED_TITLE: Partial<Record<WorkflowStepStatus, string>> = {
   failed: 'This step failed', 'safety-rail': 'This step stopped at a limit', cancelled: 'This step was cancelled',
+  'completed-with-failures': 'This step finished with failures',
 }
 
 type StepDetailProps = {
@@ -77,7 +78,11 @@ export function StepDetail(props: StepDetailProps) {
             {(message) => <div class="workflows-step-alert"><Alert tone="danger">{message()}</Alert></div>}
           </Show>
           <Show when={step().error && STOPPED_TITLE[step().status]}>
-            {(title) => <div class="workflows-step-alert"><Alert title={title()}>{step().error}</Alert></div>}
+            {(title) => (
+              <div class="workflows-step-alert">
+                <Alert tone={step().status === 'completed-with-failures' ? 'warn' : 'danger'} title={title()}>{step().error}</Alert>
+              </div>
+            )}
           </Show>
           <div class="workflows-step-body">
             <Dynamic component={stepBody(props.describe(step().kind)?.body)} api={props.api} run={props.run} step={step()} tail={props.tail} sessions={props.sessions} openRun={props.openRun} worktreeName={props.worktreeName} openWorktree={props.openWorktree} onError={props.onError} />

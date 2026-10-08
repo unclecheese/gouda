@@ -1,7 +1,7 @@
 import type { AgentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
 import type { EventBus } from '@gouda/server/events.ts'
 import type { LoadedWorkflow, WorkflowDef, WorkflowNotice, WorkflowRunDetail, WorkflowStep, WorkflowStepDef, WorkflowValue } from '../../contract.ts'
-import { TERMINAL_RUN, type FinishStatus } from '../../statuses.ts'
+import { FINISHED_STEP, TERMINAL_RUN, type FinishStatus } from '../../statuses.ts'
 import { workflowEdges } from '../../workflow-edges.ts'
 import type { StepKindEntry } from '../kinds.ts'
 import { collectOutputs } from '../outputs.ts'
@@ -124,11 +124,11 @@ export class WorkflowRunner {
     return this.#begin(worktreeId, workflow, inputs, options)
   }
 
-  #startChild({ id, worktreeId, workflow, inputs, parent }: NewChildRun): void {
-    this.#begin(worktreeId, workflow, inputs, { id, parent })
+  #startChild({ id, worktreeId, workflow, inputs, parent, name }: NewChildRun): void {
+    this.#begin(worktreeId, workflow, inputs, { id, parent, name })
   }
 
-  #begin(worktreeId: string, workflow: LoadedWorkflow, inputs: Record<string, WorkflowValue>, extra: Pick<NewRun, 'id' | 'parent' | 'graph' | 'trigger'>): string {
+  #begin(worktreeId: string, workflow: LoadedWorkflow, inputs: Record<string, WorkflowValue>, extra: Pick<NewRun, 'id' | 'name' | 'parent' | 'graph' | 'trigger'>): string {
     const { id: workflowId, layer: _layer, file: _file, ...def } = workflow
     const own = def.maxWallTimeMs == null ? null : Date.now() + def.maxWallTimeMs
     // A child never outlives the run that started it.
@@ -231,9 +231,10 @@ export class WorkflowRunner {
         return
       }
       // A skipped predecessor counts as settled: that is how a branch is not taken, and the step
-      // after the decision still has to run.
+      // after the decision still has to run. So does one that finished with failures, for the steps
+      // after it to deal with them.
       const edges = workflowEdges(run.def.steps)
-      const settled = new Set(steps.filter((step) => step.status === 'done' || step.status === 'skipped').map((step) => step.stepId))
+      const settled = new Set(steps.filter((step) => FINISHED_STEP.has(step.status) || step.status === 'skipped').map((step) => step.stepId))
       const ready = steps.filter((step) =>
         step.status === 'pending'
         && !this.#starting.has(step.id)
@@ -266,7 +267,10 @@ export class WorkflowRunner {
     }
   }
 
-  /** Ends a run with nothing left to do, once its named outputs check out. One that doesn't fails the run, naming it. */
+  /**
+   * Ends a run with nothing left to do, once its named outputs check out: done, or finished with failures
+   * when a step did. Outputs that don't check out fail the run, naming the first.
+   */
   async #drain(run: RunRecord, steps: readonly WorkflowStep[]): Promise<void> {
     let outputs
     try {
@@ -276,7 +280,9 @@ export class WorkflowRunner {
       return
     }
     if (outputs) this.state.setRun(run.id, { outputs })
-    await this.finishRun(run.id, 'done')
+    const failures = steps.filter((step) => step.status === 'completed-with-failures')
+    if (!failures.length) await this.finishRun(run.id, 'done')
+    else await this.finishRun(run.id, 'completed-with-failures', failures.map((step) => `Step '${step.name}': ${step.error}`).join(' '))
   }
 
   /** Stops the run at a limit when its wall time runs out, whatever it is doing then. */
@@ -321,11 +327,13 @@ export class WorkflowRunner {
     this.#deadlines.delete(runId)
     const run = this.state.run(runId)
     if (!run || TERMINAL_RUN.has(run.status)) return
-    if (status !== 'done') this.#termination.halt(runId, error ?? 'The run stopped.')
+    // A run that finished with failures still finished: nothing of it is left going to stop.
+    const stopped = status !== 'done' && status !== 'completed-with-failures'
+    if (stopped) this.#termination.halt(runId, error ?? 'The run stopped.')
     this.state.setRun(runId, { status, error: error ?? null })
     this.#stopSessions(runId)
     // Whatever stops a run stops the child runs its steps started.
-    if (status !== 'done') await this.#termination.cancelChildren(runId, error ?? 'The run stopped.')
+    if (stopped) await this.#termination.cancelChildren(runId, error ?? 'The run stopped.')
     await this.#handoffs.finish(run)
     // A child run's ending is told through the run that started it.
     const notice = run.parentRunId ? undefined : FINISHED_NOTICE[status]

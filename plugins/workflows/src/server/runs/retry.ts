@@ -1,6 +1,7 @@
 import { runBudgetReached } from './budgets.ts'
-import { unreachableSteps } from './graph.ts'
+import { successorSteps, unreachableSteps } from './graph.ts'
 import { RETRYABLE_RUN, RETRYABLE_STEP, TERMINAL_RUN } from '../../statuses.ts'
+import type { RosterEntry } from '../roster.ts'
 import type { RunRecord } from '../store.ts'
 import type { RunState } from './state.ts'
 
@@ -13,10 +14,16 @@ export type EditedPrompt = { prompt: string; runsAgent(kind: string): boolean }
 /** A run a retry picks back up: from its halted step, or with none, from the steps its ending interrupted. */
 type Reopening = { run: RunRecord; stepId: string | null }
 
-/** What a retried step keeps of its record when it starts again: the prompt it was first given. */
-export function retryRecord(inputs: unknown): { originalPrompt?: string } {
-  const originalPrompt = (inputs as { originalPrompt?: unknown } | null)?.originalPrompt
-  return typeof originalPrompt === 'string' ? { originalPrompt } : {}
+/**
+ * What a step keeps of its record when it starts again, after a retry or a restart: the prompt it was
+ * first given, and a For-each step's roster, frozen the first time it ran.
+ */
+export function retryRecord(inputs: unknown): { originalPrompt?: string; roster?: RosterEntry[] } {
+  const record = inputs as { originalPrompt?: unknown; roster?: unknown } | null
+  return {
+    ...(typeof record?.originalPrompt === 'string' ? { originalPrompt: record.originalPrompt } : {}),
+    ...(Array.isArray(record?.roster) ? { roster: record.roster as RosterEntry[] } : {}),
+  }
 }
 
 /** Why the run can't pick back up as the reopening says, or null when it can. */
@@ -28,25 +35,33 @@ function refusal(state: RunState, { run, stepId }: Reopening, now: number): stri
   return null
 }
 
+/** The step a run that ended stopped on: the one that halted it, else one that finished with failures. */
+function stoppedStep(state: RunState, runId: string): string | null {
+  const rows = state.steps(runId).filter((row) => RETRYABLE_STEP.has(row.status))
+  return (rows.find((row) => row.status !== 'completed-with-failures') ?? rows[0])?.stepId ?? null
+}
+
 /**
  * The child runs a reopening brings back with it, and theirs: each one that ended without finishing,
- * started by a step the reopening puts back to pending. A done child stays done.
+ * started by a step the reopening puts back to pending, or with `cancelledOnly`, each the halt
+ * cancelled. A done child stays done.
  */
-function childReopenings(state: RunState, { run, stepId }: Reopening, seen: Set<string>): Reopening[] {
+function childReopenings(state: RunState, { run, stepId }: Reopening, seen: Set<string>, cancelledOnly = false): Reopening[] {
   const reopened = new Set(state.steps(run.id).filter((row) => row.stepId === stepId || row.status === 'cancelled').map((row) => row.stepId))
   return state.dispatches(run.id).flatMap((dispatch) => {
     const child = reopened.has(dispatch.parentStepId) ? state.run(dispatch.childRunId) : undefined
     if (!child || seen.has(child.id) || child.status === 'done' || !TERMINAL_RUN.has(child.status)) return []
+    if (cancelledOnly && child.status !== 'cancelled') return []
     seen.add(child.id)
-    const halted = state.steps(child.id).find((row) => RETRYABLE_STEP.has(row.status))
-    const reopening = { run: child, stepId: halted?.stepId ?? null }
+    const reopening = { run: child, stepId: stoppedStep(state, child.id) }
     return [reopening, ...childReopenings(state, reopening, seen)]
   })
 }
 
 /**
- * The runs above `run` that ended with it: its parent when the step that started it failed, and so on
- * up, each with the child runs it brings back beside this one.
+ * The runs above `run` that ended with it: its parent when the step that started it failed or finished
+ * with failures, and so on up, each with the child runs the halt cancelled beside this one. A sibling
+ * that ended on its own stays as it is, for its own retry.
  */
 function ancestorReopenings(state: RunState, run: RunRecord, seen: Set<string>): Reopening[] {
   const parent = run.parentRunId ? state.run(run.parentRunId) : undefined
@@ -54,14 +69,19 @@ function ancestorReopenings(state: RunState, run: RunRecord, seen: Set<string>):
   if (!parent || !step || seen.has(parent.id) || !TERMINAL_RUN.has(parent.status) || !RETRYABLE_STEP.has(step.status)) return []
   seen.add(parent.id)
   const reopening = { run: parent, stepId: step.stepId }
-  return [reopening, ...childReopenings(state, reopening, seen), ...ancestorReopenings(state, parent, seen)]
+  return [reopening, ...childReopenings(state, reopening, seen, true), ...ancestorReopenings(state, parent, seen)]
 }
 
-/** Puts a run back to running from where the reopening says. */
+/**
+ * Puts a run back to running from where the reopening says. A step that finished with failures had
+ * the steps after it run on what it put out, so they run again on what it puts out next.
+ */
 function reopen(state: RunState, { run, stepId }: Reopening): void {
+  const rows = state.steps(run.id)
   const revived = stepId == null ? new Set<string>() : unreachableSteps(run.def, new Set([stepId]))
-  for (const row of state.steps(run.id)) {
-    if (row.stepId === stepId) {
+  const rerun = rows.some((row) => row.stepId === stepId && row.status === 'completed-with-failures') ? successorSteps(run.def, stepId!) : new Set<string>()
+  for (const row of rows) {
+    if (row.stepId === stepId || (rerun.has(row.stepId) && row.status !== 'pending')) {
       // A fresh allowance of iterations, in the same session, for a step that loops, and of its own budget.
       state.setStep(row.id, { status: 'pending', error: null, iteration: 0 })
       state.retireTurns(run.id, row.stepId)

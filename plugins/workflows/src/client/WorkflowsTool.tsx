@@ -138,6 +138,11 @@ export function WorkflowsTool(props: WorkflowsToolProps) {
   })
   const outputs = createMemo(() => Object.entries(detail()?.outputs ?? {}))
   const stepName = (stepId: string) => steps().find((candidate) => candidate.stepId === stepId)?.name ?? stepId
+  /** How far a For-each has got, "2 of 5 done", once it has started its children. */
+  const progress = (step: WorkflowStep) => {
+    const children = step.kind === 'for-each' ? (detail()?.children ?? []).filter((child) => child.stepId === step.stepId) : []
+    return children.length ? `${children.filter((child) => child.status === 'done').length} of ${children.length} done` : ''
+  }
   const step = createMemo(() => steps().find((candidate) => candidate.stepId === chosenStepId()) ?? defaultStep(rows().map((row) => row.step)))
   createEffect(on(() => step()?.stepId, () => setActionError(null), { defer: true }))
 
@@ -238,7 +243,9 @@ export function WorkflowsTool(props: WorkflowsToolProps) {
                       <span class="workflows-row-name">{row.step.name}</span>
                       <span class="workflows-row-meta">
                         <Show when={row.parents.length > 1}><span class="workflows-join">{`⇐ ${row.parents.length}`}</span></Show>
-                        <Show when={row.step.status !== 'done'}><span class="workflows-status">{statusLabel(shown(row.step))}</span></Show>
+                        <Show when={progress(row.step)} fallback={<Show when={row.step.status !== 'done'}><span class="workflows-status">{statusLabel(shown(row.step))}</span></Show>}>
+                          {(text) => <span class="workflows-status" title={statusLabel(shown(row.step))}>{text()}</span>}
+                        </Show>
                         <span>{stepElapsed(row.step, now())}</span>
                       </span>
                     </li>

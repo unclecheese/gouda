@@ -2,6 +2,7 @@
 // For-each item or a trigger's event. Pure, so the runner, the kinds and the trigger service all
 // resolve them the same way.
 import type { BindingSource, JsonValue, WorkflowBinding, WorkflowStep } from '../contract.ts'
+import { FINISHED_STEP } from '../statuses.ts'
 
 /** What a binding reads when there is nothing there. Kept apart from null, which is a value. */
 export const MISSING: unique symbol = Symbol('missing')
@@ -57,10 +58,10 @@ export function readPointer(value: JsonValue, pointer: string): BindingRead {
   return current
 }
 
-/** The structured outputs of the steps that finished done, by step id, limited to `only` when given. */
+/** The structured outputs of the steps that finished, by step id, limited to `only` when given. */
 export function stepValues(rows: readonly WorkflowStep[], only?: ReadonlySet<string>): Record<string, JsonValue> {
   return Object.fromEntries(rows
-    .filter((row) => row.status === 'done' && row.structured != null && (!only || only.has(row.stepId)))
+    .filter((row) => FINISHED_STEP.has(row.status) && row.structured != null && (!only || only.has(row.stepId)))
     .map((row) => [row.stepId, row.structured as JsonValue]))
 }
 

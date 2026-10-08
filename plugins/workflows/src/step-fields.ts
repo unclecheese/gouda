@@ -58,6 +58,34 @@ export const CHILD_RUN_SCHEMA = {
   required: ['child', 'outputs'],
 }
 
+/** What a `for-each` step hands on: every child run, in the list's order, and how many finished done. */
+export const FOR_EACH_SCHEMA = {
+  type: 'object',
+  properties: {
+    children: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          key: { type: 'string' },
+          title: { type: 'string' },
+          runId: { type: 'string' },
+          worktreeId: { type: 'string' },
+          status: { type: 'string' },
+          outputs: { type: 'object' },
+          usage: { type: 'object' },
+          error: { type: 'string' },
+        },
+        required: ['key', 'title', 'runId', 'worktreeId', 'status', 'outputs', 'usage'],
+      },
+    },
+    total: { type: 'number' },
+    done: { type: 'number' },
+    failed: { type: 'number' },
+  },
+  required: ['children', 'total', 'done', 'failed'],
+}
+
 export const BUILTIN_STEP_DESCRIPTIONS: Readonly<Record<string, StepKindDescription>> = {
   agent: {
     label: 'Ask an agent',
@@ -137,6 +165,21 @@ export const BUILTIN_STEP_DESCRIPTIONS: Readonly<Record<string, StepKindDescript
       ISOLATION_FIELD,
     ],
     output: { description: 'The child run’s summary, and its named outputs.', schema: CHILD_RUN_SCHEMA },
+  },
+  'for-each': {
+    label: 'For each',
+    description: 'Run another workflow once for each item of a list an earlier step made, each in a new worktree unless it says otherwise, and wait for them all.',
+    icon: 'workflows',
+    slotless: true,
+    isolates: true,
+    body: 'children',
+    fields: [
+      { id: 'workflow', label: 'Workflow', type: 'text', required: true, hint: 'A workflow in this project, by file name, such as fix-test.' },
+      { id: 'itemKey', label: 'Item key', type: 'text', hint: 'A JSON pointer into each item to the string or number that names it, such as /id. Empty for the item itself.' },
+      { id: 'title', label: 'Title', type: 'text', hint: 'Each child run’s title, with ${name} tokens bound by title_with. Defaults to the workflow’s name and the key.' },
+      { ...ISOLATION_FIELD, hint: 'Defaults to a new worktree for each item.' },
+    ],
+    output: { description: 'Every child run, with its key, title, status, outputs and worktree, and how many finished done.', schema: FOR_EACH_SCHEMA },
   },
 }
 

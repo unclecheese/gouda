@@ -62,8 +62,8 @@ export class RunState {
     return this.#store.childRuns(parentRunId)
   }
 
-  reserveDispatch(dispatch: NewDispatch, limit: number): Dispatch | null {
-    return this.#store.reserveDispatch(dispatch, limit)
+  reserveDispatches(dispatches: readonly NewDispatch[], limit: number): Dispatch[] | null {
+    return this.#store.reserveDispatches(dispatches, limit)
   }
 
   updateDispatch(callerKey: string, patch: DispatchPatch): void {

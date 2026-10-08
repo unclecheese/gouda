@@ -1,4 +1,5 @@
 import type { WorkflowStepStatus, WorkflowValue } from '../contract.ts'
+import { FINISHED_STEP } from '../statuses.ts'
 import { INPUT_RE, TEMPLATE_RE, WorkflowValidationError } from './definition.ts'
 
 /** What `${steps.<id>.output}` can read: a step of the run, by its definition id, with its output as text. */
@@ -13,7 +14,7 @@ export function workflowText(value: WorkflowValue): string {
 const REFERENCE_RE = new RegExp(`${TEMPLATE_RE.source}|${INPUT_RE.source}`, 'g')
 
 /**
- * Substitutes `${steps.<id>.output}` and `${inputs.<name>}`. A reference to a step that isn't done
+ * Substitutes `${steps.<id>.output}` and `${inputs.<name>}`. A reference to a step that hasn't finished
  * throws, so the step fails rather than reading nothing. An optional input left out reads as empty.
  */
 export function renderTemplate(text: string | undefined, steps: readonly TemplateStep[], inputs: Readonly<Record<string, WorkflowValue>> = {}): string {
@@ -21,7 +22,7 @@ export function renderTemplate(text: string | undefined, steps: readonly Templat
     if (id === undefined) return Object.hasOwn(inputs, name) ? workflowText(inputs[name]!) : ''
     const step = steps.find((candidate) => candidate.stepId === id)
     if (!step) throw new WorkflowValidationError([`invalid template reference '${id}'`])
-    if (step.status !== 'done') throw new WorkflowValidationError([`template reference '${id}' points to a ${step.status} step`])
+    if (!FINISHED_STEP.has(step.status)) throw new WorkflowValidationError([`template reference '${id}' points to a ${step.status} step`])
     return step.output
   })
 }

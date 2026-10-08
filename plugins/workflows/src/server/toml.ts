@@ -122,6 +122,11 @@ function parseStep(value: unknown, index: number): WorkflowStepDef {
     // As written, for the same reason as an output's `from`.
     condition: raw.condition as WorkflowCondition | undefined,
     workflow: str(raw.workflow),
+    // As written, for the same reason as an output's `from`. An empty key is the item itself.
+    items: raw.items as WorkflowBinding | undefined,
+    itemKey: typeof raw.item_key === 'string' ? raw.item_key.trim() : (raw.item_key as string | undefined),
+    title: str(raw.title),
+    titleWith: raw.title_with as Record<string, WorkflowBinding> | undefined,
     isolation: raw.isolation as WorkflowStepDef['isolation'],
     // Passed through unread: `[steps.with]` belongs to whichever plugin contributed the kind.
     with: table(raw.with),

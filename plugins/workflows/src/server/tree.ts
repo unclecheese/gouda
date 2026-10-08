@@ -11,7 +11,7 @@ export const DEFAULT_MAX_CHILDREN = 50
 export const MAX_CHILDREN = 200
 
 /** Kinds whose steps start another workflow, named in their `workflow` field. */
-export const CHILD_KINDS: ReadonlySet<string> = new Set(['workflow'])
+export const CHILD_KINDS: ReadonlySet<string> = new Set(['workflow', 'for-each'])
 
 /** The workflow a step names: by id, or by file name, which the catalogue already resolved repo first. */
 export const findWorkflow = (workflows: Iterable<LoadedWorkflow>, ref: string): LoadedWorkflow | undefined => {
