@@ -129,7 +129,7 @@ function budgetProblems(what: string, budget: unknown): string[] {
   return Object.entries(budget).flatMap(([key, value]) => {
     const limit = BUDGET_LIMITS.find((candidate) => candidate.key === key)
     if (!limit) return [`${what} cannot take ${key}`]
-    if (limit.whole) return positiveInteger(value) ? [] : [`${what} ${limit.file} must be a positive integer`]
+    if (limit.noun) return positiveInteger(value) ? [] : [`${what} ${limit.file} must be a positive integer`]
     return typeof value === 'number' && Number.isFinite(value) && value > 0 ? [] : [`${what} ${limit.file} must be a positive number`]
   })
 }

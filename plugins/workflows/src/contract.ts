@@ -233,6 +233,13 @@ export type WorkflowStepEvent = {
   event: Record<string, unknown>
 }
 
+/**
+ * A Claude turn held to the step's and its run's budgets: refused, with the safety rail's words, when a
+ * limit is already reached, or let through to `settle` with what it spent, which says the limit it went
+ * over, if any.
+ */
+export type TurnAdmission = { admitted: true; settle(usage: Usage): string | null } | { admitted: false; error: string }
+
 // What a kind's handler gets. Templates in the prompt and in `with` are already rendered, so a
 // handler never sees `${...}`.
 export type StepHandlerContext = {
@@ -254,8 +261,8 @@ export type StepHandlerContext = {
   checkpoint(progress: { iteration?: number; sessionId?: string }): void
   /** Tells the person the step is waiting on them, the way a gate does, such as when Claude asks permission. */
   needsYou(): void
-  /** Adds what a Claude turn spent to the step and its run. */
-  recordUsage(usage: Usage): void
+  /** Reserves a Claude turn against the budgets before it starts. Its `settle` adds what it spent to the step and its run. */
+  reserveTurn(): TurnAdmission
 }
 
 type StepHandlerData = {

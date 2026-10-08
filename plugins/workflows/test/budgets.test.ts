@@ -1,6 +1,7 @@
-import { expect, test } from 'vitest'
+import { describe, expect, test } from 'vitest'
+import { promptsReceived } from '@gouda/plugin-agents/test/support.ts'
 import type { WorkflowListing } from '../src/contract.ts'
-import { boot } from './support.ts'
+import { boot, flow } from './support.ts'
 
 test('a workflow and its agent, decide and ci-loop steps read their budgets', async () => {
   const { svc, worktree, write } = await boot()
@@ -75,4 +76,132 @@ budget = 3
     "step 'wait' is a 'gate-human' step, which cannot take a budget",
     "step 'odd' budget must be a table",
   ]])
+})
+
+// Every turn the fake agent ends spends this much.
+const SPEND = { FAKE_AGENT_USAGE: JSON.stringify({ input: 1000, output: 400, cost: 0.25 }) }
+
+const agentStep = (id: string, prompt: string, extra = '') => `
+[[steps]]
+id = "${id}"
+name = "Step ${id}"
+prompt = "${prompt}"
+${extra}
+`
+
+const THREE = agentStep('a', 'echo one') + agentStep('b', 'echo two') + agentStep('c', 'echo three')
+
+// Each prompt's first line, without the upstream outputs that follow it.
+const sent = (agentState: string) => promptsReceived(agentState).map((p) => p.text.split('\n')[0])
+
+// What two turns spend exactly, and how that reads at the rail; then a limit one and a half turns cross, and how that reads.
+const MEASURES = [
+  { measure: 'cost', key: 'max_cost_usd', reached: '0.5', reads: '$0.50 of $0.50', crossed: '0.4', over: '$0.50 of $0.40' },
+  { measure: 'turns', key: 'max_turns', reached: '2', reads: '2 of 2 turns' },
+  { measure: 'input tokens', key: 'max_input_tokens', reached: '2000', reads: '2,000 of 2,000 input tokens', crossed: '1500', over: '2,000 of 1,500 input tokens' },
+  { measure: 'output tokens', key: 'max_output_tokens', reached: '800', reads: '800 of 800 output tokens', crossed: '600', over: '800 of 600 output tokens' },
+]
+const CROSSABLE = MEASURES.filter((m) => m.crossed) as Required<(typeof MEASURES)[number]>[]
+// Limits one turn crosses, and how that reads.
+const ONE_TURN_OVER = [
+  { measure: 'cost', key: 'max_cost_usd', crossed: '0.2', over: '$0.25 of $0.20' },
+  { measure: 'input tokens', key: 'max_input_tokens', crossed: '500', over: '1,000 of 500 input tokens' },
+  { measure: 'output tokens', key: 'max_output_tokens', crossed: '300', over: '400 of 300 output tokens' },
+]
+
+describe('a run budget', () => {
+  test.each(MEASURES)('refuses the turn after $measure reach the limit, before Claude is asked', async ({ key, reached, reads }) => {
+    const { agentState, write, start, settled } = await boot({ agents: true, agentEnv: SPEND })
+    write('capped', flow('Capped', `[budget]\n${key} = ${reached}\n${THREE}`))
+
+    const run = await settled(await start('repo:capped'))
+
+    expect(run.status).toBe('safety-rail')
+    expect(run.error).toBe(`Step 'Step c': Run budget reached: ${reads}.`)
+    expect(run.steps.map((s) => [s.stepId, s.status, s.usage.turns])).toEqual([['a', 'done', 1], ['b', 'done', 1], ['c', 'safety-rail', 0]])
+    expect(run.steps[2]!.error).toBe(`Run budget reached: ${reads}.`)
+    expect(sent(agentState)).toEqual(['echo one', 'echo two'])
+  })
+
+  test.each(CROSSABLE)('stops the step whose turn takes $measure over the limit', async ({ key, crossed, over }) => {
+    const { agentState, write, start, settled } = await boot({ agents: true, agentEnv: SPEND })
+    write('capped', flow('Capped', `[budget]\n${key} = ${crossed}\n${THREE}`))
+
+    const run = await settled(await start('repo:capped'))
+
+    expect(run.status).toBe('safety-rail')
+    expect(run.steps.map((s) => [s.stepId, s.status])).toEqual([['a', 'done'], ['b', 'safety-rail'], ['c', 'pending']])
+    expect(run.steps[1]).toMatchObject({ error: `Run budget reached: ${over}.`, result: 'two', sessionId: expect.any(String) })
+    expect(sent(agentState)).toEqual(['echo one', 'echo two'])
+  })
+
+  test('counts a turn still running, so a step beside it can’t start one past the limit', async () => {
+    const { agentState, write, start, settled } = await boot({ agents: true, agentEnv: SPEND })
+    write('capped', flow('Capped', `max_concurrency = 2\n[budget]\nmax_turns = 1\n${agentStep('a', 'wait', 'after = []')}${agentStep('b', 'echo two', 'after = []')}`))
+
+    const run = await settled(await start('repo:capped'))
+
+    expect(run.status).toBe('safety-rail')
+    expect(run.steps[1]).toMatchObject({ status: 'safety-rail', error: 'Run budget reached: 1 of 1 turn.' })
+    expect(sent(agentState)).not.toContain('echo two')
+  })
+})
+
+describe('a step budget', () => {
+  test.each(ONE_TURN_OVER)('stops the step once its turn takes $measure over, and a retry is refused before Claude is asked', async ({ key, crossed, over }) => {
+    const { svc, agentState, write, start, settled } = await boot({ agents: true, agentEnv: SPEND })
+    write('capped', flow('Capped', agentStep('a', 'echo one', `budget = { ${key} = ${crossed} }`) + agentStep('b', 'echo two')))
+    const runId = await start('repo:capped')
+
+    let run = await settled(runId)
+    expect(run.status).toBe('safety-rail')
+    expect(run.steps.map((s) => [s.stepId, s.status])).toEqual([['a', 'safety-rail'], ['b', 'pending']])
+    expect(run.steps[0]!.error).toBe(`Step budget reached: ${over}.`)
+
+    await svc.post(`/v1/workflow-runs/${runId}/retry`, { stepId: 'a' })
+    run = await settled(runId)
+    expect(run.steps[0]).toMatchObject({ status: 'safety-rail', error: `Step budget reached: ${over}.` })
+    expect(sent(agentState)).toEqual(['echo one'])
+  })
+
+  test('refuses a retry once the step has taken its turns', async () => {
+    const { svc, agentState, write, start, settled } = await boot({ agents: true, agentEnv: SPEND })
+    write('capped', flow('Capped', agentStep('a', 'fail', 'budget = { max_turns = 1 }')))
+    const runId = await start('repo:capped')
+    expect((await settled(runId)).status).toBe('failed')
+
+    await svc.post(`/v1/workflow-runs/${runId}/retry`, { stepId: 'a', prompt: 'echo fixed' })
+    const run = await settled(runId)
+
+    expect(run.steps[0]).toMatchObject({ status: 'safety-rail', error: 'Step budget reached: 1 of 1 turn.' })
+    expect(sent(agentState)).toEqual(['fail'])
+  })
+
+  test('holds only its own step, and the run’s other steps spend on', async () => {
+    const { write, start, settled } = await boot({ agents: true, agentEnv: SPEND })
+    write('capped', flow('Capped', agentStep('a', 'echo one', 'budget = { max_cost_usd = 0.25 }') + agentStep('b', 'echo two') + agentStep('c', 'echo three')))
+
+    const run = await settled(await start('repo:capped'))
+
+    expect(run.status).toBe('done')
+    expect(run.usage.costUsd).toBe(0.75)
+  })
+
+  test('caps a decision’s turn as it does an agent’s', async () => {
+    const { write, start, settled } = await boot({ agents: true, agentEnv: SPEND })
+    write('capped', flow('Capped', `
+[[steps]]
+id = "judge"
+name = "Judge"
+kind = "decide"
+prompt = 'json {"verdict":"ship"}'
+branches = { default = "ship" }
+budget = { max_output_tokens = 100 }
+${agentStep('ship', 'echo shipped')}`))
+
+    const run = await settled(await start('repo:capped'))
+
+    expect(run.steps.map((s) => [s.stepId, s.status])).toEqual([['judge', 'safety-rail'], ['ship', 'pending']])
+    expect(run.steps[0]!.error).toBe('Step budget reached: 400 of 100 output tokens.')
+  })
 })
