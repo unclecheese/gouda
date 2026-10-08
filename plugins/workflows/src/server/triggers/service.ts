@@ -1,4 +1,4 @@
-import type { Worktree } from '@gouda/protocol/domain.ts'
+import type { Worktree, WorktreeCreated } from '@gouda/protocol/domain.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
 import type { JsonValue, LoadedWorkflow, WorkflowListing, WorkflowTriggerOn, WorkflowTriggers, WorkflowTriggersChanged } from '../../contract.ts'
 import { resolveWorkflowInputs } from '../definition.ts'
@@ -17,12 +17,15 @@ type PrLinked = { worktreeId: string; pr: PullRequest }
 /** `github:checks-settled`, as the github plugin publishes it. */
 type ChecksSettled = { worktreeId: string; pr: PullRequest; headSha: string; state: 'green' | 'red'; failing: JsonValue[] }
 
-/** The bus events triggers listen for, each read as the trigger event it is, or null when it isn't one. */
-const SOURCES: Record<string, (payload: never) => TriggerEvent | null> = {
+/** The bus events triggers listen for. Each reads its payload, with the worktree it names, as the trigger event it is, or null when it isn't one. */
+const SOURCES: Record<string, (payload: never, worktree: Worktree) => TriggerEvent | null> = {
   'github:pr-linked': ({ worktreeId, pr }: PrLinked) =>
     ({ on: 'pr-opened', worktreeId, subject: String(pr.number), cause: `PR #${pr.number} opened`, event: { pr } }),
   'github:checks-settled': ({ worktreeId, pr, headSha, state, failing }: ChecksSettled) =>
     state === 'red' ? { on: 'checks-failed', worktreeId, subject: headSha, cause: `checks failed on #${pr.number}`, event: { pr, failing } } : null,
+  // A worktree a workflow made is left alone, so fan-out can't set off more workflows.
+  'worktrees:created': ({ worktreeId, origin, base }: WorktreeCreated, { name, branch }: Worktree) =>
+    origin ? null : { on: 'worktree-created', worktreeId, subject: worktreeId, cause: `${name} created`, event: { worktree: { name, branch, base } } },
 }
 
 // After any of these, a different set of worktrees may have checks a trigger waits on.
@@ -59,7 +62,8 @@ export class TriggerService {
   /** Listens for the events triggers fire on, and watches the checks they wait on. Returns the way to stop. */
   listen(): () => void {
     const off = this.#options.ctx.events.subscribe((channel, payload) => {
-      const event = SOURCES[channel]?.(payload as never)
+      const source = SOURCES[channel]
+      const event = source && this.#read(source, payload as { worktreeId: string })
       if (event) this.fire(event).catch((error: unknown) => console.error(error))
       if (REWATCH.has(channel)) this.#scheduleWatch()
     })
@@ -70,6 +74,16 @@ export class TriggerService {
       for (const unwatch of this.#watching.values()) unwatch()
       this.#watching.clear()
     }
+  }
+
+  #read(source: (payload: never, worktree: Worktree) => TriggerEvent | null, payload: { worktreeId: string }): TriggerEvent | null {
+    let worktree: Worktree
+    try {
+      worktree = this.#options.ctx.worktrees.get(payload.worktreeId)
+    } catch {
+      return null
+    }
+    return source(payload as never, worktree)
   }
 
   #scheduleWatch(): void {
