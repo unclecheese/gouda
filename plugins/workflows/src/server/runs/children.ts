@@ -18,7 +18,7 @@ import { MISSING, readBinding } from '../bindings.ts'
 import { resolveWorkflowInputs } from '../definition.ts'
 import { stepOutput } from '../steps/prepare.ts'
 import type { Dispatch, RunParent, RunRecord } from '../store.ts'
-import { findWorkflow } from '../tree.ts'
+import { DEFAULT_MAX_CHILDREN, findWorkflow } from '../tree.ts'
 import type { RunState } from './state.ts'
 
 /** How much of a child's final output its summary keeps. */
@@ -78,8 +78,11 @@ export class ChildRuns {
     } catch (error) {
       return { status: 'failed', error: error instanceof Error ? error.message : 'The child’s inputs could not be read.' }
     }
+    const limit = root?.def.maxChildren ?? DEFAULT_MAX_CHILDREN
     try {
-      this.#dispatch(run, ctx.step.stepId, null, child, inputs)
+      if (!this.#dispatch(run, ctx.step.stepId, null, child, inputs, limit)) {
+        return { status: 'safety-rail', error: `Child run limit reached: ${limit} of ${limit} child runs started.` }
+      }
     } catch (error) {
       return { status: 'failed', error: error instanceof Error ? error.message : 'The child run could not start.' }
     }
@@ -96,8 +99,11 @@ export class ChildRuns {
     return bound
   }
 
-  /** Reserves the child's dispatch and carries it as far as a started run. `itemKey` is null for a single child. */
-  #dispatch(run: RunRecord, stepId: string, itemKey: string | null, workflow: LoadedWorkflow, inputs: Record<string, WorkflowValue>): Dispatch {
+  /**
+   * Reserves the child's dispatch and carries it as far as a started run. `itemKey` is null for a single
+   * child. Null when the dispatch is new and the root's tree has already started `limit` children.
+   */
+  #dispatch(run: RunRecord, stepId: string, itemKey: string | null, workflow: LoadedWorkflow, inputs: Record<string, WorkflowValue>, limit: number): Dispatch | null {
     const { state } = this.#services
     const callerKey = `${run.id}:${stepId}:${itemKey == null ? 'single' : `item:${hash(itemKey).slice(0, 16)}`}`
     const dispatch = state.reserveDispatch({
@@ -108,7 +114,8 @@ export class ChildRuns {
       itemKey,
       fingerprint: hash(JSON.stringify({ workflowId: workflow.id, inputs })),
       childRunId: randomUUID(),
-    })
+    }, limit)
+    if (!dispatch) return null
     if (dispatch.state === 'reserved') {
       dispatch.worktreeId = run.worktreeId
       dispatch.state = 'worktree-ready'

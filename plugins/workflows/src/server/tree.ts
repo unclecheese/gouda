@@ -6,6 +6,10 @@ import type { WorkflowGraph } from './store.ts'
 /** How many levels of child workflows a root may start below itself. */
 export const MAX_CHILD_DEPTH = 3
 
+/** How many child runs a root's tree starts unless its `max_children` says otherwise, and the most it may say. */
+export const DEFAULT_MAX_CHILDREN = 50
+export const MAX_CHILDREN = 200
+
 /** Kinds whose steps start another workflow, named in their `workflow` field. */
 export const CHILD_KINDS: ReadonlySet<string> = new Set(['workflow'])
 
