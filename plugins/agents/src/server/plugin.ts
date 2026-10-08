@@ -4,7 +4,7 @@ import { sentSections, type ContextSent } from '../contract/context.ts'
 import type { ExternalSession } from '../contract/external.ts'
 import type { ExecuteTurn } from '../contract/turns.ts'
 import { listClaudeSessions } from './claude-sessions.ts'
-import { CONTEXT_TRAILER, ContextSections, type ContextSection } from './context.ts'
+import { CONTEXT_TRAILER, ContextSections, contextTool, type ContextOf, type ContextSection } from './context.ts'
 import { claudeLaunch, type AcpLaunch } from './harness.ts'
 import { MCP_PATH, McpEndpoint } from './mcp.ts'
 import { AgentRuntime } from './runtime.ts'
@@ -30,7 +30,11 @@ export type AgentsPlugin = ServerPlugin & {
 }
 
 export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
-  const tools = new AgentTools(options.tools ?? [])
+  const sections = new ContextSections(options.sections ?? [])
+  let contextOf: ContextOf = async () => {
+    throw new Error('The agents plugin has not started.')
+  }
+  const tools = new AgentTools([contextTool(options.sections ?? [], (worktreeId, include) => contextOf(worktreeId, include)), ...(options.tools ?? [])])
   let started: AgentRuntime | null = null
   const ready = (): AgentRuntime => {
     if (!started) throw new Error('The agents plugin has not started.')
@@ -41,9 +45,8 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
     executeTurn: async (request) => ready().executeTurn(request),
     stopRunSessions: async (runId) => ready().stopRunSessions(runId),
     init(ctx) {
-      const sections = new ContextSections(options.sections ?? [])
       const store = new SessionStore(ctx.dataDir)
-      const contextOf = (worktreeId: string, include?: string) => {
+      contextOf = (worktreeId, include) => {
         const worktree = ctx.worktrees.get(worktreeId)
         const project = ctx.projects.get(worktree.projectId)
         return sections.assemble(worktree, project.githubRepo ?? project.name, sections.include(include, store.selection(worktree.id)))

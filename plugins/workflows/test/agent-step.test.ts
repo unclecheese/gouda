@@ -191,6 +191,23 @@ test('the worktree’s selected context follows an agent step’s prompt', async
   for (const text of prompts) expect(text).toMatch(/\n\n# Worktree: .*\n\n## Notes\n- Use pnpm$/)
 })
 
+test('an agent step’s Claude reads the worktree’s context through Gouda’s tools, without being asked to allow them', async () => {
+  const { svc, agentState, write, start, settled } = await boot({
+    sections: [{
+      id: 'notes', label: 'Notes', order: 10, defaultIncluded: true, budget: { overflow: 'truncate-tail' },
+      items: () => [{ id: 'n1', kind: 'note', label: 'Use pnpm' }],
+      format: (items) => items.map((item) => `## Notes\n- ${item.label}`).join('\n'),
+    }],
+  })
+  write('look', 'format_version = 1\nname = "Look"\n[[steps]]\nid = "look"\nname = "Look"\nprompt = "mcp:worktree_context {}"\n')
+
+  const run = await settled(await start('repo:look'))
+
+  expect(sessionStarts(agentState).map((s) => [s.meta?.claudeCode?.options?.allowedTools, s.mcpServers.map((m) => m.name)])).toEqual([[['mcp__gouda__*'], ['gouda']]])
+  const calls = (await transcript(svc, run.steps[0]!.sessionId!)).flatMap((e) => (e.type === 'tool' ? [e.tool] : []))
+  expect(calls).toEqual([expect.objectContaining({ status: 'completed', title: 'Read worktree context', output: expect.stringMatching(/^# Worktree: .*\n\n## Notes\n- Use pnpm$/) })])
+})
+
 const structured = (prompt: string, extra: string[] = []) => [
   'format_version = 1', 'name = "Triage"',
   '[[steps]]', 'id = "judge"', 'name = "Judge"', `prompt = '${prompt}'`,
