@@ -38,6 +38,16 @@ export type WorkflowOutput = {
   required?: boolean
 }
 
+/** What starts a workflow on its own, as a `[[triggers]]` table names it. */
+export type WorkflowTriggerOn = 'pr-opened'
+
+/**
+ * `[[triggers]]`: starts the workflow when `on` happens in a worktree whose branch matches one of
+ * `branches`, or any branch when there are none. `with` fills the inputs and may read the event.
+ * Nothing fires until the trigger is switched on for the project.
+ */
+export type WorkflowTrigger = { on: WorkflowTriggerOn; branches?: string[]; with?: Record<string, WorkflowBinding> }
+
 // `${inputs.<name>}` reaches it from a prompt and from any string inside `with`.
 export type WorkflowInput = {
   name: string
@@ -78,6 +88,7 @@ export type WorkflowDef = {
   maxWallTimeMs?: number
   inputs?: WorkflowInput[]
   outputs?: WorkflowOutput[]
+  triggers?: WorkflowTrigger[]
   steps: WorkflowStepDef[]
 }
 
@@ -150,6 +161,9 @@ export type StepKindDescription = {
 export type WorkflowRunStatus = 'running' | 'gated' | 'cancelling' | 'done' | 'completed-with-failures' | 'failed' | 'safety-rail' | 'cancelled'
 export type WorkflowStepStatus = 'pending' | 'running' | 'waiting-gate' | 'done' | 'failed' | 'skipped' | 'safety-rail' | 'cancelled'
 
+/** What started a run that no person did: which of the workflow's triggers, the event, and what happened, in words. */
+export type WorkflowRunTrigger = { index: number; on: WorkflowTriggerOn; cause: string; event: JsonValue }
+
 /** A run as lists show it. `GET /v1/worktrees/:id/workflow-runs` and `GET /v1/workflow-runs` answer these, newest first. */
 export type WorkflowRun = {
   id: string
@@ -158,6 +172,8 @@ export type WorkflowRun = {
   name: string
   status: WorkflowRunStatus
   posture: WorkflowPosture
+  /** Present when a trigger started the run. */
+  trigger?: WorkflowRunTrigger
   error: string | null
   createdAt: number
   updatedAt: number
@@ -203,7 +219,26 @@ export type WorkflowStepChanged = { runId: string; stepId: string; status: Workf
 export type WorkflowStepEventMessage = { runId: string; stepId: string; event: Record<string, unknown> }
 /** `workflows:notice`: something a person should hear about, in the words to tell them. `run-failed` also covers a
  *  run that finished with failures or stopped at a limit. */
-export type WorkflowNotice = { worktreeId: string; runId: string; stepId?: string; kind: 'gate' | 'run-done' | 'run-failed'; message: string }
+export type WorkflowNotice = { worktreeId: string; runId: string; stepId?: string; kind: 'gate' | 'run-done' | 'run-failed' | 'triggered'; message: string }
+
+/** One trigger of a workflow the worktree can run, and whether it is switched on for the project. */
+export type WorkflowTriggerState = {
+  workflowId: string
+  index: number
+  on: WorkflowTriggerOn
+  branches: string[]
+  enabled: boolean
+  /** Why the workflow can't run here, when it can't. The trigger is skipped until it can. */
+  problem: string | null
+}
+/** `GET /v1/worktrees/:id/workflow-triggers`: the worktree's project's switches, for the workflows the worktree can run. */
+export type WorkflowTriggers = { paused: boolean; triggers: WorkflowTriggerState[] }
+/** `POST /v1/worktrees/:id/workflow-triggers`: switches one trigger on or off for the worktree's project. */
+export type SetWorkflowTrigger = { workflowId: string; index: number; enabled: boolean }
+/** `POST /v1/worktrees/:id/workflow-triggers/pause`: stops, or lets back, every trigger in the worktree's project. */
+export type PauseWorkflowTriggers = { paused: boolean }
+/** `workflows:triggers-changed`, when a project's trigger switches change. */
+export type WorkflowTriggersChanged = { projectId: string }
 
 /** `POST /v1/workflow-runs/:id/gate`. */
 export type WorkflowGateAnswer = { stepId: string; approved: boolean }
