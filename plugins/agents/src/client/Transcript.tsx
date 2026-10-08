@@ -3,6 +3,7 @@ import type { Session } from '@gouda/protocol/domain.ts'
 import { Icon } from '@gouda/ui/kit.tsx'
 import type { AgentEventRecord, AgentToolCall, RequestResolution } from '../contract/events.ts'
 import { Markdown } from './markdown.tsx'
+import { isAbsolute } from './paths.ts'
 import type { PeekTarget } from './peek.ts'
 import { currentActivity, formatDuration, lastPromptAt, pendingRequest, toBlocks, toolSubject, toolVerb, type AgentItem } from './model.ts'
 import { RequestCard, resolutionLabel } from './RequestCard.tsx'
@@ -195,7 +196,7 @@ function ToolRow(props: { tool: AgentToolCall; root: string }) {
   const detail = () => props.tool.output ?? props.tool.input
   const file = () => {
     const path = props.tool.filePath
-    return path && (path.startsWith('/') || path.startsWith('~/') ? path : `${props.root}/${path}`)
+    return path && (isAbsolute(path) ? path : `${props.root}/${path}`)
   }
   const toggle = (event: MouseEvent) => {
     if (!(event.target as Element).closest('a') && detail()) setOpen(!open())

@@ -1,3 +1,5 @@
+import { chmod } from 'node:fs/promises'
+import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import type { Project, Worktree } from '@gouda/protocol/domain.ts'
 import type { Note } from '../src/contract/notes.ts'
@@ -117,14 +119,28 @@ test('appending to someone else’s note leaves it theirs', async () => {
   expect(await note(worktree, 'plan')).toMatchObject({ author: 'user', originSessionId: null, body: 'Mine\n\nAnd Claude’s\n' })
 })
 
-test('a write and an append to one note both land', async () => {
+test('two appends to one note both land, in order', async () => {
   const { notes, worktree, session } = await setup()
   const location = { scope: 'worktree', worktreeId: worktree.id } as const
   const writer = { author: 'claude', originSessionId: session.id } as const
 
-  await Promise.all([notes.write(location, 'log', 'first', writer), notes.append(location, 'log', 'second', { title: 'log', ...writer })])
+  await Promise.all([notes.append(location, 'log', 'first', writer), notes.append(location, 'log', 'second', writer)])
 
   expect((await note(worktree, 'log')).body).toBe('first\n\nsecond\n')
+})
+
+test('a note that can’t be read is left alone rather than started over', async () => {
+  const { worktree, session } = await setup()
+  await write(worktree, 'Plan', 'Mine')
+  const file = join(svc.dataDir, 'notes', 'worktree', worktree.id, 'plan.md')
+  await chmod(file, 0o000)
+  try {
+    expect(await callTool(svc, session.id, 'notes_write', { slug: 'plan', body: 'Claude’s now' })).toMatchObject({ status: 'failed' })
+    expect(await callTool(svc, session.id, 'notes_append', { slug: 'plan', text: 'And Claude’s' })).toMatchObject({ status: 'failed' })
+  } finally {
+    await chmod(file, 0o644)
+  }
+  expect(await note(worktree, 'plan')).toMatchObject({ title: 'Plan', author: 'user', body: 'Mine' })
 })
 
 test('a write with a bad name or no body tells Claude why', async () => {

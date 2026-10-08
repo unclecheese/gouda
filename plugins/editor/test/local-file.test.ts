@@ -1,7 +1,9 @@
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { chmodSync, closeSync, constants, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, expect, test } from 'vitest'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { afterEach, expect, test, vi } from 'vitest'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import { addProject } from '@gouda/server/test/helpers.ts'
 import { initRepo } from '@gouda/server/test/repos.ts'
@@ -9,8 +11,23 @@ import { bootService, type TestService } from '@gouda/server/testkit'
 import { MAX_LOCAL_FILE_BYTES, type LocalFile } from '../src/contract/editor.ts'
 import { editorPlugin } from '../src/server/plugin.ts'
 
+/** Runs just before the route opens a file, standing in for another process changing it. */
+let beforeOpen: ((path: string) => void) | null = null
+
+vi.mock('node:fs/promises', async (original) => {
+  const fs = await original<typeof import('node:fs/promises')>()
+  const open: typeof fs.open = (path, ...rest) => {
+    beforeOpen?.(String(path))
+    return fs.open(path, ...rest)
+  }
+  return { ...fs, open, default: { ...fs, open } }
+})
+
 let svc: TestService
-afterEach(async () => svc?.close())
+afterEach(async () => {
+  beforeOpen = null
+  await svc?.close()
+})
 
 async function setup() {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'gouda-home-')))
@@ -96,4 +113,24 @@ test.skipIf(process.getuid?.() === 0)('a file without read permission says so', 
   writeFileSync(path, 'secret')
   chmodSync(path, 0o000)
   expect(await peek(path)).toMatchObject({ status: 403, body: { error: 'unreadable' } })
+})
+
+test('a file swapped for a pipe just before it opens is refused rather than waited on', async () => {
+  const { scratch, peek } = await setup()
+  const path = join(scratch, 'query.sql')
+  beforeOpen = (opened) => {
+    if (opened !== path) return
+    rmSync(path)
+    execFileSync('mkfifo', [path])
+  }
+  const read = peek(path)
+  try {
+    expect(await Promise.race([read, sleep(2000).then(() => 'still waiting')])).toMatchObject({ status: 422, body: { error: 'not_a_file' } })
+  } finally {
+    // A read stuck on the pipe is let go, so the service can close.
+    try {
+      closeSync(openSync(path, constants.O_WRONLY | constants.O_NONBLOCK))
+    } catch {}
+    await read
+  }
 })

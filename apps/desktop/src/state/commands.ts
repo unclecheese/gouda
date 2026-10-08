@@ -1,13 +1,16 @@
 import type { Project, Worktree } from '@gouda/protocol/domain.ts'
+import { agentCommands } from '@gouda/plugin-agents/client/commands.ts'
+import { editorCommands } from '@gouda/plugin-editor/client/commands.ts'
+import { githubCommands } from '@gouda/plugin-github/client/commands.ts'
+import { notesCommands } from '@gouda/plugin-notes/client/commands.ts'
 import type { Command } from '@gouda/ui/palette/commands.ts'
 import { SECTIONS } from '../shell/SectionsRail.tsx'
 import { shownTool, TOOLS } from '../shell/ToolsRail.tsx'
 import type { App, ShellContext } from './app.tsx'
+import { findInFiles, openInEditor } from './editor.ts'
 import { canStartSession, endSession, startSession } from './sessions.ts'
 import { archiveWorktree } from './worktrees.ts'
 import type { ToolId } from './ui.ts'
-
-const TOOL_SHORTCUTS: Partial<Record<ToolId, string>> = { editor: '⌘⇧E', database: '⌘⇧J' }
 
 /** Tools whose plugin contributes its own Open command. */
 const PLUGIN_OPENED: ReadonlySet<ToolId> = new Set(['pr', 'notes', 'context'])
@@ -20,7 +23,6 @@ export function coreCommands(): Command<ShellContext>[] {
       id: 'new-session',
       title: 'New session',
       keywords: ['claude', 'agent'],
-      shortcut: '⌘T',
       when: (ctx) => canStartSession(ctx.worktree),
       run: (ctx) => startSession(ctx.app, ctx.worktree!),
     },
@@ -37,7 +39,6 @@ export function coreCommands(): Command<ShellContext>[] {
       id: 'close-session',
       title: 'Close session',
       keywords: ['claude', 'agent'],
-      shortcut: '⌘W',
       when: (ctx) => ctx.session != null,
       run: (ctx) => endSession(ctx.app, ctx.session!.id),
     },
@@ -46,7 +47,6 @@ export function coreCommands(): Command<ShellContext>[] {
       id: `tool.${tool.id}`,
       title: `Open ${tool.label}`,
       keywords: ['tool'],
-      shortcut: TOOL_SHORTCUTS[tool.id],
       when: (ctx) => ctx.worktree != null && !tool.hidden?.(ctx.app) && tool.unavailable?.(ctx.app) == null,
       run: (ctx) => ctx.app.setUi({ tool: tool.id, section: null }),
     })),
@@ -80,7 +80,6 @@ export function coreCommands(): Command<ShellContext>[] {
       id: 'settings',
       title: 'Open settings',
       keywords: ['preferences'],
-      shortcut: '⌘,',
       run: (ctx) => ctx.app.setUi('settingsOpen', true),
     },
     {
@@ -90,6 +89,27 @@ export function coreCommands(): Command<ShellContext>[] {
       when: (ctx) => ctx.project != null,
       run: (ctx) => ctx.app.setUi('projectSettingsId', ctx.project!.id),
     },
+  ]
+}
+
+/** The palette commands the Editor, agents, notes and github plugins bring, wired to the shell. */
+export function pluginCommands(app: App): Command<ShellContext>[] {
+  return [
+    ...editorCommands<ShellContext>({
+      api: app.api,
+      open: (ctx, path) => openInEditor(ctx.app, { path }),
+      find: (ctx, query) => findInFiles(ctx.app, query),
+    }),
+    ...agentCommands<ShellContext>({
+      api: app.api,
+      openContext: (ctx) => ctx.app.setUi({ tool: 'context', section: null }),
+      notify: (message) => app.notify('info', message),
+    }),
+    ...notesCommands<ShellContext>({ open: (ctx) => ctx.app.setUi({ tool: 'notes', section: null }) }),
+    ...githubCommands<ShellContext>({
+      linked: (ctx) => ctx.app.data.prs[ctx.worktree!.id] != null,
+      open: (ctx) => ctx.app.setUi({ tool: 'pr', section: null }),
+    }),
   ]
 }
 
@@ -126,11 +146,15 @@ export function shellContext(app: App): ShellContext {
   return { app, project: app.project(), worktree: app.worktree(), session: app.session(), tool: shownTool(app).id }
 }
 
-/** Runs the palette action `id` outside the palette, as a shortcut does: not when it's hidden, and a failure toasts. */
+/**
+ * Runs the palette command `id` outside the palette, as a shortcut does: not when it's hidden, and a
+ * failure toasts. A group or a search opens the palette at its frame.
+ */
 export async function runCommand(app: App, id: string): Promise<void> {
   const command = app.commands.commands().find((c) => c.id === id)
   const ctx = shellContext(app)
-  if (command?.kind !== 'action' || command.when?.(ctx) === false) return
+  if (!command || command.when?.(ctx) === false) return
+  if (command.kind !== 'action') return void app.setUi('palette', { at: id })
   try {
     await command.run(ctx)
   } catch (error) {

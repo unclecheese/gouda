@@ -19,6 +19,9 @@ const PATH = new RegExp(
   'gu',
 )
 
+/** Whether `path` stands on its own, absolute or from the home folder, rather than relative to a worktree. */
+export const isAbsolute = (path: string) => path.startsWith('/') || path.startsWith('~/')
+
 /** Every file path mentioned in `text`, in order. */
 export function findFileRefs(text: string): FileRef[] {
   const refs: FileRef[] = []

@@ -1,5 +1,5 @@
-import type { Stats } from 'node:fs'
-import { open, realpath, stat } from 'node:fs/promises'
+import { constants, type Stats } from 'node:fs'
+import { open, realpath } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { badRequest, HttpError, notFound } from '@gouda/server/http.ts'
 import { MAX_LOCAL_FILE_BYTES, type LocalFile } from '../contract/editor.ts'
@@ -16,7 +16,6 @@ const failure = (error: unknown) => {
   return error
 }
 
-/** Checked before opening as well as after, since opening a pipe would wait for a writer. */
 const regular = (stats: Stats) => {
   if (stats.isDirectory()) throw new HttpError(422, 'not_a_file', 'This is a folder, not a file.')
   if (!stats.isFile()) throw new HttpError(422, 'not_a_file', "This isn't a regular file.")
@@ -37,10 +36,8 @@ export async function readLocalFile(asked: string, home: string, roots: Worktree
   const realPath = await realpath(path).catch((error) => {
     throw failure(error)
   })
-  regular(await stat(realPath).catch((error) => {
-    throw failure(error)
-  }))
-  const handle = await open(realPath, 'r').catch((error) => {
+  // Without O_NONBLOCK, opening a pipe would wait for a writer; what was opened is checked after.
+  const handle = await open(realPath, constants.O_RDONLY | constants.O_NONBLOCK).catch((error) => {
     throw failure(error)
   })
   try {

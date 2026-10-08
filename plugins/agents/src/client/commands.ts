@@ -24,7 +24,6 @@ export function agentCommands<C extends CommandContext>(deps: {
       id: OPEN_CONTEXT,
       title: 'Open Context',
       keywords: ['tool', 'claude'],
-      shortcut: '⌘⇧X',
       when: (ctx) => ctx.worktree != null,
       run: (ctx) => deps.openContext(ctx),
     },

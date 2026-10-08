@@ -1,9 +1,8 @@
-import { onCleanup, Show } from 'solid-js'
+import { Show } from 'solid-js'
 import { EmptyState } from '@gouda/ui/kit.tsx'
-import { githubCommands } from '@gouda/plugin-github/client/commands.ts'
 import { PullRequestView } from '@gouda/plugin-github/client/pr/PullRequestView.tsx'
 import { openExternal } from '../state/dialogs.ts'
-import { useApp, type ShellContext } from '../state/app.tsx'
+import { useApp } from '../state/app.tsx'
 import { openInEditor } from '../state/editor.ts'
 
 export function PullRequest() {
@@ -28,13 +27,4 @@ export function PullRequest() {
       )}
     </Show>
   )
-}
-
-export function PullRequestCommands() {
-  const app = useApp()
-  onCleanup(app.commands.register(...githubCommands<ShellContext>({
-    linked: (ctx) => ctx.app.data.prs[ctx.worktree!.id] != null,
-    open: (ctx) => ctx.app.setUi({ tool: 'pr', section: null }),
-  })))
-  return null
 }

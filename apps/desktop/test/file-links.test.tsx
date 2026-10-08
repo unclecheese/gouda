@@ -56,6 +56,17 @@ test('worktree-relative paths are linked only when the worktree has that file', 
   expect(document.querySelector('.agent-text')!.textContent).toContain('src/missing.ts')
 })
 
+test('raw links in the text cannot smuggle a peek target past their href', async () => {
+  mount('See <a href="#" data-path="/etc/passwd">src/a.ts</a> and <a href="/code/alpha/src/a.ts" data-line="4" data-end-line="5">a.ts</a>.')
+  await waitFor(() => expect(links().length).toBe(2))
+  expect(links().map((a) => [a.textContent, a.dataset.path ?? null, a.dataset.line ?? null, a.dataset.endLine ?? null])).toEqual([
+    ['src/a.ts', null, null, null],
+    ['a.ts', '/code/alpha/src/a.ts', null, null],
+  ])
+  fireEvent.click(links()[0]!)
+  expect(screen.queryByRole('complementary', { name: 'File peek' })).toBeNull()
+})
+
 test('a line range opens the peek with those lines highlighted, and they stay highlighted through a reload', async () => {
   const fake = mount('Look at `src/a.ts:3-4`.')
   await waitFor(() => expect(links().length).toBe(1))

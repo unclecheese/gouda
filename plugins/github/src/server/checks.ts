@@ -27,7 +27,8 @@ export function checkStates(checks: readonly Check[], headSha: string | null): C
   }
 }
 
-const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
+/** `n` and `noun`, plural unless `n` is 1. */
+export const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
 
 /** A pull request's checks as Claude reads them: those that finished red and those still running, called out ahead of those that passed. */
 export function checksReport(number: number, checks: readonly Check[], headSha: string | null): string {

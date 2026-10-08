@@ -17,3 +17,15 @@ export function fuzzyScore(query: string, text: string): number | null {
   }
   return score
 }
+
+/** The items with a text matching `query`, best first by their best-scoring text, ties in their order. */
+export function rankBy<T>(items: readonly T[], text: (item: T) => string | readonly string[], query: string): T[] {
+  return items
+    .flatMap((item, at) => {
+      const texts = text(item)
+      const scores = (typeof texts === 'string' ? [texts] : texts).map((t) => fuzzyScore(query, t)).filter((score) => score !== null)
+      return scores.length ? [{ item, at, score: Math.max(...scores) }] : []
+    })
+    .sort((a, b) => b.score - a.score || a.at - b.at)
+    .map(({ item }) => item)
+}

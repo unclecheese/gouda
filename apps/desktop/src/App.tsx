@@ -1,9 +1,5 @@
 import { listen } from '@tauri-apps/api/event'
 import { onCleanup, onMount, Show } from 'solid-js'
-import { OPEN_CONTEXT } from '@gouda/plugin-agents/client/commands.ts'
-import { GO_TO_FILE } from '@gouda/plugin-editor/client/commands.ts'
-import { OPEN_PULL_REQUEST } from '@gouda/plugin-github/client/commands.ts'
-import { OPEN_NOTES } from '@gouda/plugin-notes/client/commands.ts'
 import { closeFocusedTab } from '@gouda/plugin-editor/client/session.ts'
 import { Button, EmptyState, Spinner } from '@gouda/ui/kit.tsx'
 import { useService } from './api/service.tsx'
@@ -11,6 +7,7 @@ import { AppProvider, useApp } from './state/app.tsx'
 import { Shell } from './shell/Shell.tsx'
 import { findInFiles } from './state/editor.ts'
 import { runCommand } from './state/commands.ts'
+import { shortcutCommand, shortcutOf, type Shortcut } from './state/shortcuts.ts'
 
 export function App() {
   const service = useService()
@@ -42,22 +39,6 @@ export function App() {
   )
 }
 
-type Shortcut = 'palette' | 'settings' | 'new-session' | 'close-session' | 'notes' | 'pull-request' | 'context' | 'editor' | 'database' | 'go-to-file' | 'find-in-files'
-
-const KEYS: Record<string, Shortcut> = { k: 'palette', ',': 'settings', t: 'new-session', w: 'close-session', '⇧d': 'notes', '⇧r': 'pull-request', '⇧x': 'context', '⇧e': 'editor', '⇧j': 'database', p: 'go-to-file', '⇧f': 'find-in-files' }
-
-/** The palette action each shortcut runs, so a shortcut and its palette entry are one action. */
-const COMMANDS: Record<Exclude<Shortcut, 'palette' | 'go-to-file' | 'find-in-files'>, string> = {
-  settings: 'settings',
-  'new-session': 'new-session',
-  'close-session': 'close-session',
-  notes: OPEN_NOTES,
-  'pull-request': OPEN_PULL_REQUEST,
-  context: OPEN_CONTEXT,
-  editor: 'tool.editor',
-  database: 'tool.database',
-}
-
 /** ⌘ shortcuts. In the app they arrive from the native menu; in a plain browser, from keydown. */
 function Shortcuts() {
   const app = useApp()
@@ -65,15 +46,11 @@ function Shortcuts() {
     if (document.querySelector('.g-overlay')) return
     if (shortcut === 'palette') app.setUi('palette', { at: null })
     else if (shortcut === 'find-in-files') findInFiles(app)
-    else if (shortcut === 'go-to-file') {
-      const worktree = app.worktree()
-      if (worktree && !worktree.archivedAt) app.setUi('palette', { at: GO_TO_FILE })
-    }
     else if (shortcut === 'close-session' && app.ui.tool === 'editor') closeFocusedTab()
-    else if (shortcut !== 'close-session' || app.ui.tool === 'agent') void runCommand(app, COMMANDS[shortcut])
+    else if (shortcut !== 'close-session' || app.ui.tool === 'agent') void runCommand(app, shortcutCommand(shortcut)!)
   }
   const onKey = (event: KeyboardEvent) => {
-    const shortcut = event.metaKey ? KEYS[event.shiftKey ? `⇧${event.key.toLowerCase()}` : event.key] : undefined
+    const shortcut = shortcutOf(event)
     if (!shortcut) return
     event.preventDefault()
     run(shortcut)

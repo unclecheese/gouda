@@ -3,6 +3,7 @@ import type { PullRequest, Worktree } from '@gouda/protocol/domain.ts'
 import type { ContextSection } from '@gouda/plugin-agents/server/context.ts'
 import type { LineRange } from '@gouda/plugin-editor/contract/markers.ts'
 import type { LineMarkerProvider } from '@gouda/plugin-editor/server/plugin.ts'
+import { HttpError } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { AgentTool } from '@gouda/plugin-agents/server/tools.ts'
 import type { DevicePoll, PullDetail, PullFiles } from '../contract.ts'
@@ -39,10 +40,6 @@ export type GitHubPlugin = ServerPlugin & {
   lineMarkers: LineMarkerProvider
   /** Claude's tools for reading the worktree's pull request. */
   agentTools: AgentTool[]
-  /** The worktree's pull request, read fresh from GitHub (the mirror answers when it can't be reached), or null when it has none. */
-  pullDetail(worktreeId: string): Promise<WorktreePull<PullDetail> | null>
-  /** The files the worktree's pull request changes, with their patches, or null when it has none. */
-  pullFiles(worktreeId: string): Promise<WorktreePull<PullFiles> | null>
   /** The worktree's pull request checks, read fresh from GitHub, or null when it has no pull request. */
   checkStates(worktreeId: string): Promise<CheckStates | null>
 }
@@ -59,10 +56,11 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
     contextSection: pullRequestSection((worktree) => pullFor?.(worktree) ?? null),
     lineMarkers: { kind: 'pull-request', ranges: async (worktree, path) => (await markersFor?.(worktree, path)) ?? [] },
     agentTools: pullRequestTools({ pullDetail, pullFiles }),
-    pullDetail,
-    pullFiles,
     checkStates: async (worktreeId) => {
-      const pull = await pullDetail(worktreeId).catch(() => null)
+      const pull = await pullDetail(worktreeId).catch((error: unknown) => {
+        if (error instanceof HttpError && error.code === 'pull_not_found') return null
+        throw error
+      })
       return pull ? checkStates(pull.checks, pull.pull?.headSha ?? null) : null
     },
     init(ctx) {
@@ -121,7 +119,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         const found = linkedTo(worktreeId)
         if (!found) return null
         const { link, repo } = found
-        return { ...(await pulls.files(repo, link.number)), number: link.number, url: link.url }
+        return { ...(await pulls.files(repo, link.number, { force: true })), number: link.number, url: link.url }
       }
       const announce = () => ctx.events.publish('github:account', accounts.account())
 

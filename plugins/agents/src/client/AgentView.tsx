@@ -1,13 +1,12 @@
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js'
 import type { Session } from '@gouda/protocol/domain.ts'
-import type { LocalFile } from '@gouda/plugin-editor/contract/editor.ts'
 import { Button, EmptyState } from '@gouda/ui/kit.tsx'
 import type { AgentCommand, AgentEventRecord, RequestResolution } from '../contract/events.ts'
 import { answerRequest, type AgentsApi } from './api.ts'
 import { Composer } from './Composer.tsx'
 import type { Drafts } from './drafts.ts'
 import { FilePeek } from './FilePeek.tsx'
-import type { Peek, PeekTarget } from './peek.ts'
+import type { PeekControls } from './peek.ts'
 import { SessionTabs } from './SessionTabs.tsx'
 import { Transcript } from './Transcript.tsx'
 import type { Transcripts } from './transcripts.ts'
@@ -29,21 +28,8 @@ export function AgentView(props: {
   onClose(id: string): void
   onOpenOrigin?(session: Session): void
   onError(error: unknown): void
-  /** The file the worktree's File peek shows, if it's open. */
-  peek: Peek | null
-  onPeek(target: PeekTarget): void
-  onClosePeek(): void
-  onReloadPeek(): void
-  onPeekBack(): void
-  onPeekForward(): void
-  /** Reads a file for the peek by absolute or `~/` path. */
-  readFile(path: string): Promise<LocalFile>
-  /** Opens a file in the worktree, by its relative path, in the Editor. */
-  onOpenInEditor(path: string, line?: number): void
-  onReveal(path: string): void
-  /** The peek's width in pixels on this device, or null for the default. */
-  peekWidth: number | null
-  onPeekWidth(width: number): void
+  /** The worktree's File peek. */
+  peek: PeekControls
   onOpenUrl(url: string): void
 }) {
   const active = createMemo(() => props.sessions.find((s) => s.id === props.activeId) ?? props.sessions[0] ?? null)
@@ -115,26 +101,11 @@ export function AgentView(props: {
                 files={props.worktreeFiles}
                 records={props.transcripts.records(session.id)}
                 onAnswer={answer}
-                onPeek={props.onPeek}
+                onPeek={props.peek.open}
                 onOpenUrl={props.onOpenUrl}
               />
-              <Show when={props.peek}>
-                {(peek) => (
-                  <FilePeek
-                    peek={peek()}
-                    worktreeId={props.worktreeId}
-                    read={props.readFile}
-                    onOpenInEditor={props.onOpenInEditor}
-                    onClose={props.onClosePeek}
-                    onReload={props.onReloadPeek}
-                    onBack={props.onPeekBack}
-                    onForward={props.onPeekForward}
-                    onReveal={props.onReveal}
-                    written={written()}
-                    width={props.peekWidth}
-                    onResize={props.onPeekWidth}
-                  />
-                )}
+              <Show when={props.peek.current()}>
+                {(peek) => <FilePeek peek={peek()} controls={props.peek} worktreeId={props.worktreeId} written={written()} />}
               </Show>
             </div>
             <Composer

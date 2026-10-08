@@ -102,6 +102,17 @@ test('checkStates is null only without a pull request, and a pull request with n
   expect(await linked.github.checkStates(linked.worktree.id)).toEqual({ headSha: 'abc123', count: 0, failing: '', failed: '', pending: '' })
 })
 
+test('checkStates is null when GitHub can’t find the pull request, and fails when GitHub can’t be read', async () => {
+  const { worktree, github } = await setup()
+  expect(await github.checkStates(worktree.id)).toBeNull()
+
+  setChecks([checkRun('test', 'SUCCESS')])
+  env.gh.state.failures.push({ path: '/graphql', status: 502 })
+  await expect(github.checkStates(worktree.id)).rejects.toMatchObject({ code: 'github_unavailable' })
+  env.gh.state.validToken = 'revoked'
+  await expect(github.checkStates(worktree.id)).rejects.toMatchObject({ code: 'reauth' })
+})
+
 test('a checks-green step passes when the pull request is green', async () => {
   const { worktree } = await setup()
   setChecks([checkRun('test', 'SUCCESS')])
