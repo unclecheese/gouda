@@ -46,6 +46,7 @@ export function commandStep(services: () => CommandStepServices | null): StepKin
       label: 'Run a command',
       description: 'Run one shell command in the worktree and hand its output to the next step.',
       icon: 'terminal',
+      body: 'command',
       fields: [
         { id: 'command', label: 'Command', type: 'textarea', required: true, templates: true, placeholder: 'pnpm test', hint: 'Run with your login shell in the worktree.' },
         { id: 'timeoutMs', label: 'Timeout', type: 'number', min: MIN_COMMAND_TIMEOUT_MS, max: MAX_COMMAND_TIMEOUT_MS, hint: `Milliseconds. Defaults to ${COMMAND_TIMEOUT_MS}.` },

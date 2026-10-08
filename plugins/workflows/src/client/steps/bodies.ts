@@ -1,8 +1,8 @@
-// What a step's detail shows under its header, by kind. A kind without a body of its own shows its
-// output as JSON.
+// What a step's detail shows under its header, by the body its kind asks for. A kind that asks for
+// none shows its output as JSON.
 import type { Component, JSX } from 'solid-js'
 import type { Session } from '@gouda/protocol/domain.ts'
-import type { WorkflowRunDetail, WorkflowStep } from '../../contract.ts'
+import type { StepBodyHint, WorkflowRunDetail, WorkflowStep } from '../../contract.ts'
 import type { WorkflowsApi } from '../api.ts'
 import { AgentBody } from './AgentBody.tsx'
 import { CommandBody } from './CommandBody.tsx'
@@ -31,14 +31,12 @@ export type StepBodyProps = {
   onError(error: unknown): void
 }
 
-const BODIES: Record<string, Component<StepBodyProps>> = {
+const BODIES: Record<StepBodyHint, Component<StepBodyProps>> = {
   agent: AgentBody,
-  decide: AgentBody,
-  'ci-loop': AgentBody,
-  'terminal:command': CommandBody,
-  'database:query': QueryBody,
-  'database:generate': QueryBody,
-  'gate-human': GateBody,
+  command: CommandBody,
+  query: QueryBody,
+  gate: GateBody,
+  output: OutputBody,
 }
 
-export const stepBody = (kind: string): Component<StepBodyProps> => BODIES[kind] ?? OutputBody
+export const stepBody = (hint: StepBodyHint | undefined): Component<StepBodyProps> => BODIES[hint ?? 'output'] ?? OutputBody

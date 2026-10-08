@@ -2,6 +2,7 @@ import { createEffect, createSignal, For, on, onCleanup, Show } from 'solid-js'
 import { Alert, Badge, Button, Icon, IconButton, StatusDot } from '@gouda/ui/kit.tsx'
 import type { LoadedWorkflow, WorkflowLayer, WorkflowListing, WorkflowRun, WorkflowRunDetail, WorkflowValue } from '../contract.ts'
 import { errorText, type WorkflowsApi } from './api.ts'
+import { pressable } from './pressable.ts'
 import { ago, statusLabel, statusTone } from './run-display.ts'
 import { StartDialog } from './StartDialog.tsx'
 import { rememberRun } from './view-state.ts'
@@ -135,13 +136,7 @@ export function WorkflowsSection(props: {
             <ul class="workflows-rows" aria-label="Recent runs">
               <For each={recent()}>
                 {(run) => (
-                  <li
-                    class="workflows-row workflows-recent"
-                    role="button"
-                    tabindex="0"
-                    onClick={() => open(run)}
-                    onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && open(run)}
-                  >
+                  <li class="workflows-row workflows-recent" {...pressable(() => open(run))}>
                     <StatusDot tone={statusTone(run.status)} title={statusLabel(run.status)} />
                     <span class="workflows-row-name">{run.name}</span>
                     <span class="workflows-row-meta">

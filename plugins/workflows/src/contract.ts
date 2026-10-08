@@ -101,12 +101,16 @@ export type StepField = {
   templates?: boolean
 }
 
+export type StepBodyHint = 'command' | 'query' | 'agent' | 'gate' | 'output'
+
 export type StepKindDescription = {
   label: string
   description: string
   icon: string
   /** True for a kind that runs an agent, and so may take `inputs`. */
   runsAgent?: boolean
+  /** How the renderer draws the step's detail. Without one it shows the step's output. */
+  body?: StepBodyHint
   fields: StepField[]
   output: { description: string; schema?: object }
 }

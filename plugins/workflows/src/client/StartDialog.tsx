@@ -1,7 +1,7 @@
 import { createSignal, For, Match, Show, Switch } from 'solid-js'
 import { Alert, Button, Dialog, Field, TextInput } from '@gouda/ui/kit.tsx'
 import type { LoadedWorkflow, WorkflowInput, WorkflowValue } from '../contract.ts'
-import { errorText } from './api.ts'
+import { dialogSubmit } from './dialog-submit.ts'
 
 // What a field holds while it is edited: the text typed, the index of the chosen enum value
 // ('' for none), or whether a checkbox is ticked.
@@ -32,8 +32,7 @@ export function StartDialog(props: {
   const inputs = () => props.workflow.inputs ?? []
   const [drafts, setDrafts] = createSignal<Record<string, Draft>>(Object.fromEntries(inputs().map((input) => [input.name, initialDraft(input)])))
   const [touched, setTouched] = createSignal<ReadonlySet<string>>(new Set())
-  const [busy, setBusy] = createSignal(false)
-  const [error, setError] = createSignal<string | null>(null)
+  const { busy, error, submit: run } = dialogSubmit(() => props.onClose())
 
   const parsed = (input: WorkflowInput) => parseDraft(input, drafts()[input.name] ?? '')
   const missing = (input: WorkflowInput) => !!input.required && parsed(input).value === undefined && !parsed(input).error
@@ -52,16 +51,7 @@ export function StartDialog(props: {
       const { value } = parsed(input)
       if (value !== undefined) values[input.name] = value
     }
-    setBusy(true)
-    setError(null)
-    try {
-      await props.start(values)
-      props.onClose()
-    } catch (e) {
-      setError(errorText(e))
-    } finally {
-      setBusy(false)
-    }
+    await run(() => props.start(values))
   }
 
   const label = (input: WorkflowInput) => `${input.label ?? input.name}${input.required ? ' *' : ''}`

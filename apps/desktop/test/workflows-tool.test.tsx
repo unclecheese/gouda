@@ -35,7 +35,11 @@ const detail = (summary: WorkflowRun, steps: WorkflowStep[]): WorkflowRunDetail 
   ...summary, def: { formatVersion: 1, name: summary.name, steps: [] }, inputs: {}, deadlineAt: null, steps,
 })
 const catalog: WorkflowCatalog = {
-  kinds: [{ id: 'terminal:command', pluginId: 'terminal', describe: { label: 'Run a command', description: '', icon: 'terminal', fields: [], output: { description: '' } } }],
+  kinds: [
+    { id: 'terminal:command', pluginId: 'terminal', describe: { label: 'Run a command', description: '', icon: 'terminal', body: 'command', fields: [], output: { description: '' } } },
+    { id: 'database:query', pluginId: 'database', describe: { label: 'Run a query', description: '', icon: 'database', body: 'query', fields: [], output: { description: '' } } },
+    { id: 'database:generate', pluginId: 'database', describe: { label: 'Generate and run a query', description: '', icon: 'database', body: 'query', fields: [], output: { description: '' } } },
+  ],
 }
 
 function mount(routes: Record<string, unknown>, tool = 'workflows') {
@@ -229,6 +233,29 @@ test('an agent step shows its Claude session live, and opens it in the Agent too
   await waitFor(() => expect(document.querySelector('.tool[title="Agent"]')!.hasAttribute('data-active')).toBe(true))
   const selected = document.querySelector('.tabstrip .tab[aria-selected="true"]')!
   expect(selected.querySelector('.tab-name')!.textContent).toBe('Plan · Ship it')
+})
+
+test('an agent step whose turn waits on a permission reads Needs you, and the transcript answers it', async () => {
+  const live = run('r2', 'Ship it', { status: 'running' })
+  const fake = mount({
+    '/v1/workflow-runs/worktrees': ['w1'],
+    '/v1/worktrees/w1/workflow-runs': [live],
+    '/v1/workflow-runs/r2': detail(live, [step('plan', { kind: 'agent', status: 'running', createdAt: Date.now() - 2_000 })]),
+    '/v1/sessions': [session('s1', { title: 'Plan · Ship it', state: 'needs_input', origin: { kind: 'workflow', runId: 'r2', stepId: 'plan' } })],
+    '/v1/sessions/s1/events': [{
+      sessionId: 's1', seq: 1, at: started,
+      event: { type: 'request', requestId: 'perm-1', kind: 'permission', title: 'Run rm -rf build', options: [{ id: 'allow', label: 'Allow', kind: 'allow_once' }, { id: 'reject', label: 'Reject', kind: 'reject_once' }] },
+    }],
+    '/v1/sessions/s1/commands': [],
+    'POST /v1/sessions/s1/requests/perm-1': { ok: true },
+  })
+  await waitFor(() => expect(metas('Workflow steps')[0]).toMatch(/^Needs you/))
+  expect(document.querySelector('.workflows-step-meta')!.textContent).toMatch(/^Needs you · /)
+  expect(screen.getByRole('button', { name: 'Stop step' })).toBeTruthy()
+
+  const body = document.querySelector<HTMLElement>('.workflows-agent')!
+  fireEvent.click(await within(body).findByRole('button', { name: /Allow/ }))
+  await waitFor(() => expect(fake.calls.filter((call) => call.path === '/v1/sessions/s1/requests/perm-1').map((call) => call.body)).toEqual([{ optionId: 'allow' }]))
 })
 
 test('a decision’s untaken branch reads Skipped, and the decision shows the session that chose', async () => {

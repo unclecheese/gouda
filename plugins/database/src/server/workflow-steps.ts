@@ -87,6 +87,7 @@ export function queryStep(services: () => DatabaseStepServices | null): StepKind
       label: 'Run a query',
       description: 'Run a saved query or SQL against the worktree’s database and hand the rows on.',
       icon: 'database',
+      body: 'query',
       fields: [
         { id: 'savedQuery', label: 'Saved query', type: 'text', hint: 'The name of one of the project’s saved queries. One of a saved query and SQL, not both.' },
         { id: 'sql', label: 'SQL', type: 'textarea', templates: true, placeholder: 'SELECT count(*) FROM orders' },
@@ -116,6 +117,7 @@ export function generateStep(services: () => DatabaseStepServices | null): StepK
       label: 'Generate and run a query',
       description: 'Describe the query in words, let Claude write the SQL, then run it against the worktree’s database.',
       icon: 'database',
+      body: 'query',
       fields: [
         { id: 'prompt', label: 'Prompt', type: 'prompt', required: true, placeholder: 'the ten most recent orders with the customer’s email' },
         MAX_ROWS_FIELD,

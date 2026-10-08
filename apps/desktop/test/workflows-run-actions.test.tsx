@@ -71,10 +71,17 @@ test('a live run can be cancelled from its footer, after a confirm', async () =>
   expect(screen.getByText('This step was cancelled')).toBeTruthy()
 })
 
-test('a running step can be stopped on its own', async () => {
+test('a running step can be stopped on its own, which fails it for a retry', async () => {
   const fake = mount(run('running'), [step('build', { status: 'done' }), step('test', { idx: 1, status: 'running' })])
   fireEvent.click(await screen.findByRole('button', { name: 'Stop step' }))
   await waitFor(() => expect(posts(fake)).toEqual([['/v1/workflow-runs/r1/kill', { stepId: 'test' }]]))
+
+  fake.routes['/v1/worktrees/w1/workflow-runs'] = [run('failed')]
+  fake.routes['/v1/workflow-runs/r1'] = detail(run('failed'), [step('build', { status: 'done' }), step('test', { idx: 1, status: 'failed', error: 'Stopped.' })])
+  fake.emit('workflows:step-changed', { runId: 'r1', stepId: 'test', status: 'failed' })
+  await screen.findByText('This step failed')
+  expect(screen.getByText('Stopped.')).toBeTruthy()
+  expect(button('Retry')).toBeTruthy()
 
   fireEvent.click(screen.getByText('Step build'))
   await waitFor(() => expect(document.querySelector('.workflows-step-name')!.textContent).toBe('Step build'))
