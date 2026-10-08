@@ -18,7 +18,7 @@ import { pullRequestRanges, type PullPatch } from './line-markers.ts'
 import { PrMirror } from './mirror.ts'
 import { filesResource, PullService, type WorktreePull } from './pulls.ts'
 import { actionsRoutes, pullRoutes, repoRoutes } from './routes.ts'
-import { discoveredPull, linkPulls, PrLinks } from './pr-sync.ts'
+import { discoveredPull, linkPulls, PrLinks, pullRequestRef } from './pr-sync.ts'
 import { pullRequestTools } from './tools.ts'
 
 const DEFAULT_CLIENT_ID = 'Ov23liRC5Y5yDF7BTSeg'
@@ -70,7 +70,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       if (!detail || !pull?.headSha) return null
       const settled = settledChecks(detail.checks)
       if (!settled) return null
-      const pr = { number: detail.number, title: pull.title, url: detail.url, base: pull.baseRef, head: pull.headRef ?? '', headSha: pull.headSha }
+      const pr = pullRequestRef({ number: detail.number, title: pull.title, url: detail.url, base: pull.baseRef, head: pull.headRef, headSha: pull.headSha })
       return { worktreeId, pr, headSha: pull.headSha, ...settled }
     },
   })

@@ -1,3 +1,4 @@
+import type { ChecksSettled, PrLinked } from '@gouda/plugin-github/contract.ts'
 import type { Worktree, WorktreeCreated } from '@gouda/protocol/domain.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
 import type { JsonValue, LoadedWorkflow, WorkflowListing, WorkflowTriggerOn, WorkflowTriggers, WorkflowTriggersChanged } from '../../contract.ts'
@@ -10,12 +11,6 @@ import { triggerKey, type TriggerStore } from './store.ts'
 
 /** Something that happened in a worktree that a trigger may start a run for. `subject` is what it fires for at most once. */
 export type TriggerEvent = { on: WorkflowTriggerOn; worktreeId: string; subject: string; cause: string; event: JsonValue }
-
-type PullRequest = { number: number; [field: string]: JsonValue }
-/** `github:pr-linked`, as the github plugin publishes it. */
-type PrLinked = { worktreeId: string; pr: PullRequest }
-/** `github:checks-settled`, as the github plugin publishes it. */
-type ChecksSettled = { worktreeId: string; pr: PullRequest; headSha: string; state: 'green' | 'red'; failing: JsonValue[] }
 
 /** The bus events triggers listen for. Each reads its payload, with the worktree it names, as the trigger event it is, or null when it isn't one. */
 const SOURCES: Record<string, (payload: never, worktree: Worktree) => TriggerEvent | null> = {

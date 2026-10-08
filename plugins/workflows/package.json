@@ -20,5 +20,8 @@
     "smol-toml": "^1.9.0",
     "solid-js": "catalog:",
     "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@gouda/plugin-github": "workspace:*"
   }
 }

@@ -12,8 +12,8 @@ const ownPull = (pr: RepoPull, repo: string) => sameRepo(pr.headRepo, repo) && s
 const publicPull = ({ number, title, url, state, headBranch, updatedAt }: RepoPull): PullRequest =>
   ({ number, title, url, state, headBranch, updatedAt })
 
-const pullRef = (pr: RepoPull): PullRequestRef =>
-  ({ number: pr.number, title: pr.title, url: pr.url, base: pr.baseBranch, head: pr.headBranch, headSha: pr.headSha })
+/** A pull request as the github events carry it, and nothing more. */
+export const pullRequestRef = ({ number, title, url, base, head, headSha }: PullRequestRef): PullRequestRef => ({ number, title, url, base, head, headSha })
 
 /**
  * Picks each live worktree's pull request by head branch: open first, then the most recent. Only
@@ -85,7 +85,7 @@ export class PrLinks {
         this.#ctx.worktrees.update(worktree.id, { prNumber: number })
         if (worktree.prNumber != null || !pr || !isOpen(pr) || this.#announced.get(worktree.id) === pr.number) continue
         this.#announced.set(worktree.id, pr.number)
-        opened.push({ worktreeId: worktree.id, pr: pullRef(pr) })
+        opened.push({ worktreeId: worktree.id, pr: pullRequestRef({ ...pr, base: pr.baseBranch, head: pr.headBranch }) })
       }
     }
     this.#pulls = found
