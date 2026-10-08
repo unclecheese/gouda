@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import {
   cancelledOutcome,
+  type ForEachChild,
   type ForEachOutput,
   type JsonValue,
   type LoadedWorkflow,
@@ -211,23 +212,37 @@ export class ChildRuns {
     if (!run || !step || !def || step.status !== 'waiting-children') return
     const dispatches = state.dispatches(runId, stepId)
     const children = dispatches.map((dispatch) => state.run(dispatch.childRunId))
-    if (!children.length || children.some((child) => !child || !TERMINAL_RUN.has(child.status))) return
-    const outcome = def.kind === 'for-each' ? this.#eachOutcome(dispatches, children as RunRecord[]) : this.#outcome(children[0]!)
+    const unsettled = (child: RunRecord | undefined, index: number) => (child ? !TERMINAL_RUN.has(child.status) : dispatches[index]!.state !== 'terminal')
+    if (!children.length || children.some(unsettled)) return
+    const outcome = def.kind === 'for-each'
+      ? this.#eachOutcome(run, step, dispatches, children)
+      : children[0] ? this.#outcome(children[0]) : { status: 'failed' as const, error: dispatches[0]!.error ?? 'The child run is gone.' }
     await this.#services.persist(run, step, def, outcome)
     this.#services.tick(runId)
   }
 
-  #eachOutcome(dispatches: readonly Dispatch[], children: readonly RunRecord[]): StepHandlerOutcome {
-    const listed = children.map((child, index) => ({
-      key: dispatches[index]!.itemKey!,
-      title: child.name,
-      runId: child.id,
-      worktreeId: child.worktreeId,
-      status: child.status,
-      outputs: child.outputs ?? {},
-      usage: child.usage,
-      ...(child.error ? { error: child.error } : {}),
-    }))
+  /** Each item's child as the output lists it. A dead dispatch's child failed, with the reason it's dead. */
+  #eachOutcome(run: RunRecord, step: WorkflowStep, dispatches: readonly Dispatch[], children: readonly (RunRecord | undefined)[]): StepHandlerOutcome {
+    const roster = retryRecord(step.inputs).roster ?? []
+    const usage = { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, costUsd: 0, turns: 0 }
+    const listed = children.map((child, index): ForEachChild => {
+      const dispatch = dispatches[index]!
+      if (!child) {
+        const title = roster.find((entry) => entry.key === dispatch.itemKey)?.title ?? dispatch.itemKey!
+        const error = dispatch.error ?? 'The child run is gone.'
+        return { key: dispatch.itemKey!, title, runId: dispatch.childRunId, worktreeId: dispatch.worktreeId ?? run.worktreeId, status: 'failed', outputs: {}, usage, error }
+      }
+      return {
+        key: dispatch.itemKey!,
+        title: child.name,
+        runId: child.id,
+        worktreeId: child.worktreeId,
+        status: child.status,
+        outputs: child.outputs ?? {},
+        usage: child.usage,
+        ...(child.error ? { error: child.error } : {}),
+      }
+    })
     const done = listed.filter((child) => child.status === 'done').length
     const structured = { children: listed, total: listed.length, done, failed: listed.length - done } satisfies ForEachOutput
     if (done === listed.length) return { status: 'done', structured }

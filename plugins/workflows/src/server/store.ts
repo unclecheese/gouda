@@ -92,6 +92,7 @@ const MIGRATIONS = [
   CREATE INDEX workflow_dispatches_parent ON workflow_dispatches(parent_run_id, parent_step_id);
   CREATE UNIQUE INDEX workflow_dispatches_child ON workflow_dispatches(child_run_id);`,
   `ALTER TABLE workflow_steps ADD COLUMN worktree_id TEXT;`,
+  `ALTER TABLE workflow_dispatches ADD COLUMN error TEXT;`,
 ]
 
 /** The workflows a root run's tree can start, frozen when it started, by id. */
@@ -127,7 +128,10 @@ export type NewRun = {
   trigger?: WorkflowRunTrigger
 }
 
-/** How far starting a child run has got. Each state is written before the next effect, so a restart picks up where it was. */
+/**
+ * How far starting a child run has got. Each state is written before the next effect, so a restart picks up where it was.
+ * A terminal dispatch with no child run is dead: its worktree couldn't be made, or was deleted with the run, and `error` says which.
+ */
 export type DispatchState = 'reserved' | 'worktree-ready' | 'run-started' | 'terminal'
 
 /**
@@ -144,11 +148,12 @@ export type Dispatch = {
   childRunId: string
   worktreeId: string | null
   state: DispatchState
+  error: string | null
   createdAt: number
   updatedAt: number
 }
 
-export type NewDispatch = Omit<Dispatch, 'worktreeId' | 'state' | 'createdAt' | 'updatedAt'>
+export type NewDispatch = Omit<Dispatch, 'worktreeId' | 'state' | 'error' | 'createdAt' | 'updatedAt'>
 
 /** Where a turn's spend lands: the run at the top of its tree, its run, and its step by definition id. */
 export type TurnOwner = { rootRunId: string; runId: string; stepId: string }
@@ -209,6 +214,7 @@ const toDispatch = (row: Row): Dispatch => ({
   childRunId: row.child_run_id as string,
   worktreeId: (row.worktree_id as string | null) ?? null,
   state: row.state as DispatchState,
+  error: (row.error as string | null) ?? null,
   createdAt: row.created_at as number,
   updatedAt: row.updated_at as number,
 })
@@ -252,12 +258,19 @@ const STEP_COLUMNS: Record<keyof StepPatch, [string, (value: unknown) => unknown
   worktreeId: ['worktree_id', (value) => value ?? null],
 }
 
-export type DispatchPatch = Partial<Pick<Dispatch, 'state' | 'worktreeId'>>
+export type DispatchPatch = Partial<Pick<Dispatch, 'state' | 'worktreeId' | 'error'>>
 
 const DISPATCH_COLUMNS: Record<keyof DispatchPatch, [string, (value: unknown) => unknown]> = {
   state: ['state', (value) => value],
   worktreeId: ['worktree_id', (value) => value ?? null],
+  error: ['error', (value) => value ?? null],
 }
+
+/** Why a dispatch whose child run went with its worktree is dead. */
+export const CHILD_DELETED = 'The child run’s worktree was deleted.'
+
+// A terminal dispatch whose child run isn't there, as a WHERE clause on `d`.
+const DEAD = "d.state = 'terminal' AND NOT EXISTS (SELECT 1 FROM workflow_runs r WHERE r.id = d.child_run_id)"
 
 function assignments<P extends object>(patch: P, columns: Record<keyof P, [string, (value: unknown) => unknown]>) {
   const entries = Object.entries(patch).filter(([key, value]) => value !== undefined && key in columns) as [keyof P, unknown][]
@@ -340,9 +353,25 @@ export class WorkflowStore {
     return this.#db.all('SELECT * FROM workflow_runs WHERE parent_run_id = ? ORDER BY created_at, rowid', parentRunId).map(toRun)
   }
 
-  /** Removes a worktree's runs, their steps, their turns and the dispatches they made. */
+  /**
+   * Removes a worktree's runs, their steps, their turns and the dispatches they made. A run that a run
+   * elsewhere started leaves its dispatch dead, and what its turns spent moves to the nearest run above
+   * that stays, so the tree's budgets still hold it.
+   */
   deleteRuns(worktreeId: string): void {
     this.#db.transaction(() => {
+      const doomed = new Map(this.#db.all<{ id: string; parent_run_id: string | null; parent_step_id: string | null }>(
+        'SELECT id, parent_run_id, parent_step_id FROM workflow_runs WHERE worktree_id = ?', worktreeId,
+      ).map((row) => [row.id, row]))
+      for (const run of doomed.values()) {
+        let at = run
+        while (at.parent_run_id && doomed.has(at.parent_run_id)) at = doomed.get(at.parent_run_id)!
+        if (at.parent_run_id) this.#db.run('UPDATE workflow_turns SET run_id = ?, step_id = ? WHERE run_id = ?', at.parent_run_id, at.parent_step_id, run.id)
+      }
+      this.#db.run(
+        "UPDATE workflow_dispatches SET state = 'terminal', error = ?, updated_at = ? WHERE child_run_id IN (SELECT id FROM workflow_runs WHERE worktree_id = ?)",
+        CHILD_DELETED, Date.now(), worktreeId,
+      )
       this.#db.run('DELETE FROM workflow_dispatches WHERE parent_run_id IN (SELECT id FROM workflow_runs WHERE worktree_id = ?)', worktreeId)
       this.#db.run('DELETE FROM workflow_turns WHERE run_id IN (SELECT id FROM workflow_runs WHERE worktree_id = ?)', worktreeId)
       this.#db.run('DELETE FROM workflow_steps WHERE run_id IN (SELECT id FROM workflow_runs WHERE worktree_id = ?)', worktreeId)
@@ -352,28 +381,30 @@ export class WorkflowStore {
 
   /**
    * The dispatches for the caller keys, all together, in order: for each key, the one already there when
-   * its fingerprint matches, else a new one, reserved. Null, with nothing reserved, when the new ones
-   * would take their root's tree past `limit` dispatches. Throws when a key was dispatched with different work.
+   * its fingerprint matches, else a new one, reserved. A dead one is reserved again, as a new one is.
+   * Null, with nothing reserved, when the new ones would take their root's tree past `limit` dispatches,
+   * of which a dead one isn't one. Throws when a key was dispatched with different work.
    */
   reserveDispatches(dispatches: readonly NewDispatch[], limit: number): Dispatch[] | null {
     return this.#db.transaction(() => {
       const found = dispatches.map((dispatch) => {
-        const existing = this.#db.get('SELECT * FROM workflow_dispatches WHERE caller_key = ?', dispatch.callerKey)
+        const existing = this.#db.get(`SELECT d.*, (${DEAD}) AS dead FROM workflow_dispatches d WHERE caller_key = ?`, dispatch.callerKey)
         if (!existing) return null
         const reserved = toDispatch(existing)
         if (reserved.fingerprint !== dispatch.fingerprint) throw new Error('This step already started a child run with different inputs.')
-        return reserved
+        return existing.dead ? null : reserved
       })
       const fresh = dispatches.filter((_dispatch, index) => !found[index])
       if (!fresh.length) return found as Dispatch[]
-      const taken = this.#db.get<{ count: number }>('SELECT COUNT(*) AS count FROM workflow_dispatches WHERE root_run_id = ?', fresh[0]!.rootRunId)!.count
+      const taken = this.#db.get<{ count: number }>(`SELECT COUNT(*) AS count FROM workflow_dispatches d WHERE root_run_id = ? AND NOT (${DEAD})`, fresh[0]!.rootRunId)!.count
       if (taken + fresh.length > limit) return null
       const now = Date.now()
       return dispatches.map((dispatch, index) => {
         if (found[index]) return found[index]
         this.#db.run(
           `INSERT INTO workflow_dispatches (caller_key, root_run_id, parent_run_id, parent_step_id, item_key, fingerprint, child_run_id, state, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?)
+           ON CONFLICT (caller_key) DO UPDATE SET state = 'reserved', worktree_id = NULL, error = NULL, updated_at = excluded.updated_at`,
           dispatch.callerKey, dispatch.rootRunId, dispatch.parentRunId, dispatch.parentStepId, dispatch.itemKey, dispatch.fingerprint, dispatch.childRunId, now, now,
         )
         return toDispatch(this.#db.get('SELECT * FROM workflow_dispatches WHERE caller_key = ?', dispatch.callerKey)!)

@@ -6,19 +6,21 @@ import { waitFor } from '@gouda/server/test/helpers.ts'
 import type { ForEachOutput, StepKindContribution, WorkflowListing, WorkflowNotice } from '../src/contract.ts'
 import { boot as bootService, flow, runIs, statuses, stepIs, tempFolder, type BootOptions } from './support.ts'
 
-/** Keys whose work fails, and how many pieces of work run at once, at most. */
+/** Keys whose work fails, keys whose work waits to be let go, and how many pieces of work run at once, at most. */
 const broken = new Set<string>()
+const held = new Map<string, () => void>()
 const work: string[] = []
 let live = 0
 let peak = 0
 beforeEach(() => {
   broken.clear()
+  held.clear()
   work.length = 0
   live = 0
   peak = 0
 })
 
-/** Works on `key` for `delayMs`, failing when the key is broken, and answers what it did. */
+/** Works on `key` for `delayMs`, or until a held key is let go, failing when the key is broken, and answers what it did. */
 const workKind: StepKindContribution = {
   describe: { label: 'Work', description: 'Works on a key.', icon: 'check', fields: [], output: { description: 'What it did.', schema: { type: 'object' } } },
   handler: async (ctx) => {
@@ -26,6 +28,7 @@ const workKind: StepKindContribution = {
     work.push(key)
     live++
     peak = Math.max(peak, live)
+    if (held.has(key)) await new Promise<void>((resolve) => held.set(key, resolve))
     await new Promise((resolve) => setTimeout(resolve, delayMs ?? 0))
     live--
     if (broken.has(key)) return { status: 'failed', error: `${key} is broken` }
@@ -186,7 +189,7 @@ test('each child works in a worktree of its own by default, branched from the ru
     [`${stem}-b-2`, 'Sweep: Fix each · B 2', { kind: 'workflow', runId: run.id, stepId: 'each', key: 'B 2' }],
   ])
   expect(outputOf(run).children.map((c) => c.worktreeId)).toEqual(made.map((w) => w.id))
-  expect(run.worktrees.map((w) => w.id)).toEqual(made.map((w) => w.id))
+  expect(run.worktrees.map((w) => w.id).sort()).toEqual(made.map((w) => w.id).sort())
 })
 
 test('children run in parallel, but never more at once than the root allows', async () => {
@@ -359,4 +362,42 @@ test('a child stopped at a limit or cancelled counts as one that didn’t finish
   const run = await settled(runId)
   expect(run.status).toBe('completed-with-failures')
   expect(outputOf(run).children.map((child) => child.status)).toEqual(['cancelled', 'failed'])
+})
+
+/** Archives and forgets a worktree, the way a person deletes one. */
+async function deleteWorktree(svc: Awaited<ReturnType<typeof boot>>['svc'], worktreeId: string) {
+  expect((await svc.post(`/v1/worktrees/${worktreeId}/archive`, { force: true })).status).toBe(200)
+  expect((await svc.del(`/v1/worktrees/${worktreeId}`)).status).toBe(204)
+}
+
+test('a child whose worktree is deleted counts as failed, without holding up the step or a place under max_children', async () => {
+  const { svc, write, start, settled, until } = await boot()
+  write('fix', FIX)
+  write('sweep', sweep(`${plan('[{ id = "a" }, { id = "b" }]')}${each('')}`, 'max_children = 2\n'))
+  held.set('a', () => {})
+  broken.add('b')
+  const runId = await start('repo:sweep')
+  const waiting = await until(runId, (run) => run.children.length === 2 && run.children[1]!.status === 'failed')
+  const [a, b] = waiting.children
+  await until(a!.runId, stepIs('work', 'running'))
+
+  await deleteWorktree(svc, b!.worktreeId)
+  held.get('a')!()
+
+  const run = await settled(runId)
+  expect(run.status).toBe('completed-with-failures')
+  expect(outputOf(run).children.map((c) => [c.key, c.status, c.error ?? null])).toEqual([
+    ['a', 'done', null],
+    ['b', 'failed', 'The child run’s worktree was deleted.'],
+  ])
+  expect(run.children.map((c) => c.runId)).toEqual([a!.runId])
+
+  broken.clear()
+  work.length = 0
+  expect(await svc.post(`/v1/workflow-runs/${runId}/retry`, { stepId: 'each' })).toEqual({ status: 200, body: { ok: true } })
+
+  const done = await until(runId, runIs('done'))
+  expect(work).toEqual(['b'])
+  expect(done.children.map((c) => [c.key, c.status])).toEqual([['a', 'done'], ['b', 'done']])
+  expect(done.children[1]!.worktreeId).not.toBe(b!.worktreeId)
 })

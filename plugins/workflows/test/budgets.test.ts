@@ -310,4 +310,21 @@ describe('a tree of runs', () => {
     expect(JSON.stringify(res.body)).toContain("Run 'Root' budget reached: 2 of 2 turns.")
     expect(sent(agentState)).toEqual(['echo one', 'echo two'])
   })
+
+  test('a child’s spend stays with the tree once its worktree is deleted', async () => {
+    const { svc, agentState, write, start, settled } = await boot({ agents: true, agentEnv: SPEND })
+    write('kid', flow('Kid', agentStep('b', 'fail')))
+    write('root', flow('Root', `[budget]\nmax_turns = 1\n${childStep('kid', 'kid')}isolation = "worktree"\n`))
+    const root = await settled(await start('repo:root'))
+    expect(root.status).toBe('failed')
+    const kidWorktree = root.children[0]!.worktreeId
+    expect((await svc.post(`/v1/worktrees/${kidWorktree}/archive`, { force: true })).status).toBe(200)
+    expect((await svc.del(`/v1/worktrees/${kidWorktree}`)).status).toBe(204)
+
+    const res = await svc.post(`/v1/workflow-runs/${root.id}/retry`, { stepId: 'kid' })
+
+    expect(res.status).toBe(409)
+    expect(JSON.stringify(res.body)).toContain('Run budget reached: 1 of 1 turn.')
+    expect(sent(agentState)).toEqual(['fail'])
+  })
 })
