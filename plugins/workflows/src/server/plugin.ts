@@ -12,6 +12,7 @@ import { agentStep } from './steps/agent.ts'
 import { ciLoopStep } from './steps/ci-loop.ts'
 import { decideStep } from './steps/decide.ts'
 import { humanGate } from './steps/gate.ts'
+import { ifStep } from './steps/if.ts'
 import { policyStep, type ChecksSource } from './steps/policy.ts'
 import { WorkflowStore } from './store.ts'
 
@@ -40,6 +41,7 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
   let children: ChildRuns | undefined
   const kinds = builtinStepKinds({
     'gate-human': humanGate,
+    if: ifStep,
     workflow: (ctx) => children!.runSingle(ctx),
     ...(options.github ? { 'gate-policy': policyStep(options.github) } : {}),
     ...(options.agents ? { agent: agentStep(options.agents), decide: decideStep(options.agents) } : {}),

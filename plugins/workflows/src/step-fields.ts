@@ -15,6 +15,17 @@ export const VERDICT_SCHEMA = {
   additionalProperties: true,
 }
 
+/** What `if` answers: whether its condition held, the branch that took, and the comparisons it made. */
+export const IF_SCHEMA = {
+  type: 'object',
+  properties: {
+    matched: { type: 'boolean' },
+    verdict: { type: 'string', enum: ['true', 'otherwise'] },
+    checks: { type: 'array' },
+  },
+  required: ['matched', 'verdict', 'checks'],
+}
+
 /** What a `workflow` step hands on: the child run's summary, and its named outputs on their own for bindings to read. */
 export const CHILD_RUN_SCHEMA = {
   type: 'object',
@@ -75,6 +86,15 @@ export const BUILTIN_STEP_DESCRIPTIONS: Readonly<Record<string, StepKindDescript
     slotless: true,
     fields: [{ id: 'policy', label: 'Policy', type: 'select', required: true, hint: 'The policies Gouda offers, from the catalog.' }],
     output: { description: 'Whether the policy passed, and its detail when it did not.' },
+  },
+  if: {
+    label: 'If / otherwise',
+    description: 'Check a condition over earlier values and take its true or otherwise branch, with no agent involved.',
+    icon: 'git-branch',
+    slotless: true,
+    body: 'condition',
+    fields: [],
+    output: { description: 'Whether the condition held, the branch it took, and what it compared.', schema: IF_SCHEMA },
   },
   'ci-loop': {
     label: 'Fix the checks',

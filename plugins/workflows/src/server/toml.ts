@@ -1,7 +1,7 @@
 // Workflow files: `.gouda/workflows/*.toml`, snake case, with nested typed values (a schema, a
 // typed default) as JSON in strings because TOML can't hold nulls or mixed arrays.
 import { parse } from 'smol-toml'
-import type { WorkflowBinding, WorkflowDef, WorkflowInput, WorkflowOutput, WorkflowStepDef } from '../contract.ts'
+import type { WorkflowBinding, WorkflowCondition, WorkflowDef, WorkflowInput, WorkflowOutput, WorkflowStepDef } from '../contract.ts'
 
 const str = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() ? value.trim() : undefined)
 
@@ -94,6 +94,8 @@ function parseStep(value: unknown, index: number): WorkflowStepDef {
     policy: str(raw.policy),
     maxIterations: typeof raw.max_iterations === 'number' ? raw.max_iterations : undefined,
     branches: parseBranches(raw.branches),
+    // As written, for the same reason as an output's `from`.
+    condition: raw.condition as WorkflowCondition | undefined,
     workflow: str(raw.workflow),
     // Passed through unread: `[steps.with]` belongs to whichever plugin contributed the kind.
     with: table(raw.with),

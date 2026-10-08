@@ -1,6 +1,6 @@
 // How a run and its steps read: the word per status, its tone, and elapsed time. Shared by the list
 // and the detail so the two can't disagree about what "running" looks like.
-import type { Session } from '@gouda/protocol/domain.ts'
+import type { Session, Usage } from '@gouda/protocol/domain.ts'
 import type { Tone } from '@gouda/ui/kit.tsx'
 import type { JsonValue, WorkflowRun, WorkflowRunStatus, WorkflowStep, WorkflowStepStatus } from '../contract.ts'
 import { LIVE_RUN, RETRYABLE_STEP } from '../statuses.ts'
@@ -59,6 +59,23 @@ export function stepElapsed(step: WorkflowStep, now: number): string {
   const end = isLiveStep(step) ? now : step.updatedAt
   return formatDuration(end - step.createdAt)
 }
+
+/** "980", "12k", "1.3M". */
+function formatTokens(count: number): string {
+  if (count < 1000) return String(count)
+  if (count < 999_500) return `${Math.round(count / 1000)}k`
+  return `${Number((count / 1_000_000).toFixed(1))}M`
+}
+
+/** "$0.42 · 3 turns · 12k in, 3k out", or nothing for work that never asked Claude. */
+export function formatUsage(usage: Usage): string {
+  if (!usage.turns) return ''
+  const turns = `${usage.turns} ${usage.turns === 1 ? 'turn' : 'turns'}`
+  return `$${usage.costUsd.toFixed(2)} · ${turns} · ${formatTokens(usage.inputTokens)} in, ${formatTokens(usage.outputTokens)} out`
+}
+
+/** The usage line with the cache reads it leaves out, for its tooltip. */
+export const usageDetail = (usage: Usage): string => `${formatUsage(usage)} · ${formatTokens(usage.cacheReadTokens)} cache reads`
 
 /** "now", "5m ago", "3h ago", "2d ago". */
 export function ago(at: number, now: number): string {

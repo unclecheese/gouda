@@ -1,8 +1,9 @@
 import type { StepFieldType, StepHandler, StepKindContribution, StepKindDescription, StepValidator, WorkflowCatalog, WorkflowStepDef } from '../contract.ts'
 import { BUILTIN_STEP_DESCRIPTIONS } from '../step-fields.ts'
+import { conditionProblems } from './conditions.ts'
 import { stepKindPluginId, unknownStepKind, type WorkflowValidationCatalog } from './definition.ts'
 
-export const BUILTIN_STEP_KINDS = ['agent', 'decide', 'gate-human', 'gate-policy', 'ci-loop', 'workflow'] as const
+export const BUILTIN_STEP_KINDS = ['agent', 'decide', 'if', 'gate-human', 'gate-policy', 'ci-loop', 'workflow'] as const
 export type BuiltinStepKind = (typeof BUILTIN_STEP_KINDS)[number]
 export const BUILTIN_POLICIES = ['checks-green'] as const
 
@@ -20,6 +21,20 @@ export const BUILTIN_STEP_VALIDATORS: Partial<Record<BuiltinStepKind, StepValida
       // A target has to wait on the decision, directly or through the steps between them, or it
       // would start beside it and the verdict would arrive too late to matter.
       if (!indexes.has(target)) errors.push(`${label} branch '${verdict}' has invalid target '${target}'`)
+      else if (!precedes(step.id, target)) errors.push(`${label} branch '${verdict}' target '${target}' does not wait on ${label}`)
+    }
+    return errors
+  },
+  if: (step, { label, indexes, precedes, bindingProblems }) => {
+    const errors = conditionProblems(label, step.condition, (where, binding) => bindingProblems(where, binding))
+    const branches = step.branches ?? {}
+    for (const verdict of Object.keys(branches)) {
+      if (verdict !== 'true' && verdict !== 'otherwise') errors.push(`${label} branch '${verdict}' must be 'true' or 'otherwise'`)
+    }
+    for (const verdict of ['true', 'otherwise']) {
+      const target = branches[verdict]
+      if (!target) errors.push(`${label} needs a '${verdict}' branch`)
+      else if (!indexes.has(target)) errors.push(`${label} branch '${verdict}' has invalid target '${target}'`)
       else if (!precedes(step.id, target)) errors.push(`${label} branch '${verdict}' target '${target}' does not wait on ${label}`)
     }
     return errors

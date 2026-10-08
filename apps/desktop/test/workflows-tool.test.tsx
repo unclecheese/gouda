@@ -4,6 +4,7 @@ import type { Project, Session, Worktree } from '@gouda/protocol/domain.ts'
 import type { AgentEventRecord } from '@gouda/plugin-agents/contract/events.ts'
 import type { WorkflowCatalog, WorkflowRun, WorkflowRunDetail, WorkflowStep } from '@gouda/plugin-workflows/contract.ts'
 import { forgetRuns } from '@gouda/plugin-workflows/client/view-state.ts'
+import { BUILTIN_STEP_DESCRIPTIONS } from '@gouda/plugin-workflows/step-fields.ts'
 import { StaticServiceProvider } from '../src/api/service.tsx'
 import { AppProvider } from '../src/state/app.tsx'
 import { Shell } from '../src/shell/Shell.tsx'
@@ -24,12 +25,13 @@ const worktree: Worktree = {
 }
 
 const started = Date.now() - 95_000
+const nothing = { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, costUsd: 0, turns: 0 }
 const run = (id: string, name: string, extra: Partial<WorkflowRun> = {}): WorkflowRun => ({
-  id, worktreeId: 'w1', workflowId: `repo:${id}`, name, status: 'done', posture: 'gated', error: null, createdAt: started, updatedAt: started + 72_000, ...extra,
+  id, worktreeId: 'w1', workflowId: `repo:${id}`, name, status: 'done', posture: 'gated', error: null, usage: nothing, createdAt: started, updatedAt: started + 72_000, ...extra,
 })
 const step = (stepId: string, extra: Partial<WorkflowStep> = {}): WorkflowStep => ({
   id: `row-${stepId}`, runId: 'r2', idx: 0, stepId, name: `Step ${stepId}`, kind: 'terminal:command', status: 'pending', inputs: null, result: null,
-  structured: null, sessionId: null, iteration: 0, error: null, createdAt: started, updatedAt: started, ...extra,
+  structured: null, sessionId: null, iteration: 0, error: null, usage: nothing, createdAt: started, updatedAt: started, ...extra,
 })
 const detail = (summary: WorkflowRun, steps: WorkflowStep[]): WorkflowRunDetail => ({
   ...summary, def: { formatVersion: 1, name: summary.name, steps: [] }, inputs: {}, outputs: null, deadlineAt: null, parent: null, children: [], steps,
@@ -39,6 +41,7 @@ const catalog: WorkflowCatalog = {
     { id: 'terminal:command', pluginId: 'terminal', describe: { label: 'Run a command', description: '', icon: 'terminal', body: 'command', fields: [], output: { description: '' } } },
     { id: 'database:query', pluginId: 'database', describe: { label: 'Run a query', description: '', icon: 'database', body: 'query', fields: [], output: { description: '' } } },
     { id: 'database:generate', pluginId: 'database', describe: { label: 'Generate and run a query', description: '', icon: 'database', body: 'query', fields: [], output: { description: '' } } },
+    { id: 'if', pluginId: null, describe: BUILTIN_STEP_DESCRIPTIONS.if! },
   ],
 }
 
@@ -153,6 +156,45 @@ test('choosing a step shows its detail, and a step that has no body of its own s
   expect(list('Workflow steps')[0]!.hasAttribute('data-selected')).toBe(true)
 })
 
+test('an if step shows what it compared and the branch it took, true or otherwise', async () => {
+  const def = {
+    formatVersion: 1 as const, name: 'Release',
+    steps: [
+      { id: 'check', name: 'Step check', kind: 'if', branches: { true: 'ship', otherwise: 'hold' } },
+      { id: 'ship', name: 'Step ship', kind: 'agent', after: ['check'] },
+      { id: 'hold', name: 'Step hold', kind: 'agent', after: ['check'] },
+    ],
+  }
+  const checked = (matched: boolean, failed: number) => step('check', {
+    kind: 'if', status: 'done',
+    structured: {
+      matched, verdict: matched ? 'true' : 'otherwise',
+      checks: [
+        { op: 'eq', left: { from: 'tests/failed', value: failed }, right: { from: null, value: 0 }, matched },
+        ...(matched ? [{ op: 'present', left: { from: 'inputs.target', value: 'main' }, matched: true }] : []),
+      ],
+    },
+  })
+  const done = run('r2', 'Release')
+  const fake = mount({
+    '/v1/workflow-runs/worktrees': ['w1'],
+    '/v1/worktrees/w1/workflow-runs': [done],
+    '/v1/workflow-runs/r2': { ...detail(done, [checked(true, 0), step('ship', { idx: 1, kind: 'agent', status: 'done' }), step('hold', { idx: 2, kind: 'agent', status: 'skipped' })]), def },
+  })
+  await waitFor(() => expect(names('Workflow steps')).toEqual(['Step check', 'Step ship', 'Step hold']))
+  fireEvent.click(list('Workflow steps')[0]!)
+  const comparisons = await screen.findByLabelText('Comparisons')
+  const rows = () => [...comparisons.querySelectorAll('.workflows-check')].map((row) => row.textContent)
+  expect(rows()).toEqual(['tests/failed (0)equals0Yes', 'inputs.target ("main")is presentYes'])
+  expect(document.querySelector('.workflows-step-kind')!.textContent).toBe('If / otherwise')
+  expect(document.querySelector('.workflows-condition-outcome')!.textContent).toBe('True, so it took Step ship and skipped Step hold.')
+
+  fake.routes['/v1/workflow-runs/r2'] = { ...detail(done, [checked(false, 2), step('ship', { idx: 1, kind: 'agent', status: 'skipped' }), step('hold', { idx: 2, kind: 'agent', status: 'done' })]), def }
+  fake.emit('workflows:step-changed', { runId: 'r2', stepId: 'check', status: 'done' })
+  await waitFor(() => expect(document.querySelector('.workflows-condition-outcome')!.textContent).toBe('Not true, so it took Step hold and skipped Step ship.'))
+  expect([...document.querySelectorAll('.workflows-check')].map((row) => row.textContent)).toEqual(['tests/failed (2)equals0No'])
+})
+
 test('a finished run lists its named outputs, text as it is and anything else as JSON', async () => {
   const live = run('r2', 'Triage', { status: 'running' })
   const fake = mount({
@@ -217,6 +259,44 @@ test('a run stopped at a limit says so, on the step that hit it and in the foote
   expect(screen.getByText('This step stopped at a limit')).toBeTruthy()
   expect(screen.getByText('Wall-time budget exhausted after 50ms.')).toBeTruthy()
   expect(document.querySelector('.workflows-footer')!.textContent).toMatch(/^Stopped at a limit/)
+})
+
+test('the step detail and the run footer say what Claude spent, and steps that asked nothing say nothing', async () => {
+  const spent = run('r2', 'Ship it', { usage: { inputTokens: 12_400, cacheReadTokens: 40_200, outputTokens: 3_100, costUsd: 0.4215, turns: 3 } })
+  mount({
+    '/v1/workflow-runs/worktrees': ['w1'],
+    '/v1/worktrees/w1/workflow-runs': [spent],
+    '/v1/workflow-runs/r2': detail(spent, [
+      step('lint', { status: 'done' }),
+      step('plan', { idx: 1, kind: 'agent', status: 'done', usage: { inputTokens: 980, cacheReadTokens: 0, outputTokens: 1_250_000, costUsd: 0.3, turns: 1 } }),
+    ]),
+  })
+  await waitFor(() => expect(document.querySelector('.workflows-step-name')?.textContent).toBe('Step plan'))
+  expect(document.querySelector('.workflows-step-usage')!.textContent).toBe('$0.30 · 1 turn · 980 in, 1.3M out')
+  expect(document.querySelector('.workflows-footer-usage')!.textContent).toBe('$0.42 · 3 turns · 12k in, 3k out')
+  expect(document.querySelector('.workflows-footer-usage')!.getAttribute('title')).toBe('$0.42 · 3 turns · 12k in, 3k out · 40k cache reads')
+  expect(document.querySelector('.workflows-step-usage')!.getAttribute('title')).toBe('$0.30 · 1 turn · 980 in, 1.3M out · 0 cache reads')
+
+  fireEvent.click(list('Workflow steps')[0]!)
+  await waitFor(() => expect(document.querySelector('.workflows-step-name')!.textContent).toBe('Step lint'))
+  expect(document.querySelector('.workflows-step-usage')).toBeNull()
+})
+
+test('the run footer’s spend keeps up with the steps as they finish', async () => {
+  const live = run('r2', 'Ship it', { status: 'running' })
+  const fake = mount({
+    '/v1/workflow-runs/worktrees': ['w1'],
+    '/v1/worktrees/w1/workflow-runs': [live],
+    '/v1/workflow-runs/r2': detail(live, [step('plan', { kind: 'agent', status: 'running' })]),
+  })
+  await waitFor(() => expect(document.querySelector('.workflows-step-name')?.textContent).toBe('Step plan'))
+  expect(document.querySelector('.workflows-footer-usage')).toBeNull()
+
+  const usage = { inputTokens: 2_000, cacheReadTokens: 0, outputTokens: 500, costUsd: 0.05, turns: 1 }
+  fake.routes['/v1/workflow-runs/r2'] = detail({ ...live, usage }, [step('plan', { kind: 'agent', status: 'done', usage })])
+  fake.emit('workflows:step-changed', { runId: 'r2', stepId: 'plan', status: 'done' })
+
+  await waitFor(() => expect(document.querySelector('.workflows-footer-usage')?.textContent).toBe('$0.05 · 1 turn · 2k in, 500 out'))
 })
 
 const session = (id: string, extra: Partial<Session> = {}): Session => ({

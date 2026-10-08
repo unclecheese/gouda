@@ -24,12 +24,13 @@ const worktree = (id: string, name: string, isPrimary = false): Worktree => ({
 })
 
 const started = Date.now() - 60_000
+const nothing = { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, costUsd: 0, turns: 0 }
 const run = (id: string, name: string, extra: Partial<WorkflowRun> = {}): WorkflowRun => ({
-  id, worktreeId: 'w1', workflowId: `repo:${id}`, name, status: 'running', posture: 'gated', error: null, createdAt: started, updatedAt: started, ...extra,
+  id, worktreeId: 'w1', workflowId: `repo:${id}`, name, status: 'running', posture: 'gated', error: null, usage: nothing, createdAt: started, updatedAt: started, ...extra,
 })
 const step = (runId: string, stepId: string, extra: Partial<WorkflowStep> = {}): WorkflowStep => ({
   id: `${runId}-${stepId}`, runId, idx: 0, stepId, name: `Step ${stepId}`, kind: 'workflow', status: 'pending', inputs: null, result: null,
-  structured: null, sessionId: null, iteration: 0, error: null, createdAt: started, updatedAt: started, ...extra,
+  structured: null, sessionId: null, iteration: 0, error: null, usage: nothing, createdAt: started, updatedAt: started, ...extra,
 })
 const detail = (summary: WorkflowRun, steps: WorkflowStep[], extra: Partial<WorkflowRunDetail> = {}): WorkflowRunDetail => ({
   ...summary, def: { formatVersion: 1, name: summary.name, steps: [] }, inputs: {}, outputs: null, deadlineAt: null, parent: null, children: [], steps, ...extra,

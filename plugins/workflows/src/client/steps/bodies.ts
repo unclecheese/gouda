@@ -7,6 +7,7 @@ import type { WorkflowsApi } from '../api.ts'
 import { AgentBody } from './AgentBody.tsx'
 import { ChildRunsBody } from './ChildRunsBody.tsx'
 import { CommandBody } from './CommandBody.tsx'
+import { ConditionBody } from './ConditionBody.tsx'
 import { GateBody } from './GateBody.tsx'
 import { OutputBody } from './OutputBody.tsx'
 import { QueryBody } from './QueryBody.tsx'
@@ -39,6 +40,7 @@ const BODIES: Record<StepBodyHint, Component<StepBodyProps>> = {
   command: CommandBody,
   query: QueryBody,
   gate: GateBody,
+  condition: ConditionBody,
   output: OutputBody,
   children: ChildRunsBody,
 }

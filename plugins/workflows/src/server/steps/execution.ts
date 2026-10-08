@@ -62,7 +62,8 @@ export class StepExecution {
     const { state } = this.#services
     // Starting a run refuses a kind the service lacks, so this is a run picked back up without the plugin it needs.
     const { kind } = def
-    const handler = this.#services.kind(kind)?.handler
+    const entry = this.#services.kind(kind)
+    const handler = entry?.handler
     if (!handler) {
       const error = stepUnavailable(def, this.#services.kind) ?? 'The step could not start.'
       state.setStep(step.id, { status: 'failed', error })
@@ -85,7 +86,7 @@ export class StepExecution {
     let outcome: StepHandlerOutcome | undefined
     try {
       const work = () => this.#run(run, step, prepared, handler, controller)
-      outcome = this.#services.kind(kind)?.describe.slotless
+      outcome = entry?.describe.slotless
         ? await work()
         : await this.#slots.use(controller.signal, work, { key: root.id, limit: root.def.maxConcurrency ?? MAX_CONCURRENT_STEPS })
     } catch (error) {
@@ -123,6 +124,7 @@ export class StepExecution {
       emit: ({ event }) => state.emit(run.id, step.stepId, event),
       checkpoint: (progress) => state.setStep(step.id, progress),
       needsYou: () => this.#needsYou(run, step, prepared.def),
+      recordUsage: (usage) => state.spend(run.id, step.id, usage),
     }
     const { timeoutMs } = prepared.def
     let timedOut = false

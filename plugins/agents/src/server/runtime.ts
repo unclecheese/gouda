@@ -1,9 +1,9 @@
-import type { Session, SessionState } from '@gouda/protocol/domain.ts'
+import type { Session, SessionState, Usage } from '@gouda/protocol/domain.ts'
 import type { EventBus } from '@gouda/server/events.ts'
 import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
 import type { PlanLimit } from '../contract/limits.ts'
 import type { AgentCommand, AgentEvent, AgentEventRecord, AgentToolCall } from '../contract/events.ts'
-import type { TurnRequest, TurnResult, TurnStatus } from '../contract/turns.ts'
+import { addUsage, NO_USAGE, type TurnRequest, type TurnResult, type TurnStatus } from '../contract/turns.ts'
 import { startAcpSession, type DriverSession } from './acp-session.ts'
 import type { AcpLaunch } from './harness.ts'
 import { HarnessUnavailable } from './harness.ts'
@@ -16,8 +16,10 @@ type Live = {
   driver: DriverSession | null
   starting: Promise<DriverSession> | null
   turn: boolean
-  /** The turn under way, settling once it has ended. */
-  ending: Promise<void> | null
+  /** The turn under way, settling with what it spent once it has ended. */
+  ending: Promise<Usage> | null
+  /** What the turn under way has spent so far. */
+  spent: Usage
   /** The built-in tools the next driver starts the session with. A restriction also withholds Gouda's tools. */
   toolset?: string[]
   /** The running driver's way to Gouda's tools, revoked when it stops. */
@@ -59,7 +61,7 @@ const CLAIMED = 'Another caller is already waiting on a turn in that session.'
 const STOPPED = 'The session stopped before Claude started.'
 
 const ended = (sessionId: string, status: TurnStatus, fields: Partial<Omit<TurnResult, 'status' | 'sessionId'>> = {}): TurnResult =>
-  ({ status, text: '', structured: null, sessionId, ...fields })
+  ({ status, text: '', structured: null, sessionId, usage: NO_USAGE, ...fields })
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
@@ -129,8 +131,9 @@ export class AgentRuntime {
   async executeTurn(request: TurnRequest): Promise<TurnResult> {
     let sessionId = request.sessionId ?? ''
     if (request.schema && !validResultSchema(request.schema)) return ended(sessionId, 'error', { error: BAD_SCHEMA })
-    let turn: Promise<void>
+    let turn: Promise<Usage>
     let from: number
+    let usage = NO_USAGE
     let claimed = false
     try {
       const block = await this.#deps.contextFor(request.worktreeId)
@@ -149,10 +152,12 @@ export class AgentRuntime {
     const cancel = () => void this.cancel(sessionId).catch(() => undefined)
     request.signal.addEventListener('abort', cancel, { once: true })
     if (request.signal.aborted) cancel()
+    // The reminders to carry on are part of the turn they remind, so however many there were it counts once.
+    const spent = () => ({ ...usage, turns: Math.min(usage.turns, 1) })
     try {
       for (let reminders = 0; ; reminders++) {
-        await turn
-        const result = this.#turnResult(sessionId, from, request)
+        usage = addUsage(usage, await turn)
+        const result = { ...this.#turnResult(sessionId, from, request), usage: spent() }
         if (result.status !== 'malformed' || reminders === MAX_CONTINUATIONS || request.signal.aborted) return result
         from = this.#lastSeq(sessionId)
         try {
@@ -163,7 +168,7 @@ export class AgentRuntime {
         }
       }
     } catch (error) {
-      return ended(sessionId, 'error', { error: errorText(error) })
+      return ended(sessionId, 'error', { error: errorText(error), usage: spent() })
     } finally {
       request.signal.removeEventListener('abort', cancel)
       this.#observers.delete(sessionId)
@@ -200,7 +205,7 @@ export class AgentRuntime {
   }
 
   /** Validates and starts a turn, returning the turn itself to whoever wants to wait on it. */
-  #start(sessionId: string, text: string): Promise<void> {
+  #start(sessionId: string, text: string): Promise<Usage> {
     const session = this.#session(sessionId)
     if (session.closedAt != null) throw conflict('session_closed', 'That session is closed.')
     if (!text.trim()) throw badRequest('empty_prompt', 'Say something first.')
@@ -211,6 +216,7 @@ export class AgentRuntime {
     live.error = false
     live.planSeq = null
     live.message = null
+    live.spent = NO_USAGE
     this.#write(sessionId, { type: 'user_message', text })
     this.#recompute(sessionId)
     live.ending = this.#runTurn(sessionId, text)
@@ -310,21 +316,23 @@ export class AgentRuntime {
   #liveFor(sessionId: string): Live {
     let live = this.#live.get(sessionId)
     if (!live) {
-      live = { driver: null, access: null, stopped: false, starting: null, turn: false, ending: null, cancelled: false, pending: new Map(), queue: [], error: false, message: null, tools: new Map(), changes: new Map(), planSeq: null }
+      live = { driver: null, access: null, stopped: false, starting: null, turn: false, ending: null, spent: NO_USAGE, cancelled: false, pending: new Map(), queue: [], error: false, message: null, tools: new Map(), changes: new Map(), planSeq: null }
       this.#live.set(sessionId, live)
     }
     return live
   }
 
-  async #runTurn(sessionId: string, text: string): Promise<void> {
+  async #runTurn(sessionId: string, text: string): Promise<Usage> {
     const live = this.#liveFor(sessionId)
     try {
       const driver = await this.#ensureDriver(sessionId)
       if (live.cancelled) {
         this.#write(sessionId, { type: 'turn_completed', stopReason: 'cancelled' })
-        return
+        return live.spent
       }
-      const { stopReason } = await driver.sendTurn(text)
+      this.#spend(sessionId, live, { turns: 1 })
+      const { stopReason, tokens } = await driver.sendTurn(text)
+      if (tokens) this.#spend(sessionId, live, tokens)
       this.#write(sessionId, { type: 'turn_completed', stopReason })
     } catch (error) {
       if (!live.error) this.#fail(sessionId, error)
@@ -335,6 +343,24 @@ export class AgentRuntime {
       if (next != null) this.#deliver(sessionId, next)
       else this.#recompute(sessionId)
     }
+    return live.spent
+  }
+
+  /** Adds to what the session has spent, and to the turn under way. */
+  #spend(sessionId: string, live: Live, usage: Partial<Usage>): void {
+    this.#deps.store.spend(sessionId, usage)
+    if (live.turn) live.spent = addUsage(live.spent, usage)
+  }
+
+  /**
+   * Claude reports its session's cost as a running total for the process, so a turn's cost is how far
+   * the total moved. A process that loaded the session carries on from the total it was left at, unless
+   * its total is lower, which means it started again from nothing.
+   */
+  #spendCost(sessionId: string, live: Live, total: number): void {
+    const seen = this.#deps.store.costSeen(sessionId)
+    this.#deps.store.setCostSeen(sessionId, total)
+    this.#spend(sessionId, live, { costUsd: total >= seen ? total - seen : total })
   }
 
   #deliver(sessionId: string, text: string): void {
@@ -387,6 +413,8 @@ export class AgentRuntime {
       }
       live.driver = driver
       if (driver.acpSessionId !== session.acpSessionId) {
+        // A new Claude session's running cost starts from nothing.
+        this.#deps.store.setCostSeen(sessionId, 0)
         this.#publishSession(this.#deps.store.update(sessionId, { acpSessionId: driver.acpSessionId }))
       }
       return driver
@@ -435,6 +463,7 @@ export class AgentRuntime {
         return
       }
       case 'usage':
+        if (event.usage.cost?.currency === 'USD') this.#spendCost(sessionId, live, event.usage.cost.amount)
         this.#deps.events.publish('agents:usage', { sessionId, usage: event.usage })
         return
       case 'commands':
