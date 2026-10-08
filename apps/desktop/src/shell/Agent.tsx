@@ -4,7 +4,9 @@ import { createTranscripts } from '@gouda/plugin-agents/client/transcripts.ts'
 import type { LocalFile } from '@gouda/plugin-editor/contract/editor.ts'
 import { useApp } from '../state/app.tsx'
 import { openExternal } from '../state/dialogs.ts'
+import { openInEditor } from '../state/editor.ts'
 import { closeSession, newSession } from '../state/sessions.ts'
+import { createWorktreeFiles } from '../state/worktree-files.ts'
 import { openWorkflowRun } from './Workflows.tsx'
 
 export function createAgentTranscripts() {
@@ -16,6 +18,10 @@ export function createAgentTranscripts() {
 
 export function Agent(props: { transcripts: ReturnType<typeof createTranscripts> }) {
   const app = useApp()
+  const files = createWorktreeFiles(app, () => {
+    const id = app.worktree()?.id
+    return id && app.sessionsFor(id).length ? id : undefined
+  })
   return (
     <Show when={app.worktree()}>
       {(worktree) => (
@@ -23,8 +29,10 @@ export function Agent(props: { transcripts: ReturnType<typeof createTranscripts>
           api={app.api}
           transcripts={props.transcripts}
           drafts={app.drafts}
+          worktreeId={worktree().id}
           worktreeName={worktree().name}
           worktreePath={worktree().path}
+          worktreeFiles={files()}
           sessions={app.sessionsFor(worktree().id)}
           activeId={app.session()?.id ?? null}
           onSelect={(id) => app.setUi('sessionByWorktree', worktree().id, id)}
@@ -36,6 +44,7 @@ export function Agent(props: { transcripts: ReturnType<typeof createTranscripts>
           onPeek={(target) => app.peeks.open(worktree().id, target)}
           onClosePeek={() => app.peeks.close(worktree().id)}
           readFile={(path) => app.api.get<LocalFile>(`/v1/worktrees/${worktree().id}/editor/local-file?path=${encodeURIComponent(path)}`)}
+          onOpenInEditor={(path, line) => openInEditor(app, { path, line })}
           onOpenUrl={(url) => void openExternal(url).catch(app.fail)}
         />
       )}

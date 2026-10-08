@@ -17,8 +17,11 @@ export function AgentView(props: {
   api: AgentsApi
   transcripts: Transcripts
   drafts: Drafts
+  worktreeId: string
   worktreeName: string
   worktreePath: string
+  /** The worktree's files, relative to its folder, for linking relative paths. */
+  worktreeFiles?: ReadonlySet<string>
   sessions: Session[]
   activeId: string | null
   onSelect(id: string): void
@@ -32,6 +35,8 @@ export function AgentView(props: {
   onClosePeek(): void
   /** Reads a file for the peek by absolute or `~/` path. */
   readFile(path: string): Promise<LocalFile>
+  /** Opens a file in the worktree, by its relative path, in the Editor. */
+  onOpenInEditor(path: string, line?: number): void
   onOpenUrl(url: string): void
 }) {
   const active = createMemo(() => props.sessions.find((s) => s.id === props.activeId) ?? props.sessions[0] ?? null)
@@ -95,13 +100,14 @@ export function AgentView(props: {
               <Transcript
                 session={session}
                 root={props.worktreePath}
+                files={props.worktreeFiles}
                 records={props.transcripts.records(session.id)}
                 onAnswer={answer}
                 onPeek={props.onPeek}
                 onOpenUrl={props.onOpenUrl}
               />
               <Show when={props.peek}>
-                {(peek) => <FilePeek peek={peek()} read={props.readFile} onClose={props.onClosePeek} />}
+                {(peek) => <FilePeek peek={peek()} worktreeId={props.worktreeId} read={props.readFile} onOpenInEditor={props.onOpenInEditor} onClose={props.onClosePeek} />}
               </Show>
             </div>
             <Composer
