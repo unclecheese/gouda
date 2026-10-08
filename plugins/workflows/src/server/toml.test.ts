@@ -31,6 +31,7 @@ name = "everything"
 posture = "autonomous"
 max_concurrency = 2
 max_wall_time_ms = 600000
+max_children = 120
 
 [[inputs]]
 name = "issue"
@@ -101,7 +102,7 @@ name = "fix"
 kind = "ci-loop"
 max_iterations = 4
 `, 'fixture')
-    expect(parsed).toMatchObject({ name: 'everything', posture: 'autonomous', maxConcurrency: 2, maxWallTimeMs: 600000 })
+    expect(parsed).toMatchObject({ name: 'everything', posture: 'autonomous', maxConcurrency: 2, maxWallTimeMs: 600000, maxChildren: 120 })
     expect(parsed.inputs).toEqual([
       { name: 'issue', label: undefined, schema: { type: 'string' }, description: 'The bug report', required: true },
       { name: 'focus', label: undefined, schema: { type: 'string' }, default: 'the parser', description: undefined },

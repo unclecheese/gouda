@@ -153,6 +153,37 @@ test('a retry that would reopen a child past its deadline is refused, and nothin
   expect((await read(failed.children[0]!.runId)).status).toBe('safety-rail')
 })
 
+test('a child’s deadline is the sooner of its own and what its parent has left', async () => {
+  const { write, start, until, read, settled } = await boot()
+  write('long', `format_version = 1\nname = "Long"\nmax_wall_time_ms = 600000\n${scripted('wait', 'hang = true')}`)
+  write('short', `format_version = 1\nname = "Short"\nmax_wall_time_ms = 150\n${scripted('wait', 'hang = true')}`)
+  write('ship', `format_version = 1\nname = "Ship"\nmax_wall_time_ms = 300\n${child('long', 'Long', 'long')}${child('short', 'Short', 'short', 'after = []')}`)
+  const runId = await start('repo:ship')
+  const parent = await until(runId, (run) => run.children.length === 2)
+  const [long, short] = await Promise.all(parent.children.map((c) => read(c.runId)))
+
+  expect(long!.deadlineAt).toBe(parent.deadlineAt)
+  expect(short!.deadlineAt).toBeLessThan(parent.deadlineAt!)
+  expect(short!.deadlineAt).toBeGreaterThan(Date.now() - 1000)
+
+  expect((await settled(runId)).status).not.toBe('done')
+  expect((await settled(long!.id)).status).not.toBe('done')
+})
+
+test('a root’s whole tree starts at most max_children child runs, and the next one stops at a limit', async () => {
+  const { write, start, settled, read } = await boot()
+  write('leaf', flow('Leaf', scripted('x', 'say = "leaf"')))
+  write('pair', flow('Pair', `${child('one', 'One', 'leaf')}${child('two', 'Two', 'leaf')}`))
+  write('ship', `format_version = 1\nname = "Ship"\nmax_children = 3\n${child('pair', 'Pair', 'pair')}${child('more', 'More', 'leaf')}`)
+
+  const parent = await settled(await start('repo:ship'))
+
+  expect(parent).toMatchObject({ status: 'safety-rail', error: "Step 'More': Child run limit reached: 3 of 3 child runs started." })
+  expect(statuses(parent)).toEqual([['pair', 'done'], ['more', 'safety-rail']])
+  expect(parent.children).toHaveLength(1)
+  expect((await read(parent.children[0]!.runId)).children).toHaveLength(2)
+})
+
 /** A parent waiting on a gated child, stopped, with `edit` run against its database before the second start. */
 async function restartWaiting(edit: (db: DatabaseSync, ids: { runId: string; lintId: string }) => void) {
   const dataDir = tempFolder('gouda-restart-')

@@ -121,7 +121,10 @@ export class WorkflowRunner {
 
   #begin(worktreeId: string, workflow: LoadedWorkflow, inputs: Record<string, WorkflowValue>, extra: Pick<NewRun, 'id' | 'parent' | 'graph' | 'trigger'>): string {
     const { id: workflowId, layer: _layer, file: _file, ...def } = workflow
-    const deadlineAt = def.maxWallTimeMs == null ? null : Date.now() + def.maxWallTimeMs
+    const own = def.maxWallTimeMs == null ? null : Date.now() + def.maxWallTimeMs
+    // A child never outlives the run that started it.
+    const parentDeadline = extra.parent ? (this.state.run(extra.parent.runId)?.deadlineAt ?? null) : null
+    const deadlineAt = own == null || parentDeadline == null ? (own ?? parentDeadline) : Math.min(own, parentDeadline)
     const runId = this.state.createRun({ ...extra, worktreeId, workflowId, def: def satisfies WorkflowDef, inputs, deadlineAt })
     this.armDeadline({ id: runId, deadlineAt })
     this.state.announce(runId)
