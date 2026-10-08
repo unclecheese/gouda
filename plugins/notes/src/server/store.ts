@@ -7,9 +7,12 @@ import { SCRATCHPAD_SLUG, type Note, type NoteAuthor, type NoteKind, type NoteLo
 type NoteMeta = Omit<Note, 'slug' | 'body'>
 
 /** What a note started by appending to it is made with. */
-export type NoteInit = { title: string; author: NoteAuthor; kind?: NoteKind }
+export type NoteInit = { title: string; author: NoteAuthor; kind?: NoteKind; originSessionId?: string }
 
-const AUTHORS: readonly NoteAuthor[] = ['user', 'agent', 'workflow']
+/** Who replaces a note's body on someone's behalf. The note becomes theirs, and starts with `title` (or its slug) if it doesn't exist yet. */
+export type NoteWriter = { author: NoteAuthor; originSessionId?: string; title?: string }
+
+const AUTHORS: readonly NoteAuthor[] = ['user', 'agent', 'claude', 'workflow']
 const KINDS: readonly NoteKind[] = ['scratch', 'plan', 'finding', 'handoff']
 
 /** A safe file name: no separators, no traversal, no dotfiles. */
@@ -123,6 +126,18 @@ export class NotesStore {
     return { file, ...parseNote(text, slug) }
   }
 
+  #fresh(location: NoteLocation, init: NoteInit): NoteMeta {
+    return {
+      title: init.title,
+      author: init.author,
+      kind: init.kind ?? 'scratch',
+      originSessionId: init.originSessionId ?? null,
+      originWorktreeId: location.scope === 'worktree' ? location.worktreeId : null,
+      included: true,
+      createdAt: Date.now(),
+    }
+  }
+
   async list(location: NoteLocation): Promise<NoteSummary[]> {
     const dir = this.#dir(location)
     const out: NoteSummary[] = []
@@ -172,9 +187,17 @@ export class NotesStore {
     return { slug }
   }
 
-  async write(location: NoteLocation, slug: string, body: string): Promise<void> {
-    await this.#serial(this.#file(location, slug), async () => {
-      const { file, meta } = await this.#load(location, slug)
+  async write(location: NoteLocation, slug: string, body: string, writer?: NoteWriter): Promise<void> {
+    const file = this.#file(location, slug)
+    await this.#serial(file, async () => {
+      if (!writer) {
+        const { meta } = await this.#load(location, slug)
+        return this.#write(file, serializeNote(meta, body))
+      }
+      const existing = await this.#load(location, slug).catch(() => null)
+      const meta = existing
+        ? { ...existing.meta, title: writer.title ?? existing.meta.title, author: writer.author, originSessionId: writer.originSessionId ?? null }
+        : this.#fresh(location, { ...writer, title: writer.title ?? slug })
       await this.#write(file, serializeNote(meta, body))
     })
     this.#changed(location)
@@ -185,15 +208,7 @@ export class NotesStore {
     const file = this.#file(location, slug)
     await this.#serial(file, async () => {
       const existing = await this.#load(location, slug).catch(() => null)
-      const meta: NoteMeta = existing?.meta ?? {
-        title: init.title,
-        author: init.author,
-        kind: init.kind ?? 'scratch',
-        originSessionId: null,
-        originWorktreeId: location.scope === 'worktree' ? location.worktreeId : null,
-        included: true,
-        createdAt: Date.now(),
-      }
+      const meta = existing?.meta ?? this.#fresh(location, init)
       const before = existing?.body.trim() ? existing.body.replace(/\n*$/, '\n\n') : ''
       await this.#write(file, serializeNote(meta, before + text.replace(/\n*$/, '\n')))
     })
