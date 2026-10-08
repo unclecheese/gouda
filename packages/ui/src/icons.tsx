@@ -24,6 +24,7 @@ const ICONS = {
   bell: ['M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9', 'M10.3 21a1.94 1.94 0 0 0 3.4 0'],
   'panel-left': [{ tag: 'rect', width: 18, height: 16, x: 3, y: 4, rx: 2 }, 'M9 4v16'],
   'chevron-down': ['m6 9 6 6 6-6'],
+  'chevron-left': ['m15 18-6-6 6-6'],
   'chevron-right': ['m9 18 6-6-6-6'],
   'chevron-up': ['m18 15-6-6-6 6'],
   refresh: ['M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8', 'M21 3v5h-5'],

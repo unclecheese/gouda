@@ -1,5 +1,5 @@
 import { confirm as tauriConfirm } from '@tauri-apps/plugin-dialog'
-import { openUrl } from '@tauri-apps/plugin-opener'
+import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener'
 
 const inTauri = () => '__TAURI_INTERNALS__' in window
 
@@ -11,4 +11,9 @@ export async function confirmAction(message: string, options: { title: string; o
 export async function openExternal(url: string): Promise<void> {
   if (inTauri()) await openUrl(url)
   else window.open(url, '_blank', 'noopener')
+}
+
+/** Shows `path` selected in Finder. Outside the desktop app there's no file manager to reach. */
+export async function revealFile(path: string): Promise<void> {
+  if (inTauri()) await revealItemInDir(path)
 }

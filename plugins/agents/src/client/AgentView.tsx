@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from
 import type { Session } from '@gouda/protocol/domain.ts'
 import type { LocalFile } from '@gouda/plugin-editor/contract/editor.ts'
 import { Button, EmptyState } from '@gouda/ui/kit.tsx'
-import type { AgentCommand, RequestResolution } from '../contract/events.ts'
+import type { AgentCommand, AgentEventRecord, RequestResolution } from '../contract/events.ts'
 import { answerRequest, type AgentsApi } from './api.ts'
 import { Composer } from './Composer.tsx'
 import type { Drafts } from './drafts.ts'
@@ -30,8 +30,15 @@ export function AgentView(props: {
   peek: Peek | null
   onPeek(target: PeekTarget): void
   onClosePeek(): void
+  onReloadPeek(): void
+  onPeekBack(): void
+  onPeekForward(): void
   /** Reads a file for the peek by absolute or `~/` path. */
   readFile(path: string): Promise<LocalFile>
+  onReveal(path: string): void
+  /** The peek's width in pixels on this device, or null for the default. */
+  peekWidth: number | null
+  onPeekWidth(width: number): void
   onOpenUrl(url: string): void
 }) {
   const active = createMemo(() => props.sessions.find((s) => s.id === props.activeId) ?? props.sessions[0] ?? null)
@@ -46,6 +53,11 @@ export function AgentView(props: {
   })
   onCleanup(props.api.on('agents:commands', (payload: { sessionId: string; commands: AgentCommand[] }) => {
     setCommands((all) => ({ ...all, [payload.sessionId]: payload.commands }))
+  }))
+
+  const [written, setWritten] = createSignal<{ path: string } | null>(null)
+  onCleanup(props.api.on('agents:event', ({ event }: AgentEventRecord) => {
+    if (event.type === 'tool' && event.tool.kind === 'edit' && event.tool.status === 'completed' && event.tool.path) setWritten({ path: event.tool.path })
   }))
 
   const send = async (text: string) => {
@@ -101,7 +113,20 @@ export function AgentView(props: {
                 onOpenUrl={props.onOpenUrl}
               />
               <Show when={props.peek}>
-                {(peek) => <FilePeek peek={peek()} read={props.readFile} onClose={props.onClosePeek} />}
+                {(peek) => (
+                  <FilePeek
+                    peek={peek()}
+                    read={props.readFile}
+                    onClose={props.onClosePeek}
+                    onReload={props.onReloadPeek}
+                    onBack={props.onPeekBack}
+                    onForward={props.onPeekForward}
+                    onReveal={props.onReveal}
+                    written={written()}
+                    width={props.peekWidth}
+                    onResize={props.onPeekWidth}
+                  />
+                )}
               </Show>
             </div>
             <Composer
