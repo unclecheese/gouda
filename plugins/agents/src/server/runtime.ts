@@ -22,6 +22,8 @@ type Live = {
   toolset?: string[]
   /** The running driver's way to Gouda's tools, revoked when it stops. */
   access: ToolAccess | null
+  /** Set once the session is stopping: no driver starts for it, and one already starting is stopped rather than handed out. */
+  stopped: boolean
   /** Set when an interrupt arrives before the turn reached the agent. */
   cancelled: boolean
   pending: Map<string, number>
@@ -54,6 +56,7 @@ const NO_REPLY = 'Claude ended its turn without a reply.'
 const NO_RESULT = 'Claude ended its turn without a fenced `json` block matching the schema.'
 const BAD_SCHEMA = "The schema isn't one Claude's reply can be checked against."
 const CLAIMED = 'Another caller is already waiting on a turn in that session.'
+const STOPPED = 'The session stopped before Claude started.'
 
 const ended = (sessionId: string, status: TurnStatus, fields: Partial<Omit<TurnResult, 'status' | 'sessionId'>> = {}): TurnResult =>
   ({ status, text: '', structured: null, sessionId, ...fields })
@@ -307,7 +310,7 @@ export class AgentRuntime {
   #liveFor(sessionId: string): Live {
     let live = this.#live.get(sessionId)
     if (!live) {
-      live = { driver: null, access: null, starting: null, turn: false, ending: null, cancelled: false, pending: new Map(), queue: [], error: false, message: null, tools: new Map(), changes: new Map(), planSeq: null }
+      live = { driver: null, access: null, stopped: false, starting: null, turn: false, ending: null, cancelled: false, pending: new Map(), queue: [], error: false, message: null, tools: new Map(), changes: new Map(), planSeq: null }
       this.#live.set(sessionId, live)
     }
     return live
@@ -351,6 +354,7 @@ export class AgentRuntime {
       const launch = this.#deps.launch()
       // A workflow's turns carry the worktree's context themselves, so its sessions don't repeat it here.
       const systemPrompt = session.origin ? null : await this.#deps.contextFor(session.worktreeId)
+      if (live.stopped) throw new Error(STOPPED)
       const access = live.toolset ? null : (this.#deps.grantTools?.({ sessionId, worktreeId: session.worktreeId, origin: session.origin ?? null }) ?? null)
       live.access = access
       let driver: DriverSession
@@ -373,6 +377,10 @@ export class AgentRuntime {
             this.#recompute(sessionId)
           },
         })
+        if (live.stopped) {
+          await driver.stop()
+          throw new Error(STOPPED)
+        }
       } catch (error) {
         this.#revoke(live)
         throw error
@@ -385,7 +393,7 @@ export class AgentRuntime {
     })()
     live.starting
       .catch((error) => {
-        if (!live.turn) this.#fail(sessionId, error)
+        if (!live.turn && !live.stopped) this.#fail(sessionId, error)
       })
       .finally(() => {
         live.starting = null
@@ -396,6 +404,7 @@ export class AgentRuntime {
   async #stop(sessionId: string): Promise<void> {
     const live = this.#live.get(sessionId)
     if (!live) return
+    live.stopped = true
     const driver = live.driver ?? (await live.starting?.catch(() => null))
     live.driver = null
     live.pending.clear()

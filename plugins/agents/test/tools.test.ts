@@ -125,6 +125,20 @@ test('the endpoint refuses an unknown token, and a session’s token once its Cl
   expect((await initialize(url, authorization)).status).toBe(401)
 })
 
+test('a turn that starts while its session is stopping never runs Claude with a revoked token', async () => {
+  const { agents, agentState, worktree } = await boot()
+  const origin = { kind: 'workflow', runId: 'run-1', stepId: 'plan' } as const
+  const signal = new AbortController().signal
+  const { sessionId } = await agents.executeTurn({ worktreeId: worktree.id, prompt: 'echo hi', title: 'Plan', origin, signal })
+
+  const stopping = agents.stopRunSessions('run-1')
+  const late = await agents.executeTurn({ worktreeId: worktree.id, sessionId, prompt: 'mcp:lookup {"word":"late"}', title: 'Plan', origin, signal })
+  await stopping
+
+  expect(late).toMatchObject({ status: 'error', error: 'The session stopped before Claude started.' })
+  expect(sessionStarts(agentState)).toHaveLength(1)
+})
+
 test('a turn held to a set of tools gets none of Gouda’s', async () => {
   const { agents, agentState, svc, worktree } = await boot()
   const { sessionId } = await agents.executeTurn({

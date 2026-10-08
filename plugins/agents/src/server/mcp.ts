@@ -46,8 +46,8 @@ export class McpEndpoint {
     if (request.method !== 'POST') return Response.json({ error: 'method_not_allowed' }, { status: 405, headers: { allow: 'POST' } })
     const server = this.#server(caller)
     const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true })
-    await server.connect(transport)
     try {
+      await server.connect(transport)
       return await transport.handleRequest(request)
     } finally {
       await server.close()
