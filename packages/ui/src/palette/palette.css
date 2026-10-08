@@ -11,6 +11,7 @@
   font-size: 12px; color: var(--ink-2); white-space: nowrap; cursor: default;
 }
 .g-palette-row[aria-selected='true'] { background: var(--surface-high); color: var(--ink-strong); }
+.g-palette-row[aria-disabled='true'] { color: var(--faint); }
 .g-palette-trail, .g-palette-hint { font-size: 11px; color: var(--faint); }
 .g-palette-title { flex-shrink: 0; }
 .g-palette-hint { overflow: hidden; text-overflow: ellipsis; }

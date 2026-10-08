@@ -18,7 +18,7 @@ import { Editor, EditorCommands } from './Editor.tsx'
 import { Notes } from './Notes.tsx'
 import { PullRequest } from './PullRequest.tsx'
 import { Terminal } from './Terminal.tsx'
-import { Workflows, WorkflowsTool } from './Workflows.tsx'
+import { Workflows, WorkflowsCommands, WorkflowsTool } from './Workflows.tsx'
 import { GitHubSettings } from '@gouda/plugin-github/client/GitHubSettings.tsx'
 import { DockerStatus } from '@gouda/plugin-docker/client/DockerStatus.tsx'
 import { DatabaseSettings } from '@gouda/plugin-database/client/DatabaseSettings.tsx'
@@ -79,7 +79,8 @@ export function Shell() {
       <ToastStack toasts={app.toasts()} onDismiss={app.dismiss} />
       <ArchiveDialog />
       <Palette />
-        <EditorCommands />
+      <EditorCommands />
+      <WorkflowsCommands />
       <Show when={app.data.projects.find((p) => p.id === app.ui.newWorktreeProjectId)}>
         {(project) => <NewWorktreeDialog project={project()} onClose={() => app.setUi('newWorktreeProjectId', null)} />}
       </Show>
