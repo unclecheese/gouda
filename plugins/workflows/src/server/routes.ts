@@ -3,7 +3,7 @@ import type { ServiceContext } from '@gouda/server/service.ts'
 import type { StartWorkflowRun, WorkflowGateAnswer, WorkflowListing } from '../contract.ts'
 import { resolveWorkflowInputs, WorkflowValidationError } from './definition.ts'
 import { loadWorkflowFiles } from './files.ts'
-import { stepUnavailable, validationCatalog, workflowCatalog, type StepKindEntry } from './kinds.ts'
+import { unavailableSteps, validationCatalog, workflowCatalog, type StepKindEntry } from './kinds.ts'
 import { workflowTree } from './tree.ts'
 import type { WorkflowRunner } from './runs/runner.ts'
 
@@ -40,7 +40,7 @@ export function workflowRoutes(ctx: ServiceContext, { kinds, runner, home }: Wor
     // The whole tree is checked and frozen now, so a child file edited mid-run changes nothing.
     const { graph, problems } = workflowTree(workflow, loaded)
     if (problems.length) throw badRequest('workflow_unreadable', problems.join('\n'))
-    const unavailable = [workflow, ...Object.values(graph)].flatMap((each) => each.steps.flatMap((step) => stepUnavailable(step, (kind) => kinds.get(kind)) ?? []))
+    const unavailable = unavailableSteps(workflow, kinds, graph)
     if (unavailable.length) throw conflict('step_kind_unavailable', unavailable.join('\n'))
     if (body.inputs != null && (typeof body.inputs !== 'object' || Array.isArray(body.inputs))) throw badRequest('invalid_body', 'Inputs must be an object.')
     let inputs
@@ -50,7 +50,7 @@ export function workflowRoutes(ctx: ServiceContext, { kinds, runner, home }: Wor
       if (error instanceof WorkflowValidationError) throw badRequest('invalid_inputs', error.message)
       throw error
     }
-    const runId = runner.start(worktree.id, workflow, inputs, graph)
+    const runId = runner.start(worktree.id, workflow, inputs, { graph })
     return c.json(runner.detail(runId), 201)
   })
 

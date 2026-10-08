@@ -122,4 +122,29 @@ max_iterations = 4
     expect(parsed.steps[5]!.policy).toBe('checks-green')
     expect(parsed.steps[6]!.maxIterations).toBe(4)
   })
+
+  it('reads triggers as written, leaving what is wrong with them to validation', () => {
+    const parsed = parseWorkflowToml(`
+format_version = 1
+
+[[inputs]]
+name = "pr"
+
+[[triggers]]
+on = "pr-opened"
+branches = ["feature/*"]
+with = { pr = { event = "/pr/number", as = "text" } }
+
+[[triggers]]
+on = "someday"
+
+[[steps]]
+id = "work"
+`, 'w')
+    expect(parsed.triggers).toEqual([
+      { on: 'pr-opened', branches: ['feature/*'], with: { pr: { event: '/pr/number', as: 'text' } } },
+      { on: 'someday' },
+    ])
+    expect(() => parseWorkflowToml('format_version = 1\ntriggers = [1]\n[[steps]]\nid = "a"\n', 'w')).toThrow('trigger 1 must be a table')
+  })
 })

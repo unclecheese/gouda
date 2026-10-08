@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import type { Project, Worktree } from '@gouda/protocol/domain.ts'
-import type { LoadedWorkflow, WorkflowInput, WorkflowListing, WorkflowRun, WorkflowRunDetail } from '@gouda/plugin-workflows/contract.ts'
+import type { LoadedWorkflow, WorkflowInput, WorkflowListing, WorkflowRun, WorkflowRunDetail, WorkflowTriggers, WorkflowTriggerState } from '@gouda/plugin-workflows/contract.ts'
 import { forgetRuns } from '@gouda/plugin-workflows/client/view-state.ts'
 import { StaticServiceProvider } from '../src/api/service.tsx'
 import { AppProvider } from '../src/state/app.tsx'
@@ -268,4 +268,85 @@ test('recent runs refresh when a run changes, and say so when they can’t load'
   fake.routes['/v1/workflow-runs?limit=10'] = [run('r1', 'Review a PR')]
   fake.emit('workflows:run-changed', { worktreeId: 'w1', runId: 'r1', status: 'running' })
   await waitFor(() => expect(document.querySelectorAll('[aria-label="Recent runs"] .workflows-row')).toHaveLength(1))
+})
+
+const triggered = (workflowId: string, index: number, extra: Partial<WorkflowTriggerState> = {}): WorkflowTriggerState => ({
+  workflowId, index, on: 'pr-opened', branches: [], enabled: false, problem: null, ...extra,
+})
+
+test('each workflow lists its triggers with a switch, and a switch turns one on for the project', async () => {
+  const off: WorkflowTriggers = { paused: false, triggers: [triggered('repo:review', 0, { branches: ['release/*', 'main'] }), triggered('repo:review', 1)] }
+  const fake = mount({
+    '/v1/worktrees/w1/workflows': { workflows: [workflow('review', 'Review a PR', 'repo'), workflow('tidy', 'Tidy up', 'user')], errors: [] } satisfies WorkflowListing,
+    '/v1/worktrees/w1/workflow-triggers': off,
+    'POST /v1/worktrees/w1/workflow-triggers': { ...off, triggers: [{ ...off.triggers[0]!, enabled: true }, off.triggers[1]!] } satisfies WorkflowTriggers,
+  })
+  await openWorkflows()
+  const switches = await waitFor(() => {
+    const found = screen.getAllByRole<HTMLInputElement>('switch', { name: 'When a PR opens' })
+    expect(found).toHaveLength(2)
+    return found
+  })
+  expect(switches.map((input) => input.checked)).toEqual([false, false])
+  const items = [...document.querySelectorAll('[aria-label="Workflows"] > li')].map((li) => li.className)
+  expect(items).toEqual(['workflows-row', 'workflows-trigger', 'workflows-trigger', 'workflows-row'])
+  expect(document.querySelector('.workflows-trigger-branches')!.textContent).toBe('on release/*, main')
+
+  fireEvent.click(switches[0]!)
+  await waitFor(() => expect(fake.calls).toContainEqual({ method: 'POST', path: '/v1/worktrees/w1/workflow-triggers', body: { workflowId: 'repo:review', index: 0, enabled: true } }))
+  await waitFor(() => expect(screen.getAllByRole<HTMLInputElement>('switch', { name: 'When a PR opens' }).map((input) => input.checked)).toEqual([true, false]))
+})
+
+test('Pause triggers stops the whole project, and a trigger whose workflow can’t run says so', async () => {
+  const state: WorkflowTriggers = { paused: false, triggers: [triggered('repo:review', 0, { enabled: true, problem: "Step 'Look' cannot run. Workflow step 'agent' is not available." })] }
+  const fake = mount({
+    '/v1/worktrees/w1/workflows': { workflows: [workflow('review', 'Review a PR', 'repo')], errors: [] } satisfies WorkflowListing,
+    '/v1/worktrees/w1/workflow-triggers': state,
+    'POST /v1/worktrees/w1/workflow-triggers/pause': { ...state, paused: true } satisfies WorkflowTriggers,
+  })
+  await openWorkflows()
+  const pause = await screen.findByRole<HTMLInputElement>('switch', { name: 'Pause triggers' })
+  expect(pause.checked).toBe(false)
+  const flag = document.querySelector('.workflows-trigger-problem')!
+  expect(flag.textContent).toBe("Can't run")
+  expect(flag.getAttribute('title')).toBe("Step 'Look' cannot run. Workflow step 'agent' is not available.")
+
+  fireEvent.click(pause)
+  await waitFor(() => expect(fake.calls).toContainEqual({ method: 'POST', path: '/v1/worktrees/w1/workflow-triggers/pause', body: { paused: true } }))
+  await waitFor(() => expect(screen.getByRole<HTMLInputElement>('switch', { name: 'Pause triggers' }).checked).toBe(true))
+})
+
+test('a refused switch says why, and switches change when the project’s change elsewhere', async () => {
+  const fake = mount({
+    '/v1/worktrees/w1/workflows': { workflows: [workflow('review', 'Review a PR', 'repo')], errors: [] } satisfies WorkflowListing,
+    '/v1/worktrees/w1/workflow-triggers': { paused: false, triggers: [triggered('repo:review', 0)] } satisfies WorkflowTriggers,
+    'POST /v1/worktrees/w1/workflow-triggers': new Error('Trigger not found.'),
+  })
+  await openWorkflows()
+  fireEvent.click(await screen.findByRole('switch', { name: 'When a PR opens' }))
+  expect(await screen.findByText('Trigger not found.')).toBeTruthy()
+
+  fake.routes['/v1/worktrees/w1/workflow-triggers'] = { paused: false, triggers: [triggered('repo:review', 0, { enabled: true })] } satisfies WorkflowTriggers
+  fake.emit('workflows:triggers-changed', { projectId: 'p1' })
+  await waitFor(() => expect(screen.getByRole<HTMLInputElement>('switch', { name: 'When a PR opens' }).checked).toBe(true))
+})
+
+test('without triggers there are no switches, and no Pause', async () => {
+  mount({
+    '/v1/worktrees/w1/workflows': { workflows: [workflow('review', 'Review a PR', 'repo')], errors: [] } satisfies WorkflowListing,
+    '/v1/worktrees/w1/workflow-triggers': { paused: false, triggers: [] } satisfies WorkflowTriggers,
+  })
+  await openWorkflows()
+  await waitFor(() => expect(rows()).toHaveLength(1))
+  expect(screen.queryByRole('switch')).toBeNull()
+})
+
+test('a triggered run in Recent runs says what started it', async () => {
+  mount({
+    '/v1/worktrees/w1/workflows': { workflows: [], errors: [] } satisfies WorkflowListing,
+    '/v1/workflow-runs?limit=10': [run('r1', 'Review a PR', { trigger: { index: 0, on: 'pr-opened', cause: 'PR #8 opened', event: { pr: { number: 8 } } } })],
+  })
+  await openWorkflows()
+  const row = await waitFor(() => document.querySelector<HTMLElement>('[aria-label="Recent runs"] .workflows-row')!)
+  expect(row.querySelector('.workflows-row-meta')!.textContent).toBe('PR #8 openedmainDone2m ago')
 })

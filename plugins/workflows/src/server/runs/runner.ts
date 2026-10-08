@@ -1,6 +1,6 @@
 import type { AgentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
 import type { EventBus } from '@gouda/server/events.ts'
-import type { LoadedWorkflow, WorkflowDef, WorkflowNotice, WorkflowRunDetail, WorkflowStep, WorkflowValue } from '../../contract.ts'
+import type { LoadedWorkflow, WorkflowDef, WorkflowNotice, WorkflowRunDetail, WorkflowRunTrigger, WorkflowStep, WorkflowValue } from '../../contract.ts'
 import { TERMINAL_RUN, type FinishStatus } from '../../statuses.ts'
 import { workflowEdges } from '../../workflow-edges.ts'
 import type { StepKindEntry } from '../kinds.ts'
@@ -109,17 +109,17 @@ export class WorkflowRunner {
 
   /**
    * Starts a run of the workflow on the worktree. The definition is frozen into the run as it is now,
-   * with `graph`, every workflow its tree can start.
+   * with `graph`, every workflow its tree can start, and the trigger that started it, if one did.
    */
-  start(worktreeId: string, workflow: LoadedWorkflow, inputs: Record<string, WorkflowValue>, graph: WorkflowGraph = {}): string {
-    return this.#begin(worktreeId, workflow, inputs, { graph })
+  start(worktreeId: string, workflow: LoadedWorkflow, inputs: Record<string, WorkflowValue>, options: Pick<NewRun, 'graph' | 'trigger'> = {}): string {
+    return this.#begin(worktreeId, workflow, inputs, options)
   }
 
   #startChild({ id, worktreeId, workflow, inputs, parent }: NewChildRun): void {
     this.#begin(worktreeId, workflow, inputs, { id, parent })
   }
 
-  #begin(worktreeId: string, workflow: LoadedWorkflow, inputs: Record<string, WorkflowValue>, extra: Pick<NewRun, 'id' | 'parent' | 'graph'>): string {
+  #begin(worktreeId: string, workflow: LoadedWorkflow, inputs: Record<string, WorkflowValue>, extra: Pick<NewRun, 'id' | 'parent' | 'graph' | 'trigger'>): string {
     const { id: workflowId, layer: _layer, file: _file, ...def } = workflow
     const deadlineAt = def.maxWallTimeMs == null ? null : Date.now() + def.maxWallTimeMs
     const runId = this.state.createRun({ ...extra, worktreeId, workflowId, def: def satisfies WorkflowDef, inputs, deadlineAt })
