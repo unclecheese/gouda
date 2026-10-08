@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import type { PullRequest, Worktree } from '@gouda/protocol/domain.ts'
+import type { Worktree } from '@gouda/protocol/domain.ts'
 import type { ContextSection } from '@gouda/plugin-agents/server/context.ts'
 import type { LineRange } from '@gouda/plugin-editor/contract/markers.ts'
 import type { LineMarkerProvider } from '@gouda/plugin-editor/server/plugin.ts'
