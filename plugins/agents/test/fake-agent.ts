@@ -125,6 +125,34 @@ class FakeAgent implements acp.Agent {
             content: [{ type: 'diff', path: 'src/a.ts', oldText: 'one\ntwo\n', newText: 'one\n2\nthree\n' }],
           })
           break
+        case 'files':
+          await this.#update(sessionId, {
+            sessionUpdate: 'tool_call', toolCallId: 'f1', title: 'Read /tmp/q.sql (3 - 5)', kind: 'read', status: 'completed',
+            rawInput: { file_path: '/tmp/q.sql', offset: 3, limit: 3 }, locations: [{ path: '/tmp/q.sql', line: 3 }],
+          })
+          await this.#update(sessionId, {
+            sessionUpdate: 'tool_call', toolCallId: 'f2', title: 'Edit src/a.ts', kind: 'edit', status: 'pending',
+            rawInput: { file_path: '/repo/src/a.ts', old_string: 'one', new_string: '1' }, locations: [{ path: '/repo/src/a.ts' }],
+          })
+          await this.#update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 'f2', locations: [{ path: '/repo/src/a.ts', line: 7 }] })
+          await this.#update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 'f2', status: 'completed' })
+          await this.#update(sessionId, {
+            sessionUpdate: 'tool_call', toolCallId: 'f3', title: 'Edit nb.ipynb', kind: 'edit', status: 'completed', rawInput: { notebook_path: '/repo/nb.ipynb' },
+          })
+          await this.#update(sessionId, {
+            sessionUpdate: 'tool_call', toolCallId: 'f4', title: 'cat /tmp/q.sql', kind: 'execute', status: 'completed', rawInput: { command: 'cat /tmp/q.sql' },
+          })
+          await this.#update(sessionId, {
+            sessionUpdate: 'tool_call', toolCallId: 'f5', title: 'grep todo', kind: 'search', status: 'completed', rawInput: { pattern: 'todo', path: '/repo/src' },
+          })
+          await this.#update(sessionId, {
+            sessionUpdate: 'tool_call', toolCallId: 'f6', title: 'Find `/repo/src` `*.ts`', kind: 'search', status: 'completed',
+            rawInput: { pattern: '*.ts', path: '/repo/src' }, locations: [{ path: '/repo/src' }],
+          })
+          await this.#update(sessionId, {
+            sessionUpdate: 'tool_call', toolCallId: 'f7', title: 'Fetch', kind: 'fetch', status: 'completed', rawInput: { url: 'https://example.com/a.ts' },
+          })
+          break
         case 'plan':
           await this.#update(sessionId, {
             sessionUpdate: 'plan',
