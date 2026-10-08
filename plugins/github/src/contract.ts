@@ -58,3 +58,11 @@ export type PrSynced = { repo: string; number: number; headSha: string | null }
 export type PullRequestRef = { number: number; title: string; url: string; base: string | null; head: string; headSha: string | null }
 /** `github:pr-linked`, when a worktree that had no pull request gets an open one. */
 export type PrLinked = { worktreeId: string; pr: PullRequestRef }
+
+/** A check that finished without passing, as a trigger reads it. */
+export type FailedCheck = { name: string; status: string | null; url: string | null }
+/**
+ * `github:checks-settled`, when every check on a watched worktree's pull request's head commit has
+ * finished: red when any failed, with those that did.
+ */
+export type ChecksSettled = { worktreeId: string; pr: PullRequestRef; headSha: string; state: 'green' | 'red'; failing: FailedCheck[] }
