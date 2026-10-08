@@ -8,7 +8,7 @@ import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { AgentTool } from '@gouda/plugin-agents/server/tools.ts'
 import type { ChecksSettled, DevicePoll, PullDetail, PullFiles } from '../contract.ts'
 import { AccountStore } from './account.ts'
-import { GitHubClient, GitHubUnauthorized } from './client.ts'
+import { GitHubClient, GitHubUnauthorized, type RepoPull } from './client.ts'
 import { BlobStore } from './blobs.ts'
 import { checkStates, settledChecks, type CheckStates } from './checks.ts'
 import { CheckWatch } from './check-watch.ts'
@@ -161,14 +161,14 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
           if (!token) return links.replace({})
           await client.user(token)
           const projects = ctx.projects.list().filter((p) => p.githubRepo)
-          const next: Record<string, PullRequest> = {}
+          const next: Record<string, RepoPull> = {}
           for (const project of projects) {
             const worktrees = ctx.worktrees.list(project.id)
             try {
               Object.assign(next, linkPulls(worktrees, await client.pulls(token, project.githubRepo!), project.githubRepo!))
             } catch (error) {
               if (error instanceof GitHubUnauthorized) throw error
-              const previous = links.all()
+              const previous = links.pulls()
               for (const worktree of worktrees) if (previous[worktree.id]) next[worktree.id] = previous[worktree.id]!
             }
           }

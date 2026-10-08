@@ -169,12 +169,12 @@ test('a trigger never starts a second run beside a live one, and never fires twi
   expect(await t.runs()).toHaveLength(1)
 
   await t.close()
-  await t.open(8)
+  await t.open(9)
   const runs = await waitFor(async () => {
     const list = await t.runs()
     return list.length === 2 ? list : null
   })
-  expect(runs[0]!.trigger?.cause).toBe('PR #8 opened')
+  expect(runs[0]!.trigger?.cause).toBe('PR #9 opened')
 })
 
 test('a workflow that can’t run here has its triggers flagged, and they are skipped', async () => {
