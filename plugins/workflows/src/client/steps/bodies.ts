@@ -32,6 +32,10 @@ export type StepBodyProps = {
   sessions?: StepSessions
   /** Shows another run, such as one this step started. */
   openRun?(worktreeId: string, runId: string): void
+  /** A worktree's name, for one the host knows. */
+  worktreeName?(worktreeId: string): string | undefined
+  /** Goes to another worktree, such as one this step made. */
+  openWorktree?(worktreeId: string): void
   onError(error: unknown): void
 }
 
