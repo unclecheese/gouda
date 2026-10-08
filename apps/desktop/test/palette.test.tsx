@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import type { Command } from '@gouda/ui/palette/commands.ts'
+import type { Command, SearchCommand, SearchItem } from '@gouda/ui/palette/commands.ts'
+import { SEARCH_DEBOUNCE_MS } from '@gouda/ui/palette/search.ts'
 import { useApp, type ShellContext } from '../src/state/app.tsx'
 import { mountShell, worktree } from './editor-support.tsx'
 
@@ -234,4 +235,105 @@ test('a command id can only be registered once', async () => {
   fireEvent.click(screen.getByTitle('Jump to…'))
   await screen.findByRole('dialog', { name: 'Command palette' })
   expect(titles().filter((title) => title.startsWith('Mine') || title.startsWith('Also mine'))).toEqual(['Mine'])
+})
+
+type Asked = { text: string; signal: AbortSignal; answer(items: SearchItem[]): void; fail(error: Error): void }
+
+/** A search whose every query waits until the test answers it. */
+function deferredSearch(extra: Partial<SearchCommand<ShellContext>> = {}) {
+  const asked: Asked[] = []
+  const command: SearchCommand<ShellContext> = {
+    kind: 'search',
+    id: 'fruit',
+    title: 'Find fruit…',
+    placeholder: 'Fruit…',
+    query: (text, _ctx, signal) =>
+      new Promise((resolve, reject) => asked.push({ text, signal, answer: resolve, fail: reject })),
+    select: () => {},
+    ...extra,
+  }
+  const last = (text: string) => asked.findLast((query) => query.text === text)!
+  return { command, asked, last }
+}
+
+const results = () => within(screen.getByRole('listbox', { name: 'Results' })).queryAllByRole('option')
+const resultTitles = () => results().map((row) => row.querySelector('.g-palette-title')!.textContent)
+
+async function openSearch(search: ReturnType<typeof deferredSearch>) {
+  await withCommands([search.command])
+  type('fruit')
+  key('Enter')
+  expect(input().getAttribute('placeholder')).toBe('Fruit…')
+  await waitFor(() => expect(search.asked.map((query) => query.text)).toEqual(['']))
+}
+
+test('a search frame asks at once as it opens, then once typing pauses, aborting the query it replaces', async () => {
+  const search = deferredSearch()
+  await openSearch(search)
+  expect(screen.getByText('Searching…')).toBeTruthy()
+  search.last('').answer([{ id: 'apple', title: 'Apple', subtitle: 'crisp', badge: 'ripe' }])
+  await waitFor(() => expect(resultTitles()).toEqual(['Apple']))
+  expect(results()[0]!.querySelector('.g-palette-hint')!.textContent).toBe('crisp')
+  expect(results()[0]!.querySelector('.g-badge')!.textContent).toBe('ripe')
+  type('b')
+  type('ba')
+  type('ban')
+  await waitFor(() => expect(search.asked.map((query) => query.text)).toEqual(['', 'ban']))
+  await new Promise((resolve) => setTimeout(resolve, SEARCH_DEBOUNCE_MS + 50))
+  expect(search.asked).toHaveLength(2)
+  type('bana')
+  await waitFor(() => expect(search.asked).toHaveLength(3))
+  expect(search.last('ban').signal.aborted).toBe(true)
+  expect(search.last('bana').signal.aborted).toBe(false)
+})
+
+test('a search frame never shows an answer to an older query that arrives late', async () => {
+  const search = deferredSearch()
+  await openSearch(search)
+  type('old')
+  await waitFor(() => expect(search.asked.map((query) => query.text)).toContain('old'))
+  type('new')
+  await waitFor(() => expect(search.asked.map((query) => query.text)).toContain('new'))
+  search.last('new').answer([{ id: 'n', title: 'Newer' }])
+  await waitFor(() => expect(resultTitles()).toEqual(['Newer']))
+  search.last('old').answer([{ id: 'o', title: 'Older' }])
+  search.last('').answer([{ id: 'e', title: 'Everything' }])
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(resultTitles()).toEqual(['Newer'])
+})
+
+test('a failed query says why, and Escape leaves the frame for the root', async () => {
+  const search = deferredSearch()
+  await openSearch(search)
+  search.last('').fail(new Error('The fruit bowl is empty.'))
+  expect((await screen.findByRole('alert')).textContent).toBe('The fruit bowl is empty.')
+  key('Escape')
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(titles()).toContain('Find fruit…')
+})
+
+test('picking a result runs select with the context and closes, and a select that throws keeps the frame open with its message', async () => {
+  const picked: string[] = []
+  const search = deferredSearch({
+    select: (item, ctx) => {
+      if (item.id === 'bad') throw new Error('That one is bruised.')
+      picked.push(`${item.id}@${ctx.worktree!.id}`)
+    },
+  })
+  await openSearch(search)
+  search.last('').answer([{ id: 'bad', title: 'Bruised pear' }, { id: 'good', title: 'Fresh plum' }])
+  await waitFor(() => expect(resultTitles()).toEqual(['Bruised pear', 'Fresh plum']))
+  key('Enter')
+  expect((await screen.findByRole('alert')).textContent).toBe('That one is bruised.')
+  fireEvent.mouseMove(results()[1]!)
+  fireEvent.click(results()[1]!)
+  await waitFor(closed)
+  expect(picked).toEqual(['good@w1'])
+})
+
+test('a frame with no answers says so', async () => {
+  const search = deferredSearch()
+  await openSearch(search)
+  search.last('').answer([])
+  expect(await screen.findByText('No matches.')).toBeTruthy()
 })
