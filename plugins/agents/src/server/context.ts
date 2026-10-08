@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { z } from 'zod'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import {
   contextBlock,
@@ -9,6 +10,7 @@ import {
   type ContextWorktree,
   type WorktreeContext,
 } from '../contract/context.ts'
+import { agentTool, ToolError, type AgentTool } from './tools.ts'
 
 /**
  * Something Claude is told about a worktree, contributed by the plugin that owns it. When the section
@@ -106,3 +108,30 @@ export class ContextSections {
     return { ...state, items, compact: text ? truncateBytes(text + marker, MAX_CONTEXT_BYTES) : '', omitted }
   }
 }
+
+/** A worktree's context, with the sections a `?include=` asks for. */
+export type ContextOf = (worktreeId: string, include?: string) => Promise<WorktreeContext>
+
+const listed = (ids: string[]) => (ids.length > 1 ? `${ids.slice(0, -1).join(', ')} and ${ids.at(-1)}` : (ids[0] ?? 'none'))
+
+export const contextTool = (sections: readonly Pick<ContextSection, 'id' | 'label'>[], contextOf: ContextOf): AgentTool =>
+  agentTool({
+    name: 'worktree_context',
+    description: 'The assembled context for the current worktree, the same block the Context panel sends. Compact by design.',
+    input: z.object({
+      sections: z
+        .array(z.string().min(1))
+        .min(1)
+        .optional()
+        .describe(`Section ids to include instead of the worktree's selection: ${sections.map((s) => `${s.id} (${s.label})`).join(', ') || 'none'}.`),
+    }),
+    risk: 'read',
+    row: ({ sections }) => ({ verb: 'read', subject: sections ? `context ${sections.join(', ')}` : 'worktree context' }),
+    handler: async ({ sections }, { worktreeId }) => {
+      const context = await contextOf(worktreeId, sections?.join(','))
+      const known = context.sections.map((s) => s.id)
+      const unknown = (sections ?? []).filter((id) => !known.includes(id))
+      if (unknown.length) throw new ToolError(`There’s no context section named ${listed(unknown)}. The sections are ${listed(known)}.`)
+      return context.block || 'Nothing is included in the Context block.'
+    },
+  })

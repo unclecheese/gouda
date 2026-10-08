@@ -10,7 +10,7 @@ import type { TestService } from '@gouda/server/testkit'
 import type { ContextItem, WorktreeContext } from '../src/contract/context.ts'
 import type { AgentEvent } from '../src/contract/events.ts'
 import type { ContextSection } from '../src/server/context.ts'
-import { bootWithAgents, newSession, primaryWorktree, prompt, sessionStarts, transcript, turn, waitForState } from './support.ts'
+import { bootWithAgents, callTool, newSession, primaryWorktree, prompt, sessionStarts, transcript, turn, waitForState } from './support.ts'
 
 const running: TestService[] = []
 afterEach(async () => {
@@ -353,4 +353,30 @@ test('sending with nothing selected, to a closed session or to no session is ref
   await svc.post(`/v1/sessions/${session.id}/close`)
   expect((await sendContext(svc, session.id)).status).toBe(409)
   expect((await sendContext(svc, 'nope')).status).toBe(404)
+})
+
+test('worktree_context gives Claude the block the Context panel sends, or only the sections it names', async () => {
+  const { svc } = await boot([section('notes', { order: 30 }), section('pr', { order: 10, defaultIncluded: false }), section('docs', { order: 20 })])
+  const worktree = await primaryWorktree(svc)
+  await select(svc, worktree, { docs: false })
+  const session = await newSession(svc, worktree)
+
+  const all = await callTool(svc, session.id, 'worktree_context')
+  expect(all).toMatchObject({ status: 'completed', title: 'Read worktree context', output: (await contextOf(svc, worktree)).block })
+  expect(all.output).toBe(`${heading(worktree)}\n\n## notes\n- notes one`)
+
+  const some = await callTool(svc, session.id, 'worktree_context', { sections: ['pr', 'docs'] })
+  expect(some).toMatchObject({ status: 'completed', title: 'Read context pr, docs', output: `${heading(worktree)}\n\n## pr\n- pr one\n\n## docs\n- docs one` })
+})
+
+test('worktree_context names the sections there are when asked for one that isn’t, and says when the block is empty', async () => {
+  const { svc } = await boot([section('notes', { defaultIncluded: false }), section('pr', { order: 1 })])
+  const worktree = await primaryWorktree(svc)
+  await select(svc, worktree, { pr: false })
+  const session = await newSession(svc, worktree)
+
+  expect(await callTool(svc, session.id, 'worktree_context', { sections: ['pr', 'issues'] })).toMatchObject({
+    status: 'failed', output: 'There’s no context section named issues. The sections are pr and notes.',
+  })
+  expect(await callTool(svc, session.id, 'worktree_context')).toMatchObject({ status: 'completed', output: 'Nothing is included in the Context block.' })
 })
