@@ -252,6 +252,9 @@ importers:
       '@gouda/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@gouda/plugin-editor':
+        specifier: workspace:*
+        version: link:../editor
       '@gouda/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol

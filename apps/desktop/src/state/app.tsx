@@ -4,6 +4,7 @@ import type { GitStatus, Project, PullRequest, Session, SessionState, Settings, 
 import { mergeStates } from '@gouda/core/agent-state.ts'
 import type { PlanLimit } from '@gouda/plugin-agents/contract/limits.ts'
 import { createDrafts } from '@gouda/plugin-agents/client/drafts.ts'
+import { createPeeks } from '@gouda/plugin-agents/client/peek.ts'
 import type { DatabaseAvailability } from '@gouda/plugin-database/contract.ts'
 import type { DockerWorktreeSummary } from '@gouda/plugin-docker/contract.ts'
 import type { WorkflowNotice, WorkflowRunChanged } from '@gouda/plugin-workflows/contract.ts'
@@ -25,6 +26,7 @@ function createApp(api: ApiClient) {
   const [data, setData] = createStore<AppData>({ projects: [], worktrees: [], sessions: [], git: {}, prs: {} })
   const [ui, setUi] = createUiStore()
   const drafts = createDrafts()
+  const peeks = createPeeks()
 
   const project = createMemo(() => data.projects.find((p) => p.id === ui.projectId) ?? data.projects[0] ?? null)
   const projectWorktrees = createMemo(() => {
@@ -144,6 +146,7 @@ function createApp(api: ApiClient) {
     sessionsFor,
     session,
     drafts,
+    peeks,
     stateOf,
     projectNeedsInput,
     attentionCount,
