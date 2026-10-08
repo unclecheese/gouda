@@ -42,6 +42,8 @@ export function StepDetail(props: StepDetailProps) {
   const frozenDef = (stepId: string) => props.run.def.steps.find((def) => def.id === stepId)
   const frozenPrompt = (stepId: string) => frozenDef(stepId)?.prompt ?? ''
   const budget = (step: WorkflowStep) => frozenDef(step.stepId)?.budget
+  // A step's budget holds each attempt, so its line reads against the attempt it is on.
+  const spent = (step: WorkflowStep) => step.attemptUsage ?? step.usage
   const shown = (step: WorkflowStep) => shownStatus(step, props.sessions?.list())
 
   return (
@@ -63,8 +65,8 @@ export function StepDetail(props: StepDetailProps) {
               <Button variant="filled" disabled={props.busy} onClick={() => props.onRetry(step().stepId)}>Retry</Button>
             </Show>
           </div>
-          <Show when={formatUsage(step().usage, budget(step()))}>
-            {(usage) => <div class="workflows-step-usage" title={usageDetail(step().usage, budget(step()))}>{usage()}</div>}
+          <Show when={formatUsage(spent(step()), budget(step()))}>
+            {(usage) => <div class="workflows-step-usage" title={usageDetail(spent(step()), budget(step()))}>{usage()}</div>}
           </Show>
           <Show when={step().worktreeId}>
             {(worktreeId) => (

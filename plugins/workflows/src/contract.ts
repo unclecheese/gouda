@@ -252,6 +252,8 @@ export type WorkflowStep = {
   error: string | null
   /** What the step's Claude turns, and those of the child runs it started, have spent across every attempt. */
   usage: Usage
+  /** What the step's current attempt has spent, which its own budget holds. A run's detail sets it on a step with a budget. */
+  attemptUsage?: Usage
   /** The worktree an isolated step works in, once it has one. */
   worktreeId?: string
   createdAt: number

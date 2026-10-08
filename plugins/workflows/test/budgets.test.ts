@@ -183,7 +183,7 @@ describe('a step budget', () => {
     expect(res.status).toBe(200)
     const run = await settled(runId)
 
-    expect(run.steps[0]).toMatchObject({ status: 'done', result: 'fixed' })
+    expect(run.steps[0]).toMatchObject({ status: 'done', result: 'fixed', usage: { turns: 2 }, attemptUsage: { turns: 1 } })
     expect(sent(agentState)).toEqual(['fail', 'echo fixed'])
   })
 

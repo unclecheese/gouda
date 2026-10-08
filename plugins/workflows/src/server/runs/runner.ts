@@ -179,7 +179,9 @@ export class WorkflowRunner {
     const run = this.state.run(runId)
     if (!run) return undefined
     const worktrees = this.#treeWorktrees(run).map(({ id, name, branch }) => ({ id, name, branch }))
-    return { ...runShown(run), steps: this.state.steps(runId), parent: this.children.parent(run), children: this.children.children(runId), worktrees }
+    const budgeted = new Set(run.def.steps.filter((def) => def.budget).map((def) => def.id))
+    const steps = this.state.steps(runId).map((step) => (budgeted.has(step.stepId) ? { ...step, attemptUsage: this.state.spent(runId, step.stepId) } : step))
+    return { ...runShown(run), steps, parent: this.children.parent(run), children: this.children.children(runId), worktrees }
   }
 
   #isolate(run: RunRecord, def: WorkflowStepDef, key: string | null, signal: AbortSignal): Promise<IsolatedWorktree> {
