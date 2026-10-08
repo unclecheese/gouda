@@ -1,12 +1,13 @@
 import type { AgentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
 import type { EventBus } from '@gouda/server/events.ts'
-import type { LoadedWorkflow, WorkflowDef, WorkflowNotice, WorkflowRunDetail, WorkflowRunTrigger, WorkflowStep, WorkflowValue } from '../../contract.ts'
+import type { LoadedWorkflow, WorkflowDef, WorkflowNotice, WorkflowRunDetail, WorkflowStep, WorkflowValue } from '../../contract.ts'
 import { TERMINAL_RUN, type FinishStatus } from '../../statuses.ts'
 import { workflowEdges } from '../../workflow-edges.ts'
 import type { StepKindEntry } from '../kinds.ts'
 import { collectOutputs } from '../outputs.ts'
 import { StepExecution } from '../steps/execution.ts'
-import type { RunRecord, WorkflowStore } from '../store.ts'
+import { runShown, type NewRun, type RunRecord, type WorkflowStore } from '../store.ts'
+import { ChildRuns, type NewChildRun } from './children.ts'
 import type { Handoffs } from './handoffs.ts'
 import { reconcileRuns } from './recovery.ts'
 import { retryStep, type RetryOutcome } from './retry.ts'
@@ -28,6 +29,7 @@ const FINISHED_NOTICE: Partial<Record<FinishStatus, [WorkflowNotice['kind'], str
  */
 export class WorkflowRunner {
   readonly state: RunState
+  readonly children: ChildRuns
   readonly #execution: StepExecution
   readonly #termination: RunTermination
   /** Settles once the restart sweep has run. Anything that changes a run waits for it, so it can't race the sweep. */
@@ -56,6 +58,13 @@ export class WorkflowRunner {
       kind: (kind) => kinds.get(kind),
       handoff: (run, stepName, text) => handoffs.write(run, stepName, text),
       finishRun: (runId, status, error) => this.finishRun(runId, status, error),
+      settleChildren: (runId, stepId) => this.children.settle(runId, stepId),
+    })
+    this.children = new ChildRuns({
+      state: this.state,
+      startChild: (child) => this.#startChild(child),
+      persist: (run, step, def, outcome) => this.#execution.persist(run, step, def, outcome),
+      tick: (runId) => this.#settle(this.tick(runId)),
     })
     this.#termination = new RunTermination({
       state: this.state,
@@ -76,6 +85,10 @@ export class WorkflowRunner {
         for (const run of resumed) {
           this.armDeadline(run)
           this.#settle(this.tick(run.id))
+          // A child that finished while the service was down settled nothing.
+          for (const step of this.state.steps(run.id)) {
+            if (step.status === 'waiting-children') this.#settle(this.children.settle(run.id, step.stepId))
+          }
         }
       },
       (error: unknown) => console.error(error),
@@ -94,11 +107,22 @@ export class WorkflowRunner {
     this.#deadlines.clear()
   }
 
-  /** Starts a run of the workflow on the worktree. The definition is frozen into the run as it is now. */
-  start(worktreeId: string, workflow: LoadedWorkflow, inputs: Record<string, WorkflowValue>, trigger?: WorkflowRunTrigger): string {
+  /**
+   * Starts a run of the workflow on the worktree. The definition is frozen into the run as it is now,
+   * with `graph`, every workflow its tree can start, and the trigger that started it, if one did.
+   */
+  start(worktreeId: string, workflow: LoadedWorkflow, inputs: Record<string, WorkflowValue>, options: Pick<NewRun, 'graph' | 'trigger'> = {}): string {
+    return this.#begin(worktreeId, workflow, inputs, options)
+  }
+
+  #startChild({ id, worktreeId, workflow, inputs, parent }: NewChildRun): void {
+    this.#begin(worktreeId, workflow, inputs, { id, parent })
+  }
+
+  #begin(worktreeId: string, workflow: LoadedWorkflow, inputs: Record<string, WorkflowValue>, extra: Pick<NewRun, 'id' | 'parent' | 'graph' | 'trigger'>): string {
     const { id: workflowId, layer: _layer, file: _file, ...def } = workflow
     const deadlineAt = def.maxWallTimeMs == null ? null : Date.now() + def.maxWallTimeMs
-    const runId = this.state.createRun({ worktreeId, workflowId, def: def satisfies WorkflowDef, inputs, deadlineAt, trigger })
+    const runId = this.state.createRun({ ...extra, worktreeId, workflowId, def: def satisfies WorkflowDef, inputs, deadlineAt })
     this.armDeadline({ id: runId, deadlineAt })
     this.state.announce(runId)
     this.#settle(this.tick(runId))
@@ -139,7 +163,8 @@ export class WorkflowRunner {
 
   detail(runId: string): WorkflowRunDetail | undefined {
     const run = this.state.run(runId)
-    return run && { ...run, steps: this.state.steps(runId) }
+    if (!run) return undefined
+    return { ...runShown(run), steps: this.state.steps(runId), parent: this.children.parent(run), children: this.children.children(runId) }
   }
 
   /** One pass over the graph: start everything whose predecessors are settled, then return. */
@@ -172,7 +197,7 @@ export class WorkflowRunner {
         && !this.#starting.has(step.id)
         && (edges.get(step.stepId) ?? []).every((id) => settled.has(id)))
       if (!ready.length) {
-        const busy = steps.some((step) => step.status === 'running' || step.status === 'waiting-gate' || this.#starting.has(step.id))
+        const busy = steps.some((step) => step.status === 'running' || step.status === 'waiting-gate' || step.status === 'waiting-children' || this.#starting.has(step.id))
         if (!busy) await this.#drain(run, steps)
         return
       }
@@ -243,9 +268,8 @@ export class WorkflowRunner {
       return 'resolved'
     }
     if (!this.state.setStepIf(step.id, 'waiting-gate', { status: 'done', result: { approved: true } })) return 'already-resolved'
-    // Another gate still waiting keeps the run needing you.
-    const stillGated = this.state.steps(runId).some((candidate) => candidate.status === 'waiting-gate')
-    if (this.state.run(runId)?.status === 'gated' && !stillGated) this.state.setRun(runId, { status: 'running' })
+    // Another gate still waiting, here or in a child run, keeps the run needing you.
+    this.state.syncGate(runId)
     this.#settle(this.tick(runId))
     return 'resolved'
   }
@@ -259,8 +283,10 @@ export class WorkflowRunner {
     this.state.setRun(runId, { status, error: error ?? null })
     this.#stopSessions(runId)
     await this.#handoffs.finish(run)
-    const notice = FINISHED_NOTICE[status]
+    // A child run's ending is told through the run that started it.
+    const notice = run.parentRunId ? undefined : FINISHED_NOTICE[status]
     if (notice) this.state.notify({ worktreeId: run.worktreeId, runId, kind: notice[0], message: `${run.name} ${notice[1]}` })
+    await this.children.finished(run)
   }
 
   /** Stops the Claude processes behind the run's sessions, which a retry starts again. */

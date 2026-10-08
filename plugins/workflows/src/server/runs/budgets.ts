@@ -38,7 +38,7 @@ export function admitTurn(state: RunState, run: RunRecord, stepId: string, budge
     budgetBreach('Run', run.def.budget, state.spent(run.id), past) ?? budgetBreach('Step', budget, state.spent(run.id, stepId), past)
   const refused = breach(false)
   if (refused) return { admitted: false, error: refused }
-  const turnId = state.reserveTurn({ rootRunId: run.id, runId: run.id, stepId })
+  const turnId = state.reserveTurn({ rootRunId: run.rootRunId, runId: run.id, stepId })
   return {
     admitted: true,
     settle: (usage) => {

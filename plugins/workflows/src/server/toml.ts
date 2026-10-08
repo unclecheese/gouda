@@ -121,6 +121,7 @@ function parseStep(value: unknown, index: number): WorkflowStepDef {
     budget: parseBudget(raw.budget),
     // As written, for the same reason as an output's `from`.
     condition: raw.condition as WorkflowCondition | undefined,
+    workflow: str(raw.workflow),
     // Passed through unread: `[steps.with]` belongs to whichever plugin contributed the kind.
     with: table(raw.with),
   }

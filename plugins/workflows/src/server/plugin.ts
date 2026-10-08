@@ -7,6 +7,7 @@ import { builtinStepKinds, registerStepKind, unavailableSteps, validationCatalog
 import { runActionRoutes } from './run-actions.ts'
 import { workflowRoutes } from './routes.ts'
 import { handoffNotes, type HandoffNotes } from './runs/handoffs.ts'
+import type { ChildRuns } from './runs/children.ts'
 import { WorkflowRunner } from './runs/runner.ts'
 import { agentStep } from './steps/agent.ts'
 import { ciLoopStep } from './steps/ci-loop.ts'
@@ -43,9 +44,12 @@ export type WorkflowsPlugin = ServerPlugin & {
 }
 
 export function workflowsPlugin(options: WorkflowsPluginOptions = {}): WorkflowsPlugin {
+  // The runner starts child runs, and exists once the service starts.
+  let children: ChildRuns | undefined
   const kinds = builtinStepKinds({
     'gate-human': humanGate,
     if: ifStep,
+    workflow: (ctx) => children!.runSingle(ctx),
     ...(options.github ? { 'gate-policy': policyStep(options.github) } : {}),
     ...(options.agents ? { agent: agentStep(options.agents), decide: decideStep(options.agents) } : {}),
     ...(options.github && options.agents ? { 'ci-loop': ciLoopStep(options.github, options.agents, { pollMs: options.checksPollMs, graceMs: options.checksGraceMs }) } : {}),
@@ -56,6 +60,7 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
     init(ctx) {
       const store = new WorkflowStore(ctx.dataDir)
       const runner = new WorkflowRunner(store, ctx.events, kinds, handoffNotes(options.notes), options.agents)
+      children = runner.children
       const home = options.home ?? homedir()
       const triggerStore = new TriggerStore(ctx.dataDir)
       const triggers = new TriggerService({
@@ -64,7 +69,7 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
         runner,
         checks: options.github,
         listing: (path) => loadWorkflowFiles(path, home, validationCatalog(kinds)),
-        unavailable: (workflow) => unavailableSteps(workflow, kinds),
+        unavailable: (workflow, graph) => unavailableSteps(workflow, kinds, graph),
       })
       const stopTriggers = triggers.listen()
       ctx.onClose(() => {

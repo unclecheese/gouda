@@ -5,6 +5,7 @@ import type { Session } from '@gouda/protocol/domain.ts'
 import type { StepBodyHint, WorkflowRunDetail, WorkflowStep } from '../../contract.ts'
 import type { WorkflowsApi } from '../api.ts'
 import { AgentBody } from './AgentBody.tsx'
+import { ChildRunsBody } from './ChildRunsBody.tsx'
 import { CommandBody } from './CommandBody.tsx'
 import { ConditionBody } from './ConditionBody.tsx'
 import { GateBody } from './GateBody.tsx'
@@ -29,6 +30,8 @@ export type StepBodyProps = {
   api: WorkflowsApi
   /** Absent where the host can't show sessions; agent steps then show their output. */
   sessions?: StepSessions
+  /** Shows another run, such as one this step started. */
+  openRun?(worktreeId: string, runId: string): void
   onError(error: unknown): void
 }
 
@@ -39,6 +42,7 @@ const BODIES: Record<StepBodyHint, Component<StepBodyProps>> = {
   gate: GateBody,
   condition: ConditionBody,
   output: OutputBody,
+  children: ChildRunsBody,
 }
 
 export const stepBody = (hint: StepBodyHint | undefined): Component<StepBodyProps> => BODIES[hint ?? 'output'] ?? OutputBody

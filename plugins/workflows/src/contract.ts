@@ -103,6 +103,8 @@ export type WorkflowStepDef = {
   policy?: string
   maxIterations?: number
   branches?: Record<string, string>
+  /** `workflow` steps: the workflow to run, by id or by file name, the repo's first. */
+  workflow?: string
   // Kinds that run an agent only.
   budget?: WorkflowBudget
   condition?: WorkflowCondition
@@ -176,7 +178,7 @@ export type StepField = {
   templates?: boolean
 }
 
-export type StepBodyHint = 'command' | 'query' | 'agent' | 'gate' | 'condition' | 'output'
+export type StepBodyHint = 'command' | 'query' | 'agent' | 'gate' | 'condition' | 'output' | 'children'
 
 export type StepKindDescription = {
   label: string
@@ -184,7 +186,7 @@ export type StepKindDescription = {
   icon: string
   /** True for a kind that runs an agent, and so may take `inputs`. */
   runsAgent?: boolean
-  /** True for a kind that waits on something other than this machine, or does next to nothing, so it takes no slot. */
+  /** True for a kind that waits on something other than this machine, such as a person or a child run, or does next to nothing, so it takes no slot. */
   slotless?: boolean
   /** How the renderer draws the step's detail. Without one it shows the step's output. */
   body?: StepBodyHint
@@ -193,7 +195,7 @@ export type StepKindDescription = {
 }
 
 export type WorkflowRunStatus = 'running' | 'gated' | 'cancelling' | 'done' | 'completed-with-failures' | 'failed' | 'safety-rail' | 'cancelled'
-export type WorkflowStepStatus = 'pending' | 'running' | 'waiting-gate' | 'done' | 'failed' | 'skipped' | 'safety-rail' | 'cancelled'
+export type WorkflowStepStatus = 'pending' | 'running' | 'waiting-gate' | 'waiting-children' | 'done' | 'failed' | 'skipped' | 'safety-rail' | 'cancelled'
 
 /** What started a run that no person did: which of the workflow's triggers, the event, and what happened, in words. */
 export type WorkflowRunTrigger = { index: number; on: WorkflowTriggerOn; cause: string; event: JsonValue }
@@ -236,6 +238,24 @@ export type WorkflowStep = {
   updatedAt: number
 }
 
+/** The run and step that started a child run. */
+export type WorkflowRunParent = { runId: string; worktreeId: string; name: string; stepId: string; stepName: string }
+
+/** A run one of this run's steps started. `key` is the For-each item's key, null for a single child. */
+export type WorkflowChildRun = {
+  stepId: string
+  key: string | null
+  runId: string
+  worktreeId: string
+  name: string
+  status: WorkflowRunStatus
+  error: string | null
+  /** The output of the step it finished on, cut short. */
+  result: string | null
+  outputs: Record<string, JsonValue> | null
+  usage: Usage
+}
+
 /** `GET /v1/workflow-runs/:id`: the run, the definition and inputs it froze when it started, and its steps. */
 export type WorkflowRunDetail = WorkflowRun & {
   def: WorkflowDef
@@ -244,6 +264,9 @@ export type WorkflowRunDetail = WorkflowRun & {
   outputs: Record<string, JsonValue> | null
   deadlineAt: number | null
   steps: WorkflowStep[]
+  /** Set on a child run. */
+  parent: WorkflowRunParent | null
+  children: WorkflowChildRun[]
 }
 
 /** `POST /v1/worktrees/:id/workflow-runs`. */
@@ -335,6 +358,8 @@ export type StepHandlerOutcome =
   | ({ status: 'safety-rail'; error: string } & StepHandlerData)
   // `inputs` is frozen into the step before it waits, so what a person answers can't move under them.
   | { status: 'waiting-gate'; inputs?: unknown }
+  // Only the host's own kinds start child runs, which settle the step when they finish.
+  | { status: 'waiting-children' }
   | { status: 'cancelled'; error?: string }
 
 /** What a handler answers when its signal stopped it. */

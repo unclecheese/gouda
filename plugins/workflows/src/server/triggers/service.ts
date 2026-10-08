@@ -3,6 +3,8 @@ import type { ServiceContext } from '@gouda/server/service.ts'
 import type { JsonValue, LoadedWorkflow, WorkflowListing, WorkflowTriggerOn, WorkflowTriggers, WorkflowTriggersChanged } from '../../contract.ts'
 import { resolveWorkflowInputs } from '../definition.ts'
 import type { WorkflowRunner } from '../runs/runner.ts'
+import type { WorkflowGraph } from '../store.ts'
+import { workflowTree } from '../tree.ts'
 import { branchMatches, triggerInputs } from './definition.ts'
 import { triggerKey, type TriggerStore } from './store.ts'
 
@@ -36,8 +38,8 @@ export type TriggerServiceOptions = {
   checks?: ChecksWatch
   /** The workflows a checkout can run. */
   listing(path: string): WorkflowListing
-  /** Why each of a workflow's steps can't run on this service. */
-  unavailable(workflow: LoadedWorkflow): string[]
+  /** Why each of a workflow's steps, and its child workflows' steps, can't run on this service. */
+  unavailable(workflow: LoadedWorkflow, graph: WorkflowGraph): string[]
 }
 
 /**
@@ -116,10 +118,12 @@ export class TriggerService {
     }
     if (worktree.archivedAt != null || worktree.provisioning || store.paused(worktree.projectId)) return
     const enabled = store.enabled(worktree.projectId)
-    for (const workflow of listing(worktree.path).workflows) {
+    const loaded = listing(worktree.path)
+    for (const workflow of loaded.workflows) {
+      const { graph } = workflowTree(workflow, loaded)
       for (const [index, trigger] of (workflow.triggers ?? []).entries()) {
         if (trigger.on !== event.on || !enabled.has(triggerKey(workflow.id, index)) || !branchMatches(trigger, worktree.branch)) continue
-        if (unavailable(workflow).length) continue
+        if (unavailable(workflow, graph).length) continue
         const live = runner.state.liveRuns().some((run) => run.worktreeId === worktree.id && run.workflowId === workflow.id)
         const fire = { workflowId: workflow.id, worktreeId: worktree.id, index, subject: event.subject }
         if (live || store.hasFired(fire)) continue
@@ -130,7 +134,7 @@ export class TriggerService {
           console.error(`${workflow.name} wasn't started for ${event.cause}:`, error instanceof Error ? error.message : error)
           continue
         }
-        const runId = runner.start(worktree.id, workflow, inputs, { index, on: event.on, cause: event.cause, event: event.event })
+        const runId = runner.start(worktree.id, workflow, inputs, { graph, trigger: { index, on: event.on, cause: event.cause, event: event.event } })
         store.recordFire(fire, runId)
         runner.state.notify({ worktreeId: worktree.id, runId, kind: 'triggered', message: `${workflow.name} started: ${event.cause}` })
       }
@@ -141,10 +145,11 @@ export class TriggerService {
   triggers(worktree: Worktree): WorkflowTriggers {
     const { store, listing, unavailable } = this.#options
     const enabled = store.enabled(worktree.projectId)
+    const loaded = listing(worktree.path)
     return {
       paused: store.paused(worktree.projectId),
-      triggers: listing(worktree.path).workflows.flatMap((workflow) => {
-        const problem = unavailable(workflow).join('\n') || null
+      triggers: loaded.workflows.flatMap((workflow) => {
+        const problem = unavailable(workflow, workflowTree(workflow, loaded).graph).join('\n') || null
         return (workflow.triggers ?? []).map((trigger, index) => ({
           workflowId: workflow.id,
           index,

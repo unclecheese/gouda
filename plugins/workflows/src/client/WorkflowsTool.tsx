@@ -29,8 +29,17 @@ function defaultStep(steps: readonly WorkflowStep[]): WorkflowStep | undefined {
   return steps.find(isLiveStep) ?? steps.find(isRetryable) ?? steps.findLast((step) => !neverRan(step)) ?? steps[0]
 }
 
+type WorkflowsToolProps = {
+  api: WorkflowsApi
+  worktreeId: string
+  sessions?: StepSessions
+  /** Shows a run in another worktree. */
+  onOpenRun?(worktreeId: string, runId: string): void
+  onError(error: unknown): void
+}
+
 /** A worktree's Workflows tool: its runs newest first, the selected run's steps, and one step's detail. */
-export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; sessions?: StepSessions; onError(error: unknown): void }) {
+export function WorkflowsTool(props: WorkflowsToolProps) {
   const [runs, setRuns] = createSignal<WorkflowRun[] | null>(null)
   const [selectedRunId, setSelectedRunId] = createSignal<string | null>(null)
   const [detail, setDetail] = createSignal<WorkflowRunDetail | null>(null)
@@ -93,10 +102,11 @@ export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; se
     void loadDetail(runId)
   }))
 
+  // A child run's status shows in the step that started it, so its changes redraw the parent too.
   onCleanup(props.api.on('workflows:run-changed', (payload: WorkflowRunChanged) => {
-    if (payload.worktreeId !== props.worktreeId) return
-    void loadRuns()
-    if (payload.runId === selectedRunId()) void loadDetail(payload.runId)
+    if (payload.worktreeId === props.worktreeId) void loadRuns()
+    const selected = selectedRunId()
+    if (selected && (payload.runId === selected || detail()?.children.some((child) => child.runId === payload.runId))) void loadDetail(selected)
   }))
   onCleanup(props.api.on('workflows:step-changed', (payload: WorkflowStepChanged) => {
     if (payload.runId === selectedRunId()) void loadDetail(payload.runId)
@@ -145,6 +155,12 @@ export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; se
     }
   }
 
+  /** Shows a run: here when it's this worktree's, else wherever the host takes it. */
+  const openRun = (worktreeId: string, runId: string) => {
+    if (worktreeId === props.worktreeId) setSelectedRunId(runId)
+    else props.onOpenRun?.(worktreeId, runId)
+  }
+
   /** Retry with an edited prompt. A refusal is the dialog's to show, so it throws. */
   const retryWithPrompt = (stepId: string, prompt: string) => post('retry', { stepId, prompt })
 
@@ -169,6 +185,15 @@ export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; se
               </For>
             </ul>
             <Show when={detail()}>
+              <Show when={detail()?.parent}>
+                {(parent) => (
+                  <p class="workflows-lineage">
+                    {'Started by '}
+                    <button type="button" class="workflows-link" onClick={() => openRun(parent().worktreeId, parent().runId)}>{parent().name}</button>
+                    {` · ${parent().stepName}`}
+                  </p>
+                )}
+              </Show>
               <div class="workflows-heading">Steps <span class="workflows-count">{steps().length}</span></div>
               <ul class="workflows-rows workflows-steps" aria-label="Workflow steps">
                 <For each={rows()}>
@@ -240,6 +265,7 @@ export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; se
               onRetry={(stepId) => void act('retry', stepId)}
               onRetryWithPrompt={retryWithPrompt}
               sessions={props.sessions}
+              openRun={openRun}
               onError={props.onError}
             />
           )}

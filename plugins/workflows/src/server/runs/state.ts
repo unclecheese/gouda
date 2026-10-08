@@ -2,7 +2,7 @@ import type { Usage } from '@gouda/protocol/domain.ts'
 import type { EventBus } from '@gouda/server/events.ts'
 import type { WorkflowNotice, WorkflowRun, WorkflowRunChanged, WorkflowStep, WorkflowStepChanged, WorkflowStepEventMessage, WorkflowStepStatus } from '../../contract.ts'
 import { LIVE_RUN } from '../../statuses.ts'
-import type { NewRun, RunPatch, RunRecord, StepPatch, TurnOwner, WorkflowStore } from '../store.ts'
+import type { Dispatch, DispatchPatch, NewDispatch, NewRun, RunPatch, RunRecord, StepPatch, TurnOwner, WorkflowStore } from '../store.ts'
 
 /** Every run and step write goes through here, and the events go out only on a real status edge. */
 export class RunState {
@@ -58,12 +58,48 @@ export class RunState {
     this.#store.deleteRuns(worktreeId)
   }
 
+  childRuns(parentRunId: string): RunRecord[] {
+    return this.#store.childRuns(parentRunId)
+  }
+
+  reserveDispatch(dispatch: NewDispatch): Dispatch {
+    return this.#store.reserveDispatch(dispatch)
+  }
+
+  updateDispatch(callerKey: string, patch: DispatchPatch): void {
+    this.#store.updateDispatch(callerKey, patch)
+  }
+
+  dispatches(parentRunId: string, parentStepId?: string): Dispatch[] {
+    return this.#store.dispatches(parentRunId, parentStepId)
+  }
+
+  dispatchOf(childRunId: string): Dispatch | undefined {
+    return this.#store.dispatchOf(childRunId)
+  }
+
+  /** A child run going in or out of needing you takes its parent with it. */
   setRun(runId: string, patch: RunPatch): void {
     const before = patch.status == null ? undefined : this.#store.run(runId)
     this.#store.updateRun(runId, patch)
     if (before && before.status !== patch.status) {
       this.#events.publish('workflows:run-changed', { worktreeId: before.worktreeId, runId, status: patch.status! } satisfies WorkflowRunChanged)
+      if (before.parentRunId && (before.status === 'gated' || patch.status === 'gated')) this.syncGate(before.parentRunId)
     }
+  }
+
+  /** Whether a run waits on a person: at one of its own gates, or through a child run that does. */
+  needsYou(runId: string): boolean {
+    return this.#store.steps(runId).some((step) => step.status === 'waiting-gate')
+      || this.#store.childRuns(runId).some((child) => child.status === 'gated')
+  }
+
+  /** Moves a live run between running and gated to match whether it needs you. */
+  syncGate(runId: string): void {
+    const run = this.#store.run(runId)
+    if (!run || (run.status !== 'running' && run.status !== 'gated')) return
+    const status = this.needsYou(runId) ? 'gated' : 'running'
+    if (status !== run.status) this.setRun(runId, { status })
   }
 
   setStep(id: string, patch: StepPatch): boolean {

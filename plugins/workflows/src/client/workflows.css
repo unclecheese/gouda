@@ -39,6 +39,11 @@
 .workflows-status { color: var(--muted); }
 .workflows-steps .workflows-row { padding-left: calc(14px + var(--depth, 0) * 14px); }
 .workflows-join { padding: 0 4px; border: 1px solid var(--stroke-soft); border-radius: 4px; color: var(--muted); }
+.workflows-lineage { margin: 0; padding: 10px 14px 0; font-size: 11.5px; color: var(--muted); }
+.workflows-link {
+  padding: 0; border: 0; background: none; font: inherit; color: var(--ink); cursor: pointer;
+  text-decoration: underline; text-underline-offset: 2px;
+}
 .workflows-output { display: flex; flex-direction: column; gap: 2px; padding: 4px 12px 4px 14px; font-size: 12px; min-width: 0; }
 .workflows-output-name { font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
 .workflows-output-value {
@@ -80,6 +85,15 @@
 .workflows-gate p, .workflows-gate-outcome { margin: 0; }
 .workflows-gate-outcome { font-size: 12.5px; color: var(--muted); }
 .workflows-gate-actions { display: flex; gap: 8px; }
+.workflows-children { display: flex; flex-direction: column; gap: 6px; }
+.workflows-children-head { font-size: 11px; color: var(--muted); }
+.workflows-child { display: flex; flex-direction: column; gap: 4px; padding: 6px 0; border-bottom: 1px solid var(--stroke-soft); }
+.workflows-child-head { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12.5px; color: var(--ink); }
+.workflows-child-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workflows-child-head .g-button { flex: none; height: 22px; padding: 0 8px; font-size: 11px; }
+.workflows-child-usage { flex: none; font-size: 11px; color: var(--faint); white-space: nowrap; }
+.workflows-child-error { margin: 0; font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
+.workflows-child .workflows-output { padding-left: 0; }
 .workflows-condition { display: flex; flex-direction: column; gap: 10px; font-size: 12.5px; color: var(--ink); }
 .workflows-checks { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .workflows-check { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }

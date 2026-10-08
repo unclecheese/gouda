@@ -26,6 +26,26 @@ export const IF_SCHEMA = {
   required: ['matched', 'verdict', 'checks'],
 }
 
+/** What a `workflow` step hands on: the child run's summary, and its named outputs on their own for bindings to read. */
+export const CHILD_RUN_SCHEMA = {
+  type: 'object',
+  properties: {
+    child: {
+      type: 'object',
+      properties: {
+        runId: { type: 'string' },
+        worktreeId: { type: 'string' },
+        status: { type: 'string' },
+        result: { type: ['string', 'null'] },
+        outputs: { type: 'object' },
+        usage: { type: 'object' },
+      },
+    },
+    outputs: { type: 'object' },
+  },
+  required: ['child', 'outputs'],
+}
+
 export const BUILTIN_STEP_DESCRIPTIONS: Readonly<Record<string, StepKindDescription>> = {
   agent: {
     label: 'Ask an agent',
@@ -88,6 +108,15 @@ export const BUILTIN_STEP_DESCRIPTIONS: Readonly<Record<string, StepKindDescript
       { id: 'maxIterations', label: 'Iteration ceiling', type: 'number', min: 1, max: 8, hint: 'Defaults to 3. Never more than 8.' },
     ],
     output: { description: 'Whether the checks went green, and how many iterations it took.' },
+  },
+  workflow: {
+    label: 'Run a workflow',
+    description: 'Start another workflow in this worktree, wait for it to finish, and hand on its outputs.',
+    icon: 'workflows',
+    slotless: true,
+    body: 'children',
+    fields: [{ id: 'workflow', label: 'Workflow', type: 'text', required: true, hint: 'A workflow in this project, by file name, such as lint-and-fix.' }],
+    output: { description: 'The child run’s summary, and its named outputs.', schema: CHILD_RUN_SCHEMA },
   },
 }
 

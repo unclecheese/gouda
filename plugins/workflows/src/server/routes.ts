@@ -4,6 +4,7 @@ import type { StartWorkflowRun, WorkflowGateAnswer, WorkflowListing } from '../c
 import { resolveWorkflowInputs, WorkflowValidationError } from './definition.ts'
 import { loadWorkflowFiles } from './files.ts'
 import { unavailableSteps, validationCatalog, workflowCatalog, type StepKindEntry } from './kinds.ts'
+import { workflowTree } from './tree.ts'
 import type { WorkflowRunner } from './runs/runner.ts'
 
 const RECENT_RUNS = 20
@@ -29,14 +30,17 @@ export function workflowRoutes(ctx: ServiceContext, { kinds, runner, home }: Wor
     const body = (await c.req.json().catch(() => ({}))) as Partial<StartWorkflowRun>
     if (typeof body.workflowId !== 'string' || !body.workflowId) throw badRequest('invalid_body', 'Say which workflow to run.')
     if (worktree.archivedAt != null || worktree.provisioning) throw conflict('worktree_unavailable', 'That worktree is archived or still being created.')
-    const { workflows, errors } = listing(worktree.path)
-    const workflow = workflows.find((candidate) => candidate.id === body.workflowId)
+    const loaded = listing(worktree.path)
+    const workflow = loaded.workflows.find((candidate) => candidate.id === body.workflowId)
     if (!workflow) {
-      const unreadable = errors.find((candidate) => candidate.id === body.workflowId)
+      const unreadable = loaded.errors.find((candidate) => candidate.id === body.workflowId)
       if (unreadable) throw badRequest('workflow_unreadable', unreadable.message)
       throw notFound('Workflow')
     }
-    const unavailable = unavailableSteps(workflow, kinds)
+    // The whole tree is checked and frozen now, so a child file edited mid-run changes nothing.
+    const { graph, problems } = workflowTree(workflow, loaded)
+    if (problems.length) throw badRequest('workflow_unreadable', problems.join('\n'))
+    const unavailable = unavailableSteps(workflow, kinds, graph)
     if (unavailable.length) throw conflict('step_kind_unavailable', unavailable.join('\n'))
     if (body.inputs != null && (typeof body.inputs !== 'object' || Array.isArray(body.inputs))) throw badRequest('invalid_body', 'Inputs must be an object.')
     let inputs
@@ -46,7 +50,7 @@ export function workflowRoutes(ctx: ServiceContext, { kinds, runner, home }: Wor
       if (error instanceof WorkflowValidationError) throw badRequest('invalid_inputs', error.message)
       throw error
     }
-    const runId = runner.start(worktree.id, workflow, inputs)
+    const runId = runner.start(worktree.id, workflow, inputs, { graph })
     return c.json(runner.detail(runId), 201)
   })
 

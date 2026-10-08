@@ -9,13 +9,13 @@ type Status = WorkflowRunStatus | WorkflowStepStatus
 
 // One map for step and run statuses, because where the two vocabularies share a word they mean the same thing.
 const STATUS_LABEL: Record<Status, string> = {
-  pending: 'Not started', running: 'Running', 'waiting-gate': 'Needs you', gated: 'Needs you',
+  pending: 'Not started', running: 'Running', 'waiting-gate': 'Needs you', 'waiting-children': 'Waiting on child runs', gated: 'Needs you',
   cancelling: 'Cancelling', done: 'Done', 'completed-with-failures': 'Finished with failures',
   failed: 'Failed', skipped: 'Skipped', 'safety-rail': 'Stopped at a limit', cancelled: 'Cancelled',
 }
 
 const STATUS_TONE: Record<Status, Tone> = {
-  pending: 'muted', running: 'accent', 'waiting-gate': 'warn', gated: 'warn', cancelling: 'warn', done: 'ok',
+  pending: 'muted', running: 'accent', 'waiting-gate': 'warn', 'waiting-children': 'accent', gated: 'warn', cancelling: 'warn', done: 'ok',
   'completed-with-failures': 'warn', failed: 'danger', skipped: 'muted', 'safety-rail': 'danger', cancelled: 'muted',
 }
 
@@ -24,8 +24,9 @@ export const statusLabel = (status: Status): string => STATUS_LABEL[status]
 export const statusTone = (status: Status): Tone => STATUS_TONE[status]
 
 export const isLiveRun = (run: Pick<WorkflowRun, 'status'>): boolean => LIVE_RUN.has(run.status)
-/** A step that is working, or waiting on a person. */
-export const isLiveStep = (step: Pick<WorkflowStep, 'status'>): boolean => step.status === 'running' || step.status === 'waiting-gate'
+/** A step that is working, or waiting on a person or a child run. */
+export const isLiveStep = (step: Pick<WorkflowStep, 'status'>): boolean =>
+  step.status === 'running' || step.status === 'waiting-gate' || step.status === 'waiting-children'
 export const isRetryable = (step: Pick<WorkflowStep, 'status'>): boolean => RETRYABLE_STEP.has(step.status)
 /** A step that never started: not reached yet, or on a branch not taken. */
 export const neverRan = (step: Pick<WorkflowStep, 'status'>): boolean => step.status === 'pending' || step.status === 'skipped'
