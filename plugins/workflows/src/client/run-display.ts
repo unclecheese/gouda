@@ -2,7 +2,7 @@
 // and the detail so the two can't disagree about what "running" looks like.
 import type { Session, Usage } from '@gouda/protocol/domain.ts'
 import type { Tone } from '@gouda/ui/kit.tsx'
-import type { JsonValue, WorkflowRun, WorkflowRunStatus, WorkflowStep, WorkflowStepStatus } from '../contract.ts'
+import type { JsonValue, WorkflowBudget, WorkflowRun, WorkflowRunStatus, WorkflowStep, WorkflowStepStatus } from '../contract.ts'
 import { LIVE_RUN, RETRYABLE_STEP } from '../statuses.ts'
 
 type Status = WorkflowRunStatus | WorkflowStepStatus
@@ -66,15 +66,21 @@ function formatTokens(count: number): string {
   return `${Number((count / 1_000_000).toFixed(1))}M`
 }
 
-/** "$0.42 · 3 turns · 12k in, 3k out", or nothing for work that never asked Claude. */
-export function formatUsage(usage: Usage): string {
+/** "$0.42 · 3 turns · 12k in, 3k out", with "of" each limit the budget sets, or nothing for work that never asked Claude. */
+export function formatUsage(usage: Usage, budget: WorkflowBudget = {}): string {
   if (!usage.turns) return ''
-  const turns = `${usage.turns} ${usage.turns === 1 ? 'turn' : 'turns'}`
-  return `$${usage.costUsd.toFixed(2)} · ${turns} · ${formatTokens(usage.inputTokens)} in, ${formatTokens(usage.outputTokens)} out`
+  const of = (amount: string, limit: number | undefined, read: (limit: number) => string) => (limit == null ? amount : `${amount} of ${read(limit)}`)
+  const dollars = (amount: number) => `$${amount.toFixed(2)}`
+  const turns = budget.maxTurns ?? usage.turns
+  return [
+    of(dollars(usage.costUsd), budget.maxCostUsd, dollars),
+    `${of(String(usage.turns), budget.maxTurns, String)} ${turns === 1 ? 'turn' : 'turns'}`,
+    `${of(formatTokens(usage.inputTokens), budget.maxInputTokens, formatTokens)} in, ${of(formatTokens(usage.outputTokens), budget.maxOutputTokens, formatTokens)} out`,
+  ].join(' · ')
 }
 
 /** The usage line with the cache reads it leaves out, for its tooltip. */
-export const usageDetail = (usage: Usage): string => `${formatUsage(usage)} · ${formatTokens(usage.cacheReadTokens)} cache reads`
+export const usageDetail = (usage: Usage, budget?: WorkflowBudget): string => `${formatUsage(usage, budget)} · ${formatTokens(usage.cacheReadTokens)} cache reads`
 
 /** "now", "5m ago", "3h ago", "2d ago". */
 export function ago(at: number, now: number): string {
