@@ -20,6 +20,8 @@ export type Pull = {
   updatedAt: number | null
   mergeable: string | null
   mergeStateStatus: string | null
+  /** GitHub's verdict from the reviews it requires, such as `APPROVED`, or null when none are required. */
+  reviewDecision: string | null
   autoMergeEnabled: boolean
 }
 export type Review = { id: string; author: string | null; state: string | null; body: string | null; submittedAt: number | null }

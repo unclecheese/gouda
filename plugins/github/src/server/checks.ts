@@ -26,3 +26,19 @@ export function checkStates(checks: readonly Check[], headSha: string | null): C
     pending: lines(isPending),
   }
 }
+
+const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
+
+/** A pull request's checks as Claude reads them: those that finished red and those still running, called out ahead of those that passed. */
+export function checksReport(number: number, checks: readonly Check[], headSha: string | null): string {
+  if (!checks.length) return `Pull request #${number} has no checks yet. That isn't the same as green.`
+  const failed = checks.filter((check) => !isGreen(check) && !isPending(check))
+  const pending = checks.filter(isPending)
+  const on = headSha ? ` on ${headSha.slice(0, 7)}` : ''
+  const summary = failed.length || pending.length ? `: ${failed.length} failed, ${pending.length} pending.` : ', all green.'
+  const groups = [['Failed', failed], ['Pending', pending], ['Passed', checks.filter(isGreen)]] as const
+  return [
+    `Pull request #${number} has ${count(checks.length, 'check')}${on}${summary}`,
+    ...groups.filter(([, group]) => group.length).map(([title, group]) => `${title}:\n${group.map(line).join('\n')}`),
+  ].join('\n\n')
+}

@@ -22,9 +22,7 @@ export async function bootGitHub(options: {
     dataDir: options.dataDir,
     plugins: [github, ...(typeof options.plugins === 'function' ? options.plugins(github) : options.plugins ?? [])],
   })
-  const start = await svc.post('/v1/github/device/start', {})
-  gh.state.tokenResponses.push({ access_token: 'gho_test', scope: 'repo' })
-  await svc.post('/v1/github/device/poll', { deviceCode: start.body.deviceCode })
+  await connectGitHub(svc, gh)
   return {
     svc,
     gh,
@@ -34,6 +32,13 @@ export async function bootGitHub(options: {
       await gh.close()
     },
   }
+}
+
+/** Connects the service's github plugin to the stub as octocat, through the device flow. */
+export async function connectGitHub(svc: TestService, gh: StubGitHub) {
+  const start = await svc.post('/v1/github/device/start', {})
+  gh.state.tokenResponses.push({ access_token: 'gho_test', scope: 'repo' })
+  await svc.post('/v1/github/device/poll', { deviceCode: start.body.deviceCode })
 }
 
 /** A project whose origin is acme/widgets. */

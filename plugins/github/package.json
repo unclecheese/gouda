@@ -19,7 +19,8 @@
     "@gouda/ui": "workspace:*",
     "dompurify": "^3.4.12",
     "jose": "^6.2.12",
-    "solid-js": "catalog:"
+    "solid-js": "catalog:",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@gouda/plugin-workflows": "workspace:*"

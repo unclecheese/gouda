@@ -47,6 +47,7 @@ type PullScalars = {
   updatedAt: string | null
   mergeable: string | null
   mergeStateStatus: string | null
+  reviewDecision: string | null
   autoMergeRequest: { mergeMethod: string } | null
 }
 
@@ -83,7 +84,7 @@ const PULL_CONNECTIONS = {
 } as const
 
 const SCALARS = `id number title state isDraft bodyHTML headRefOid author { login } baseRefName headRefName updatedAt
-      mergeable mergeStateStatus autoMergeRequest { mergeMethod }`
+      mergeable mergeStateStatus reviewDecision autoMergeRequest { mergeMethod }`
 
 const FIRST_QUERY = `
 query PR($owner: String!, $repo: String!, $number: Int!) {

@@ -13,6 +13,9 @@ const RATE_LIMIT_BACKOFF_MS = 60_000
 
 export type PullDeps = { client: GitHubClient; accounts: AccountStore; mirror: PrMirror; blobs: BlobStore; events: EventBus; now: () => number }
 
+/** A worktree's linked pull request, with what was read of it. */
+export type WorktreePull<T> = T & { number: number; url: string }
+
 export const detailResource = (repo: string, number: number) => `pr:${repo}#${number}`
 export const filesResource = (repo: string, number: number) => `files:${repo}#${number}`
 
