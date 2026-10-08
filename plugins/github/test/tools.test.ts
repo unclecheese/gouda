@@ -1,34 +1,56 @@
-import { afterEach, expect, test } from 'vitest'
+import { afterAll, afterEach, expect, test } from 'vitest'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import { createWorktree } from '@gouda/server/test/helpers.ts'
-import type { TestService } from '@gouda/server/testkit'
 import { bootWithAgents, callTool, newSession } from '@gouda/plugin-agents/test/support.ts'
 import { githubPlugin } from '../src/server/plugin.ts'
 import { connectGitHub, widgetsProject, type StubGitHub } from './support.ts'
 import { stubDetail, stubGitHub, type StubContext, type StubDetail, type StubPull, type StubThread } from './stub-github.ts'
 
-let svc: TestService | undefined
-let gh: StubGitHub | undefined
-afterEach(async () => {
-  await svc?.close()
-  await gh?.close()
-  svc = gh = undefined
-})
-
 const OPEN: StubPull = { number: 7, title: 'Add widgets', state: 'open', head: 'main' }
 
 /** A connected service whose agents have the github plugin's tools, and a session on acme/widgets' primary worktree, on `main`. */
-async function setup(pulls: StubPull[] = [OPEN]) {
-  const stub = (gh = await stubGitHub())
-  const github = githubPlugin({ apiBase: stub.base, webBase: stub.base, clientId: 'client-xyz', syncIntervalMs: 0 })
-  const booted = await bootWithAgents({ tools: github.agentTools, plugins: [github] })
-  svc = booted.svc
-  await connectGitHub(svc, stub)
-  stub.state.pulls.set('acme/widgets', pulls)
+async function boot(pulls: StubPull[]) {
+  const gh = await stubGitHub()
+  const github = githubPlugin({ apiBase: gh.base, webBase: gh.base, clientId: 'client-xyz', syncIntervalMs: 0 })
+  const { svc } = await bootWithAgents({ tools: github.agentTools, plugins: [github] })
+  await connectGitHub(svc, gh)
+  gh.state.pulls.set('acme/widgets', pulls)
   const { project } = await widgetsProject(svc)
   const worktree = ((await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[])[0]!
   await svc.post('/v1/github/sync', {})
-  return { svc, gh: stub, project, worktree, session: await newSession(svc, worktree) }
+  const close = async () => {
+    await svc.close()
+    await gh.close()
+  }
+  return { svc, gh, project, worktree, session: await newSession(svc, worktree), close }
+}
+
+let shared: Awaited<ReturnType<typeof boot>> | undefined
+let own: Awaited<ReturnType<typeof boot>> | undefined
+afterEach(async () => {
+  await own?.close()
+  own = undefined
+})
+afterAll(async () => shared?.close())
+
+/**
+ * The service most tests share, linked to pull request #7, with GitHub knowing nothing about it yet.
+ * Every read the tools make is forced, so a test sees only what it gives GitHub.
+ */
+async function setup() {
+  shared ??= await boot([OPEN])
+  const { state } = shared.gh
+  state.details.clear()
+  state.files.clear()
+  state.changedFiles.clear()
+  state.failures.length = 0
+  return shared
+}
+
+/** A service of the test's own, with `pulls` open on GitHub and nothing mirrored. */
+async function setupAlone(pulls: StubPull[] = [OPEN]) {
+  own = await boot(pulls)
+  return own
 }
 
 const pull = (stub: StubGitHub, extra: Partial<StubDetail> = {}) =>
@@ -43,14 +65,14 @@ const thread = (id: string, path: string, line: number | null, resolved: boolean
   ({ id, isResolved: resolved, path, line, diffSide: 'RIGHT', comments })
 
 test('without a linked pull request, each tool says so plainly', async () => {
-  const { svc, session } = await setup([])
+  const { svc, session } = await setupAlone([])
   for (const [tool, input] of [['pr_overview', {}], ['pr_checks', {}], ['pr_review_comments', {}], ['pr_changed_files', { path: 'src/a.ts' }]] as const) {
     expect(await callTool(svc, session.id, tool, input)).toMatchObject({ status: 'completed', output: 'No pull request is linked to this worktree.' })
   }
 })
 
 test('another worktreeâ€™s pull request is out of reach', async () => {
-  const { svc, gh, project, session } = await setup([{ number: 7, title: 'Elsewhere', state: 'open', head: 'other' }])
+  const { svc, gh, project, session } = await setupAlone([{ number: 7, title: 'Elsewhere', state: 'open', head: 'other' }])
   const other = await createWorktree(svc, project, { name: 'other' })
   await svc.post('/v1/github/sync', {})
   expect(Object.keys((await svc.get('/v1/github/prs')).body)).toEqual([other.id])
@@ -198,6 +220,16 @@ test('changed files list additions and deletions, and a path returns that fileâ€
   expect(await callTool(svc, session.id, 'pr_changed_files', { path: 'src/z.ts' })).toMatchObject({ status: 'failed', output: "Pull request #7 doesn't change src/z.ts." })
 })
 
+test('changed files read GitHub afresh', async () => {
+  const { svc, gh, session } = await setup()
+  pull(gh)
+  gh.state.files.set('acme/widgets#7', [{ filename: 'src/a.ts', status: 'modified', additions: 1, deletions: 0, sha: null }])
+  await callTool(svc, session.id, 'pr_changed_files')
+  gh.state.files.set('acme/widgets#7', [{ filename: 'src/b.ts', status: 'added', additions: 3, deletions: 0, sha: null }])
+
+  expect((await callTool(svc, session.id, 'pr_changed_files')).output).toBe('Pull request #7 changes 1 file (+3 -0):\n- src/b.ts: added, +3 -0')
+})
+
 test('a list GitHub capped says it is incomplete', async () => {
   const { svc, gh, session } = await setup()
   pull(gh)
@@ -209,7 +241,7 @@ test('a list GitHub capped says it is incomplete', async () => {
 })
 
 test('GitHub failing reads as a sentence', async () => {
-  const { svc, gh, session } = await setup()
+  const { svc, gh, session } = await setupAlone()
   gh.state.failures.push({ path: '/graphql', status: 502 })
   expect(await callTool(svc, session.id, 'pr_overview')).toMatchObject({ status: 'failed', output: "GitHub couldn't be reached. Try again shortly." })
 })
