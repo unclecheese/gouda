@@ -68,7 +68,7 @@ test('a waiting gate reads "Waiting for you", and Approve answers it', async () 
   await waitFor(() => expect(gateCalls(fake)).toEqual([{ stepId: 'ok', approved: true }]))
 
   fake.routes['/v1/workflow-runs/r1'] = detail({ ...run, status: 'running' }, [gate({ status: 'done', result: { approved: true } })])
-  fake.emit('workflows:step-changed', { runId: 'r1', stepId: 'ok', status: 'done' })
+  fake.emit('workflows:step-changed', { runId: 'r1', rootRunId: 'r1', stepId: 'ok', status: 'done' })
   await screen.findByText('Approved.')
   expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull()
 })
@@ -84,7 +84,7 @@ test('Reject asks "Reject?" before it answers', async () => {
   await waitFor(() => expect(gateCalls(fake)).toEqual([{ stepId: 'ok', approved: false }]))
 
   fake.routes['/v1/workflow-runs/r1'] = detail({ ...run, status: 'failed' }, [gate({ status: 'failed', error: 'Rejected at the human gate.' })])
-  fake.emit('workflows:step-changed', { runId: 'r1', stepId: 'ok', status: 'failed' })
+  fake.emit('workflows:step-changed', { runId: 'r1', rootRunId: 'r1', stepId: 'ok', status: 'failed' })
   await screen.findByText('Rejected.')
   expect(screen.getByText('Rejected at the human gate.')).toBeTruthy()
 })

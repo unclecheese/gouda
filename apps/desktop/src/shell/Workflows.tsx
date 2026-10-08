@@ -43,6 +43,7 @@ export function Workflows() {
     <WorkflowsSection
       api={app.api}
       worktreeId={app.worktree()?.id ?? null}
+      projectId={app.worktree()?.projectId ?? null}
       worktreeName={(id) => worktreeOf(app, id)?.name}
       onOpenRun={(worktreeId) => openWorkflowRun(app, worktreeId)}
     />

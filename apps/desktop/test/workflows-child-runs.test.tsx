@@ -110,7 +110,7 @@ test('a child run finishing redraws the step that waits on it, with what it spen
     },
     { status: 'failed', error: "Child run 'Lint' failed: Step 'Step check': 2 problems" },
   )
-  fake.emit('workflows:run-changed', { worktreeId: 'w1', runId: 'child', status: 'failed' })
+  fake.emit('workflows:run-changed', { worktreeId: 'w1', runId: 'child', rootRunId: 'parent', status: 'failed' })
 
   await waitFor(() => expect(children().querySelector('.workflows-children-head')!.textContent).toBe('Child runs · 1 of 1 finished'))
   const row = childRows()[0]!
@@ -165,7 +165,23 @@ test('the run footer’s spend keeps up with its child run’s steps as they fin
 
   const usage = { inputTokens: 2_000, cacheReadTokens: 0, outputTokens: 500, costUsd: 0.05, turns: 1 }
   fake.routes['/v1/workflow-runs/parent'] = { ...parentDetail({ usage }, { usage }), usage }
-  fake.emit('workflows:step-changed', { runId: 'child', stepId: 'check', status: 'done' })
+  fake.emit('workflows:step-changed', { runId: 'child', rootRunId: 'parent', stepId: 'check', status: 'done' })
+
+  await waitFor(() => expect(document.querySelector('.workflows-footer-usage')?.textContent).toBe('$0.05 · 1 turn · 2k in, 500 out'))
+})
+
+test('a root’s spend keeps up with a grandchild’s steps, which its own children don’t list', async () => {
+  const fake = mount({
+    '/v1/worktrees/w1/workflow-runs': [lint, ship],
+    '/v1/workflow-runs/parent': parentDetail(),
+    '/v1/workflow-runs/child': childDetail,
+  })
+  fireEvent.click(await screen.findByText('Ship'))
+  await waitFor(() => expect(childRows()).toHaveLength(1))
+
+  const usage = { inputTokens: 2_000, cacheReadTokens: 0, outputTokens: 500, costUsd: 0.05, turns: 1 }
+  fake.routes['/v1/workflow-runs/parent'] = { ...parentDetail({ usage }, { usage }), usage }
+  fake.emit('workflows:step-changed', { runId: 'grandchild', rootRunId: 'parent', stepId: 'deep', status: 'done' })
 
   await waitFor(() => expect(document.querySelector('.workflows-footer-usage')?.textContent).toBe('$0.05 · 1 turn · 2k in, 500 out'))
 })
@@ -199,7 +215,7 @@ test('a For-each lists its children by title, and its row counts how many are do
     [fixChild('a', 'a', { status: 'done' }), fixChild('b', 'b', { status: 'failed', error: 'b is broken' }), fixChild('c', 'c', { status: 'done' })],
   )
   fake.routes['/v1/worktrees/w1/workflow-runs'] = [{ ...sweep, status: 'completed-with-failures' }]
-  fake.emit('workflows:run-changed', { worktreeId: 'w1', runId: 'sweep', status: 'completed-with-failures' })
+  fake.emit('workflows:run-changed', { worktreeId: 'w1', runId: 'sweep', rootRunId: 'sweep', status: 'completed-with-failures' })
 
   await waitFor(() => expect(rowMeta()!.textContent).toBe('2 of 3 done'))
   expect(document.querySelector('[aria-label="Workflow steps"] .g-status-dot')!.getAttribute('data-tone')).toBe('warn')

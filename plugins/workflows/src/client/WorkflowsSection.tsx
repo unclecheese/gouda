@@ -1,6 +1,6 @@
 import { createEffect, createSignal, For, on, onCleanup, Show } from 'solid-js'
 import { Alert, Badge, Button, Icon, IconButton, StatusDot } from '@gouda/ui/kit.tsx'
-import type { LoadedWorkflow, WorkflowLayer, WorkflowListing, WorkflowRun, WorkflowTriggers, WorkflowTriggerState, WorkflowValue } from '../contract.ts'
+import type { LoadedWorkflow, WorkflowLayer, WorkflowListing, WorkflowRun, WorkflowTriggers, WorkflowTriggersChanged, WorkflowTriggerState, WorkflowValue } from '../contract.ts'
 import { errorText, startRun, type WorkflowsApi } from './api.ts'
 import { pressable } from './pressable.ts'
 import { ago, statusLabel, statusTone } from './run-display.ts'
@@ -22,6 +22,8 @@ const stepCount = (workflow: LoadedWorkflow) => `${workflow.steps.length} step${
 export function WorkflowsSection(props: {
   api: WorkflowsApi
   worktreeId: string | null
+  /** The worktree's project, whose trigger switches the section shows. */
+  projectId: string | null
   worktreeName(id: string): string | undefined
   /** Shows the worktree's Workflows tool, on the run it last chose. */
   onOpenRun(worktreeId: string): void
@@ -68,7 +70,9 @@ export function WorkflowsSection(props: {
     void refresh()
     void loadTriggers()
   }))
-  onCleanup(props.api.on('workflows:triggers-changed', () => void loadTriggers()))
+  onCleanup(props.api.on('workflows:triggers-changed', (payload: WorkflowTriggersChanged) => {
+    if (payload.projectId === props.projectId) void loadTriggers()
+  }))
 
   /** Posts a change to the project's switches and shows what they are now. A refusal shows above the list. */
   const switchTriggers = async (path: string, body: object) => {

@@ -266,7 +266,7 @@ test('recent runs refresh when a run changes, and say so when they can’t load'
   await openWorkflows()
   expect(await screen.findByText("Couldn't load recent runs.")).toBeTruthy()
   fake.routes['/v1/workflow-runs?limit=10'] = [run('r1', 'Review a PR')]
-  fake.emit('workflows:run-changed', { worktreeId: 'w1', runId: 'r1', status: 'running' })
+  fake.emit('workflows:run-changed', { worktreeId: 'w1', runId: 'r1', rootRunId: 'r1', status: 'running' })
   await waitFor(() => expect(document.querySelectorAll('[aria-label="Recent runs"] .workflows-row')).toHaveLength(1))
 })
 
@@ -327,6 +327,11 @@ test('a refused switch says why, and switches change when the project’s change
   expect(await screen.findByText('Trigger not found.')).toBeTruthy()
 
   fake.routes['/v1/worktrees/w1/workflow-triggers'] = { paused: false, triggers: [triggered('repo:review', 'review', { enabled: true })] } satisfies WorkflowTriggers
+  const reads = () => fake.calls.filter((call) => call.path === '/v1/worktrees/w1/workflow-triggers' && call.method === 'GET').length
+  const before = reads()
+  fake.emit('workflows:triggers-changed', { projectId: 'p2' })
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(reads()).toBe(before)
   fake.emit('workflows:triggers-changed', { projectId: 'p1' })
   await waitFor(() => expect(screen.getByRole<HTMLInputElement>('switch', { name: 'When a PR opens' }).checked).toBe(true))
 })

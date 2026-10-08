@@ -25,6 +25,9 @@ import './workflows.css'
 /** How much streamed output each step keeps. A command that prints a megabyte is still one whose tail you want to read. */
 const TAIL_CHARS = 4000
 
+/** How long a reread of the run waits for the rest of a burst of changes, such as a tree's steps all moving at once. */
+const RELOAD_MS = 100
+
 /** The step to show before anyone picks one: whatever needs attention, else whatever ran last. */
 function defaultStep(steps: readonly WorkflowStep[]): WorkflowStep | undefined {
   return steps.find(isLiveStep) ?? steps.find(isRetryable) ?? steps.findLast((step) => !neverRan(step)) ?? steps[0]
@@ -94,6 +97,16 @@ export function WorkflowsTool(props: WorkflowsToolProps) {
     }
   }
 
+  let reload: ReturnType<typeof setTimeout> | undefined
+  const reloadDetail = () => {
+    reload ??= setTimeout(() => {
+      reload = undefined
+      const selected = selectedRunId()
+      if (selected) void loadDetail(selected)
+    }, RELOAD_MS)
+  }
+  onCleanup(() => clearTimeout(reload))
+
   createEffect(on(() => props.worktreeId, () => {
     setRuns(null)
     setSelectedRunId(null)
@@ -110,16 +123,17 @@ export function WorkflowsTool(props: WorkflowsToolProps) {
     void loadDetail(runId)
   }))
 
-  // A child run's status and spend show in the run that started it, so its changes redraw the parent too.
-  const showsRun = (runId: string) => runId === selectedRunId() || detail()?.children.some((child) => child.runId === runId)
+  // The spend of every run below a run shows in it, so a change anywhere in its tree redraws it.
+  const showsRun = ({ runId, rootRunId }: { runId: string; rootRunId: string }) => {
+    const shown = detail()
+    return runId === selectedRunId() || (shown != null && rootRunId === (shown.rootRunId ?? shown.id))
+  }
   onCleanup(props.api.on('workflows:run-changed', (payload: WorkflowRunChanged) => {
     if (payload.worktreeId === props.worktreeId) void loadRuns()
-    const selected = selectedRunId()
-    if (selected && showsRun(payload.runId)) void loadDetail(selected)
+    if (showsRun(payload)) reloadDetail()
   }))
   onCleanup(props.api.on('workflows:step-changed', (payload: WorkflowStepChanged) => {
-    const selected = selectedRunId()
-    if (selected && showsRun(payload.runId)) void loadDetail(selected)
+    if (showsRun(payload)) reloadDetail()
   }))
   onCleanup(props.api.on('workflows:step-event', (payload: WorkflowStepEventMessage) => {
     const event = payload.event
