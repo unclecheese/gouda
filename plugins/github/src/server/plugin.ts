@@ -4,6 +4,7 @@ import type { ContextSection } from '@gouda/plugin-agents/server/context.ts'
 import type { LineRange } from '@gouda/plugin-editor/contract/markers.ts'
 import type { LineMarkerProvider } from '@gouda/plugin-editor/server/plugin.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
+import type { AgentTool } from '@gouda/plugin-agents/server/tools.ts'
 import type { DevicePoll, PullDetail, PullFiles } from '../contract.ts'
 import { AccountStore } from './account.ts'
 import { GitHubClient, GitHubUnauthorized } from './client.ts'
@@ -16,6 +17,7 @@ import { PrMirror } from './mirror.ts'
 import { filesResource, PullService, type WorktreePull } from './pulls.ts'
 import { actionsRoutes, pullRoutes, repoRoutes } from './routes.ts'
 import { discoveredPull, linkPulls, PrLinks } from './pr-sync.ts'
+import { pullRequestTools } from './tools.ts'
 
 const DEFAULT_CLIENT_ID = 'Ov23liRC5Y5yDF7BTSeg'
 const SYNC_INTERVAL_MS = 3 * 60_000
@@ -35,6 +37,8 @@ export type GitHubPlugin = ServerPlugin & {
   contextSection: ContextSection
   /** The lines of a worktree's file that its pull request changes, as Editor gutter markers. */
   lineMarkers: LineMarkerProvider
+  /** Claude's tools for reading the worktree's pull request. */
+  agentTools: AgentTool[]
   /** The worktree's pull request, read fresh from GitHub (the mirror answers when it can't be reached), or null when it has none. */
   pullDetail(worktreeId: string): Promise<WorktreePull<PullDetail> | null>
   /** The files the worktree's pull request changes, with their patches, or null when it has none. */
@@ -54,6 +58,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
     id: 'github',
     contextSection: pullRequestSection((worktree) => pullFor?.(worktree) ?? null),
     lineMarkers: { kind: 'pull-request', ranges: async (worktree, path) => (await markersFor?.(worktree, path)) ?? [] },
+    agentTools: pullRequestTools({ pullDetail, pullFiles }),
     pullDetail,
     pullFiles,
     checkStates: async (worktreeId) => {
