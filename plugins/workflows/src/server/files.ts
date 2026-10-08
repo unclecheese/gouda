@@ -36,13 +36,13 @@ function scan(base: string | null, layer: WorkflowLayer, catalog: WorkflowValida
 
 /**
  * The workflows a worktree can run: its checkout's `.gouda/workflows/*.toml`, then the home folder's.
- * A repo file wins over a personal one with the same file name; a personal file fills the gap when
- * the repo's copy can't be read. Every file that can't be read is an error row, shadowed or not.
+ * A repo file wins over a personal one with the same file name, even when the repo's copy can't be
+ * read. Every file that can't be read is an error row, shadowed or not.
  */
 export function loadWorkflowFiles(repoDir: string | null, userDir: string | null, catalog: WorkflowValidationCatalog): WorkflowListing {
   const repo = scan(repoDir, 'repo', catalog)
   const user = scan(userDir, 'user', catalog)
-  const taken = new Set(repo.workflows.map((workflow) => workflow.file))
+  const taken = new Set([...repo.workflows, ...repo.errors].map((workflow) => workflow.file))
   const workflows: LoadedWorkflow[] = [...repo.workflows, ...user.workflows.filter((workflow) => !taken.has(workflow.file))]
   const errors: WorkflowFileError[] = [...repo.errors, ...user.errors]
   return { workflows, errors }

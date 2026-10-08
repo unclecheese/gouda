@@ -8,6 +8,7 @@ import type {
   WorkflowValue,
 } from '../contract.ts'
 import { readStepField } from '../step-fields.ts'
+import { workflowEdges } from '../workflow-edges.ts'
 
 export const TEMPLATE_RE = /\$\{steps\.([^}]+)\.output\}/g
 const STEP_TEMPLATE_TOKEN_RE = /\$\{steps\.[^}]*\}/g
@@ -15,21 +16,7 @@ export const INPUT_RE = /\$\{inputs\.([^}]+)\}/g
 const INPUT_TOKEN_RE = /\$\{inputs\.[^}]*\}/g
 const INPUT_NAME_RE = /^[A-Za-z][A-Za-z0-9_]*$/
 const STEP_ID_RE = /^[A-Za-z0-9][A-Za-z0-9:_-]*$/
-const INPUT_TYPES = new Set(['string', 'number', 'boolean'])
-
-/**
- * The edges, derived and never stored. A step with an `after` list waits on exactly those steps; a
- * step without one waits on the step declared before it, which is what a plain list always meant.
- * `after = []` is an explicit root.
- */
-export function workflowEdges(steps: readonly WorkflowStepDef[]): Map<string, string[]> {
-  const edges = new Map<string, string[]>()
-  steps.forEach((step, index) => {
-    const previous = index > 0 ? steps[index - 1]!.id : undefined
-    edges.set(step.id, step.after ?? (previous ? [previous] : []))
-  })
-  return edges
-}
+const INPUT_TYPES: Record<WorkflowInputSchema['type'], true> = { string: true, number: true, boolean: true }
 
 /** Every transitive predecessor of `id`, or `null` when the walk meets a cycle. */
 export function workflowAncestors(edges: ReadonlyMap<string, string[]>, id: string): Set<string> | null {
@@ -70,10 +57,9 @@ function findCycle(edges: ReadonlyMap<string, string[]>): string[] | null {
   return null
 }
 
-// A kind the service lacks isn't checked here: the workflow still lists, and starting it is refused.
 export type WorkflowValidationCatalog = {
   policies: ReadonlySet<string>
-  /** A kind's description, for the host-applied field checks below. Absent for a kind the service lacks. */
+  /** A kind's description, for the host-applied field checks below. A kind it has none for is one nobody provides. */
   describeStepKind?: (kind: string) => StepKindDescription | undefined
   validateStepKind?: (kind: string, step: WorkflowStepDef, context: StepValidationContext) => string[]
 }
@@ -106,7 +92,7 @@ function templatedStrings(step: WorkflowStepDef): (string | undefined)[] {
 export function inputSchemaProblem(schema: unknown): string | null {
   if (!schema || typeof schema !== 'object' || Array.isArray(schema)) return 'schema must be an object'
   const { type, enum: choices, ...rest } = schema as Record<string, unknown>
-  if (typeof type !== 'string' || !INPUT_TYPES.has(type)) return 'schema type must be string, number or boolean'
+  if (typeof type !== 'string' || !Object.hasOwn(INPUT_TYPES, type)) return 'schema type must be string, number or boolean'
   const extra = Object.keys(rest)
   if (extra.length) return `schema cannot take ${extra.join(', ')}`
   if (choices === undefined) return null
@@ -164,6 +150,14 @@ function fieldProblems(label: string, step: WorkflowStepDef, kind: string, field
 export const stepKindPluginId = (kind: string): string | undefined => {
   const separator = kind.indexOf(':')
   return separator > 0 ? kind.slice(0, separator) : undefined
+}
+
+/** Why nothing runs a step's kind: the plugin it names doesn't provide it, or no kind has that name. */
+export function unknownStepKind(step: Pick<WorkflowStepDef, 'name' | 'kind'>): string {
+  const pluginId = stepKindPluginId(step.kind)
+  return pluginId
+    ? `Step '${step.name}' cannot run. Plugin '${pluginId}' does not provide workflow step '${step.kind}'.`
+    : `Step '${step.name}' has unknown kind '${step.kind}'.`
 }
 
 export function validateWorkflow(def: WorkflowDef, catalog: WorkflowValidationCatalog): string[] {
@@ -227,9 +221,10 @@ export function validateWorkflow(def: WorkflowDef, catalog: WorkflowValidationCa
   const precedes = (candidate: string, step: string): boolean => predecessors.get(step)?.has(candidate) ?? false
 
   for (const [index, step] of def.steps.entries()) {
-    const kind = step.kind ?? 'agent'
+    const { kind } = step
     const label = `step '${step.name || index + 1}'`
     const described = catalog.describeStepKind?.(kind)
+    if (catalog.describeStepKind && !described) errors.push(unknownStepKind(step))
     if (step.timeoutMs != null && !positiveInteger(step.timeoutMs)) errors.push(`${label} timeout_ms must be a positive integer`)
     // The description's own checks first, and the kind's validator only when they pass: the
     // contract a validator relies on is "the shape is already right".

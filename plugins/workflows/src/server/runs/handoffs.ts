@@ -7,8 +7,8 @@ type HandoffRun = Pick<RunRecord, 'id' | 'worktreeId' | 'name'>
 
 /**
  * The run's handoff note in its worktree: each step's handoff under the step's name, given to Claude
- * while the run is live and set aside when it ends. The note is a record, so failing to write it
- * never fails the run.
+ * while the run is live, set aside when it ends and given back when a retry brings the run back. The
+ * note is a record, so failing to write it never fails the run.
  */
 export function handoffNotes(notes: HandoffNotes | undefined) {
   const slug = (run: HandoffRun) => `workflow-handoffs-${run.id}`
@@ -20,6 +20,9 @@ export function handoffNotes(notes: HandoffNotes | undefined) {
     },
     async finish(run: HandoffRun): Promise<void> {
       await notes?.setIncluded(location(run), slug(run), false).catch(() => {})
+    },
+    async resume(run: HandoffRun): Promise<void> {
+      await notes?.setIncluded(location(run), slug(run), true).catch(() => {})
     },
   }
 }

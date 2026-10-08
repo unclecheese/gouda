@@ -1,21 +1,11 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { afterEach, expect, test } from 'vitest'
+import { expect, test } from 'vitest'
 import type { Session } from '@gouda/protocol/domain.ts'
-import { bootWithAgents, primaryWorktree, promptsReceived, sessionState, transcript } from '@gouda/plugin-agents/test/support.ts'
+import type { AgentEventRecord } from '@gouda/plugin-agents/contract/events.ts'
+import { promptsReceived, sessionStarts, sessionState, transcript } from '@gouda/plugin-agents/test/support.ts'
 import { waitFor } from '@gouda/server/test/helpers.ts'
 import type { TestService } from '@gouda/server/testkit'
-import type { WorkflowRunDetail } from '../src/contract.ts'
-import { workflowsPlugin, type WorkflowsPlugin } from '../src/server/plugin.ts'
-
-let svc: TestService | undefined
-const homes: string[] = []
-afterEach(async () => {
-  await svc?.close()
-  svc = undefined
-  for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true })
-})
+import type { WorkflowsPlugin } from '../src/server/plugin.ts'
+import { boot as bootService, type BootOptions } from './support.ts'
 
 /** Fails its step once the test says so, to halt a run while another step is mid-turn. */
 function haltingKind() {
@@ -35,41 +25,23 @@ function haltingKind() {
   }
 }
 
-async function boot() {
-  const home = mkdtempSync(join(tmpdir(), 'gouda-home-'))
-  homes.push(home)
+async function boot(options: BootOptions = {}) {
   const halting = haltingKind()
-  const booted = await bootWithAgents({
-    plugins: (agents) => {
-      const workflows = workflowsPlugin({ home, agents })
+  const booted = await bootService({
+    ...options,
+    agents: true,
+    plugins: (workflows) => {
       halting.register(workflows)
-      return [workflows]
+      return []
     },
   })
-  svc = booted.svc
-  const worktree = await primaryWorktree(booted.svc)
-  const write = (file: string, text: string) => {
-    mkdirSync(join(worktree.path, '.gouda', 'workflows'), { recursive: true })
-    writeFileSync(join(worktree.path, '.gouda', 'workflows', `${file}.toml`), text)
-  }
-  const start = async (workflowId: string) => {
-    const res = await booted.svc.post(`/v1/worktrees/${worktree.id}/workflow-runs`, { workflowId })
-    expect(res.status).toBe(201)
-    return (res.body as WorkflowRunDetail).id
-  }
-  return { ...booted, worktree, write, start, halt: halting.halt }
+  return { ...booted, halt: halting.halt }
 }
 
-const TERMINAL = new Set(['done', 'failed', 'cancelled', 'safety-rail', 'completed-with-failures'])
-const settled = (runId: string) =>
-  waitFor(async () => {
-    const run = (await svc!.get(`/v1/workflow-runs/${runId}`)).body as WorkflowRunDetail
-    return TERMINAL.has(run.status) ? run : null
-  })
-const sessions = async () => (await svc!.get('/v1/sessions')).body as Session[]
+const sessionsOf = async (svc: TestService) => (await svc.get('/v1/sessions')).body as Session[]
 
 test('an agent step runs its prompt in a session of its own, and its output is Claude’s final message', async () => {
-  const { agentState, worktree, write, start } = await boot()
+  const { svc, agentState, worktree, write, start, settled } = await boot()
   write('plan', 'format_version = 1\nname = "Ship it"\n[[steps]]\nid = "plan"\nname = "Plan"\nkind = "agent"\nprompt = "echo the plan is ready"\n')
 
   const run = await settled(await start('repo:plan'))
@@ -78,13 +50,13 @@ test('an agent step runs its prompt in a session of its own, and its output is C
   const [step] = run.steps
   expect(step).toMatchObject({ stepId: 'plan', status: 'done', result: 'the plan is ready', sessionId: expect.any(String) })
   expect(promptsReceived(agentState).map((p) => p.text)).toEqual(['echo the plan is ready'])
-  expect(await sessions()).toEqual([expect.objectContaining({
+  expect(await sessionsOf(svc)).toEqual([expect.objectContaining({
     id: step!.sessionId, worktreeId: worktree.id, title: 'Plan · Ship it', origin: { kind: 'workflow', runId: run.id, stepId: 'plan' },
   })])
 })
 
 test('a turn that fails fails the step and halts the run', async () => {
-  const { write, start } = await boot()
+  const { svc, write, start, settled } = await boot()
   write('broken', 'format_version = 1\nname = "Broken"\n[[steps]]\nid = "a"\nname = "Try"\nprompt = "fail"\n[[steps]]\nid = "b"\nname = "Never"\nprompt = "echo no"\n')
 
   const run = await settled(await start('repo:broken'))
@@ -93,18 +65,18 @@ test('a turn that fails fails the step and halts the run', async () => {
   expect(run.error).toBe("Step 'Try': Internal error")
   expect(run.steps.map((s) => [s.stepId, s.status])).toEqual([['a', 'failed'], ['b', 'pending']])
   expect(run.steps[0]!.sessionId).toEqual(expect.any(String))
-  expect(await sessions()).toHaveLength(1)
+  expect(await sessionsOf(svc)).toHaveLength(1)
 })
 
 test('a retry with an edited prompt is another turn in the step’s session, and the run keeps what was first asked', async () => {
-  const { agentState, write, start } = await boot()
+  const { svc, agentState, write, start, settled } = await boot()
   write('broken', 'format_version = 1\nname = "Broken"\n[[steps]]\nid = "a"\nname = "Try"\nprompt = "fail"\n[[steps]]\nid = "b"\nname = "Next"\nprompt = "echo next"\n')
   const runId = await start('repo:broken')
   const sessionId = (await settled(runId)).steps[0]!.sessionId
 
-  expect(await svc!.post(`/v1/workflow-runs/${runId}/retry`, { stepId: 'a', prompt: 'fail harder' })).toEqual({ status: 200, body: { ok: true } })
+  expect(await svc.post(`/v1/workflow-runs/${runId}/retry`, { stepId: 'a', prompt: 'fail harder' })).toEqual({ status: 200, body: { ok: true } })
   expect((await settled(runId)).status).toBe('failed')
-  expect(await svc!.post(`/v1/workflow-runs/${runId}/retry`, { stepId: 'a', prompt: 'history' })).toEqual({ status: 200, body: { ok: true } })
+  expect(await svc.post(`/v1/workflow-runs/${runId}/retry`, { stepId: 'a', prompt: 'history' })).toEqual({ status: 200, body: { ok: true } })
   const run = await settled(runId)
 
   expect(run.status).toBe('done')
@@ -113,28 +85,67 @@ test('a retry with an edited prompt is another turn in the step’s session, and
   const prompts = promptsReceived(agentState)
   expect(prompts.map((p) => p.text.split('\n', 1)[0])).toEqual(['fail', 'fail harder', 'history', 'echo next'])
   expect(new Set(prompts.slice(0, 3).map((p) => p.sessionId)).size).toBe(1)
-  expect(await sessions()).toHaveLength(2)
+  expect(await sessionsOf(svc)).toHaveLength(2)
 })
 
+test('a run that ends stops the Claude processes behind its sessions, and a retry starts its step’s again', async () => {
+  const { svc, agentState, write, start, settled } = await boot()
+  write('broken', 'format_version = 1\nname = "Broken"\n[[steps]]\nid = "a"\nname = "Plan"\nprompt = "echo planned"\n[[steps]]\nid = "b"\nname = "Try"\nprompt = "fail"\n')
+  const runId = await start('repo:broken')
+  expect((await settled(runId)).status).toBe('failed')
+  expect(sessionStarts(agentState).map((s) => s.method)).toEqual(['new', 'new'])
+
+  expect((await svc.post(`/v1/workflow-runs/${runId}/retry`, { stepId: 'b', prompt: 'history' })).status).toBe(200)
+  const run = await settled(runId)
+
+  expect(run.status).toBe('done')
+  expect(run.steps[1]).toMatchObject({ status: 'done', result: 'seen 2' })
+  expect(sessionStarts(agentState).map((s) => s.method)).toEqual(['new', 'new', 'load'])
+})
+
+for (const [posture, run] of [['gated', 'a gated run'], ['autonomous', 'even an autonomous run']]) {
+  test(`an agent step that asks permission in ${run} tells you, waits for your answer, and carries on with it`, async () => {
+    const { svc, worktree, write, start, settled, read } = await boot()
+    write('ask', `format_version = 1\nname = "Ask"\nposture = "${posture}"\n[[steps]]\nid = "clean"\nname = "Clean"\nprompt = "permission"\n`)
+    const events = await svc.events()
+
+    const runId = await start('repo:ask')
+    const notice = await events.next((m) => m.channel === 'workflows:notice')
+    events.close()
+    expect(notice.payload).toEqual({ worktreeId: worktree.id, runId, stepId: 'clean', kind: 'gate', message: 'Ask needs you: Clean' })
+    const session = await waitFor(async () => (await sessionsOf(svc))[0])
+    const request = await waitFor(async () => (await svc.get(`/v1/sessions/${session.id}/events`)).body as AgentEventRecord[])
+      .then((records) => records.find((r) => r.event.type === 'request')!.event as { requestId: string })
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect((await read(runId)).steps[0]!.status).toBe('running')
+
+    expect((await svc.post(`/v1/sessions/${session.id}/requests/${request.requestId}`, { optionId: 'allow' })).status).toBe(204)
+
+    const settledRun = await settled(runId)
+    expect(settledRun.status).toBe('done')
+    expect(settledRun.steps[0]!.result).toBe('chose allow')
+  })
+}
+
 test('stopping a run cancels the turn its agent step is waiting on', async () => {
-  const { write, start, halt } = await boot()
+  const { svc, write, start, halt, settled } = await boot()
   write('race', [
     'format_version = 1', 'name = "Race"',
     '[[steps]]', 'id = "think"', 'name = "Think"', 'prompt = "wait"', 'after = []',
     '[[steps]]', 'id = "stop"', 'name = "Stop"', 'kind = "test:halt"', 'after = []',
   ].join('\n'))
   const runId = await start('repo:race')
-  const session = await waitFor(async () => (await sessions())[0])
-  await waitFor(async () => (await sessionState(svc!, session.id)) === 'running')
+  const session = await waitFor(async () => (await sessionsOf(svc))[0])
+  await waitFor(async () => (await sessionState(svc, session.id)) === 'running')
 
   halt()
 
   const run = await settled(runId)
   expect(run.status).toBe('failed')
   expect(run.steps.find((s) => s.stepId === 'think')!.status).toBe('cancelled')
-  await waitFor(async () => (await transcript(svc!, session.id)).at(-1)?.type === 'turn_completed')
-  expect((await transcript(svc!, session.id)).at(-1)).toEqual({ type: 'turn_completed', stopReason: 'cancelled' })
-  await waitFor(async () => (await sessionState(svc!, session.id)) === 'idle')
+  await waitFor(async () => (await transcript(svc, session.id)).at(-1)?.type === 'turn_completed')
+  expect((await transcript(svc, session.id)).at(-1)).toEqual({ type: 'turn_completed', stopReason: 'cancelled' })
+  await waitFor(async () => (await sessionState(svc, session.id)) === 'idle')
 })
 
 const chain = (inputs?: string) => [
@@ -144,7 +155,7 @@ const chain = (inputs?: string) => [
 ].join('\n')
 
 test('by default an agent step reads each upstream output after its prompt', async () => {
-  const { agentState, write, start } = await boot()
+  const { agentState, write, start, settled } = await boot()
   write('chain', chain())
 
   expect((await settled(await start('repo:chain'))).status).toBe('done')
@@ -153,7 +164,7 @@ test('by default an agent step reads each upstream output after its prompt', asy
 })
 
 test('with inputs = "template" or "none", upstream outputs reach Claude only through the prompt', async () => {
-  const { agentState, write, start } = await boot()
+  const { agentState, write, start, settled } = await boot()
   write('template', chain('template').replace('echo building', 'echo building on ${steps.plan.output}'))
   write('none', chain('none'))
 
@@ -164,25 +175,18 @@ test('with inputs = "template" or "none", upstream outputs reach Claude only thr
 })
 
 test('the worktree’s selected context follows an agent step’s prompt', async () => {
-  const home = mkdtempSync(join(tmpdir(), 'gouda-home-'))
-  homes.push(home)
-  const booted = await bootWithAgents({
+  const { agentState, write, start, settled } = await boot({
     sections: [{
       id: 'notes', label: 'Notes', order: 10, defaultIncluded: true, budget: { overflow: 'truncate-tail' },
       items: () => [{ id: 'n1', kind: 'note', label: 'Use pnpm' }],
       format: (items) => items.map((item) => `## Notes\n- ${item.label}`).join('\n'),
     }],
-    plugins: (agents) => [workflowsPlugin({ home, agents })],
   })
-  svc = booted.svc
-  const worktree = await primaryWorktree(booted.svc)
-  mkdirSync(join(worktree.path, '.gouda', 'workflows'), { recursive: true })
-  writeFileSync(join(worktree.path, '.gouda', 'workflows', 'chain.toml'), chain('none'))
+  write('chain', chain('none'))
 
-  const res = await booted.svc.post(`/v1/worktrees/${worktree.id}/workflow-runs`, { workflowId: 'repo:chain' })
-  await settled((res.body as WorkflowRunDetail).id)
+  await settled(await start('repo:chain'))
 
-  const prompts = promptsReceived(booted.agentState).map((p) => p.text)
+  const prompts = promptsReceived(agentState).map((p) => p.text)
   expect(prompts).toHaveLength(2)
   for (const text of prompts) expect(text).toMatch(/\n\n# Worktree: .*\n\n## Notes\n- Use pnpm$/)
 })
@@ -195,7 +199,7 @@ const structured = (prompt: string, extra: string[] = []) => [
 ].join('\n')
 
 test('an agent step with a schema outputs the value from Claude’s json block, which later steps read', async () => {
-  const { agentState, write, start } = await boot()
+  const { agentState, write, start, settled } = await boot()
   write('triage', structured('json {"verdict":"ship"}', ['[[steps]]', 'id = "next"', 'name = "Next"', 'prompt = "echo ${steps.judge.output}"', 'inputs = "template"']))
 
   const run = await settled(await start('repo:triage'))
@@ -207,7 +211,7 @@ test('an agent step with a schema outputs the value from Claude’s json block, 
 })
 
 test('an agent step still without its json block after two reminders is malformed, and fails the run', async () => {
-  const { agentState, write, start } = await boot()
+  const { agentState, write, start, settled } = await boot()
   write('triage', structured('nojson'))
 
   const run = await settled(await start('repo:triage'))
@@ -218,7 +222,7 @@ test('an agent step still without its json block after two reminders is malforme
 })
 
 test('a refusal fails the agent step', async () => {
-  const { write, start } = await boot()
+  const { write, start, settled } = await boot()
   write('triage', structured('refuse'))
 
   const run = await settled(await start('repo:triage'))

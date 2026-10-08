@@ -1,24 +1,29 @@
 import { describe, expect, it } from 'vitest'
 import type { WorkflowDef, WorkflowStepDef } from '../contract.ts'
-import { resolveWorkflowInputs, validateWorkflow, workflowEdges } from './definition.ts'
+import { workflowEdges } from '../workflow-edges.ts'
+import { resolveWorkflowInputs, validateWorkflow } from './definition.ts'
 import { builtinStepKinds, validationCatalog } from './kinds.ts'
 
 const catalog = validationCatalog(builtinStepKinds())
 
-type Draft = Omit<WorkflowDef, 'formatVersion' | 'steps'> & { steps: Array<Omit<WorkflowStepDef, 'id'> & { id?: string }> }
+type Draft = Omit<WorkflowDef, 'formatVersion' | 'steps'> & { steps: Array<Omit<WorkflowStepDef, 'id' | 'kind'> & { id?: string; kind?: string }> }
 
 const check = (def: Draft) => validateWorkflow({
   ...def,
   formatVersion: 1,
   steps: def.steps.map((step, index) => ({
     id: step.id ?? (/^[A-Za-z0-9][A-Za-z0-9:_-]*$/.test(step.name) ? step.name : `step-${index + 1}`),
+    kind: 'agent',
     ...step,
   })),
 }, catalog)
 
 describe('a definition', () => {
-  it('leaves a kind the service lacks for starting to refuse', () => {
-    expect(check({ name: 'w', steps: [{ name: 'send', kind: 'mail:send', with: { to: 'x' } }, { name: 'spread', kind: 'fan-out' }] })).toEqual([])
+  it('names a kind nobody provides, and the plugin a contributed one needs', () => {
+    expect(check({ name: 'w', steps: [{ name: 'send', kind: 'mail:send', with: { to: 'x' } }, { name: 'spread', kind: 'fan-out' }] })).toEqual([
+      "Step 'send' cannot run. Plugin 'mail' does not provide workflow step 'mail:send'.",
+      "Step 'spread' has unknown kind 'fan-out'.",
+    ])
   })
 
   it('reports a definition with no steps', () => {
@@ -26,7 +31,7 @@ describe('a definition', () => {
   })
 
   it('reports an obsolete definition format with an actionable diagnostic', () => {
-    expect(validateWorkflow({ formatVersion: 2, name: 'Old workflow', steps: [{ id: 'work', name: 'work' }] } as unknown as WorkflowDef, catalog))
+    expect(validateWorkflow({ formatVersion: 2, name: 'Old workflow', steps: [{ id: 'work', name: 'work', kind: 'agent' }] } as unknown as WorkflowDef, catalog))
       .toContain('Incompatible workflow. Set format_version = 1.')
   })
 
@@ -47,7 +52,7 @@ describe('a definition', () => {
 
 describe('the derived graph', () => {
   it('reads an absent after as the step before it, and an empty one as a root', () => {
-    const edges = workflowEdges([{ id: 'a', name: 'a' }, { id: 'b', name: 'b' }, { id: 'c', name: 'c', after: [] }, { id: 'd', name: 'd', after: ['a', 'c'] }])
+    const edges = workflowEdges([{ id: 'a' }, { id: 'b' }, { id: 'c', after: [] }, { id: 'd', after: ['a', 'c'] }])
     expect([...edges]).toEqual([['a', []], ['b', ['a']], ['c', []], ['d', ['a', 'c']]])
   })
 
@@ -143,7 +148,7 @@ describe('the values a run starts with', () => {
       formatVersion: 1,
       name: 'w',
       inputs: [{ name: 'issue', required: true }, { name: 'focus', default: 'anything' }],
-      steps: [{ id: 'a', name: 'a' }],
+      steps: [{ id: 'a', name: 'a', kind: 'agent' }],
     }
     expect(resolveWorkflowInputs(def, { issue: 'It crashes' })).toEqual({ issue: 'It crashes', focus: 'anything' })
     expect(() => resolveWorkflowInputs(def, {})).toThrow("needs a value for input 'issue'")
@@ -161,7 +166,7 @@ describe('the values a run starts with', () => {
         { name: 'env', schema: { type: 'string', enum: ['staging', 'production'] }, required: true },
         { name: 'note', schema: { type: 'string' } },
       ],
-      steps: [{ id: 'a', name: 'a' }],
+      steps: [{ id: 'a', name: 'a', kind: 'agent' }],
     }
     expect(resolveWorkflowInputs(def, { env: 'staging' })).toEqual({ tries: 3, dry: false, env: 'staging' })
     expect(resolveWorkflowInputs(def, { env: 'production', tries: 5, dry: true, note: 'hi' })).toEqual({ tries: 5, dry: true, env: 'production', note: 'hi' })
@@ -172,7 +177,7 @@ describe('the values a run starts with', () => {
   })
 
   it('lists every problem at once', () => {
-    const def: WorkflowDef = { formatVersion: 1, name: 'w', inputs: [{ name: 'issue', required: true }], steps: [{ id: 'a', name: 'a' }] }
+    const def: WorkflowDef = { formatVersion: 1, name: 'w', inputs: [{ name: 'issue', required: true }], steps: [{ id: 'a', name: 'a', kind: 'agent' }] }
     expect(() => resolveWorkflowInputs(def, { stray: 1 })).toThrow("workflow 'w' has no input 'stray'\nworkflow 'w' needs a value for input 'issue'")
   })
 })
@@ -181,6 +186,11 @@ describe('the agent-only fields', () => {
   it('refuses an inputs mode on a gate', () => {
     expect(check({ name: 'w', steps: [{ name: 'ok?', id: 'ok', kind: 'gate-human', inputs: 'none' }] }))
       .toEqual(["step 'ok?' is a 'gate-human' step, which cannot take inputs"])
+  })
+
+  it('refuses an inputs mode on a ci-loop, whose turns only ever read the failing checks', () => {
+    expect(check({ name: 'w', steps: [{ name: 'fix', kind: 'ci-loop', inputs: 'append' }] }))
+      .toEqual(["step 'fix' is a 'ci-loop' step, which cannot take inputs"])
   })
 
   it('accepts the inputs mode on an agent step', () => {

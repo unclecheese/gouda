@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from
 import type { Session } from '@gouda/protocol/domain.ts'
 import { Button, EmptyState } from '@gouda/ui/kit.tsx'
 import type { AgentCommand, RequestResolution } from '../contract/events.ts'
-import type { AgentsApi } from './api.ts'
+import { answerRequest, type AgentsApi } from './api.ts'
 import { Composer } from './Composer.tsx'
 import type { Drafts } from './drafts.ts'
 import { SessionTabs } from './SessionTabs.tsx'
@@ -55,7 +55,7 @@ export function AgentView(props: {
   }
   const answer = (requestId: string, resolution: RequestResolution) => {
     const session = active()
-    if (session) props.api.post(`/v1/sessions/${session.id}/requests/${requestId}`, resolution).catch(props.onError)
+    if (session) answerRequest(props.api, session.id, requestId, resolution).catch(props.onError)
   }
 
   const rename = (id: string, title: string) => {

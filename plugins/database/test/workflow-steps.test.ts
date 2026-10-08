@@ -175,3 +175,14 @@ test('Claude failing to answer fails the step', async () => {
   const empty = await run(workflow('empty', 'database:generate', 'prompt = "anything"'))
   expect(empty.steps[0]!.error).toBe("Claude didn't return any SQL.")
 })
+
+test('a query step whose plugin never started says so', async () => {
+  await svc.close()
+  const workflows = workflowsPlugin({ home })
+  databasePlugin({ workflows })
+  svc = await bootService({ plugins: [workflows], env: testEnv({ DATABASE_URL: pg.url }) })
+  ;({ worktree } = await primaryWorktree(svc))
+
+  const detail = await run(workflow('early', 'database:query', 'sql = "SELECT 1"'))
+  expect(detail.steps.map((s) => [s.status, s.error])).toEqual([['failed', 'The database plugin has not started.']])
+})

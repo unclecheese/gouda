@@ -1,14 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseWorkflowToml, writeWorkflowToml } from './toml.ts'
-
-// The writer's contract is a round trip, not a shape: whatever the parser read out of a file,
-// writing it and reading it again must give the same definition back.
-const roundTrip = (text: string) => {
-  const parsed = parseWorkflowToml(text, 'fixture')
-  const written = writeWorkflowToml(parsed)
-  const again = parseWorkflowToml(written, 'fixture')
-  return { parsed, written, again }
-}
+import { parseWorkflowToml } from './toml.ts'
 
 describe('reading a workflow file', () => {
   it('refuses a file without format_version = 1', () => {
@@ -32,11 +23,9 @@ describe('reading a workflow file', () => {
     const def = parseWorkflowToml('format_version = 1\n[[steps]]\nid = "build"\n', 'nightly')
     expect(def).toMatchObject({ name: 'nightly', steps: [{ id: 'build', name: 'build', kind: 'agent' }] })
   })
-})
 
-describe('writing a definition back as TOML', () => {
-  it('round trips the graph, typed inputs, branches, limits and a contributed kind', () => {
-    const { parsed, again } = roundTrip(`
+  it('reads the graph, typed inputs, branches, limits and a contributed kind', () => {
+    const parsed = parseWorkflowToml(`
 format_version = 1
 name = "everything"
 posture = "autonomous"
@@ -111,56 +100,26 @@ id = "fix"
 name = "fix"
 kind = "ci-loop"
 max_iterations = 4
-`)
-    expect(again).toEqual(parsed)
-    expect(parsed.steps[0]!.after).toEqual([])
-    expect(parsed.inputs).toHaveLength(3)
+`, 'fixture')
+    expect(parsed).toMatchObject({ name: 'everything', posture: 'autonomous', maxConcurrency: 2, maxWallTimeMs: 600000 })
+    expect(parsed.inputs).toEqual([
+      { name: 'issue', label: undefined, schema: { type: 'string' }, description: 'The bug report', required: true },
+      { name: 'focus', label: undefined, schema: { type: 'string' }, default: 'the parser', description: undefined },
+      { name: 'note', label: 'Note', default: 'none', description: undefined },
+    ])
+    expect(parsed.steps.map((step) => [step.id, step.kind, step.after])).toEqual([
+      ['reproduce', 'agent', []],
+      ['tests', 'terminal:command', []],
+      ['route', 'decide', ['reproduce', 'tests']],
+      ['ship', 'agent', ['route']],
+      ['stop', 'gate-human', ['route']],
+      ['green', 'gate-policy', undefined],
+      ['fix', 'ci-loop', undefined],
+    ])
+    expect(parsed.steps[0]).toMatchObject({ inputs: 'none', timeoutMs: 30000, prompt: 'Reproduce it.', schema: { type: 'object' } })
     expect(parsed.steps[1]!.with).toEqual({ command: 'pnpm test', timeoutMs: 120000, allowFailure: true })
-  })
-
-  it('writes a multi-line prompt as a literal block, so `${…}` survives unescaped', () => {
-    const { written, parsed, again } = roundTrip(`
-format_version = 1
-name = "templated"
-[[inputs]]
-name = "issue"
-schema_json = '{"type":"string"}'
-
-[[steps]]
-id = "look"
-name = "look"
-prompt = """
-Reproduce the issue below.
-\${inputs.issue}
-Then say what you saw.
-"""
-`)
-    expect(written).toContain("prompt = '''")
-    expect(written).toContain('${inputs.issue}')
-    expect(written).not.toContain('\\n')
-    expect(again).toEqual(parsed)
-  })
-
-  // `$'` is a special sequence in a JavaScript replacement string, and the marker swap is a replace.
-  it('survives a prompt holding replacement-pattern characters', () => {
-    const { parsed, again } = roundTrip(`
-format_version = 1
-name = "awkward"
-[[steps]]
-id = "quote"
-name = "quote"
-prompt = """
-echo $' and $& and $\` here
-second line
-"""
-`)
-    expect(again).toEqual(parsed)
-    expect(parsed.steps[0]!.prompt).toContain("$'")
-  })
-
-  it('falls back to a quoted string when a literal block cannot hold the text', () => {
-    const text = writeWorkflowToml({ formatVersion: 1, name: 'edge', steps: [{ id: 'a', name: 'a', prompt: "one\ntwo '''" }] })
-    expect(text).toContain('prompt = "one\\ntwo')
-    expect(parseWorkflowToml(text, 'edge').steps[0]!.prompt).toBe("one\ntwo '''")
+    expect(parsed.steps[2]!.branches).toEqual({ yes: 'ship', no: 'stop' })
+    expect(parsed.steps[5]!.policy).toBe('checks-green')
+    expect(parsed.steps[6]!.maxIterations).toBe(4)
   })
 })

@@ -3,7 +3,7 @@ import type { WorkflowDef, WorkflowStepDef } from '../../contract.ts'
 import { unreachableSteps, untakenSteps } from './graph.ts'
 
 const def = (steps: WorkflowStepDef[]): WorkflowDef => ({ formatVersion: 1, name: 'Graph', steps })
-const step = (id: string, after?: string[]): WorkflowStepDef => ({ id, name: id, ...(after ? { after } : {}) })
+const step = (id: string, after?: string[]): WorkflowStepDef => ({ id, name: id, kind: 'agent', ...(after ? { after } : {}) })
 
 test('a blocked step takes everything only it leads to', () => {
   const graph = def([step('a'), step('b'), step('c'), step('d', [])])

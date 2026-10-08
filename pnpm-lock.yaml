@@ -439,9 +439,6 @@ importers:
       '@gouda/plugin-editor':
         specifier: workspace:*
         version: link:../editor
-      '@gouda/plugin-workflows':
-        specifier: workspace:*
-        version: link:../workflows
       '@gouda/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
@@ -460,6 +457,10 @@ importers:
       solid-js:
         specifier: 'catalog:'
         version: 1.9.15
+    devDependencies:
+      '@gouda/plugin-workflows':
+        specifier: workspace:*
+        version: link:../workflows
 
   plugins/notes:
     dependencies:

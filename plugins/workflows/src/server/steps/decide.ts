@@ -1,6 +1,6 @@
-import type { AgentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
 import type { StepHandler, WorkflowStepDef } from '../../contract.ts'
 import { upstreamMaterial } from './agent.ts'
+import { failedTurn, turnRequest, type StepTurns } from './turns.ts'
 
 const VERDICT_SCHEMA = {
   type: 'object',
@@ -11,23 +11,20 @@ const VERDICT_SCHEMA = {
 
 /**
  * `decide`: one Claude turn asked for a verdict, by default `{verdict: string}`, in the step's own
- * session. Which branch the verdict picks is the runner's business, once the step is done.
+ * session and with no tools, so deciding can't change anything. Which branch the verdict picks is the
+ * runner's business, once the step is done.
  */
-export function decideStep(agents: Pick<AgentsPlugin, 'executeTurn'>): StepHandler {
+export function decideStep(agents: StepTurns): StepHandler {
   return async (ctx) => {
     if (!ctx.renderedPrompt.trim()) return { status: 'failed', error: 'The step has no prompt to send.' }
-    const turn = await agents.executeTurn({
-      worktreeId: ctx.run.worktreeId,
+    const turn = await agents.executeTurn(turnRequest(ctx, {
       prompt: ctx.renderedPrompt,
       schema: ctx.def.schema ?? VERDICT_SCHEMA,
       context: upstreamMaterial(ctx),
       sessionId: ctx.step.sessionId ?? undefined,
-      title: `${ctx.def.name} · ${ctx.run.name}`,
-      origin: { kind: 'workflow', runId: ctx.run.id, stepId: ctx.step.stepId },
-      signal: ctx.signal,
-    })
-    if (turn.status === 'cancelled') return { status: 'cancelled', error: 'Step cancelled.' }
-    if (turn.status !== 'ok') return { status: 'failed', error: turn.error ?? `Claude's turn ended ${turn.status}.`, result: turn.text || undefined, sessionId: turn.sessionId }
+      tools: [],
+    }))
+    if (turn.status !== 'ok') return failedTurn(turn)
     const data = { result: turn.text, structured: turn.structured, sessionId: turn.sessionId }
     if (typeof verdictOf(turn.structured) !== 'string') return { ...data, status: 'failed', error: `Decision '${ctx.def.name}' returned no verdict.` }
     return { ...data, status: 'done' }

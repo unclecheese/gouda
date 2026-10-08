@@ -9,23 +9,20 @@ const isPending = (check: Check) => check.status == null || PENDING.has(check.st
 const line = (check: Check) => `- ${check.name}: ${check.status ?? 'PENDING'}${check.url ? ` (${check.url})` : ''}`
 
 /**
- * A pull request's checks as `checks-green` reads them: '' when every check is green, a line per
- * check that isn't, or null when there are none. A pull request whose checks haven't registered yet
- * is not a green one, and neither is one whose checks are still running.
+ * A pull request's checks as a workflow step reads them: the commit they ran on, how many there are,
+ * and a line per check that isn't green, all together and split into those that finished red and
+ * those still running. A pull request whose checks haven't registered yet has none, which is not the
+ * same as green.
  */
-export function failingChecks(checks: readonly Check[]): string | null {
-  if (!checks.length) return null
-  return checks.filter((check) => !isGreen(check)).map(line).join('\n')
-}
+export type CheckStates = { headSha: string | null; count: number; failing: string; failed: string; pending: string }
 
-/** The checks that finished red and those still running, each a line per check, or '' when there are none. */
-export type CheckStates = { failed: string; pending: string }
-
-/** A pull request's checks split the way the ci-loop step waits on them, or null when there are none. */
-export function checkStates(checks: readonly Check[]): CheckStates | null {
-  if (!checks.length) return null
+export function checkStates(checks: readonly Check[], headSha: string | null): CheckStates {
+  const lines = (keep: (check: Check) => boolean) => checks.filter(keep).map(line).join('\n')
   return {
-    failed: checks.filter((check) => !isGreen(check) && !isPending(check)).map(line).join('\n'),
-    pending: checks.filter(isPending).map(line).join('\n'),
+    headSha,
+    count: checks.length,
+    failing: lines((check) => !isGreen(check)),
+    failed: lines((check) => !isGreen(check) && !isPending(check)),
+    pending: lines(isPending),
   }
 }

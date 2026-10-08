@@ -1,6 +1,6 @@
 import { createSignal, Show } from 'solid-js'
 import { Alert, Button, Dialog, Field } from '@gouda/ui/kit.tsx'
-import { errorText } from './api.ts'
+import { dialogSubmit } from './dialog-submit.ts'
 
 /** "Retry with an edited prompt": the step's prompt to rewrite, sent as Claude's next turn in the step's session. */
 export function RetryPromptDialog(props: {
@@ -10,22 +10,10 @@ export function RetryPromptDialog(props: {
   onClose(): void
 }) {
   const [prompt, setPrompt] = createSignal(props.prompt)
-  const [busy, setBusy] = createSignal(false)
-  const [error, setError] = createSignal<string | null>(null)
+  const { busy, error, submit: run } = dialogSubmit(() => props.onClose())
   const close = () => !busy() && props.onClose()
-
   const submit = async () => {
-    if (busy() || !prompt().trim()) return
-    setBusy(true)
-    setError(null)
-    try {
-      await props.retry(prompt())
-      props.onClose()
-    } catch (e) {
-      setError(errorText(e))
-    } finally {
-      setBusy(false)
-    }
+    if (prompt().trim()) await run(() => props.retry(prompt()))
   }
 
   const focus = (el: HTMLTextAreaElement) => requestAnimationFrame(() => el.focus())

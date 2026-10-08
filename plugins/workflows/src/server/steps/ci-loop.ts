@@ -1,21 +1,38 @@
 import { setTimeout as sleep } from 'node:timers/promises'
-import type { AgentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
-import type { StepHandler } from '../../contract.ts'
-import type { ChecksSource } from './policy.ts'
+import { cancelledOutcome, type StepHandler } from '../../contract.ts'
+import type { CheckStates, ChecksSource } from './policy.ts'
+import { failedTurn, turnRequest, type StepTurns } from './turns.ts'
 
 export const DEFAULT_CI_ITERATIONS = 3
 export const MAX_CI_ITERATIONS = 8
 export const DEFAULT_CHECKS_POLL_MS = 15_000
+export const DEFAULT_CHECKS_GRACE_MS = 120_000
 
 const FALLBACK_PROMPT = 'Fix the failing CI checks, then commit and push.'
+const UNCHANGED = 'The checks are unchanged since the last fix: nothing new reached the pull request.'
 
-/** The checks once none is still running, null when there are none, or undefined when stopped while waiting. */
-async function settledChecks(checks: ChecksSource, worktreeId: string, pollMs: number, signal: AbortSignal) {
+export type CiLoopOptions = { pollMs?: number; graceMs?: number }
+
+type Wait = { pollMs: number; graceMs: number; signal: AbortSignal; staleSha: string | null | undefined }
+
+/**
+ * The checks once they have settled, null when there is no pull request, or undefined when stopped
+ * while waiting. Checks still running are waited on, and so are checks the pull request doesn't have
+ * yet. After a fix they are waited on until the head moves on from `staleSha`, the commit the last
+ * failures came from. Waiting for checks to appear, or for the head to move, gives up after the grace
+ * period: no checks then reads as green, and an unmoved head as the same checks again.
+ */
+async function settledChecks(checks: ChecksSource, worktreeId: string, wait: Wait): Promise<{ states: CheckStates; unchanged: boolean } | null | undefined> {
+  const deadline = Date.now() + wait.graceMs
   for (;;) {
     const states = await checks.checkStates(worktreeId)
-    if (!states?.pending) return states
+    if (!states) return null
+    const late = Date.now() >= deadline
+    const moved = wait.staleSha === undefined || states.headSha !== wait.staleSha
+    if (!moved && late) return { states, unchanged: true }
+    if (moved && !states.pending && (states.count || late)) return { states, unchanged: false }
     try {
-      await sleep(pollMs, undefined, { signal })
+      await sleep(wait.pollMs, undefined, { signal: wait.signal })
     } catch {
       return undefined
     }
@@ -23,39 +40,36 @@ async function settledChecks(checks: ChecksSource, worktreeId: string, pollMs: n
 }
 
 /**
- * `ci-loop`: waits for the pull request's checks to finish and, while any finished red, sends those
+ * `ci-loop`: waits for the pull request's checks to settle and, while any finished red, sends those
  * to Claude with the step's prompt, every round in the same session. Green ends it done. Running out
  * of iterations stops it at a limit rather than failing it. The iteration and session are saved as
  * it goes, so a step picked back up continues the count and the conversation.
  */
-export function ciLoopStep(checks: ChecksSource, agents: Pick<AgentsPlugin, 'executeTurn'>, options: { pollMs?: number } = {}): StepHandler {
+export function ciLoopStep(checks: ChecksSource, agents: StepTurns, options: CiLoopOptions = {}): StepHandler {
   const pollMs = options.pollMs ?? DEFAULT_CHECKS_POLL_MS
+  const graceMs = options.graceMs ?? DEFAULT_CHECKS_GRACE_MS
   return async (ctx) => {
     const max = Math.min(ctx.def.maxIterations ?? DEFAULT_CI_ITERATIONS, MAX_CI_ITERATIONS)
     const prompt = ctx.renderedPrompt.trim() || FALLBACK_PROMPT
     let iteration = ctx.step.iteration
     let sessionId = ctx.step.sessionId ?? undefined
+    let staleSha: string | null | undefined
     for (;;) {
-      if (ctx.signal.aborted) return { status: 'cancelled', error: 'Step cancelled.' }
-      const states = await settledChecks(checks, ctx.run.worktreeId, pollMs, ctx.signal)
-      if (states === undefined) return { status: 'cancelled', error: 'Step cancelled.' }
-      if (states === null) return { status: 'failed', error: 'No checks to poll (no PR?).', sessionId }
+      if (ctx.signal.aborted) return cancelledOutcome
+      const settled = await settledChecks(checks, ctx.run.worktreeId, { pollMs, graceMs, signal: ctx.signal, staleSha })
+      if (settled === undefined) return cancelledOutcome
+      if (settled === null) return { status: 'failed', error: 'No pull request to fix.', sessionId }
+      const { states, unchanged } = settled
       if (!states.failed) return { status: 'done', result: { green: true, iterations: iteration }, sessionId }
       if (iteration >= max) return { status: 'safety-rail', error: `Safety rail: ${max} fix iterations exhausted.`, sessionId }
       iteration += 1
       ctx.checkpoint({ iteration })
-      const turn = await agents.executeTurn({
-        worktreeId: ctx.run.worktreeId,
-        prompt: `${prompt}\n\nFailing checks:\n${states.failed}`,
-        sessionId,
-        title: `${ctx.def.name} · ${ctx.run.name}`,
-        origin: { kind: 'workflow', runId: ctx.run.id, stepId: ctx.step.stepId },
-        signal: ctx.signal,
-      })
+      staleSha = states.headSha
+      const asked = [prompt, ...(unchanged ? [UNCHANGED] : []), `Failing checks:\n${states.failed}`].join('\n\n')
+      const turn = await agents.executeTurn(turnRequest(ctx, { prompt: asked, sessionId }))
       sessionId = turn.sessionId
       ctx.checkpoint({ sessionId })
-      if (turn.status === 'cancelled') return { status: 'cancelled', error: 'Step cancelled.' }
-      if (turn.status !== 'ok') return { status: 'failed', error: turn.error ?? `Claude's turn ended ${turn.status}.`, result: turn.text || undefined, sessionId }
+      if (turn.status !== 'ok') return failedTurn(turn)
     }
   }
 }

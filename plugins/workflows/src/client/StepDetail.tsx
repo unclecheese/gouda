@@ -1,18 +1,16 @@
 import { createSignal, Show } from 'solid-js'
 import { Dynamic } from 'solid-js/web'
 import { Alert, Button, EmptyState, StatusDot } from '@gouda/ui/kit.tsx'
-import type { WorkflowRunDetail, WorkflowStep } from '../contract.ts'
+import type { StepKindDescription, WorkflowRunDetail, WorkflowStep, WorkflowStepStatus } from '../contract.ts'
 import type { WorkflowsApi } from './api.ts'
 import { RetryPromptDialog } from './RetryPromptDialog.tsx'
-import { statusLabel, statusTone, stepElapsed } from './run-display.ts'
+import { isRetryable, shownStatus, statusLabel, statusTone, stepElapsed } from './run-display.ts'
 import { stepBody, type StepSessions } from './steps/bodies.ts'
 
 /** What a stopped step's error is headed with: its status as a sentence. */
-const STOPPED_TITLE: Record<string, string> = {
+const STOPPED_TITLE: Partial<Record<WorkflowStepStatus, string>> = {
   failed: 'This step failed', 'safety-rail': 'This step stopped at a limit', cancelled: 'This step was cancelled',
 }
-
-const RETRYABLE = new Set(['failed', 'safety-rail'])
 
 type StepDetailProps = {
   api: WorkflowsApi
@@ -20,9 +18,8 @@ type StepDetailProps = {
   step: WorkflowStep | undefined
   tail: string
   now: number
-  kindLabel(kind: string): string
-  /** Whether a kind runs an agent, and so can be retried with an edited prompt. */
-  runsAgent(kind: string): boolean
+  /** How a kind describes itself: its label, whether it runs an agent, and the body that draws it. */
+  describe(kind: string): StepKindDescription | undefined
   busy: boolean
   /** Why the last action on this step was refused. */
   error: string | null
@@ -38,21 +35,22 @@ type StepDetailProps = {
 export function StepDetail(props: StepDetailProps) {
   const [editing, setEditing] = createSignal<string | null>(null)
   const frozenPrompt = (stepId: string) => props.run.def.steps.find((def) => def.id === stepId)?.prompt ?? ''
+  const shown = (step: WorkflowStep) => shownStatus(step, props.sessions?.list())
 
   return (
     <Show when={props.step} fallback={<EmptyState icon="workflows" title="No step selected" body="Choose a step to see what it's doing." />}>
       {(step) => (
         <div class="workflows-step">
           <div class="workflows-step-head">
-            <StatusDot tone={statusTone(step().status)} />
+            <StatusDot tone={statusTone(shown(step()))} />
             <span class="workflows-step-name">{step().name}</span>
-            <span class="workflows-step-kind">{props.kindLabel(step().kind)}</span>
-            <span class="workflows-step-meta">{[statusLabel(step().status), stepElapsed(step(), props.now)].filter(Boolean).join(' · ')}</span>
+            <span class="workflows-step-kind">{props.describe(step().kind)?.label ?? step().kind}</span>
+            <span class="workflows-step-meta">{[statusLabel(shown(step())), stepElapsed(step(), props.now)].filter(Boolean).join(' · ')}</span>
             <Show when={step().status === 'running'}>
               <Button variant="danger" disabled={props.busy} onClick={() => props.onKill(step().stepId)}>Stop step</Button>
             </Show>
-            <Show when={RETRYABLE.has(step().status)}>
-              <Show when={props.runsAgent(step().kind)}>
+            <Show when={isRetryable(step())}>
+              <Show when={props.describe(step().kind)?.runsAgent}>
                 <Button disabled={props.busy} onClick={() => setEditing(step().stepId)}>Edit prompt and retry</Button>
               </Show>
               <Button variant="filled" disabled={props.busy} onClick={() => props.onRetry(step().stepId)}>Retry</Button>
@@ -65,7 +63,7 @@ export function StepDetail(props: StepDetailProps) {
             {(title) => <div class="workflows-step-alert"><Alert title={title()}>{step().error}</Alert></div>}
           </Show>
           <div class="workflows-step-body">
-            <Dynamic component={stepBody(step().kind)} api={props.api} run={props.run} step={step()} tail={props.tail} sessions={props.sessions} onError={props.onError} />
+            <Dynamic component={stepBody(props.describe(step().kind)?.body)} api={props.api} run={props.run} step={step()} tail={props.tail} sessions={props.sessions} onError={props.onError} />
           </div>
           <Show when={editing()}>
             {(stepId) => (

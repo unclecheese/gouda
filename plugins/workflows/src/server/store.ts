@@ -43,11 +43,13 @@ const MIGRATIONS = [
 /** A run with what it froze when it started, without its steps. */
 export type RunRecord = Omit<WorkflowRunDetail, 'steps'>
 
+export type NewRun = { worktreeId: string; workflowId: string; def: WorkflowDef; inputs: Record<string, WorkflowValue>; deadlineAt: number | null }
+
 export type RunPatch = Partial<Pick<RunRecord, 'status' | 'def' | 'deadlineAt' | 'error'>>
 export type StepPatch = Partial<Pick<WorkflowStep, 'status' | 'inputs' | 'result' | 'structured' | 'sessionId' | 'iteration' | 'error'>>
 
 const json = (text: unknown): unknown => (typeof text === 'string' ? JSON.parse(text) : null)
-// `undefined` is "leave it", `null` is "clear it".
+// A patch leaves out the fields it doesn't set, so a null here clears the column.
 const encode = (value: unknown): string | null => (value === undefined || value === null ? null : JSON.stringify(value))
 
 const toRun = (row: Row): RunRecord => ({
@@ -123,7 +125,7 @@ export class WorkflowStore {
   }
 
   /** A new run and a pending row for each of its steps, written together so a run is never seen without its steps. */
-  createRun(run: { worktreeId: string; workflowId: string; def: WorkflowDef; inputs: Record<string, WorkflowValue>; deadlineAt: number | null }): string {
+  createRun(run: NewRun): string {
     const id = randomUUID()
     const now = Date.now()
     this.#db.transaction(() => {
@@ -135,7 +137,7 @@ export class WorkflowStore {
       run.def.steps.forEach((step, idx) => {
         this.#db.run(
           `INSERT INTO workflow_steps (id, run_id, idx, step_id, name, kind, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
-          randomUUID(), id, idx, step.id, step.name, step.kind ?? 'agent', now, now,
+          randomUUID(), id, idx, step.id, step.name, step.kind, now, now,
         )
       })
     })

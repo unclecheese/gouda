@@ -1,8 +1,6 @@
 // Workflow files: `.gouda/workflows/*.toml`, snake case, with nested typed values (a schema, a
-// typed default) as JSON in strings because TOML can't hold nulls or mixed arrays. The writer is the
-// parser's mirror, and what keeps the two honest is a round trip: parse, write, parse again, and the
-// two definitions must match.
-import { parse, stringify } from 'smol-toml'
+// typed default) as JSON in strings because TOML can't hold nulls or mixed arrays.
+import { parse } from 'smol-toml'
 import type { WorkflowDef, WorkflowInput, WorkflowStepDef } from '../contract.ts'
 
 const str = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() ? value.trim() : undefined)
@@ -99,79 +97,4 @@ export function parseWorkflowToml(text: string, file: string): WorkflowDef {
     inputs: parseInputs(doc.inputs),
     steps: rawSteps.map(parseStep),
   }
-}
-
-// A prompt is the reason the writer is not a plain `stringify` call. smol-toml writes every string as
-// a basic one, so a five-line prompt lands as a single line with `\n` in it. Each multi-line string
-// is swapped for a marker before serialising, and the marker's quoted line is replaced afterwards
-// with a TOML multi-line literal, which has no escapes at all.
-const MARKER = (at: number) => `@@gouda-multiline-${at}@@`
-// Anything a literal block cannot hold: its own delimiter, a trailing quote that would run into the
-// closing one, or a control character other than tab and the two newline bytes.
-// oxlint-disable-next-line no-control-regex
-const literalSafe = (value: string) => !value.includes("'''") && !value.endsWith("'") && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value)
-
-// Only `undefined` goes. An empty array is not the same as an absent one: `after = []` is how a step
-// says it is a root.
-const drop = (entries: Record<string, unknown>): Record<string, unknown> =>
-  Object.fromEntries(Object.entries(entries).filter(([, value]) => value !== undefined))
-
-const some = <T extends object>(value: T | undefined): T | undefined =>
-  value && (Array.isArray(value) ? value.length : Object.keys(value).length) ? value : undefined
-
-const tomlInput = (input: WorkflowInput): Record<string, unknown> =>
-  drop({
-    name: input.name,
-    label: input.label,
-    description: input.description,
-    required: input.required === true ? true : undefined,
-    ...(input.schema
-      ? { schema_json: JSON.stringify(input.schema), default_json: input.default === undefined ? undefined : JSON.stringify(input.default) }
-      : { default: input.default ?? undefined }),
-  })
-
-const tomlStep = (step: WorkflowStepDef): Record<string, unknown> =>
-  drop({
-    id: step.id,
-    name: step.name,
-    kind: step.kind,
-    after: step.after,
-    timeout_ms: step.timeoutMs,
-    inputs: step.inputs,
-    prompt: step.prompt,
-    schema_json: step.schema ? JSON.stringify(step.schema) : undefined,
-    policy: step.policy,
-    max_iterations: step.maxIterations,
-    branches: some(step.branches),
-    with: step.with,
-  })
-
-/** The definition as the text of a `.gouda/workflows/*.toml` file, ending in a newline. */
-export function writeWorkflowToml(def: WorkflowDef): string {
-  const blocks: string[] = []
-  const mark = (value: unknown): unknown => {
-    if (typeof value === 'string') {
-      if (!value.includes('\n') || !literalSafe(value)) return value
-      blocks.push(value)
-      return MARKER(blocks.length - 1)
-    }
-    if (Array.isArray(value)) return value.map(mark)
-    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, mark(item)]))
-    return value
-  }
-
-  const doc = mark(drop({
-    format_version: def.formatVersion,
-    name: def.name,
-    posture: def.posture,
-    max_concurrency: def.maxConcurrency,
-    max_wall_time_ms: def.maxWallTimeMs,
-    inputs: some(def.inputs)?.map(tomlInput),
-    steps: def.steps.map(tomlStep),
-  }))
-
-  let text = stringify(doc as Record<string, unknown>)
-  // A function replacement, because `$'` and `$&` in a prompt are special in a replacement string.
-  for (const [at, block] of blocks.entries()) text = text.replace(`"${MARKER(at)}"`, () => `'''\n${block}'''`)
-  return text.endsWith('\n') ? text : `${text}\n`
 }

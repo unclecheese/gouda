@@ -1,6 +1,6 @@
-import type { StepHandler, StepKindContribution, StepKindDescription, StepValidator, WorkflowCatalog, WorkflowStepDef } from '../contract.ts'
+import type { StepFieldType, StepHandler, StepKindContribution, StepKindDescription, StepValidator, WorkflowCatalog, WorkflowStepDef } from '../contract.ts'
 import { BUILTIN_STEP_DESCRIPTIONS } from '../step-fields.ts'
-import { stepKindPluginId, type WorkflowValidationCatalog } from './definition.ts'
+import { stepKindPluginId, unknownStepKind, type WorkflowValidationCatalog } from './definition.ts'
 
 export const BUILTIN_STEP_KINDS = ['agent', 'decide', 'gate-human', 'gate-policy', 'ci-loop'] as const
 export type BuiltinStepKind = (typeof BUILTIN_STEP_KINDS)[number]
@@ -11,6 +11,8 @@ export const BUILTIN_STEP_VALIDATORS: Partial<Record<BuiltinStepKind, StepValida
     if (!step.policy) return [`${label} has no policy`]
     return policies.has(step.policy) ? [] : [`${label} names unknown policy '${step.policy}'`]
   },
+  // Each round's turn reads the failing checks and nothing else, so there is nothing for `inputs` to choose.
+  'ci-loop': (step, { label }) => (step.inputs == null ? [] : [`${label} is a 'ci-loop' step, which cannot take inputs`]),
   decide: (step, { label, indexes, precedes }) => {
     const errors: string[] = []
     if (!step.branches || !Object.keys(step.branches).length) errors.push(`${label} has no branches`)
@@ -31,7 +33,7 @@ export type StepKindEntry = { describe: StepKindDescription; validate?: StepVali
 export const builtinStepKinds = (handlers: Partial<Record<BuiltinStepKind, StepHandler>> = {}): Map<string, StepKindEntry> =>
   new Map(BUILTIN_STEP_KINDS.map((kind) => [kind, { describe: BUILTIN_STEP_DESCRIPTIONS[kind]!, validate: BUILTIN_STEP_VALIDATORS[kind], handler: handlers[kind] }]))
 
-const FIELD_TYPES = new Set(['text', 'textarea', 'number', 'boolean', 'select', 'prompt'])
+const FIELD_TYPES: Record<StepFieldType, true> = { text: true, textarea: true, number: true, boolean: true, select: true, prompt: true }
 
 /** What is wrong with a contribution's shape, checked when it is registered. */
 export function stepKindContributionProblems(value: unknown): string[] {
@@ -50,7 +52,7 @@ export function stepKindContributionProblems(value: unknown): string[] {
     const ids = new Set<string>()
     description.fields.forEach((field, index) => {
       if (!field || typeof field !== 'object' || typeof field.id !== 'string' || !field.id.trim()
-        || typeof field.label !== 'string' || !field.label.trim() || !FIELD_TYPES.has(field.type)) {
+        || typeof field.label !== 'string' || !field.label.trim() || !Object.hasOwn(FIELD_TYPES, field.type)) {
         problems.push(`describe.fields[${index}] needs an id, label, and supported type`)
       } else if (ids.has(field.id)) problems.push(`describe.fields has duplicate id '${field.id}'`)
       else ids.add(field.id)
@@ -76,12 +78,9 @@ export function registerStepKind(kinds: Map<string, StepKindEntry>, id: string, 
 
 /** Why a step can't run on this service, naming its kind, or null when the kind has a handler. */
 export function stepUnavailable(def: WorkflowStepDef, lookup: (kind: string) => StepKindEntry | undefined): string | null {
-  const kind = def.kind ?? 'agent'
-  const entry = lookup(kind)
+  const entry = lookup(def.kind)
   if (entry?.handler) return null
-  const pluginId = stepKindPluginId(kind)
-  if (pluginId) return `Step '${def.name}' cannot run. Plugin '${pluginId}' does not provide workflow step '${kind}'.`
-  return entry ? `Step '${def.name}' cannot run. Workflow step '${kind}' is not available.` : `Step '${def.name}' has unknown kind '${kind}'.`
+  return entry ? `Step '${def.name}' cannot run. Workflow step '${def.kind}' is not available.` : unknownStepKind(def)
 }
 
 export const workflowCatalog = (kinds: ReadonlyMap<string, StepKindEntry>): WorkflowCatalog => ({

@@ -1,5 +1,5 @@
-import type { FinishStatus } from '../steps/execution.ts'
-import { TERMINAL_RUN, TERMINAL_STEP, type RunState } from './state.ts'
+import { TERMINAL_RUN, TERMINAL_STEP, type FinishStatus } from '../../statuses.ts'
+import type { RunState } from './state.ts'
 
 type TerminationServices = {
   state: RunState
@@ -7,6 +7,8 @@ type TerminationServices = {
   abortStep(runId: string, stepId: string): void
   finishRun(runId: string, status: FinishStatus, error?: string): Promise<void>
 }
+
+const STOPPED = 'Stopped.'
 
 /** Stops a run, or one of its steps, before it finishes on its own. */
 export class RunTermination {
@@ -22,21 +24,33 @@ export class RunTermination {
     const run = state.run(runId)
     if (!run || TERMINAL_RUN.has(run.status)) return
     if (run.status !== 'cancelling') state.setRun(runId, { status: 'cancelling', error: reason })
-    this.#services.abortRun(runId)
+    this.halt(runId, reason)
     for (const step of state.steps(runId)) {
-      if (!TERMINAL_STEP.has(step.status)) state.setStep(step.id, { status: 'cancelled', error: reason })
+      if (step.status === 'pending') state.setStep(step.id, { status: 'cancelled', error: reason })
     }
     await this.#services.finishRun(runId, 'cancelled', reason)
   }
 
-  /** Stops one unsettled step. The run can't carry on past it, so the run settles cancelled too. */
+  /**
+   * Aborts the run's in-flight handlers and settles the steps they ran cancelled. Pending steps stay
+   * pending: they never started, and a retry can tell them apart from interrupted work.
+   */
+  halt(runId: string, reason: string): void {
+    const { state } = this.#services
+    this.#services.abortRun(runId)
+    for (const step of state.steps(runId)) {
+      if (!TERMINAL_STEP.has(step.status) && step.status !== 'pending') state.setStep(step.id, { status: 'cancelled', error: reason })
+    }
+  }
+
+  /** Stops one unsettled step, which fails it. That halts the run the way any failure does, so the step can be retried. */
   async kill(runId: string, stepId: string): Promise<void> {
     const { state } = this.#services
     const run = state.run(runId)
-    const step = state.steps(runId).find((candidate) => candidate.stepId === stepId)
+    const step = state.step(runId, stepId)
     if (!run || !step || TERMINAL_RUN.has(run.status) || TERMINAL_STEP.has(step.status)) return
+    state.setStep(step.id, { status: 'failed', error: STOPPED })
     this.#services.abortStep(runId, stepId)
-    state.setStep(step.id, { status: 'cancelled', error: 'Step killed by user.' })
-    await this.#services.finishRun(runId, 'cancelled', `Step '${step.name}' was killed.`)
+    await this.#services.finishRun(runId, 'failed', `Step '${step.name}': ${STOPPED}`)
   }
 }

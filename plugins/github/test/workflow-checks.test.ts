@@ -65,48 +65,41 @@ async function runPolicy(worktree: Worktree) {
   })
 }
 
-test('failingChecks is empty when every check passed, skipped or was neutral', async () => {
+test('checkStates reads every check green when each passed, was skipped or was neutral', async () => {
   const { worktree, github } = await setup()
   setChecks([checkRun('test', 'SUCCESS'), checkRun('docs', 'SKIPPED'), checkRun('size', 'NEUTRAL'), statusContext('deploy', 'SUCCESS')])
-  expect(await github.failingChecks(worktree.id)).toBe('')
+  expect(await github.checkStates(worktree.id)).toEqual({ headSha: 'abc123', count: 4, failing: '', failed: '', pending: '' })
 })
 
-test('failingChecks lists every check that is not green, failed or still running', async () => {
-  const { worktree, github } = await setup()
-  setChecks([checkRun('lint', 'SUCCESS'), checkRun('test', 'FAILURE'), checkRun('e2e', null, 'IN_PROGRESS'), statusContext('deploy', 'ERROR')])
-  expect(await github.failingChecks(worktree.id)).toBe('- test: FAILURE (https://ci/test)\n- e2e: IN_PROGRESS (https://ci/e2e)\n- deploy: ERROR')
-})
-
-test('checkStates keeps the checks that finished red apart from those still running', async () => {
+test('checkStates keeps the checks that finished red apart from those still running, and lists both as failing', async () => {
   const { worktree, github } = await setup()
   setChecks([checkRun('lint', 'SUCCESS'), checkRun('test', 'FAILURE'), checkRun('e2e', null, 'IN_PROGRESS'), checkRun('docs', null, 'QUEUED'), statusContext('deploy', 'PENDING'), statusContext('size', 'ERROR')])
   expect(await github.checkStates(worktree.id)).toEqual({
+    headSha: 'abc123',
+    count: 6,
+    failing: '- test: FAILURE (https://ci/test)\n- e2e: IN_PROGRESS (https://ci/e2e)\n- docs: QUEUED (https://ci/docs)\n- deploy: PENDING\n- size: ERROR',
     failed: '- test: FAILURE (https://ci/test)\n- size: ERROR',
     pending: '- e2e: IN_PROGRESS (https://ci/e2e)\n- docs: QUEUED (https://ci/docs)\n- deploy: PENDING',
   })
-  setChecks([checkRun('lint', 'SUCCESS')])
-  expect(await github.checkStates(worktree.id)).toEqual({ failed: '', pending: '' })
-  setChecks([])
-  expect(await github.checkStates(worktree.id)).toBeNull()
 })
 
-test('failingChecks reads GitHub again rather than a mirror that has gone stale', async () => {
+test('checkStates reads GitHub again rather than a mirror that has gone stale', async () => {
   const { worktree, github } = await setup()
   setChecks([checkRun('test', 'FAILURE')])
-  expect(await github.failingChecks(worktree.id)).toBe('- test: FAILURE (https://ci/test)')
+  expect((await github.checkStates(worktree.id))!.failed).toBe('- test: FAILURE (https://ci/test)')
   env.gh.state.details.get('acme/widgets#7')!.checks = [checkRun('test', 'SUCCESS')]
-  expect(await github.failingChecks(worktree.id)).toBe('')
+  expect((await github.checkStates(worktree.id))!.failed).toBe('')
 })
 
-test('failingChecks is null for a worktree with no pull request, a pull request with no checks, or an unknown worktree', async () => {
+test('checkStates is null only without a pull request, and a pull request with no checks has none', async () => {
   const { worktree, github } = await setup([])
-  expect(await github.failingChecks(worktree.id)).toBeNull()
-  expect(await github.failingChecks('nope')).toBeNull()
+  expect(await github.checkStates(worktree.id)).toBeNull()
+  expect(await github.checkStates('nope')).toBeNull()
   await env.close()
 
   const linked = await setup()
   setChecks([])
-  expect(await linked.github.failingChecks(linked.worktree.id)).toBeNull()
+  expect(await linked.github.checkStates(linked.worktree.id)).toEqual({ headSha: 'abc123', count: 0, failing: '', failed: '', pending: '' })
 })
 
 test('a checks-green step passes when the pull request is green', async () => {
@@ -130,5 +123,13 @@ test('a checks-green step fails when there is no pull request to check', async (
   const { worktree } = await setup([])
   const run = await runPolicy(worktree)
   expect(run.status).toBe('failed')
-  expect(run.steps.map((s) => [s.status, s.error])).toEqual([['failed', 'No PR/checks to verify.']])
+  expect(run.steps.map((s) => [s.status, s.error])).toEqual([['failed', 'No pull request to check.']])
+})
+
+test('a checks-green step fails when the pull request has no checks, saying so', async () => {
+  const { worktree } = await setup()
+  setChecks([])
+  const run = await runPolicy(worktree)
+  expect(run.status).toBe('failed')
+  expect(run.steps.map((s) => [s.status, s.error])).toEqual([['failed', 'The pull request has no checks.']])
 })

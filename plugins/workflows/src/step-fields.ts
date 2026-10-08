@@ -13,6 +13,7 @@ export const BUILTIN_STEP_DESCRIPTIONS: Readonly<Record<string, StepKindDescript
     description: 'Run one agent turn and hand its answer to the steps that wait on it.',
     icon: 'agent',
     runsAgent: true,
+    body: 'agent',
     fields: [
       OPTIONAL_PROMPT_FIELD,
       { id: 'schema', label: 'Result schema', type: 'textarea', hint: 'JSON Schema. The agent ends its turn with a matching JSON block.' },
@@ -24,6 +25,7 @@ export const BUILTIN_STEP_DESCRIPTIONS: Readonly<Record<string, StepKindDescript
     description: 'Ask an agent for one verdict and take the branch it names.',
     icon: 'git-branch',
     runsAgent: true,
+    body: 'agent',
     fields: [
       PROMPT_FIELD,
       { id: 'schema', label: 'Result schema', type: 'textarea', hint: 'JSON Schema. Defaults to one string field called verdict.' },
@@ -34,6 +36,7 @@ export const BUILTIN_STEP_DESCRIPTIONS: Readonly<Record<string, StepKindDescript
     label: 'Wait for a person',
     description: 'Park the run until somebody approves it. An autonomous run passes straight through.',
     icon: 'bell',
+    body: 'gate',
     fields: [],
     output: { description: 'The approval outcome.' },
   },
@@ -49,6 +52,7 @@ export const BUILTIN_STEP_DESCRIPTIONS: Readonly<Record<string, StepKindDescript
     description: 'Re-run an agent until the pull request’s checks go green, or the iteration ceiling stops it.',
     icon: 'refresh',
     runsAgent: true,
+    body: 'agent',
     fields: [
       { ...PROMPT_FIELD, required: false },
       { id: 'maxIterations', label: 'Iteration ceiling', type: 'number', min: 1, max: 8, hint: 'Defaults to 3. Never more than 8.' },

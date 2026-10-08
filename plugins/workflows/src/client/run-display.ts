@@ -1,29 +1,44 @@
 // How a run and its steps read: the word per status, its tone, and elapsed time. Shared by the list
 // and the detail so the two can't disagree about what "running" looks like.
+import type { Session } from '@gouda/protocol/domain.ts'
 import type { Tone } from '@gouda/ui/kit.tsx'
-import type { WorkflowRun, WorkflowStep } from '../contract.ts'
-import { BUILTIN_STEP_DESCRIPTIONS } from '../step-fields.ts'
+import type { WorkflowRun, WorkflowRunStatus, WorkflowStep, WorkflowStepStatus } from '../contract.ts'
+import { LIVE_RUN, RETRYABLE_STEP } from '../statuses.ts'
+
+type Status = WorkflowRunStatus | WorkflowStepStatus
 
 // One map for step and run statuses, because where the two vocabularies share a word they mean the same thing.
-const STATUS_LABEL: Record<string, string> = {
+const STATUS_LABEL: Record<Status, string> = {
   pending: 'Not started', running: 'Running', 'waiting-gate': 'Needs you', gated: 'Needs you',
-  waiting: 'Waiting', cancelling: 'Cancelling', done: 'Done', 'completed-with-failures': 'Finished with failures',
+  cancelling: 'Cancelling', done: 'Done', 'completed-with-failures': 'Finished with failures',
   failed: 'Failed', skipped: 'Skipped', 'safety-rail': 'Stopped at a limit', cancelled: 'Cancelled',
 }
 
-const STATUS_TONE: Record<string, Tone> = {
-  running: 'accent', 'waiting-gate': 'warn', gated: 'warn', cancelling: 'warn', done: 'ok',
-  'completed-with-failures': 'warn', failed: 'danger', 'safety-rail': 'danger',
+const STATUS_TONE: Record<Status, Tone> = {
+  pending: 'muted', running: 'accent', 'waiting-gate': 'warn', gated: 'warn', cancelling: 'warn', done: 'ok',
+  'completed-with-failures': 'warn', failed: 'danger', skipped: 'muted', 'safety-rail': 'danger', cancelled: 'muted',
 }
 
-const LIVE_RUN = new Set(['running', 'gated', 'cancelling'])
-
 /** The word a person reads for a step or run status: "Needs you", not `waiting-gate`. */
-export const statusLabel = (status: string | undefined): string => STATUS_LABEL[status ?? 'pending'] ?? status ?? 'Not started'
-export const statusTone = (status: string | undefined): Tone => STATUS_TONE[status ?? 'pending'] ?? 'muted'
-export const isLiveRun = (run: Pick<WorkflowRun, 'status'>): boolean => LIVE_RUN.has(run.status)
+export const statusLabel = (status: Status): string => STATUS_LABEL[status]
+export const statusTone = (status: Status): Tone => STATUS_TONE[status]
 
-export const kindLabel = (kind: string): string => BUILTIN_STEP_DESCRIPTIONS[kind]?.label ?? kind
+export const isLiveRun = (run: Pick<WorkflowRun, 'status'>): boolean => LIVE_RUN.has(run.status)
+/** A step that is working, or waiting on a person. */
+export const isLiveStep = (step: Pick<WorkflowStep, 'status'>): boolean => step.status === 'running' || step.status === 'waiting-gate'
+export const isRetryable = (step: Pick<WorkflowStep, 'status'>): boolean => RETRYABLE_STEP.has(step.status)
+/** A step that never started: not reached yet, or on a branch not taken. */
+export const neverRan = (step: Pick<WorkflowStep, 'status'>): boolean => step.status === 'pending' || step.status === 'skipped'
+
+/** The session a step's turns ran in: the one it recorded, else, while its first turn runs, the newest started for it. */
+export function stepSession(sessions: readonly Session[], runId: string, step: WorkflowStep): Session | undefined {
+  if (step.sessionId) return sessions.find((session) => session.id === step.sessionId)
+  return sessions.findLast((session) => session.origin?.kind === 'workflow' && session.origin.runId === runId && session.origin.stepId === step.stepId)
+}
+
+/** A step's status as it reads. A running step whose Claude turn waits on a person reads as needing them. */
+export const shownStatus = (step: WorkflowStep, sessions: readonly Session[] | undefined): WorkflowStepStatus =>
+  step.status === 'running' && sessions && stepSession(sessions, step.runId, step)?.state === 'needs_input' ? 'waiting-gate' : step.status
 
 /** "48s", "1m12s", "2h04m". Short enough for a list column and exact enough to compare two steps. */
 export function formatDuration(ms: number): string {
@@ -39,8 +54,8 @@ export const runElapsed = (run: WorkflowRun, now: number): string => formatDurat
 
 /** How long a step has taken, or nothing for one that never started. */
 export function stepElapsed(step: WorkflowStep, now: number): string {
-  if (step.status === 'pending' || step.status === 'skipped') return ''
-  const end = step.status === 'running' || step.status === 'waiting-gate' ? now : step.updatedAt
+  if (neverRan(step)) return ''
+  const end = isLiveStep(step) ? now : step.updatedAt
   return formatDuration(end - step.createdAt)
 }
 

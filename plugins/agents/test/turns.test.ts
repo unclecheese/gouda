@@ -76,6 +76,58 @@ test('aborting the signal cancels the turn', async () => {
   expect((await transcript(svc, session.id)).at(-1)).toEqual({ type: 'turn_completed', stopReason: 'cancelled' })
 })
 
+test('a second turn waited on in a session already running one is refused, and the first keeps hearing its turn', async () => {
+  const { agents, request } = await boot()
+  const controller = new AbortController()
+  const seen: AgentEventRecord[] = []
+  const first = agents.executeTurn(request('wait', { signal: controller.signal, onEvent: (record) => seen.push(record) }))
+  const session = await waitFor(async () => (await sessions())[0])
+  await waitFor(async () => (await sessionState(svc!, session.id)) === 'running')
+
+  expect(await agents.executeTurn(request('echo x', { sessionId: session.id }))).toMatchObject({
+    status: 'error', sessionId: session.id, error: 'Another caller is already waiting on a turn in that session.',
+  })
+
+  controller.abort()
+  expect(await first).toMatchObject({ status: 'cancelled' })
+  expect(seen.at(-1)!.event).toEqual({ type: 'turn_completed', stopReason: 'cancelled' })
+})
+
+test('a turn resolves even when its listener throws', async () => {
+  const { agents, request } = await boot()
+  const result = await agents.executeTurn(request('echo hi', {
+    onEvent: (record) => {
+      if (record.event.type !== 'user_message') throw new Error('listener broke')
+    },
+  }))
+  expect(result).toMatchObject({ status: 'error', error: 'listener broke' })
+})
+
+test('a turn can be held to a set of tools, which the session starts with', async () => {
+  const { agents, agentState, request } = await boot()
+  await agents.executeTurn(request('echo hi', { tools: [] }))
+  expect(sessionStarts(agentState)).toEqual([{ method: 'new', meta: { claudeCode: { options: { tools: [] } } } }])
+})
+
+test('stopping a run’s sessions ends their Claude processes, and the next turn picks the session back up', async () => {
+  const { agents, agentState, request } = await boot()
+  const first = await agents.executeTurn(request('echo one'))
+  await agents.executeTurn(request('echo elsewhere', { origin: { ...origin, runId: 'run-2' } }))
+
+  await agents.stopRunSessions('run-1')
+
+  expect(await agents.executeTurn(request('history', { sessionId: first.sessionId }))).toMatchObject({ status: 'ok', text: 'seen 2' })
+  expect(sessionStarts(agentState).map((start) => start.method)).toEqual(['new', 'new', 'load'])
+  expect((await sessions()).every((session) => session.closedAt == null)).toBe(true)
+})
+
+test('a turn waited on once the service has closed says the plugin has not started', async () => {
+  const { svc: service, agents, request } = await boot()
+  await service.close()
+  svc = undefined
+  await expect(agents.executeTurn(request('echo hi'))).rejects.toThrow('The agents plugin has not started.')
+})
+
 test('a failed turn resolves as an error with the reason', async () => {
   const { agents, request } = await boot()
   expect(await agents.executeTurn(request('fail'))).toMatchObject({ status: 'error', error: 'Internal error' })

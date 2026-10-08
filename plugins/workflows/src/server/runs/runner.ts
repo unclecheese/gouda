@@ -1,13 +1,15 @@
+import type { AgentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
 import type { EventBus } from '@gouda/server/events.ts'
 import type { LoadedWorkflow, WorkflowDef, WorkflowNotice, WorkflowRunDetail, WorkflowValue } from '../../contract.ts'
-import { workflowEdges } from '../definition.ts'
+import { TERMINAL_RUN, type FinishStatus } from '../../statuses.ts'
+import { workflowEdges } from '../../workflow-edges.ts'
 import type { StepKindEntry } from '../kinds.ts'
-import { StepExecution, type FinishStatus } from '../steps/execution.ts'
+import { StepExecution } from '../steps/execution.ts'
 import type { RunRecord, WorkflowStore } from '../store.ts'
 import type { Handoffs } from './handoffs.ts'
 import { reconcileRuns } from './recovery.ts'
 import { retryStep, type RetryOutcome } from './retry.ts'
-import { RunState, TERMINAL_RUN, TERMINAL_STEP } from './state.ts'
+import { RunState } from './state.ts'
 import { RunTermination } from './termination.ts'
 
 export type GateResolution = 'resolved' | 'not-found' | 'already-resolved'
@@ -38,11 +40,15 @@ export class WorkflowRunner {
   // Claimed before the row says running, so a tick that lands while a step is starting can't start it twice.
   readonly #starting = new Set<string>()
   readonly #deadlines = new Map<string, ReturnType<typeof setTimeout>>()
+  readonly #sessions: Pick<AgentsPlugin, 'stopRunSessions'> | undefined
+  // A run's sessions still being stopped after it ended. A retry waits for them before it starts a turn.
+  readonly #sessionStops = new Map<string, Promise<void>>()
   #stopping = false
 
-  constructor(store: WorkflowStore, events: EventBus, kinds: ReadonlyMap<string, StepKindEntry>, handoffs: Handoffs) {
+  constructor(store: WorkflowStore, events: EventBus, kinds: ReadonlyMap<string, StepKindEntry>, handoffs: Handoffs, sessions?: Pick<AgentsPlugin, 'stopRunSessions'>) {
     this.state = new RunState(store, events)
     this.#handoffs = handoffs
+    this.#sessions = sessions
     this.#kinds = kinds
     this.#execution = new StepExecution({
       state: this.state,
@@ -58,15 +64,21 @@ export class WorkflowRunner {
     })
   }
 
-  /** Picks up the runs the last service left live. Called once, when the service starts. */
+  /**
+   * Picks up the runs the last service left live. Called once, when the service starts. A sweep that
+   * fails is logged, and leaves whatever it didn't reach for the next start rather than blocking runs.
+   */
   reconcile(): Promise<void> {
     const services = { state: this.state, termination: this.#termination, finishRun: this.finishRun.bind(this) }
-    this.reconciled = reconcileRuns(services).then((resumed) => {
-      for (const run of resumed) {
-        this.armDeadline(run)
-        void this.tick(run.id)
-      }
-    })
+    this.reconciled = reconcileRuns(services).then(
+      (resumed) => {
+        for (const run of resumed) {
+          this.armDeadline(run)
+          this.#settle(this.tick(run.id))
+        }
+      },
+      (error: unknown) => console.error(error),
+    )
     return this.reconciled
   }
 
@@ -85,10 +97,10 @@ export class WorkflowRunner {
   start(worktreeId: string, workflow: LoadedWorkflow, inputs: Record<string, WorkflowValue>): string {
     const { id: workflowId, layer: _layer, file: _file, ...def } = workflow
     const deadlineAt = def.maxWallTimeMs == null ? null : Date.now() + def.maxWallTimeMs
-    const runId = this.state.store.createRun({ worktreeId, workflowId, def: def satisfies WorkflowDef, inputs, deadlineAt })
+    const runId = this.state.createRun({ worktreeId, workflowId, def: def satisfies WorkflowDef, inputs, deadlineAt })
     this.armDeadline({ id: runId, deadlineAt })
     this.state.announce(runId)
-    void this.tick(runId)
+    this.#settle(this.tick(runId))
     return runId
   }
 
@@ -104,14 +116,16 @@ export class WorkflowRunner {
     const edited = prompt === undefined ? undefined : { prompt, runsAgent: (kind: string) => this.#kinds.get(kind)?.describe.runsAgent === true }
     const result = retryStep(this.state, runId, stepId, edited)
     if (result.outcome !== 'retried') return result
-    this.armDeadline(this.state.run(runId)!)
-    void this.tick(runId)
+    const run = this.state.run(runId)!
+    this.armDeadline(run)
+    this.#settle(this.#handoffs.resume(run))
+    this.#settle(this.tick(runId))
     return result
   }
 
   /** Cancels a worktree's live runs, before its folder goes away. */
   async cancelWorktreeRuns(worktreeId: string, reason: string): Promise<void> {
-    for (const run of this.state.store.runsIn(['running', 'gated', 'cancelling'])) {
+    for (const run of this.state.liveRuns()) {
       if (run.worktreeId === worktreeId) await this.cancelRun(run.id, reason)
     }
   }
@@ -119,7 +133,7 @@ export class WorkflowRunner {
   /** Forgets a worktree's runs and their steps. */
   async deleteWorktreeRuns(worktreeId: string): Promise<void> {
     await this.cancelWorktreeRuns(worktreeId, 'The worktree was deleted.')
-    this.state.store.deleteRuns(worktreeId)
+    this.state.deleteRuns(worktreeId)
   }
 
   detail(runId: string): WorkflowRunDetail | undefined {
@@ -136,8 +150,10 @@ export class WorkflowRunner {
     }
     this.#ticking.add(runId)
     try {
+      await this.#sessionStops.get(runId)
+      if (this.#stopping) return
       const run = this.state.run(runId)
-      if (!run || !['running', 'gated'].includes(run.status)) return
+      if (!run || (run.status !== 'running' && run.status !== 'gated')) return
       const steps = this.state.steps(runId)
       // A failed step with the run still live means the service stopped between the two writes.
       // Finish the halt rather than carry on past it.
@@ -167,18 +183,18 @@ export class WorkflowRunner {
           return
         }
         this.#starting.add(step.id)
-        void this.#execution.execute(run, step, def, steps, edges)
+        this.#settle(this.#execution.execute(run, step, def, steps, edges)
           .catch((error: unknown) => {
             this.state.setStep(step.id, { status: 'failed', error: error instanceof Error ? error.message : 'Step failed.' })
           })
           .finally(() => {
             this.#starting.delete(step.id)
-            void this.tick(runId)
-          })
+            this.#settle(this.tick(runId))
+          }))
       }
     } finally {
       this.#ticking.delete(runId)
-      if (this.#owed.delete(runId) && !this.#stopping) void this.tick(runId)
+      if (this.#owed.delete(runId) && !this.#stopping) this.#settle(this.tick(runId))
     }
   }
 
@@ -189,8 +205,15 @@ export class WorkflowRunner {
     if (run.deadlineAt == null || this.#stopping) return
     this.#deadlines.set(run.id, setTimeout(() => {
       this.#deadlines.delete(run.id)
-      void this.finishRun(run.id, 'safety-rail', 'Safety rail: workflow deadline exhausted.')
+      this.#settle(this.finishRun(run.id, 'safety-rail', 'Safety rail: workflow deadline exhausted.'))
     }, Math.max(0, run.deadlineAt - Date.now())))
+  }
+
+  /** Work nothing waits on. A failure is logged, except while shutting down, when the store may already be closed. */
+  #settle(work: Promise<unknown>): void {
+    work.catch((error: unknown) => {
+      if (!this.#stopping) console.error(error)
+    })
   }
 
   /**
@@ -198,7 +221,7 @@ export class WorkflowRunner {
    * there, so of two answers only the first counts. Rejecting fails the run.
    */
   async resolveGate(runId: string, stepId: string, approved: boolean): Promise<GateResolution> {
-    const step = this.state.run(runId) && this.state.steps(runId).find((candidate) => candidate.stepId === stepId)
+    const step = this.state.step(runId, stepId)
     if (!step) return 'not-found'
     if (!approved) {
       if (!this.state.setStepIf(step.id, 'waiting-gate', { status: 'failed', error: 'Rejected at the human gate.' })) return 'already-resolved'
@@ -209,7 +232,7 @@ export class WorkflowRunner {
     // Another gate still waiting keeps the run needing you.
     const stillGated = this.state.steps(runId).some((candidate) => candidate.status === 'waiting-gate')
     if (this.state.run(runId)?.status === 'gated' && !stillGated) this.state.setRun(runId, { status: 'running' })
-    void this.tick(runId)
+    this.#settle(this.tick(runId))
     return 'resolved'
   }
 
@@ -218,19 +241,23 @@ export class WorkflowRunner {
     this.#deadlines.delete(runId)
     const run = this.state.run(runId)
     if (!run || TERMINAL_RUN.has(run.status)) return
-    if (status !== 'done') this.#stopActiveWork(runId, error ?? 'The run stopped.')
+    if (status !== 'done') this.#termination.halt(runId, error ?? 'The run stopped.')
     this.state.setRun(runId, { status, error: error ?? null })
+    this.#stopSessions(runId)
     await this.#handoffs.finish(run)
     const notice = FINISHED_NOTICE[status]
     if (notice) this.state.notify({ worktreeId: run.worktreeId, runId, kind: notice[0], message: `${run.name} ${notice[1]}` })
   }
 
-  /** Stops whatever is still in flight. Pending steps stay pending: they never started, and a retry
-   *  can tell them apart from interrupted work. */
-  #stopActiveWork(runId: string, reason: string): void {
-    this.#execution.abortRun(runId)
-    for (const step of this.state.steps(runId)) {
-      if (!TERMINAL_STEP.has(step.status) && step.status !== 'pending') this.state.setStep(step.id, { status: 'cancelled', error: reason })
-    }
+  /** Stops the Claude processes behind the run's sessions, which a retry starts again. */
+  #stopSessions(runId: string): void {
+    if (!this.#sessions) return
+    const stopped = this.#sessions.stopRunSessions(runId).catch((error: unknown) => {
+      if (!this.#stopping) console.error(error)
+    })
+    this.#sessionStops.set(runId, stopped)
+    void stopped.finally(() => {
+      if (this.#sessionStops.get(runId) === stopped) this.#sessionStops.delete(runId)
+    })
   }
 }

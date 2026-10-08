@@ -26,6 +26,8 @@ export type DriverOptions = {
   replay?: boolean
   /** Appended to Claude's system prompt for the new or reloaded session. */
   systemPrompt?: string | null
+  /** The built-in tools the session may use. Absent means Claude's usual set. */
+  tools?: string[]
   onEvent(event: AgentEvent): void | Promise<void>
   /** The child went away without being asked to. */
   onClosed(error?: Error): void
@@ -144,8 +146,12 @@ export async function startAcpSession(launch: AcpLaunch, options: DriverOptions)
       }),
     ])
     const supportsLoad = initialized.agentCapabilities?.loadSession === true
-    // Claude's ACP adapter reads `systemPrompt.append` from the session metadata.
-    const meta = options.systemPrompt ? { _meta: { systemPrompt: { append: options.systemPrompt } } } : {}
+    // Claude's ACP adapter reads `systemPrompt.append`, and the SDK options under `claudeCode.options`, from the session metadata.
+    const fields = {
+      ...(options.systemPrompt ? { systemPrompt: { append: options.systemPrompt } } : {}),
+      ...(options.tools ? { claudeCode: { options: { tools: options.tools } } } : {}),
+    }
+    const meta = Object.keys(fields).length ? { _meta: fields } : {}
 
     const createSession = async () => {
       const created = await agent.newSession({ cwd: options.cwd, mcpServers: [], ...meta })

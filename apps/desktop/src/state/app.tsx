@@ -97,7 +97,9 @@ function createApp(api: ApiClient) {
     api.on('agents:session', (session: Session) => {
       const at = data.sessions.findIndex((s) => s.id === session.id)
       const before = at >= 0 ? data.sessions[at]!.state : null
-      if (before && before !== 'needs_input' && session.state === 'needs_input' && settings()?.needsInputSound !== false) playNeedsInputChime()
+      // A workflow's session that stops to ask is announced by the run's own notice, which chimes for it.
+      const asks = before && before !== 'needs_input' && session.state === 'needs_input' && session.origin?.kind !== 'workflow'
+      if (asks && settings()?.needsInputSound !== false) playNeedsInputChime()
       if (at >= 0) setData('sessions', at, reconcile(session))
       else setData('sessions', data.sessions.length, session)
     }),

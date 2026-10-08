@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from 'solid-js'
 import { ConfirmButton, EmptyState, StatusDot } from '@gouda/ui/kit.tsx'
 import type {
+  StepKindDescription,
   WorkflowCatalog,
   WorkflowRun,
   WorkflowRunChanged,
@@ -11,8 +12,10 @@ import type {
 } from '../contract.ts'
 import { orderSteps } from '../graph-order.ts'
 import { isWorkflowStepEvent } from '../step-events.ts'
+import { BUILTIN_STEP_DESCRIPTIONS } from '../step-fields.ts'
 import { errorText, type WorkflowsApi } from './api.ts'
-import { ago, isLiveRun, kindLabel, runElapsed, statusLabel, statusTone, stepElapsed } from './run-display.ts'
+import { pressable } from './pressable.ts'
+import { ago, isLiveRun, isLiveStep, isRetryable, neverRan, runElapsed, shownStatus, statusLabel, statusTone, stepElapsed } from './run-display.ts'
 import { StepDetail } from './StepDetail.tsx'
 import type { StepSessions } from './steps/bodies.ts'
 import { rememberedRun, rememberRun } from './view-state.ts'
@@ -23,10 +26,7 @@ const TAIL_CHARS = 4000
 
 /** The step to show before anyone picks one: whatever needs attention, else whatever ran last. */
 function defaultStep(steps: readonly WorkflowStep[]): WorkflowStep | undefined {
-  return steps.find((step) => step.status === 'running' || step.status === 'waiting-gate')
-    ?? steps.find((step) => step.status === 'failed' || step.status === 'safety-rail')
-    ?? steps.findLast((step) => step.status !== 'pending' && step.status !== 'skipped')
-    ?? steps[0]
+  return steps.find(isLiveStep) ?? steps.find(isRetryable) ?? steps.findLast((step) => !neverRan(step)) ?? steps[0]
 }
 
 /** A worktree's Workflows tool: its runs newest first, the selected run's steps, and one step's detail. */
@@ -36,8 +36,7 @@ export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; se
   const [detail, setDetail] = createSignal<WorkflowRunDetail | null>(null)
   const [chosenStepId, setChosenStepId] = createSignal<string | null>(null)
   const [tails, setTails] = createSignal<Record<string, string>>({})
-  const [labels, setLabels] = createSignal<Record<string, string>>({})
-  const [agentKinds, setAgentKinds] = createSignal<ReadonlySet<string>>(new Set())
+  const [kinds, setKinds] = createSignal<Record<string, StepKindDescription>>({})
   const [busy, setBusy] = createSignal(false)
   const [actionError, setActionError] = createSignal<string | null>(null)
   const [now, setNow] = createSignal(Date.now())
@@ -45,13 +44,11 @@ export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; se
   onCleanup(() => clearInterval(ticker))
 
   props.api.get<WorkflowCatalog>('/v1/workflows/catalog').then(
-    (catalog) => {
-      setLabels(Object.fromEntries(catalog.kinds.map((kind) => [kind.id, kind.describe.label])))
-      setAgentKinds(new Set(catalog.kinds.filter((kind) => kind.describe.runsAgent).map((kind) => kind.id)))
-    },
+    (catalog) => setKinds(Object.fromEntries(catalog.kinds.map((kind) => [kind.id, kind.describe]))),
     () => {},
   )
-  const labelFor = (kind: string) => labels()[kind] ?? kindLabel(kind)
+  const describe = (kind: string): StepKindDescription | undefined => kinds()[kind] ?? BUILTIN_STEP_DESCRIPTIONS[kind]
+  const shown = (step: WorkflowStep) => shownStatus(step, props.sessions?.list())
 
   let runsGeneration = 0
   const loadRuns = async () => {
@@ -77,7 +74,7 @@ export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; se
       const next = await props.api.get<WorkflowRunDetail>(`/v1/workflow-runs/${encodeURIComponent(runId)}`)
       if (mine === detailGeneration && selectedRunId() === runId) setDetail(next)
     } catch (error) {
-      if (mine === detailGeneration) props.onError(new Error(errorText(error)))
+      if (mine === detailGeneration) props.onError(error)
     }
   }
 
@@ -120,35 +117,32 @@ export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; se
   const step = createMemo(() => steps().find((candidate) => candidate.stepId === chosenStepId()) ?? defaultStep(rows().map((row) => row.step)))
   createEffect(on(() => step()?.stepId, () => setActionError(null), { defer: true }))
 
-  /** Cancel, kill or retry on the selected run. The events that follow redraw it; a refusal shows beside the step. */
-  const act = async (action: 'cancel' | 'kill' | 'retry', stepId?: string) => {
+  /** Posts an action on the selected run, then redraws it. Throws when it is refused, or when no run is selected. */
+  const post = async (action: 'cancel' | 'kill' | 'retry', body: { stepId?: string; prompt?: string }) => {
     const runId = selectedRunId()
-    if (!runId) return
+    if (!runId) throw new Error('Choose a run first.')
     setBusy(true)
     setActionError(null)
     try {
-      await props.api.post(`/v1/workflow-runs/${encodeURIComponent(runId)}/${action}`, stepId ? { stepId } : {})
+      await props.api.post(`/v1/workflow-runs/${encodeURIComponent(runId)}/${action}`, body)
       if (selectedRunId() === runId) void loadDetail(runId)
-    } catch (error) {
-      if (selectedRunId() === runId) setActionError(errorText(error))
     } finally {
       setBusy(false)
     }
   }
 
-  /** Retry with an edited prompt. A refusal is the dialog's to show, so it throws. */
-  const retryWithPrompt = async (stepId: string, prompt: string) => {
+  /** Cancel, kill or retry. A refusal shows beside the step. */
+  const act = async (action: 'cancel' | 'kill' | 'retry', stepId?: string) => {
     const runId = selectedRunId()
-    if (!runId) return
-    setBusy(true)
-    setActionError(null)
     try {
-      await props.api.post(`/v1/workflow-runs/${encodeURIComponent(runId)}/retry`, { stepId, prompt })
-      if (selectedRunId() === runId) void loadDetail(runId)
-    } finally {
-      setBusy(false)
+      await post(action, stepId ? { stepId } : {})
+    } catch (error) {
+      if (selectedRunId() === runId) setActionError(errorText(error))
     }
   }
+
+  /** Retry with an edited prompt. A refusal is the dialog's to show, so it throws. */
+  const retryWithPrompt = (stepId: string, prompt: string) => post('retry', { stepId, prompt })
 
   return (
     <div class="workflows-tool">
@@ -159,14 +153,7 @@ export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; se
             <ul class="workflows-rows workflows-runs" aria-label="Workflow runs">
               <For each={runs()}>
                 {(run) => (
-                  <li
-                    class="workflows-row"
-                    role="button"
-                    tabindex="0"
-                    data-selected={run.id === selectedRunId() ? '' : undefined}
-                    onClick={() => setSelectedRunId(run.id)}
-                    onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && setSelectedRunId(run.id)}
-                  >
+                  <li class="workflows-row" data-selected={run.id === selectedRunId() ? '' : undefined} {...pressable(() => setSelectedRunId(run.id))}>
                     <StatusDot tone={statusTone(run.status)} title={statusLabel(run.status)} />
                     <span class="workflows-row-name">{run.name}</span>
                     <span class="workflows-row-meta">{ago(run.createdAt, now())}</span>
@@ -181,19 +168,16 @@ export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; se
                   {(row) => (
                     <li
                       class="workflows-row"
-                      role="button"
-                      tabindex="0"
                       style={{ '--depth': String(row.depth) }}
-                      title={row.parents.length > 1 ? `Waits on ${row.parents.map(stepName).join(', ')}` : labelFor(row.step.kind)}
+                      title={row.parents.length > 1 ? `Waits on ${row.parents.map(stepName).join(', ')}` : (describe(row.step.kind)?.label ?? row.step.kind)}
                       data-selected={row.step.stepId === step()?.stepId ? '' : undefined}
-                      onClick={() => setChosenStepId(row.step.stepId)}
-                      onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && setChosenStepId(row.step.stepId)}
+                      {...pressable(() => setChosenStepId(row.step.stepId))}
                     >
-                      <StatusDot tone={statusTone(row.step.status)} />
+                      <StatusDot tone={statusTone(shown(row.step))} />
                       <span class="workflows-row-name">{row.step.name}</span>
                       <span class="workflows-row-meta">
                         <Show when={row.parents.length > 1}><span class="workflows-join">{`⇐ ${row.parents.length}`}</span></Show>
-                        <Show when={row.step.status !== 'done'}><span class="workflows-status">{statusLabel(row.step.status)}</span></Show>
+                        <Show when={row.step.status !== 'done'}><span class="workflows-status">{statusLabel(shown(row.step))}</span></Show>
                         <span>{stepElapsed(row.step, now())}</span>
                       </span>
                     </li>
@@ -225,8 +209,7 @@ export function WorkflowsTool(props: { api: WorkflowsApi; worktreeId: string; se
               step={step()}
               tail={tails()[step()?.stepId ?? ''] ?? ''}
               now={now()}
-              kindLabel={labelFor}
-              runsAgent={(kind) => agentKinds().has(kind)}
+              describe={describe}
               busy={busy()}
               error={actionError()}
               onKill={(stepId) => void act('kill', stepId)}

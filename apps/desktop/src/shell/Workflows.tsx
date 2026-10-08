@@ -1,4 +1,5 @@
 import { Show } from 'solid-js'
+import { answerRequest } from '@gouda/plugin-agents/client/api.ts'
 import { Transcript } from '@gouda/plugin-agents/client/Transcript.tsx'
 import type { Transcripts } from '@gouda/plugin-agents/client/transcripts.ts'
 import type { StepSessions } from '@gouda/plugin-workflows/client/steps/bodies.ts'
@@ -7,9 +8,11 @@ import { WorkflowsSection } from '@gouda/plugin-workflows/client/WorkflowsSectio
 import { WorkflowsTool as Tool } from '@gouda/plugin-workflows/client/WorkflowsTool.tsx'
 import { useApp, type App } from '../state/app.tsx'
 
+const worktreeOf = (app: App, id: string) => app.data.worktrees.find((w) => w.id === id)
+
 /** Takes you to a worktree's Workflows tool, showing the run when one is named. */
 export function openWorkflowRun(app: App, worktreeId: string, runId?: string): void {
-  const worktree = app.data.worktrees.find((w) => w.id === worktreeId)
+  const worktree = worktreeOf(app, worktreeId)
   if (!worktree) return
   if (runId) rememberRun(worktreeId, runId)
   app.noteWorkflowRun(worktreeId)
@@ -24,7 +27,7 @@ export function Workflows() {
     <WorkflowsSection
       api={app.api}
       worktreeId={app.worktree()?.id ?? null}
-      worktreeName={(id) => app.data.worktrees.find((w) => w.id === id)?.name}
+      worktreeName={(id) => worktreeOf(app, id)?.name}
       onOpenRun={(worktreeId) => openWorkflowRun(app, worktreeId)}
     />
   )
@@ -37,9 +40,9 @@ export function WorkflowsTool(props: { transcripts: Transcripts }) {
     view: (session) => (
       <Transcript
         session={session}
-        root={app.data.worktrees.find((w) => w.id === session.worktreeId)?.path ?? ''}
+        root={worktreeOf(app, session.worktreeId)?.path ?? ''}
         records={props.transcripts.records(session.id)}
-        onAnswer={(requestId, resolution) => void app.api.post(`/v1/sessions/${session.id}/requests/${requestId}`, resolution).catch(app.fail)}
+        onAnswer={(requestId, resolution) => void answerRequest(app.api, session.id, requestId, resolution).catch(app.fail)}
       />
     ),
     open: (session) => {

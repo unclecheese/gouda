@@ -1,7 +1,7 @@
 // How a definition reads as a list: the order the steps draw in and how far each one indents. The run's
 // step list reads it from the definition the run froze, so the list it draws is the graph that runs.
 import type { WorkflowDef, WorkflowStep } from './contract.ts'
-import { workflowEdges } from './server/definition.ts'
+import { workflowEdges } from './workflow-edges.ts'
 
 /** One row of the list: the graph in reading order. `parents` are the step ids it waits on, so a join can say so. */
 export type GraphRow = { id: string; depth: number; parents: readonly string[] }

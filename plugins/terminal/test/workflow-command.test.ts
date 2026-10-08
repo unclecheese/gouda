@@ -148,3 +148,17 @@ test('the host checks the command’s fields, and the step checks its env lines'
     ['repo:quick', "step 'a' timeout must be between 1000 and 600000"],
   ])
 })
+
+test('a command step whose plugin never started says so', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'gouda-home-'))
+  homes.push(home)
+  const workflows = workflowsPlugin({ home })
+  terminalPlugin({ workflows })
+  const svc = await bootService({ plugins: [workflows], env: { ...process.env, SHELL: '/bin/sh' } })
+  running.push(svc)
+  const project = await addProject(svc, await initRepo())
+  const worktree = ((await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[])[0]!
+
+  const detail = await run(svc, worktree, workflow(worktree, 'early', [{ id: 'echo', with: 'command = "echo hi"' }]))
+  expect(detail.steps.map((s) => [s.status, s.error])).toEqual([['failed', 'The terminal plugin has not started.']])
+})
