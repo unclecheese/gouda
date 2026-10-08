@@ -1,7 +1,7 @@
 import DOMPurify from 'dompurify'
 import { marked } from 'marked'
 import { createMemo } from 'solid-js'
-import { findFileRefs, type FileRef } from './paths.ts'
+import { findFileRefs, isAbsolute, type FileRef } from './paths.ts'
 
 marked.setOptions({ gfm: true, breaks: false })
 
@@ -20,8 +20,6 @@ const decoded = (href: string) => {
     return href
   }
 }
-
-const isAbsolute = (path: string) => path.startsWith('/') || path.startsWith('~/')
 
 /**
  * Turns file paths in sanitised HTML into `a.file-link` anchors carrying `data-path`, and `data-line`

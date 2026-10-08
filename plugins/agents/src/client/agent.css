@@ -128,8 +128,8 @@
 
 .agent-body { flex: 1; min-height: 0; display: flex; }
 .agent-body > .transcript { min-width: 0; }
-.g-markdown a.file-link { text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
-.tool-row a.file-link { color: inherit; text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
+.g-markdown a.file-link, .tool-row a.file-link { text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
+.tool-row a.file-link { color: inherit; }
 .file-peek { position: relative; flex: 0 0 44%; min-width: 280px; max-width: calc(100% - 320px); display: flex; flex-direction: column; border-left: 1px solid var(--stroke-soft); background: var(--surface); }
 .file-peek-resize { position: absolute; top: 0; bottom: 0; left: -3px; width: 6px; z-index: 1; cursor: col-resize; }
 .file-peek-resize:hover, .file-peek-resize:focus-visible { outline: none; background: var(--stroke); }
