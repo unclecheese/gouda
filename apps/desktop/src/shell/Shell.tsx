@@ -14,7 +14,7 @@ import { Changes } from './Changes.tsx'
 import { Context } from './Context.tsx'
 import { Database } from './Database.tsx'
 import { Docker, DockerTool } from './Docker.tsx'
-import { Editor, GoToFile } from './Editor.tsx'
+import { Editor, EditorCommands } from './Editor.tsx'
 import { Notes } from './Notes.tsx'
 import { PullRequest } from './PullRequest.tsx'
 import { Terminal } from './Terminal.tsx'
@@ -78,8 +78,8 @@ export function Shell() {
       <Show when={menu()}>{(m) => <ContextMenu x={m().x} y={m().y} items={m().items} onClose={() => setMenu(null)} />}</Show>
       <ToastStack toasts={app.toasts()} onDismiss={app.dismiss} />
       <ArchiveDialog />
-      <GoToFile />
       <Palette />
+        <EditorCommands />
       <Show when={app.data.projects.find((p) => p.id === app.ui.newWorktreeProjectId)}>
         {(project) => <NewWorktreeDialog project={project()} onClose={() => app.setUi('newWorktreeProjectId', null)} />}
       </Show>

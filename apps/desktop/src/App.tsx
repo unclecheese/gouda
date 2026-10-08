@@ -1,5 +1,6 @@
 import { listen } from '@tauri-apps/api/event'
 import { onCleanup, onMount, Show } from 'solid-js'
+import { GO_TO_FILE } from '@gouda/plugin-editor/client/commands.ts'
 import { closeFocusedTab } from '@gouda/plugin-editor/client/session.ts'
 import { Button, EmptyState, Spinner } from '@gouda/ui/kit.tsx'
 import { useService } from './api/service.tsx'
@@ -63,7 +64,7 @@ function Shortcuts() {
     else if (shortcut === 'find-in-files') findInFiles(app)
     else if (shortcut === 'go-to-file') {
       const worktree = app.worktree()
-      if (worktree && !worktree.archivedAt) app.setUi('goToFileOpen', true)
+      if (worktree && !worktree.archivedAt) app.setUi('palette', { at: GO_TO_FILE })
     }
     else if (shortcut === 'close-session' && app.ui.tool === 'editor') closeFocusedTab()
     else if (shortcut !== 'close-session' || app.ui.tool === 'agent') void runCommand(app, COMMANDS[shortcut])

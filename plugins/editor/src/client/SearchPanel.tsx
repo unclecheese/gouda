@@ -6,10 +6,13 @@ import type { EditorApi } from './api.ts'
 
 export const SEARCH_DEBOUNCE_MS = 200
 
+/** Focuses the search box, searching for `query` straight away when given. */
+export type SearchPanelHandle = { show(query?: string): void }
+
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 /** Searches the worktree's files as you type. Clicking a hit opens its file at that line. */
-export function SearchPanel(props: { api: EditorApi; worktreeId: string; active: boolean; onOpen(path: string, line: number): void }) {
+export function SearchPanel(props: { api: EditorApi; worktreeId: string; active: boolean; onOpen(path: string, line: number): void; ref?(panel: SearchPanelHandle): void }) {
   const [query, setQuery] = createSignal('')
   const [settled, setSettled] = createSignal('')
   const [caseSensitive, setCaseSensitive] = createSignal(false)
@@ -58,6 +61,16 @@ export function SearchPanel(props: { api: EditorApi; worktreeId: string; active:
   })
 
   createEffect(on(() => props.active, (active) => active && queueMicrotask(() => input?.focus())))
+  props.ref?.({
+    show: (text) => {
+      if (text !== undefined) {
+        clearTimeout(timer)
+        setQuery(text)
+        setSettled(text.trim())
+      }
+      input?.focus()
+    },
+  })
 
   const files = () => result()?.files ?? []
   const matchesIn = (file: FileHits) => file.hits.reduce((n, hit) => n + hit.matches.length, 0)

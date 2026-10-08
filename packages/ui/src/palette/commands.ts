@@ -32,7 +32,10 @@ export type GroupCommand<C> = CommandCommon<C> & { kind: 'group' }
 
 export type SearchItem = { id: string; title: string; subtitle?: string; badge?: string }
 
-/** Opens a frame whose rows come from `query`. The frame ranks nothing itself; `query` answers in order. */
+/**
+ * Opens a frame whose rows come from `query`. The frame ranks nothing itself; `query` answers in order.
+ * Picking a row runs `select`, which closes the palette like an action's `run`.
+ */
 export type SearchCommand<C> = CommandCommon<C> & {
   kind: 'search'
   placeholder: string
@@ -92,7 +95,7 @@ export function commandRows<C extends CommandContext>(commands: readonly Command
   const q = query.trim()
   return commands
     .flatMap((command, at) => {
-      if (command.kind === 'search' || command.when?.(ctx) === false) return []
+      if (command.when?.(ctx) === false) return []
       const trail = trailOf(command)
       if (!trail || (!q && trail.length)) return []
       if (!q) return [{ command, trail, at, score: 0 }]
@@ -101,4 +104,20 @@ export function commandRows<C extends CommandContext>(commands: readonly Command
     })
     .sort((a, b) => b.score - a.score || a.at - b.at)
     .map(({ command, trail }) => ({ command, trail }))
+}
+
+/**
+ * A search `query` over a list loaded once per palette opening and ranked on every query. A failed
+ * load fails each query, and the next opening loads afresh.
+ */
+export function localSearch<C extends CommandContext, T>(
+  load: (ctx: C) => Promise<readonly T[]>,
+  rank: (list: readonly T[], text: string) => readonly SearchItem[],
+): SearchCommand<C>['query'] {
+  const loaded = new WeakMap<C, Promise<readonly T[]>>()
+  return async (text, ctx) => {
+    let list = loaded.get(ctx)
+    if (!list) loaded.set(ctx, (list = load(ctx)))
+    return rank(await list, text)
+  }
 }

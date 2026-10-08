@@ -50,8 +50,8 @@ function Grab() {
 
 const mount = (routes: Record<string, unknown> = {}, options: { app?: boolean } = {}) => mountShell({ ...files, ...routes }, { ...options, inside: Grab })
 
-async function mountSearch(routes: Record<string, unknown> = {}) {
-  const fake = mount(routes)
+async function mountSearch(routes: Record<string, unknown> = {}, options: { app?: boolean } = {}) {
+  const fake = mount(routes, options)
   await openTool('Editor')
   fireEvent.click(await screen.findByRole('tab', { name: 'Search' }))
   return fake
@@ -189,4 +189,48 @@ test('⌘⇧F in a plain browser shows Search even when the Editor is already op
   fireEvent.keyDown(window, { key: 'F', metaKey: true, shiftKey: true })
   await waitFor(() => expect(screen.getByRole('tab', { name: 'Search' }).getAttribute('aria-selected')).toBe('true'))
   await waitFor(() => expect(document.activeElement).toBe(box()))
+})
+
+const palette = () => within(screen.getByRole('dialog', { name: 'Command palette' }))
+const paletteType = (text: string) => fireEvent.input(palette().getByRole('combobox', { name: 'Command' }), { target: { value: text } })
+const paletteKey = (name: string) => fireEvent.keyDown(palette().getByRole('combobox', { name: 'Command' }), { key: name })
+const results = () => palette().getByRole('listbox', { name: 'Results' }).querySelectorAll('.g-palette-title')
+
+async function findInFilesFrame() {
+  await waitFor(() => expect(document.querySelector('.main-title')).toBeTruthy())
+  fireEvent.keyDown(window, { key: 'k', metaKey: true })
+  await screen.findByRole('dialog', { name: 'Command palette' })
+  paletteType('find in files')
+  const entry = palette().getAllByRole('option')[0]!
+  expect(entry.querySelector('.g-palette-title')!.textContent).toBe('Find in files…')
+  expect(entry.querySelector('.g-kbd')!.textContent).toBe('⌘⇧F')
+  paletteKey('Enter')
+  expect(palette().getByRole('combobox', { name: 'Command' }).getAttribute('placeholder')).toBe('Find in files…')
+}
+
+test('Find in files… in the palette runs the Editor search for the typed text', async () => {
+  const fake = mount({}, { app: true })
+  await findInFilesFrame()
+  paletteType('needle')
+  await waitFor(() => expect([...results()].map((title) => title.textContent)).toEqual(['Find "needle" in files']))
+  paletteKey('Enter')
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull())
+  await waitFor(() => expect(screen.getByRole('tab', { name: 'Search' }).getAttribute('aria-selected')).toBe('true'))
+  expect(box().value).toBe('needle')
+  await waitFor(() => expect(searches(fake.calls)).toEqual([{ query: 'needle', opts: { caseSensitive: false, wholeWord: false, regex: false } }]))
+  expect(await screen.findByRole('group', { name: 'src/a.ts' })).toBeTruthy()
+  await waitFor(() => expect(document.activeElement).toBe(box()))
+})
+
+test('Find in files… with nothing typed shows the Editor search as it was left', async () => {
+  const fake = await mountSearch({}, { app: true })
+  type('needle')
+  await waitFor(() => expect(searches(fake.calls)).toHaveLength(1))
+  fireEvent.click(screen.getByRole('tab', { name: 'Files' }))
+  await findInFilesFrame()
+  await waitFor(() => expect([...results()].map((title) => title.textContent)).toEqual(['Open Search in the Editor']))
+  paletteKey('Enter')
+  await waitFor(() => expect(screen.getByRole('tab', { name: 'Search' }).getAttribute('aria-selected')).toBe('true'))
+  expect(box().value).toBe('needle')
+  expect(searches(fake.calls)).toHaveLength(1)
 })

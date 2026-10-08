@@ -1,13 +1,15 @@
-import { createMemo, createSignal, For, Show } from 'solid-js'
+import { batch, createEffect, createMemo, createSignal, For, on, Show, untrack } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import { messageOf } from '../errors.ts'
-import { Icon, Kbd } from '../kit.tsx'
-import { commandRows, type Command, type CommandContext, type CommandRow } from './commands.ts'
+import { Badge, Icon, Kbd } from '../kit.tsx'
+import { commandRows, type Command, type CommandContext, type CommandRow, type SearchItem } from './commands.ts'
+import { createSearch } from './search.ts'
 import './palette.css'
 
 /**
  * ⌘K: every command that applies to `context`, narrowed by typing. A group opens a frame of its own
- * commands, and Esc steps back a frame or closes at the root. `at` opens straight at a group's frame.
+ * commands and a search a frame of its answers, and Esc steps back a frame or closes at the root.
+ * `at` opens straight at a group's or a search's frame.
  */
 export function Palette<C extends CommandContext>(props: { commands: readonly Command<C>[]; context: C; at?: string | null; onClose(): void }) {
   const [frames, setFrames] = createSignal<string[]>(props.at ? [props.at] : [])
@@ -15,10 +17,27 @@ export function Palette<C extends CommandContext>(props: { commands: readonly Co
   const [cursor, setCursor] = createSignal(0)
   const [error, setError] = createSignal<string | null>(null)
   const [running, setRunning] = createSignal(false)
+  const context = untrack(() => props.context)
   const frame = () => props.commands.find((c) => c.id === frames().at(-1)) ?? null
-  const rows = createMemo(() => commandRows(props.commands, props.context, frame()?.id ?? null, query()))
+  const search = createMemo(() => {
+    const shown = frame()
+    return shown?.kind === 'search' ? shown : null
+  })
+  const answer = createSearch(search, query, context)
+  const rows = createMemo(() => (search() ? [] : commandRows(props.commands, context, frame()?.id ?? null, query())))
+  const items = () => answer()?.items ?? []
+  const count = () => (search() ? items().length : rows().length)
+  const note = () => {
+    if (search()) return answer() ? 'No matches.' : 'Searching…'
+    return query().trim() ? 'No matching commands.' : 'Nothing to do here.'
+  }
   let input!: HTMLInputElement
   let list!: HTMLDivElement
+
+  createEffect(on(answer, () => {
+    setCursor(0)
+    list.scrollTop = 0
+  }, { defer: true }))
 
   const reset = (text = '') => {
     setQuery(text)
@@ -28,29 +47,25 @@ export function Palette<C extends CommandContext>(props: { commands: readonly Co
     list.scrollTop = 0
   }
   const move = (by: number) => {
-    const count = rows().length
-    if (!count) return
-    const next = (cursor() + by + count) % count
+    const total = count()
+    if (!total) return
+    const next = (cursor() + by + total) % total
     setCursor(next)
     list.children[next]?.scrollIntoView?.({ block: 'nearest' })
   }
   const back = () => {
     if (!frames().length) return props.onClose()
-    setFrames((stack) => stack.slice(0, -1))
-    reset()
+    batch(() => {
+      setFrames((stack) => stack.slice(0, -1))
+      reset()
+    })
   }
-  const choose = async (row: CommandRow<C> | undefined) => {
-    if (!row || running()) return
-    const { command } = row
-    if (command.kind === 'group') {
-      setFrames((stack) => [...stack, command.id])
-      return reset()
-    }
-    if (command.kind !== 'action') return
+  const attempt = async (act: () => void | Promise<void>) => {
+    if (running()) return
     setError(null)
     setRunning(true)
     try {
-      await command.run(props.context)
+      await act()
       props.onClose()
     } catch (failure) {
       setError(messageOf(failure))
@@ -58,11 +73,24 @@ export function Palette<C extends CommandContext>(props: { commands: readonly Co
       setRunning(false)
     }
   }
+  const choose = (row: CommandRow<C> | undefined) => {
+    if (!row || running()) return
+    const { command } = row
+    if (command.kind === 'action') return attempt(() => command.run(context))
+    batch(() => {
+      setFrames((stack) => [...stack, command.id])
+      reset()
+    })
+  }
+  const pick = (item: SearchItem | undefined) => {
+    const shown = search()
+    if (item && shown) return attempt(() => shown.select(item, context))
+  }
   const onKey = (event: KeyboardEvent) => {
     if (event.key === 'Escape') back()
     else if (event.key === 'ArrowDown') move(1)
     else if (event.key === 'ArrowUp') move(-1)
-    else if (event.key === 'Enter') void choose(rows()[cursor()])
+    else if (event.key === 'Enter') void (search() ? pick(items()[cursor()]) : choose(rows()[cursor()]))
     else return
     event.preventDefault()
     event.stopPropagation()
@@ -78,7 +106,7 @@ export function Palette<C extends CommandContext>(props: { commands: readonly Co
               requestAnimationFrame(() => el.focus())
             }}
             class="g-input g-palette-input"
-            placeholder={frame()?.title ?? 'Type a command…'}
+            placeholder={search()?.placeholder ?? frame()?.title ?? 'Type a command…'}
             aria-label="Command"
             role="combobox"
             aria-expanded="true"
@@ -92,30 +120,51 @@ export function Palette<C extends CommandContext>(props: { commands: readonly Co
               list.scrollTop = 0
             }}
           />
-          <div class="g-palette-list" id="g-palette-list" role="listbox" aria-label="Commands" ref={list}>
-            <For each={rows()}>
-              {(row, index) => (
-                <div
-                  class="g-palette-row"
-                  role="option"
-                  aria-selected={index() === cursor()}
-                  onMouseMove={() => setCursor(index())}
-                  onClick={() => void choose(row)}
-                >
-                  <Show when={row.trail.length}><span class="g-palette-trail">{row.trail.join(' › ')} ›</span></Show>
-                  <span class="g-palette-title">{row.command.title}</span>
-                  <Show when={row.command.hint}><span class="g-palette-hint">{row.command.hint}</span></Show>
-                  <span class="g-palette-end">
-                    <Show when={row.command.shortcut}>{(keys) => <Kbd>{keys()}</Kbd>}</Show>
-                    <Show when={row.command.kind === 'group'}><Icon name="chevron-right" size={12} /></Show>
-                  </span>
-                </div>
-              )}
-            </For>
+          <div class="g-palette-list" id="g-palette-list" role="listbox" aria-label={search() ? 'Results' : 'Commands'} ref={list}>
+            <Show
+              when={search()}
+              fallback={
+                <For each={rows()}>
+                  {(row, index) => (
+                    <div
+                      class="g-palette-row"
+                      role="option"
+                      aria-selected={index() === cursor()}
+                      onMouseMove={() => setCursor(index())}
+                      onClick={() => void choose(row)}
+                    >
+                      <Show when={row.trail.length}><span class="g-palette-trail">{row.trail.join(' › ')} ›</span></Show>
+                      <span class="g-palette-title">{row.command.title}</span>
+                      <Show when={row.command.hint}><span class="g-palette-hint">{row.command.hint}</span></Show>
+                      <span class="g-palette-end">
+                        <Show when={row.command.shortcut}>{(keys) => <Kbd>{keys()}</Kbd>}</Show>
+                        <Show when={row.command.kind !== 'action'}><Icon name="chevron-right" size={12} /></Show>
+                      </span>
+                    </div>
+                  )}
+                </For>
+              }
+            >
+              <For each={items()}>
+                {(item, index) => (
+                  <div
+                    class="g-palette-row"
+                    role="option"
+                    aria-selected={index() === cursor()}
+                    onMouseMove={() => setCursor(index())}
+                    onClick={() => void pick(item)}
+                  >
+                    <span class="g-palette-title">{item.title}</span>
+                    <Show when={item.subtitle}><span class="g-palette-hint">{item.subtitle}</span></Show>
+                    <Show when={item.badge}>{(badge) => <span class="g-palette-end"><Badge tone="muted">{badge()}</Badge></span>}</Show>
+                  </div>
+                )}
+              </For>
+            </Show>
           </div>
-          <Show when={error()}>{(message) => <div class="g-palette-note" role="alert">{message()}</div>}</Show>
-          <Show when={!rows().length}>
-            <div class="g-palette-note">{query().trim() ? 'No matching commands.' : 'Nothing to do here.'}</div>
+          <Show when={error() ?? answer()?.error}>{(message) => <div class="g-palette-note" role="alert">{message()}</div>}</Show>
+          <Show when={!count() && !answer()?.error}>
+            <div class="g-palette-note">{note()}</div>
           </Show>
         </div>
       </div>

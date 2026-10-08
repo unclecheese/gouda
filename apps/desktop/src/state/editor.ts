@@ -43,5 +43,5 @@ export function openInEditor(app: App, request: EditorOpenRequest, from?: string
     })
 }
 
-/** Switches to the Editor with its Search tab showing. */
-export const findInFiles = (app: App) => ask(app, { find: true })
+/** Switches to the Editor with its Search tab showing, searching for `query` when given. */
+export const findInFiles = (app: App, query?: string) => ask(app, { find: { query } })
