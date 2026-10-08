@@ -28,11 +28,11 @@ const worktree: Worktree = {
 }
 
 const run: WorkflowRun = {
-  id: 'r1', worktreeId: 'w1', workflowId: 'repo:ship', name: 'Ship', status: 'gated', posture: 'gated', error: null, createdAt: Date.now() - 5_000, updatedAt: Date.now(),
+  id: 'r1', worktreeId: 'w1', workflowId: 'repo:ship', name: 'Ship', status: 'gated', posture: 'gated', error: null, usage: { inputTokens: 0, outputTokens: 0, costUsd: 0, turns: 0 }, createdAt: Date.now() - 5_000, updatedAt: Date.now(),
 }
 const gate = (extra: Partial<WorkflowStep> = {}): WorkflowStep => ({
   id: 'row-ok', runId: 'r1', idx: 0, stepId: 'ok', name: 'Approve the release', kind: 'gate-human', status: 'waiting-gate', inputs: null, result: null,
-  structured: null, sessionId: null, iteration: 0, error: null, createdAt: Date.now() - 2_000, updatedAt: Date.now(), ...extra,
+  structured: null, sessionId: null, iteration: 0, error: null, usage: { inputTokens: 0, outputTokens: 0, costUsd: 0, turns: 0 }, createdAt: Date.now() - 2_000, updatedAt: Date.now(), ...extra,
 })
 const detail = (summary: WorkflowRun, steps: WorkflowStep[]): WorkflowRunDetail => ({
   ...summary, def: { formatVersion: 1, name: summary.name, steps: [] }, inputs: {}, deadlineAt: null, steps,
