@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { Session, SessionOrigin, SessionState } from '@gouda/protocol/domain.ts'
+import type { Session, SessionOrigin, SessionState, Usage } from '@gouda/protocol/domain.ts'
 import { openDatabase, type Database, type Row } from '@gouda/server/db.ts'
 import type { AgentCommand, AgentEvent, AgentEventRecord } from '../contract/events.ts'
 import type { PlanLimit } from '../contract/limits.ts'
@@ -29,6 +29,11 @@ const MIGRATIONS = [
   `ALTER TABLE sessions ADD COLUMN commands TEXT;`,
   `CREATE TABLE context_selection (worktree_id TEXT PRIMARY KEY, selection TEXT NOT NULL);`,
   `ALTER TABLE sessions ADD COLUMN origin TEXT;`,
+  `ALTER TABLE sessions ADD COLUMN input_tokens INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE sessions ADD COLUMN output_tokens INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE sessions ADD COLUMN cost_usd REAL NOT NULL DEFAULT 0;
+  ALTER TABLE sessions ADD COLUMN turns INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE sessions ADD COLUMN cost_seen REAL NOT NULL DEFAULT 0;`,
 ]
 
 /** How a session starts: fresh, picked up from a Claude Code session started elsewhere, or for a workflow step. */
@@ -45,6 +50,7 @@ const toSession = (row: Row): Session => ({
   createdAt: row.created_at as number,
   closedAt: (row.closed_at as number | null) ?? null,
   ...(row.origin ? { origin: JSON.parse(row.origin as string) as SessionOrigin } : {}),
+  ...(row.turns ? { usage: { inputTokens: row.input_tokens as number, outputTokens: row.output_tokens as number, costUsd: row.cost_usd as number, turns: row.turns as number } } : {}),
 })
 
 export class SessionStore {
@@ -124,6 +130,23 @@ export class SessionStore {
   rename(id: string, title: string): Session {
     this.db.run('UPDATE sessions SET title = ?, title_locked = 1 WHERE id = ?', title, id)
     return this.get(id)!
+  }
+
+  /** Adds to what the session has spent. */
+  spend(id: string, usage: Partial<Usage>): void {
+    this.db.run(
+      'UPDATE sessions SET input_tokens = input_tokens + ?, output_tokens = output_tokens + ?, cost_usd = cost_usd + ?, turns = turns + ? WHERE id = ?',
+      usage.inputTokens ?? 0, usage.outputTokens ?? 0, usage.costUsd ?? 0, usage.turns ?? 0, id,
+    )
+  }
+
+  /** The running cost Claude last reported for the session, which its next report carries on from. */
+  costSeen(id: string): number {
+    return this.db.get<{ cost_seen: number }>('SELECT cost_seen FROM sessions WHERE id = ?', id)?.cost_seen ?? 0
+  }
+
+  setCostSeen(id: string, cost: number): void {
+    this.db.run('UPDATE sessions SET cost_seen = ? WHERE id = ?', cost, id)
   }
 
   titleLocked(id: string): boolean {

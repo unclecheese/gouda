@@ -15,8 +15,8 @@ afterEach(async () => {
 const origin = { kind: 'workflow', runId: 'run-1', stepId: 'plan' } as const
 const sessions = async () => (await svc!.get('/v1/sessions')).body as Session[]
 
-async function boot() {
-  const booted = await bootWithAgents()
+async function boot(agentEnv?: Record<string, string>) {
+  const booted = await bootWithAgents({ agentEnv })
   svc = booted.svc
   const worktree = await primaryWorktree(booted.svc)
   const request = (prompt: string, extra: Partial<TurnRequest> = {}): TurnRequest => ({
@@ -31,7 +31,7 @@ test('a turn runs in a new session tagged with its origin, and resolves with the
 
   const result = await agents.executeTurn(request('echo the plan is ready', { onEvent: (record) => seen.push(record) }))
 
-  expect(result).toEqual({ status: 'ok', text: 'the plan is ready', structured: null, sessionId: expect.any(String) })
+  expect(result).toEqual({ status: 'ok', text: 'the plan is ready', structured: null, sessionId: expect.any(String), usage: expect.any(Object) })
   expect(await sessions()).toEqual([expect.objectContaining({ id: result.sessionId, worktreeId: worktree.id, title: 'Plan · Ship it', origin })])
   expect(promptsReceived(agentState).map((p) => p.text)).toEqual(['echo the plan is ready'])
   expect(seen.map((r) => r.event)).toContainEqual({ type: 'user_message', text: 'echo the plan is ready' })
@@ -147,6 +147,32 @@ test('a session that can’t take the turn resolves as an error', async () => {
 })
 
 const verdict = { type: 'object', properties: { verdict: { type: 'string' } }, required: ['verdict'] }
+
+/** What the fake agent says each turn spent. Claude counts cache reads and writes apart from the rest of what it read. */
+const SPEND = { FAKE_AGENT_USAGE: JSON.stringify({ input: 1000, cachedRead: 3000, cachedWrite: 500, output: 400, cost: 0.25 }) }
+const TURN_SPEND = { inputTokens: 4500, outputTokens: 400, costUsd: 0.25, turns: 1 }
+
+test('a turn says what it spent: every token Claude read, what it wrote, and the cost of that turn alone', async () => {
+  const { agents, request } = await boot(SPEND)
+
+  const first = await agents.executeTurn(request('echo one'))
+  const second = await agents.executeTurn(request('echo two', { sessionId: first.sessionId }))
+
+  expect(first.usage).toEqual(TURN_SPEND)
+  expect(second.usage).toEqual(TURN_SPEND)
+})
+
+test('a turn that failed or was cancelled still says what it spent', async () => {
+  const { agents, request } = await boot(SPEND)
+  expect((await agents.executeTurn(request('fail'))).usage).toEqual({ inputTokens: 0, outputTokens: 0, costUsd: 0, turns: 1 })
+  expect((await agents.executeTurn(request('   '))).usage).toEqual({ inputTokens: 0, outputTokens: 0, costUsd: 0, turns: 0 })
+})
+
+test('a turn told to carry on counts what the reminders spent, as one turn', async () => {
+  const { agents, request } = await boot(SPEND)
+  const result = await agents.executeTurn(request('slowjson {"verdict":"fail"}', { schema: verdict }))
+  expect(result.usage).toEqual({ inputTokens: 9000, outputTokens: 800, costUsd: 0.5, turns: 1 })
+})
 
 test('a turn with a schema is told to end with a fenced json block, and resolves with the value', async () => {
   const { agents, agentState, request } = await boot()

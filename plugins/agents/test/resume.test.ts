@@ -35,6 +35,38 @@ test('transcripts survive a restart and the session resumes its agent conversati
   expect(events.some((e) => e.type === 'diagnostic')).toBe(false)
 })
 
+const SPEND = { FAKE_AGENT_USAGE: JSON.stringify({ input: 1000, output: 400, cost: 0.25 }) }
+
+test('a session keeps what its turns spent across a restart, and a resumed Claude’s running cost isn’t counted twice', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'gouda-resume-'))
+  const agentState = await mkdtemp(join(tmpdir(), 'gouda-agent-'))
+  const first = await boot(dataDir, agentState, SPEND)
+  const session = await newSession(first, await primaryWorktree(first))
+  await turn(first, session.id, 'echo one')
+  await turn(first, session.id, 'echo two')
+  await first.service.close()
+
+  const second = await boot(dataDir, agentState, SPEND)
+  await turn(second, session.id, 'echo three')
+
+  const [resumed] = (await second.get('/v1/sessions')).body as Session[]
+  expect(resumed!.usage).toEqual({ inputTokens: 3000, outputTokens: 1200, costUsd: 0.75, turns: 3 })
+})
+
+test('a session whose Claude starts afresh counts its new running cost from nothing', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'gouda-resume-'))
+  const first = await boot(dataDir, await mkdtemp(join(tmpdir(), 'gouda-agent-')), SPEND)
+  const session = await newSession(first, await primaryWorktree(first))
+  await turn(first, session.id, 'echo one')
+  await first.service.close()
+
+  const second = await boot(dataDir, await mkdtemp(join(tmpdir(), 'gouda-agent-')), SPEND)
+  await turn(second, session.id, 'echo two')
+
+  const [fresh] = (await second.get('/v1/sessions')).body as Session[]
+  expect(fresh!.usage).toEqual({ inputTokens: 2000, outputTokens: 800, costUsd: 0.5, turns: 2 })
+})
+
 test('a session the agent no longer has starts fresh and says so', async () => {
   const dataDir = await mkdtemp(join(tmpdir(), 'gouda-resume-'))
   const first = await boot(dataDir, await mkdtemp(join(tmpdir(), 'gouda-agent-')))

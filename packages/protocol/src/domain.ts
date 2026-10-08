@@ -38,6 +38,9 @@ export type SessionState = 'running' | 'needs_input' | 'idle' | 'error'
 /** What started a session other than a person: a workflow step's turns run in a session of their own. */
 export type SessionOrigin = { kind: 'workflow'; runId: string; stepId: string }
 
+/** What Claude turns spent. Input counts every token Claude read, cached or not. */
+export type Usage = { inputTokens: number; outputTokens: number; costUsd: number; turns: number }
+
 export type Session = {
   id: string
   worktreeId: string
@@ -50,6 +53,8 @@ export type Session = {
   closedAt: number | null
   /** Absent for a session a person started. */
   origin?: SessionOrigin
+  /** Absent until a turn has run. */
+  usage?: Usage
 }
 
 export type GitStatus = {
