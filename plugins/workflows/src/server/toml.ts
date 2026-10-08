@@ -94,6 +94,7 @@ function parseStep(value: unknown, index: number): WorkflowStepDef {
     policy: str(raw.policy),
     maxIterations: typeof raw.max_iterations === 'number' ? raw.max_iterations : undefined,
     branches: parseBranches(raw.branches),
+    workflow: str(raw.workflow),
     // Passed through unread: `[steps.with]` belongs to whichever plugin contributed the kind.
     with: table(raw.with),
   }

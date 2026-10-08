@@ -12,14 +12,13 @@ import { prepareStep, type PreparedStep } from './prepare.ts'
 /** How many steps run at once across the service. A workflow's `max_concurrency` can only lower it. */
 export const MAX_CONCURRENT_STEPS = 4
 
-// Gates wait on a person or on CI rather than on this machine, so they take no slot.
-const SLOTLESS_KINDS = new Set(['gate-human', 'gate-policy'])
-
 type ExecutionServices = {
   state: RunState
   kind(kind: string): StepKindEntry | undefined
   handoff(run: RunRecord, stepName: string, text: string): Promise<void>
   finishRun(runId: string, status: FinishStatus, error?: string): Promise<void>
+  /** Settles a step waiting on child runs that have all finished. */
+  settleChildren(runId: string, stepId: string): Promise<void>
 }
 
 /** Runs one step and records its outcome. The runner keeps the graph and the run's lifecycle. */
@@ -81,12 +80,14 @@ export class StepExecution {
     }
     const controller = new AbortController()
     this.#register(run.id, step.stepId, controller)
+    // A whole tree of runs shares its root's limit, so starting children never adds slots.
+    const root = run.rootRunId === run.id ? run : (state.run(run.rootRunId) ?? run)
     let outcome: StepHandlerOutcome | undefined
     try {
       const work = () => this.#run(run, step, prepared, handler, controller)
-      outcome = SLOTLESS_KINDS.has(kind)
+      outcome = this.#services.kind(kind)?.describe.slotless
         ? await work()
-        : await this.#slots.use(controller.signal, work, { key: run.id, limit: run.def.maxConcurrency ?? MAX_CONCURRENT_STEPS })
+        : await this.#slots.use(controller.signal, work, { key: root.id, limit: root.def.maxConcurrency ?? MAX_CONCURRENT_STEPS })
     } catch (error) {
       // Stopped while it waited for a slot, it never started, so it stays pending. Anything else fails it.
       if (!(error instanceof DOMException && error.name === 'AbortError')) {
@@ -98,7 +99,7 @@ export class StepExecution {
     // Shutting down leaves the rows as they are, for the next start to pick back up. A step retried
     // while this attempt wound down belongs to the newer attempt.
     if (this.#stopping || !outcome || this.#active.get(run.id)?.has(step.stepId)) return
-    await this.#persist(run, step, def, outcome)
+    await this.persist(run, step, def, outcome)
   }
 
   async #run(run: RunRecord, step: WorkflowStep, prepared: PreparedStep, handler: StepHandler, controller: AbortController): Promise<StepHandlerOutcome> {
@@ -146,7 +147,8 @@ export class StepExecution {
     this.#services.state.notify({ worktreeId: run.worktreeId, runId: run.id, stepId: step.stepId, kind: 'gate', message: `${run.name} needs you: ${def.name}` })
   }
 
-  async #persist(run: RunRecord, step: WorkflowStep, def: WorkflowStepDef, outcome: StepHandlerOutcome): Promise<void> {
+  /** Records what a step came to, and what that means for its run. */
+  async persist(run: RunRecord, step: WorkflowStep, def: WorkflowStepDef, outcome: StepHandlerOutcome): Promise<void> {
     const { state } = this.#services
     const current = state.run(run.id)
     const row = state.step(run.id, step.stepId)
@@ -156,6 +158,12 @@ export class StepExecution {
       state.setStep(step.id, { status: 'waiting-gate', ...(outcome.inputs !== undefined ? { inputs: outcome.inputs } : {}) })
       state.setRun(run.id, { status: 'gated' })
       this.#needsYou(run, step, def)
+      return
+    }
+    if (outcome.status === 'waiting-children') {
+      state.setStep(step.id, { status: 'waiting-children' })
+      // A child that finished before this write has nothing left to wake the step.
+      await this.#services.settleChildren(run.id, step.stepId)
       return
     }
     if (outcome.status === 'cancelled') {

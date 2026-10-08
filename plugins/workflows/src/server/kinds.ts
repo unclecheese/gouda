@@ -2,7 +2,7 @@ import type { StepFieldType, StepHandler, StepKindContribution, StepKindDescript
 import { BUILTIN_STEP_DESCRIPTIONS } from '../step-fields.ts'
 import { stepKindPluginId, unknownStepKind, type WorkflowValidationCatalog } from './definition.ts'
 
-export const BUILTIN_STEP_KINDS = ['agent', 'decide', 'gate-human', 'gate-policy', 'ci-loop'] as const
+export const BUILTIN_STEP_KINDS = ['agent', 'decide', 'gate-human', 'gate-policy', 'ci-loop', 'workflow'] as const
 export type BuiltinStepKind = (typeof BUILTIN_STEP_KINDS)[number]
 export const BUILTIN_POLICIES = ['checks-green'] as const
 
@@ -23,6 +23,11 @@ export const BUILTIN_STEP_VALIDATORS: Partial<Record<BuiltinStepKind, StepValida
       else if (!precedes(step.id, target)) errors.push(`${label} branch '${verdict}' target '${target}' does not wait on ${label}`)
     }
     return errors
+  },
+  // Which workflow, and whether it takes these inputs, is the tree's to check: it needs the catalogue.
+  workflow: (step, { label, bindingProblems }) => {
+    if (step.with == null) return []
+    return Object.entries(step.with).flatMap(([name, binding]) => bindingProblems(`${label} input '${name}'`, binding))
   },
 }
 

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { openDatabase, type Database, type Row } from '@gouda/server/db.ts'
-import type { JsonValue, WorkflowDef, WorkflowPosture, WorkflowRun, WorkflowRunDetail, WorkflowRunStatus, WorkflowStep, WorkflowStepStatus, WorkflowValue } from '../contract.ts'
+import type { JsonValue, LoadedWorkflow, WorkflowDef, WorkflowPosture, WorkflowRun, WorkflowRunDetail, WorkflowRunStatus, WorkflowStep, WorkflowStepStatus, WorkflowValue } from '../contract.ts'
 
 // Append-only. The rows are the checkpoint: a run is whatever these two tables say it is.
 const MIGRATIONS = [
@@ -39,12 +39,82 @@ const MIGRATIONS = [
   );
   CREATE UNIQUE INDEX workflow_steps_run ON workflow_steps(run_id, step_id);`,
   `ALTER TABLE workflow_runs ADD COLUMN outputs_json TEXT;`,
+  `ALTER TABLE workflow_runs ADD COLUMN parent_run_id TEXT;
+  ALTER TABLE workflow_runs ADD COLUMN parent_step_id TEXT;
+  ALTER TABLE workflow_runs ADD COLUMN root_run_id TEXT;
+  ALTER TABLE workflow_runs ADD COLUMN invocation_key TEXT;
+  ALTER TABLE workflow_runs ADD COLUMN graph_json TEXT;
+  UPDATE workflow_runs SET root_run_id = id;
+  CREATE INDEX workflow_runs_parent ON workflow_runs(parent_run_id);
+  CREATE TABLE workflow_dispatches (
+    caller_key TEXT PRIMARY KEY,
+    root_run_id TEXT NOT NULL,
+    parent_run_id TEXT NOT NULL,
+    parent_step_id TEXT NOT NULL,
+    item_key TEXT,
+    fingerprint TEXT NOT NULL,
+    child_run_id TEXT NOT NULL,
+    worktree_id TEXT,
+    state TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX workflow_dispatches_parent ON workflow_dispatches(parent_run_id, parent_step_id);
+  CREATE UNIQUE INDEX workflow_dispatches_child ON workflow_dispatches(child_run_id);`,
 ]
 
-/** A run with what it froze when it started, without its steps. */
-export type RunRecord = Omit<WorkflowRunDetail, 'steps'>
+/** The workflows a root run's tree can start, frozen when it started, by id. */
+export type WorkflowGraph = Record<string, LoadedWorkflow>
 
-export type NewRun = { worktreeId: string; workflowId: string; def: WorkflowDef; inputs: Record<string, WorkflowValue>; deadlineAt: number | null }
+/** A run with what it froze when it started, and where it sits in its tree, without its steps. */
+export type RunRecord = Omit<WorkflowRunDetail, 'steps' | 'parent' | 'children'> & {
+  parentRunId: string | null
+  parentStepId: string | null
+  /** The top of the tree. A run nothing started is its own root. */
+  rootRunId: string
+  /** The dispatch that started a child run. */
+  invocationKey: string | null
+  /** A root run's frozen tree; null on a child, which reads its root's. */
+  graph: WorkflowGraph | null
+}
+
+/** The run and step a child run is started by, and the dispatch it answers. */
+export type RunParent = { runId: string; stepId: string; rootRunId: string; invocationKey: string }
+
+export type NewRun = {
+  /** Chosen ahead by a dispatch, so starting the same child twice finds the first. */
+  id?: string
+  worktreeId: string
+  workflowId: string
+  def: WorkflowDef
+  inputs: Record<string, WorkflowValue>
+  deadlineAt: number | null
+  parent?: RunParent
+  graph?: WorkflowGraph
+}
+
+/** How far starting a child run has got. Each state is written before the next effect, so a restart picks up where it was. */
+export type DispatchState = 'reserved' | 'worktree-ready' | 'run-started' | 'terminal'
+
+/**
+ * One child run a step asked for. The caller key is `<run>:<step>:single`, or `<run>:<step>:item:<hash of key>`
+ * for a For-each item, and the fingerprint covers what the child was asked to do.
+ */
+export type Dispatch = {
+  callerKey: string
+  rootRunId: string
+  parentRunId: string
+  parentStepId: string
+  itemKey: string | null
+  fingerprint: string
+  childRunId: string
+  worktreeId: string | null
+  state: DispatchState
+  createdAt: number
+  updatedAt: number
+}
+
+export type NewDispatch = Omit<Dispatch, 'worktreeId' | 'state' | 'createdAt' | 'updatedAt'>
 
 export type RunPatch = Partial<Pick<RunRecord, 'status' | 'def' | 'outputs' | 'deadlineAt' | 'error'>>
 export type StepPatch = Partial<Pick<WorkflowStep, 'status' | 'inputs' | 'result' | 'structured' | 'sessionId' | 'iteration' | 'error'>>
@@ -67,9 +137,31 @@ const toRun = (row: Row): RunRecord => ({
   error: (row.error as string | null) ?? null,
   createdAt: row.created_at as number,
   updatedAt: row.updated_at as number,
+  parentRunId: (row.parent_run_id as string | null) ?? null,
+  parentStepId: (row.parent_step_id as string | null) ?? null,
+  rootRunId: (row.root_run_id as string | null) ?? (row.id as string),
+  invocationKey: (row.invocation_key as string | null) ?? null,
+  graph: json(row.graph_json) as WorkflowGraph | null,
 })
 
-export const runSummary = ({ def: _def, inputs: _inputs, outputs: _outputs, deadlineAt: _deadline, ...run }: RunRecord): WorkflowRun => run
+export const runSummary = (record: RunRecord): WorkflowRun => {
+  const { def: _def, inputs: _inputs, outputs: _outputs, deadlineAt: _deadline, parentRunId: _parent, parentStepId: _step, rootRunId: _root, invocationKey: _key, graph: _graph, ...run } = record
+  return run
+}
+
+const toDispatch = (row: Row): Dispatch => ({
+  callerKey: row.caller_key as string,
+  rootRunId: row.root_run_id as string,
+  parentRunId: row.parent_run_id as string,
+  parentStepId: row.parent_step_id as string,
+  itemKey: (row.item_key as string | null) ?? null,
+  fingerprint: row.fingerprint as string,
+  childRunId: row.child_run_id as string,
+  worktreeId: (row.worktree_id as string | null) ?? null,
+  state: row.state as DispatchState,
+  createdAt: row.created_at as number,
+  updatedAt: row.updated_at as number,
+})
 
 const toStep = (row: Row): WorkflowStep => ({
   id: row.id as string,
@@ -107,6 +199,13 @@ const STEP_COLUMNS: Record<keyof StepPatch, [string, (value: unknown) => unknown
   error: ['error', (value) => value ?? null],
 }
 
+export type DispatchPatch = Partial<Pick<Dispatch, 'state' | 'worktreeId'>>
+
+const DISPATCH_COLUMNS: Record<keyof DispatchPatch, [string, (value: unknown) => unknown]> = {
+  state: ['state', (value) => value],
+  worktreeId: ['worktree_id', (value) => value ?? null],
+}
+
 function assignments<P extends object>(patch: P, columns: Record<keyof P, [string, (value: unknown) => unknown]>) {
   const entries = Object.entries(patch).filter(([key, value]) => value !== undefined && key in columns) as [keyof P, unknown][]
   return {
@@ -129,13 +228,15 @@ export class WorkflowStore {
 
   /** A new run and a pending row for each of its steps, written together so a run is never seen without its steps. */
   createRun(run: NewRun): string {
-    const id = randomUUID()
+    const id = run.id ?? randomUUID()
     const now = Date.now()
     this.#db.transaction(() => {
       this.#db.run(
-        `INSERT INTO workflow_runs (id, worktree_id, workflow_id, name, status, posture, def_json, inputs_json, deadline_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?)`,
-        id, run.worktreeId, run.workflowId, run.def.name, run.def.posture ?? 'gated', JSON.stringify(run.def), JSON.stringify(run.inputs), run.deadlineAt, now, now,
+        `INSERT INTO workflow_runs (id, worktree_id, workflow_id, name, status, posture, def_json, inputs_json, deadline_at,
+           parent_run_id, parent_step_id, root_run_id, invocation_key, graph_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        id, run.worktreeId, run.workflowId, run.def.name, run.def.posture ?? 'gated', JSON.stringify(run.def), JSON.stringify(run.inputs), run.deadlineAt,
+        run.parent?.runId ?? null, run.parent?.stepId ?? null, run.parent?.rootRunId ?? id, run.parent?.invocationKey ?? null, encode(run.graph), now, now,
       )
       run.def.steps.forEach((step, idx) => {
         this.#db.run(
@@ -181,12 +282,59 @@ export class WorkflowStore {
     return row ? toStep(row) : undefined
   }
 
-  /** Removes a worktree's runs and their steps. */
+  /** The runs a run's steps started, oldest first. */
+  childRuns(parentRunId: string): RunRecord[] {
+    return this.#db.all('SELECT * FROM workflow_runs WHERE parent_run_id = ? ORDER BY created_at, rowid', parentRunId).map(toRun)
+  }
+
+  /** Removes a worktree's runs, their steps and the dispatches they made. */
   deleteRuns(worktreeId: string): void {
     this.#db.transaction(() => {
+      this.#db.run('DELETE FROM workflow_dispatches WHERE parent_run_id IN (SELECT id FROM workflow_runs WHERE worktree_id = ?)', worktreeId)
       this.#db.run('DELETE FROM workflow_steps WHERE run_id IN (SELECT id FROM workflow_runs WHERE worktree_id = ?)', worktreeId)
       this.#db.run('DELETE FROM workflow_runs WHERE worktree_id = ?', worktreeId)
     })
+  }
+
+  /**
+   * The dispatch for a caller key: the one already there when its fingerprint matches, else a new one,
+   * reserved. Throws when the key was dispatched with different work.
+   */
+  reserveDispatch(dispatch: NewDispatch): Dispatch {
+    return this.#db.transaction(() => {
+      const existing = this.#db.get('SELECT * FROM workflow_dispatches WHERE caller_key = ?', dispatch.callerKey)
+      if (existing) {
+        const found = toDispatch(existing)
+        if (found.fingerprint !== dispatch.fingerprint) throw new Error('This step already started a child run with different inputs.')
+        return found
+      }
+      const now = Date.now()
+      this.#db.run(
+        `INSERT INTO workflow_dispatches (caller_key, root_run_id, parent_run_id, parent_step_id, item_key, fingerprint, child_run_id, state, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?)`,
+        dispatch.callerKey, dispatch.rootRunId, dispatch.parentRunId, dispatch.parentStepId, dispatch.itemKey, dispatch.fingerprint, dispatch.childRunId, now, now,
+      )
+      return toDispatch(this.#db.get('SELECT * FROM workflow_dispatches WHERE caller_key = ?', dispatch.callerKey)!)
+    })
+  }
+
+  updateDispatch(callerKey: string, patch: DispatchPatch): void {
+    const { sql, params } = assignments(patch, DISPATCH_COLUMNS)
+    this.#db.run(`UPDATE workflow_dispatches SET ${sql} WHERE caller_key = ?`, ...params, callerKey)
+  }
+
+  /** A run's dispatches, or one step's, oldest first. */
+  dispatches(parentRunId: string, parentStepId?: string): Dispatch[] {
+    return (parentStepId == null
+      ? this.#db.all('SELECT * FROM workflow_dispatches WHERE parent_run_id = ? ORDER BY created_at, rowid', parentRunId)
+      : this.#db.all('SELECT * FROM workflow_dispatches WHERE parent_run_id = ? AND parent_step_id = ? ORDER BY created_at, rowid', parentRunId, parentStepId)
+    ).map(toDispatch)
+  }
+
+  /** The dispatch that started a child run. */
+  dispatchOf(childRunId: string): Dispatch | undefined {
+    const row = this.#db.get('SELECT * FROM workflow_dispatches WHERE child_run_id = ?', childRunId)
+    return row ? toDispatch(row) : undefined
   }
 
   updateRun(id: string, patch: RunPatch): void {

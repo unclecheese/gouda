@@ -6,6 +6,7 @@ import { builtinStepKinds, registerStepKind } from './kinds.ts'
 import { runActionRoutes } from './run-actions.ts'
 import { workflowRoutes } from './routes.ts'
 import { handoffNotes, type HandoffNotes } from './runs/handoffs.ts'
+import type { ChildRuns } from './runs/children.ts'
 import { WorkflowRunner } from './runs/runner.ts'
 import { agentStep } from './steps/agent.ts'
 import { ciLoopStep } from './steps/ci-loop.ts'
@@ -35,8 +36,11 @@ export type WorkflowsPlugin = ServerPlugin & {
 }
 
 export function workflowsPlugin(options: WorkflowsPluginOptions = {}): WorkflowsPlugin {
+  // The runner starts child runs, and exists once the service starts.
+  let children: ChildRuns | undefined
   const kinds = builtinStepKinds({
     'gate-human': humanGate,
+    workflow: (ctx) => children!.runSingle(ctx),
     ...(options.github ? { 'gate-policy': policyStep(options.github) } : {}),
     ...(options.agents ? { agent: agentStep(options.agents), decide: decideStep(options.agents) } : {}),
     ...(options.github && options.agents ? { 'ci-loop': ciLoopStep(options.github, options.agents, { pollMs: options.checksPollMs, graceMs: options.checksGraceMs }) } : {}),
@@ -47,6 +51,7 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
     init(ctx) {
       const store = new WorkflowStore(ctx.dataDir)
       const runner = new WorkflowRunner(store, ctx.events, kinds, handoffNotes(options.notes), options.agents)
+      children = runner.children
       ctx.onClose(() => {
         runner.stop()
         store.close()

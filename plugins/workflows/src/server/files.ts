@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import type { LoadedWorkflow, WorkflowFileError, WorkflowLayer, WorkflowListing } from '../contract.ts'
 import { validateWorkflow, type WorkflowValidationCatalog } from './definition.ts'
 import { parseWorkflowToml } from './toml.ts'
+import { checkWorkflowTrees } from './tree.ts'
 
 /** Where a layer keeps its files, under the worktree's checkout or the home folder. */
 export const workflowsDir = (base: string): string => join(base, '.gouda', 'workflows')
@@ -37,7 +38,8 @@ function scan(base: string | null, layer: WorkflowLayer, catalog: WorkflowValida
 /**
  * The workflows a worktree can run: its checkout's `.gouda/workflows/*.toml`, then the home folder's.
  * A repo file wins over a personal one with the same file name, even when the repo's copy can't be
- * read. Every file that can't be read is an error row, shadowed or not.
+ * read. Every file that can't be read is an error row, shadowed or not, and so is one whose tree of
+ * child workflows doesn't check out.
  */
 export function loadWorkflowFiles(repoDir: string | null, userDir: string | null, catalog: WorkflowValidationCatalog): WorkflowListing {
   const repo = scan(repoDir, 'repo', catalog)
@@ -45,5 +47,5 @@ export function loadWorkflowFiles(repoDir: string | null, userDir: string | null
   const taken = new Set([...repo.workflows, ...repo.errors].map((workflow) => workflow.file))
   const workflows: LoadedWorkflow[] = [...repo.workflows, ...user.workflows.filter((workflow) => !taken.has(workflow.file))]
   const errors: WorkflowFileError[] = [...repo.errors, ...user.errors]
-  return { workflows, errors }
+  return checkWorkflowTrees({ workflows, errors })
 }
