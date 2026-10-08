@@ -204,8 +204,9 @@ const toRun = (row: Row): RunRecord => ({
   graph: json(row.graph_json) as WorkflowGraph | null,
 })
 
-/** A run as its detail shows it, without where it sits in its tree. */
-export const runShown = ({ parentRunId: _parent, parentStepId: _step, rootRunId: _root, invocationKey: _key, graph: _graph, ...run }: RunRecord) => run
+/** A run as its detail shows it: of where it sits in its tree, only a child run's root. */
+export const runShown = ({ parentRunId, parentStepId: _step, rootRunId, invocationKey: _key, graph: _graph, ...run }: RunRecord) =>
+  ({ ...run, ...(parentRunId ? { rootRunId } : {}) })
 
 export const runSummary = (record: RunRecord): WorkflowRun => {
   const { def: _def, inputs: _inputs, outputs: _outputs, deadlineAt: _deadline, ...run } = runShown(record)

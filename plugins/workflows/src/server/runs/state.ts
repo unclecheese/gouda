@@ -22,7 +22,7 @@ export class RunState {
   /** Says a new run exists, once it and all of its steps are readable. */
   announce(runId: string): void {
     const run = this.#store.run(runId)
-    if (run) this.#events.publish('workflows:run-changed', { worktreeId: run.worktreeId, runId, status: run.status } satisfies WorkflowRunChanged)
+    if (run) this.#events.publish('workflows:run-changed', { worktreeId: run.worktreeId, runId, rootRunId: run.rootRunId, status: run.status } satisfies WorkflowRunChanged)
   }
 
   run(runId: string): RunRecord | undefined {
@@ -87,7 +87,7 @@ export class RunState {
     const before = patch.status == null ? undefined : this.#store.run(runId)
     this.#store.updateRun(runId, patch)
     if (before && before.status !== patch.status) {
-      this.#events.publish('workflows:run-changed', { worktreeId: before.worktreeId, runId, status: patch.status! } satisfies WorkflowRunChanged)
+      this.#events.publish('workflows:run-changed', { worktreeId: before.worktreeId, runId, rootRunId: before.rootRunId, status: patch.status! } satisfies WorkflowRunChanged)
       if (before.parentRunId && (before.status === 'gated' || patch.status === 'gated')) this.syncGate(before.parentRunId)
     }
   }
@@ -115,7 +115,8 @@ export class RunState {
     const before = patch.status == null ? undefined : this.#store.step(id)
     if (!this.#store.updateStep(id, patch, expected)) return false
     if (before && before.status !== patch.status) {
-      this.#events.publish('workflows:step-changed', { runId: before.runId, stepId: before.stepId, status: patch.status! } satisfies WorkflowStepChanged)
+      const rootRunId = this.#store.run(before.runId)?.rootRunId ?? before.runId
+      this.#events.publish('workflows:step-changed', { runId: before.runId, rootRunId, stepId: before.stepId, status: patch.status! } satisfies WorkflowStepChanged)
     }
     return true
   }

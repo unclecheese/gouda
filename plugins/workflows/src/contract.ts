@@ -228,6 +228,8 @@ export type WorkflowRun = {
   posture: WorkflowPosture
   /** Present when a trigger started the run. */
   trigger?: WorkflowRunTrigger
+  /** Present on a child run: the run at the top of its tree. */
+  rootRunId?: string
   error: string | null
   /** What every Claude turn in the run and the runs below it has spent. */
   usage: Usage
@@ -303,10 +305,10 @@ export type ArchiveRunWorktrees = { force?: boolean }
 /** `POST /v1/worktrees/:id/workflow-runs`. */
 export type StartWorkflowRun = { workflowId: string; inputs?: Record<string, WorkflowValue> }
 
-/** `workflows:run-changed`, on each run status edge. */
-export type WorkflowRunChanged = { worktreeId: string; runId: string; status: WorkflowRunStatus }
-/** `workflows:step-changed`, on each step status edge. */
-export type WorkflowStepChanged = { runId: string; stepId: string; status: WorkflowStepStatus }
+/** `workflows:run-changed`, on each run status edge, with the run at the top of its tree, itself for a root. */
+export type WorkflowRunChanged = { worktreeId: string; runId: string; rootRunId: string; status: WorkflowRunStatus }
+/** `workflows:step-changed`, on each step status edge, with the run at the top of its run's tree. */
+export type WorkflowStepChanged = { runId: string; rootRunId: string; stepId: string; status: WorkflowStepStatus }
 /** `workflows:step-event`: something a running step emitted, such as a chunk of a command's output. */
 export type WorkflowStepEventMessage = { runId: string; stepId: string; event: Record<string, unknown> }
 /** `workflows:notice`: something a person should hear about, in the words to tell them. `run-failed` also covers a

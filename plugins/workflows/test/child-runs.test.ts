@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import type { StepKindContribution, WorkflowListing, WorkflowRunDetail } from '../src/contract.ts'
+import type { StepKindContribution, WorkflowListing, WorkflowRun, WorkflowRunDetail } from '../src/contract.ts'
 import { boot as bootService, flow, runIs, scripted, stepIs, tempFolder, type BootOptions } from './support.ts'
 
 /** A kind whose structured output is its rendered `with` table, so a child can promise outputs from it. */
@@ -235,4 +235,26 @@ test('a bound input the child can’t take fails the step before any child start
   const parent = await settled(await start('repo:ship'))
 
   expect(parent).toMatchObject({ status: 'failed', error: "Step 'Lint it': input 'target' must be a string", children: [] })
+})
+
+test('a child run names the root of its tree in its detail, in lists, and in the events its run and steps send', async () => {
+  const { svc, worktree, write, start, settled, read } = await boot()
+  write('inner', flow('Inner', scripted('x', 'say = "deep"')))
+  write('middle', flow('Middle', child('inner', 'Inner', 'inner')))
+  write('outer', flow('Outer', child('middle', 'Middle', 'middle')))
+  const events = await svc.events()
+
+  const outer = await settled(await start('repo:outer'))
+
+  const middle = await childOf(read, outer)
+  const inner = await childOf(read, middle)
+  expect(outer.rootRunId).toBeUndefined()
+  expect([middle.rootRunId, inner.rootRunId]).toEqual([outer.id, outer.id])
+  const listed = (await svc.get(`/v1/worktrees/${worktree.id}/workflow-runs`)).body as WorkflowRun[]
+  expect(listed.map((run) => [run.id, run.rootRunId ?? null])).toEqual([[inner.id, outer.id], [middle.id, outer.id], [outer.id, null]])
+  const sent = (channel: string, runId: string) => events.received.filter((m) => m.channel === channel && (m.payload as { runId: string }).runId === runId).map((m) => m.payload)
+  expect(sent('workflows:step-changed', inner.id)).toContainEqual({ runId: inner.id, rootRunId: outer.id, stepId: 'x', status: 'done' })
+  expect(sent('workflows:run-changed', inner.id)).toContainEqual({ worktreeId: worktree.id, runId: inner.id, rootRunId: outer.id, status: 'done' })
+  expect(sent('workflows:run-changed', outer.id)).toContainEqual({ worktreeId: worktree.id, runId: outer.id, rootRunId: outer.id, status: 'done' })
+  events.close()
 })

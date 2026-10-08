@@ -47,13 +47,13 @@ test('status edges and step events are published as the run goes', async () => {
 
   const mine = events.received.filter((m) => m.channel.startsWith('workflows:'))
   expect(mine.filter((m) => m.channel === 'workflows:run-changed').map((m) => m.payload)).toEqual([
-    { worktreeId: worktree.id, runId, status: 'running' },
+    { worktreeId: worktree.id, runId, rootRunId: runId, status: 'running' },
   ])
   expect(mine.filter((m) => m.channel === 'workflows:step-changed').map((m) => m.payload)).toEqual([
-    { runId, stepId: 'a', status: 'running' },
-    { runId, stepId: 'a', status: 'done' },
-    { runId, stepId: 'b', status: 'running' },
-    { runId, stepId: 'b', status: 'done' },
+    { runId, rootRunId: runId, stepId: 'a', status: 'running' },
+    { runId, rootRunId: runId, stepId: 'a', status: 'done' },
+    { runId, rootRunId: runId, stepId: 'b', status: 'running' },
+    { runId, rootRunId: runId, stepId: 'b', status: 'done' },
   ])
   expect(mine.filter((m) => m.channel === 'workflows:step-event').map((m) => m.payload)).toEqual([
     { runId, stepId: 'a', event: { type: 'progress', text: 'working on a' } },
