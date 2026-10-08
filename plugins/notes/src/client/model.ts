@@ -1,4 +1,4 @@
-import { createSignal, onCleanup } from 'solid-js'
+import { createEffect, createSignal, on, onCleanup, untrack } from 'solid-js'
 import { SCRATCHPAD_SLUG, type Note, type NoteLocation, type NoteScope, type NotesChanged, type NoteSummary } from '../contract/notes.ts'
 import type { NotesApi } from './api.ts'
 import { noteDraft, type NoteDraft } from './drafts.ts'
@@ -43,6 +43,11 @@ export const rememberSelection = (worktreeId: string, selection: Selected) => {
     // Without storage the tool lands on the scratchpad each time.
   }
 }
+
+const [newNoteFor, setNewNoteFor] = createSignal<string | null>(null, { equals: false })
+
+/** Starts an untitled note in the worktree's Notes tool, as its + does, once the tool has loaded. */
+export const requestNewNote = (worktreeId: string) => setNewNoteFor(worktreeId)
 
 function debounce(fn: () => void, ms: number) {
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -283,8 +288,19 @@ export function createNotesModel(options: NotesModelOptions) {
     setPreview(next === 'preview')
   }
 
+  let loaded = false
+  const takeNewNote = () => {
+    if (disposed || !loaded || untrack(newNoteFor) !== worktreeId) return false
+    setNewNoteFor(null)
+    void createIn('worktree')
+    return true
+  }
+  createEffect(on(newNoteFor, () => void takeNewNote(), { defer: true }))
+
   void Promise.all([refetch('worktree'), refetch('project'), refetch('global')]).then(() => {
     if (disposed) return
+    loaded = true
+    if (takeNewNote()) return
     const remembered = rememberedSelection(worktreeId)
     if (remembered && notesIn(remembered.scope).some((n) => n.slug === remembered.slug)) void open(remembered.scope, remembered.slug)
     else landScratchpad()

@@ -2,9 +2,9 @@ import { createSignal, For, Index, onCleanup, Show } from 'solid-js'
 import type { Session } from '@gouda/protocol/domain.ts'
 import { Alert, Badge, Button, Fold, Icon, IconButton, Meter } from '@gouda/ui/kit.tsx'
 import { messageOf } from '@gouda/ui/errors.ts'
-import { bytesOf, sentSections, type ContextItem, type ContextJump, type ContextSectionState, type ContextSent, type WorktreeContext } from '../contract/context.ts'
+import { bytesOf, sentSections, type ContextItem, type ContextJump, type ContextSectionState, type WorktreeContext } from '../contract/context.ts'
 import type { AgentsApi } from './api.ts'
-import { pickTarget, pillText, plural, recordSent, syncStatus, targetFor } from './contextSync.ts'
+import { pickTarget, pillText, plural, sendContext, syncStatus, targetFor } from './contextSync.ts'
 import './context.css'
 
 /** Bytes, and roughly how many tokens they cost: `68 B · ~17 tok`, `2.1 KB · ~525 tok`. */
@@ -95,9 +95,7 @@ export function ContextView(props: {
       const current = await load()
       if (!current) return
       if (!current.block) return setError('Nothing selected.')
-      const { queued, sections } = await props.api.post<ContextSent>(`/v1/sessions/${session.id}/context`)
-      recordSent(session.id, sections)
-      props.onNotify(queued ? 'Queued. It goes to Claude when it is free.' : 'Sent.')
+      props.onNotify(await sendContext(props.api, session.id))
     } catch (err) {
       setError(messageOf(err))
     } finally {

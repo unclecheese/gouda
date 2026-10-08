@@ -1,5 +1,7 @@
 import { createSignal } from 'solid-js'
 import type { Session } from '@gouda/protocol/domain.ts'
+import type { ContextSent } from '../contract/context.ts'
+import type { AgentsApi } from './api.ts'
 
 /** What was last sent to each session, as each section's compact text, for as long as the app runs. */
 const sent = new Map<string, { at: number; sections: Record<string, string> }>()
@@ -12,6 +14,13 @@ export type SyncStatus = { kind: 'never' } | { kind: 'synced'; at: number } | { 
 export function recordSent(sessionId: string, sections: Record<string, string>, at = Date.now()): void {
   sent.set(sessionId, { at, sections })
   bump()
+}
+
+/** Sends the worktree's Context block to the session, and says whether it went now or waits its turn. */
+export async function sendContext(api: Pick<AgentsApi, 'post'>, sessionId: string): Promise<string> {
+  const { queued, sections } = await api.post<ContextSent>(`/v1/sessions/${sessionId}/context`)
+  recordSent(sessionId, sections)
+  return queued ? 'Queued. It goes to Claude when it is free.' : 'Sent.'
 }
 
 /** Whether the session has what would be sent now, counting the sections that differ. */

@@ -11,12 +11,12 @@ import { ArchiveDialog } from '../views/ArchiveDialog.tsx'
 import { worktreeMenu } from '../state/worktrees.ts'
 import { Agent, createAgentTranscripts } from './Agent.tsx'
 import { Changes } from './Changes.tsx'
-import { Context } from './Context.tsx'
+import { AgentCommands, Context } from './Context.tsx'
 import { Database } from './Database.tsx'
 import { Docker, DockerTool } from './Docker.tsx'
 import { Editor, EditorCommands } from './Editor.tsx'
-import { Notes } from './Notes.tsx'
-import { PullRequest } from './PullRequest.tsx'
+import { Notes, NotesCommands } from './Notes.tsx'
+import { PullRequest, PullRequestCommands } from './PullRequest.tsx'
 import { Terminal } from './Terminal.tsx'
 import { Workflows, WorkflowsCommands, WorkflowsTool } from './Workflows.tsx'
 import { GitHubSettings } from '@gouda/plugin-github/client/GitHubSettings.tsx'
@@ -81,6 +81,9 @@ export function Shell() {
       <Palette />
       <EditorCommands />
       <WorkflowsCommands />
+      <AgentCommands />
+      <NotesCommands />
+      <PullRequestCommands />
       <Show when={app.data.projects.find((p) => p.id === app.ui.newWorktreeProjectId)}>
         {(project) => <NewWorktreeDialog project={project()} onClose={() => app.setUi('newWorktreeProjectId', null)} />}
       </Show>

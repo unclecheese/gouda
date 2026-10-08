@@ -7,7 +7,10 @@ import { canStartSession, endSession, startSession } from './sessions.ts'
 import { archiveWorktree } from './worktrees.ts'
 import type { ToolId } from './ui.ts'
 
-const TOOL_SHORTCUTS: Partial<Record<ToolId, string>> = { pr: '⌘⇧R', notes: '⌘⇧D', context: '⌘⇧X', editor: '⌘⇧E', database: '⌘⇧J' }
+const TOOL_SHORTCUTS: Partial<Record<ToolId, string>> = { editor: '⌘⇧E', database: '⌘⇧J' }
+
+/** Tools whose plugin contributes its own Open command. */
+const PLUGIN_OPENED: ReadonlySet<ToolId> = new Set(['pr', 'notes', 'context'])
 
 /** The shell's own palette commands: tools, sections, sessions and settings. */
 export function coreCommands(): Command<ShellContext>[] {
@@ -38,7 +41,7 @@ export function coreCommands(): Command<ShellContext>[] {
       when: (ctx) => ctx.session != null,
       run: (ctx) => endSession(ctx.app, ctx.session!.id),
     },
-    ...TOOLS.filter((tool) => tool.ready).map((tool): Command<ShellContext> => ({
+    ...TOOLS.filter((tool) => tool.ready && !PLUGIN_OPENED.has(tool.id)).map((tool): Command<ShellContext> => ({
       kind: 'action',
       id: `tool.${tool.id}`,
       title: `Open ${tool.label}`,
