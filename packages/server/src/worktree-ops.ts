@@ -88,14 +88,16 @@ export class WorktreeOps {
     }
   }
 
-  /** `origin` marks a new branch's worktree as made by something other than a person. */
+  /** `origin` marks the worktree as made by something other than a person. A kind it doesn't name makes a new branch. */
   async create(projectId: string, input: CreateInput, options: { origin?: WorktreeOrigin } = {}): Promise<Worktree> {
     const project = this.#projects.get(projectId)
-    if (input.kind === 'branch') return this.#createForBranch(project, input)
-    if (input.kind !== 'folder' && input.kind !== 'existing') return this.#createNew(project, input, options.origin)
-    const worktree = input.kind === 'folder' ? await this.#createFolder(project, input) : await this.#adopt(project, input)
-    this.#worktrees.created(worktree, null)
-    return worktree
+    if (input.kind === 'branch') return this.#createForBranch(project, input, options.origin)
+    if (input.kind === 'folder' || input.kind === 'existing') {
+      const worktree = input.kind === 'folder' ? await this.#createFolder(project, input, options.origin) : await this.#adopt(project, input, options.origin)
+      this.#track(worktree.id, Promise.resolve(), null)
+      return worktree
+    }
+    return this.#createNew(project, input, options.origin)
   }
 
   /**
@@ -119,21 +121,21 @@ export class WorktreeOps {
     return { status: 'failed', error: 'The worktree was still being created when Gouda stopped.' }
   }
 
-  async #createFolder(project: Project, input: CreateInput): Promise<Worktree> {
+  async #createFolder(project: Project, input: CreateInput, origin: WorktreeOrigin | undefined): Promise<Worktree> {
     if (this.#activeFolder(project.id)) {
       throw conflict('project_folder_in_use', 'This project already has a worktree in the project folder. Archive it first.')
     }
     const branch = (await this.#git.currentBranch(project.repoPath)) ?? project.defaultBranch
     const typed = typeof input.name === 'string' ? input.name.trim() : ''
-    return this.#worktrees.insert({ projectId: project.id, name: typed || branch, nameCustom: !!typed, branch, path: project.repoPath, isPrimary: true, provisioning: null })
+    return this.#worktrees.insert({ projectId: project.id, name: typed || branch, nameCustom: !!typed, branch, path: project.repoPath, isPrimary: true, provisioning: null, origin })
   }
 
-  async #adopt(project: Project, input: CreateInput): Promise<Worktree> {
+  async #adopt(project: Project, input: CreateInput, origin: WorktreeOrigin | undefined): Promise<Worktree> {
     const wanted = typeof input.path === 'string' ? canonical(input.path) : ''
     const free = (await this.#freeWorktrees(project)).find((w) => canonical(w.path) === wanted)
     if (!free) throw conflict('worktree_not_free', "That isn't a worktree of this repo that Gouda can adopt.")
     const typed = typeof input.name === 'string' ? input.name.trim() : ''
-    return this.#worktrees.insert({ projectId: project.id, name: typed || free.branch, nameCustom: !!typed, branch: free.branch, path: free.path, isPrimary: false, provisioning: null })
+    return this.#worktrees.insert({ projectId: project.id, name: typed || free.branch, nameCustom: !!typed, branch: free.branch, path: free.path, isPrimary: false, provisioning: null, origin })
   }
 
   async #freeWorktrees(project: Project): Promise<Array<{ path: string; branch: string }>> {
@@ -159,7 +161,7 @@ export class WorktreeOps {
     })
   }
 
-  async #createForBranch(project: Project, input: CreateInput): Promise<Worktree> {
+  async #createForBranch(project: Project, input: CreateInput, origin: WorktreeOrigin | undefined): Promise<Worktree> {
     const wanted = typeof input.branch === 'string' ? input.branch.trim() : ''
     const free = (await this.#freeBranches(project)).find((b) => b.branch === wanted)
     if (!free) throw conflict('branch_not_free', `${wanted || 'That branch'} already has a worktree, or doesn't exist.`)
@@ -172,6 +174,7 @@ export class WorktreeOps {
       path: worktreePath(project.repoPath, free.branch),
       isPrimary: false,
       provisioning: { status: 'running', log: '' },
+      origin,
     })
     this.#track(worktree.id, this.#provision(project, worktree, '', free.remote ? `${free.remote}/${free.branch}` : undefined), null)
     return worktree
