@@ -31,8 +31,8 @@ const SOURCES: Record<string, (payload: never, worktree: Worktree) => TriggerEve
 // After any of these, a different set of worktrees may have checks a trigger waits on.
 const REWATCH = new Set(['workflows:triggers-changed', 'projects:changed', 'worktrees:changed', 'github:prs', 'git:status'])
 
-/** The github plugin's watching of a worktree's pull request checks, which `checks-failed` triggers fire on. */
-export type ChecksWatch = { watchChecks(worktreeId: string): () => void }
+/** The github plugin's watching of a worktree's pull request checks, which `checks-failed` triggers fire on, and its polls of them. */
+export type ChecksWatch = { watchChecks(worktreeId: string): () => void; onChecksPoll(listener: () => void): () => void }
 
 export type TriggerServiceOptions = {
   ctx: Pick<ServiceContext, 'projects' | 'worktrees' | 'events'>
@@ -60,17 +60,23 @@ export class TriggerService {
     this.#options = options
   }
 
-  /** Listens for the events triggers fire on, and watches the checks they wait on. Returns the way to stop. */
+  /**
+   * Listens for the events triggers fire on, and watches the checks they wait on, looking again before
+   * each poll, since nothing says when a workflow file changes. Returns the way to stop.
+   */
   listen(): () => void {
+    const { checks } = this.#options
     const off = this.#options.ctx.events.subscribe((channel, payload) => {
       const source = SOURCES[channel]
       const event = source && this.#read(source, payload as { worktreeId: string })
       if (event) this.fire(event).catch((error: unknown) => console.error(error))
       if (REWATCH.has(channel)) this.#scheduleWatch()
     })
+    const offPoll = checks?.onChecksPoll(() => this.#refreshWatch(checks))
     this.#scheduleWatch()
     return () => {
       off()
+      offPoll?.()
       if (this.#rewatch) clearTimeout(this.#rewatch)
       for (const unwatch of this.#watching.values()) unwatch()
       this.#watching.clear()
@@ -92,12 +98,16 @@ export class TriggerService {
     if (!checks || this.#rewatch) return
     this.#rewatch = setTimeout(() => {
       this.#rewatch = null
-      try {
-        this.#watchChecks(checks)
-      } catch (error) {
-        console.error(error)
-      }
+      this.#refreshWatch(checks)
     }, 0)
+  }
+
+  #refreshWatch(checks: ChecksWatch): void {
+    try {
+      this.#watchChecks(checks)
+    } catch (error) {
+      console.error(error)
+    }
   }
 
   /** Watches the checks of each live, linked worktree with a switched-on `checks-failed` trigger for its branch, in a project that isn't paused. */

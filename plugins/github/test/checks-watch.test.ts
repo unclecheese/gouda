@@ -1,7 +1,9 @@
-import { afterEach, expect, test } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import { waitFor } from '@gouda/server/test/helpers.ts'
+import type { EventBus } from '@gouda/server/events.ts'
 import type { ChecksSettled } from '../src/contract.ts'
+import { CheckWatch } from '../src/server/check-watch.ts'
 import type { GitHubPlugin } from '../src/server/plugin.ts'
 import { bootGitHub, graphqlCalls, widgetsProject } from './support.ts'
 import { stubDetail, type StubContext } from './stub-github.ts'
@@ -103,4 +105,43 @@ test('a worktree without a pull request is watched without announcing anything',
   expect(t.settled()).toEqual([])
   unwatch()
   t.close()
+})
+
+test('a verdict already announced isn’t announced again when the worktree is watched again', async () => {
+  const t = await setup()
+  t.setChecks([checkRun('test', 'FAILURE')])
+  const unwatch = t.github.watchChecks(t.worktree.id)
+  await waitFor(async () => t.settled().length === 1)
+  unwatch()
+
+  const again = t.github.watchChecks(t.worktree.id)
+  expect(await t.pollsFor(80)).toBeGreaterThan(0)
+  expect(t.settled()).toHaveLength(1)
+  again()
+  t.close()
+})
+
+test('each poll tells those listening first, and starting twice, or again after stopping, polls on one timer', async () => {
+  vi.useFakeTimers()
+  try {
+    const reads: string[] = []
+    const ticks: number[] = []
+    const watch = new CheckWatch({ intervalMs: 10, read: async (worktreeId) => (reads.push(worktreeId), null) })
+    const events = { publish: () => {} } as unknown as EventBus
+    watch.onPoll(() => ticks.push(reads.length))
+    watch.start(events)
+    watch.start(events)
+    await watch.stop()
+    watch.start(events)
+    watch.watch('w1')
+    reads.length = 0
+    ticks.length = 0
+
+    await vi.advanceTimersByTimeAsync(50)
+
+    expect(reads).toHaveLength(5)
+    expect(ticks).toEqual([0, 1, 2, 3, 4])
+  } finally {
+    vi.useRealTimers()
+  }
 })

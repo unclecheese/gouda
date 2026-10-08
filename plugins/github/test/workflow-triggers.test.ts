@@ -65,6 +65,7 @@ async function setup(text = review(onPrOpened())) {
   return {
     worktree,
     file,
+    home,
     triggers: listed,
     /** Switches the review workflow's trigger at `position` in its file. */
     switchOn: async (position = 0, enabled = true) =>
@@ -272,4 +273,20 @@ test('checks are watched only on a linked worktree whose catalogue has a switche
 
   await t.switchOn(0, false)
   expect(await t.polls()).toBe(0)
+})
+
+test('a personal workflow’s checks-failed trigger is watched, and stops being watched once its file drops it, with nothing else said', async () => {
+  const t = await setup()
+  mkdirSync(join(t.home, '.gouda', 'workflows'), { recursive: true })
+  const personal = join(t.home, '.gouda', 'workflows', 'watch.toml')
+  writeFileSync(personal, review(onChecksFailed).replace('name = "Review"', 'name = "Watch"'))
+  t.checks(7, 'sha7', [checkRun('test', null, 'QUEUED')])
+  await t.open(7)
+  const watch = (await t.triggers()).triggers.find((trigger) => trigger.workflowId === 'user:watch')!
+  await env.svc.post(`/v1/worktrees/${t.worktree.id}/workflow-triggers`, { workflowId: 'user:watch', triggerId: watch.triggerId, enabled: true })
+  expect(await t.polls()).toBeGreaterThan(0)
+
+  writeFileSync(personal, review('').replace('name = "Review"', 'name = "Watch"'))
+
+  await waitFor(async () => (await t.polls()) === 0)
 })

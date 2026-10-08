@@ -51,6 +51,8 @@ export type GitHubPlugin = ServerPlugin & {
    * when its head commit's have all finished. Goes on until every watcher has stopped. Returns the way to stop.
    */
   watchChecks(worktreeId: string): () => void
+  /** Hears each read of the watched checks before it happens, so a watcher can change what it watches first. Returns the way to stop. */
+  onChecksPoll(listener: () => void): () => void
 }
 
 export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
@@ -85,6 +87,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       return pull ? checkStates(pull.checks, pull.pull?.headSha ?? null) : null
     },
     watchChecks: (worktreeId) => checkWatch.watch(worktreeId),
+    onChecksPoll: (listener) => checkWatch.onPoll(listener),
     init(ctx) {
       const client = new GitHubClient({
         apiBase: options.apiBase ?? 'https://api.github.com',

@@ -10,13 +10,14 @@ export type CheckWatchOptions = {
 /**
  * The worktrees whose pull request checks are watched, and by how many. Once started, each is read
  * when its first watcher arrives and then every interval, and each verdict on a head commit is
- * published once while it is watched.
+ * published once, however often the worktree stops and starts being watched.
  */
 export class CheckWatch {
   readonly #options: CheckWatchOptions
   readonly #watchers = new Map<string, number>()
   readonly #announced = new Map<string, string>()
   readonly #reading = new Map<string, Promise<void>>()
+  readonly #polls = new Set<() => void>()
   #events: EventBus | null = null
   #timer: ReturnType<typeof setInterval> | null = null
 
@@ -35,23 +36,31 @@ export class CheckWatch {
       const left = this.#watchers.get(worktreeId)! - 1
       if (left) return void this.#watchers.set(worktreeId, left)
       this.#watchers.delete(worktreeId)
-      this.#announced.delete(worktreeId)
     }
+  }
+
+  /** Hears each poll before it reads, so a watcher can start or stop watching first. Returns the way to stop. */
+  onPoll(listener: () => void): () => void {
+    this.#polls.add(listener)
+    return () => this.#polls.delete(listener)
   }
 
   start(events: EventBus): void {
     this.#events = events
-    this.#timer = setInterval(() => this.#readAll(), this.#options.intervalMs)
-    this.#readAll()
+    if (this.#timer) return
+    this.#timer = setInterval(() => this.#poll(), this.#options.intervalMs)
+    this.#poll()
   }
 
   async stop(): Promise<void> {
     if (this.#timer) clearInterval(this.#timer)
+    this.#timer = null
     this.#events = null
     await Promise.all(this.#reading.values())
   }
 
-  #readAll(): void {
+  #poll(): void {
+    for (const listener of this.#polls) listener()
     for (const worktreeId of this.#watchers.keys()) this.#read(worktreeId)
   }
 
