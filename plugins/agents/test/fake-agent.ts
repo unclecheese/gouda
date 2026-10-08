@@ -30,6 +30,10 @@
 //
 // Each new or loaded session's `_meta` and `mcpServers` are appended to starts.jsonl in FAKE_AGENT_STATE,
 // and each prompt's text to prompts.jsonl.
+//
+// FAKE_AGENT_USAGE, as JSON `{input, output, cachedRead?, cachedWrite?, cost}`, is what each turn that ends
+// spends. The tokens come back with the turn, and the cost as a usage update holding the session's running
+// total, the way Claude's adapter reports it. A loaded session's total carries on, as a resumed one's does.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Readable, Writable } from 'node:stream'
@@ -46,6 +50,12 @@ const recordStart = (method: 'new' | 'load', params: acp.NewSessionRequest | acp
 const recordPrompt = (sessionId: string, text: string) =>
   stateDir && appendFileSync(join(stateDir, 'prompts.jsonl'), `${JSON.stringify({ sessionId, text })}\n`)
 
+type TurnSpend = { input: number; output: number; cachedRead?: number; cachedWrite?: number; cost: number }
+const spend: TurnSpend | null = process.env.FAKE_AGENT_USAGE ? JSON.parse(process.env.FAKE_AGENT_USAGE) : null
+const costsPath = stateDir ? join(stateDir, 'costs.json') : null
+const loadCosts = (): Record<string, number> => (costsPath && existsSync(costsPath) ? JSON.parse(readFileSync(costsPath, 'utf8')) : {})
+const saveCosts = (costs: Record<string, number>) => costsPath && writeFileSync(costsPath, JSON.stringify(costs))
+
 class FakeAgent implements acp.Agent {
   readonly #conn: acp.AgentSideConnection
   readonly #sessions = load()
@@ -53,6 +63,8 @@ class FakeAgent implements acp.Agent {
   /** What a `slowjson` session gives when told to carry on. */
   readonly #later = new Map<string, string>()
   readonly #mcpServers = new Map<string, acp.McpServer[]>()
+  /** Each session's running cost in this process. */
+  readonly #costs = new Map<string, number>()
 
   constructor(conn: acp.AgentSideConnection) {
     this.#conn = conn
@@ -92,6 +104,8 @@ class FakeAgent implements acp.Agent {
       return {}
     }
     if (!(sessionId in this.#sessions)) throw acp.RequestError.resourceNotFound(sessionId)
+    const carried = loadCosts()[sessionId]
+    if (carried != null) this.#costs.set(sessionId, carried)
     return {}
   }
 
@@ -100,6 +114,25 @@ class FakeAgent implements acp.Agent {
   }
 
   async prompt(params: acp.PromptRequest): Promise<acp.PromptResponse> {
+    const response = await this.#turn(params)
+    if (!spend || response.stopReason === 'cancelled') return response
+    const { sessionId } = params
+    const cost = (this.#costs.get(sessionId) ?? 0) + spend.cost
+    this.#costs.set(sessionId, cost)
+    saveCosts({ ...loadCosts(), [sessionId]: cost })
+    await this.#update(sessionId, { sessionUpdate: 'usage_update', used: 1000, size: 200_000, cost: { amount: cost, currency: 'USD' } })
+    const cachedReadTokens = spend.cachedRead ?? 0
+    const cachedWriteTokens = spend.cachedWrite ?? 0
+    return {
+      ...response,
+      usage: {
+        inputTokens: spend.input, outputTokens: spend.output, cachedReadTokens, cachedWriteTokens,
+        totalTokens: spend.input + spend.output + cachedReadTokens + cachedWriteTokens,
+      },
+    }
+  }
+
+  async #turn(params: acp.PromptRequest): Promise<acp.PromptResponse> {
     const { sessionId } = params
     const text = params.prompt.map((b) => (b.type === 'text' ? b.text : '')).join('').trim()
     recordPrompt(sessionId, text)

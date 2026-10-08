@@ -97,6 +97,8 @@ export type BootOptions = {
   agents?: boolean
   /** What the fake agent's sessions are told about the worktree. */
   sections?: ContextSection[]
+  /** The fake agent's environment, such as FAKE_AGENT_USAGE. */
+  agentEnv?: Record<string, string>
   /** More of the workflows plugin's options. */
   options?: Omit<WorkflowsPluginOptions, 'home' | 'agents'>
   /** Registers more kinds, and returns plugins to boot before the workflows plugin. */
@@ -118,7 +120,7 @@ export async function boot(options: BootOptions = {}) {
   let svc: TestService
   let agentState: string | undefined
   if (options.agents) {
-    const booted = await bootWithAgents({ dataDir: options.dataDir, sections: options.sections, plugins: (agents) => make(agents) })
+    const booted = await bootWithAgents({ dataDir: options.dataDir, sections: options.sections, agentEnv: options.agentEnv, plugins: (agents) => make(agents) })
     svc = booted.svc
     agentState = booted.agentState
   } else {

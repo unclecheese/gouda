@@ -1,3 +1,4 @@
+import type { Usage } from '@gouda/protocol/domain.ts'
 import type { EventBus } from '@gouda/server/events.ts'
 import type { WorkflowNotice, WorkflowRun, WorkflowRunChanged, WorkflowStep, WorkflowStepChanged, WorkflowStepEventMessage, WorkflowStepStatus } from '../../contract.ts'
 import { LIVE_RUN } from '../../statuses.ts'
@@ -77,6 +78,11 @@ export class RunState {
       this.#events.publish('workflows:step-changed', { runId: before.runId, stepId: before.stepId, status: patch.status! } satisfies WorkflowStepChanged)
     }
     return true
+  }
+
+  /** Adds what a turn spent to a step and its run. Nothing hears of it until the step's status next moves. */
+  spend(runId: string, stepRowId: string, usage: Usage): void {
+    this.#store.spend(runId, stepRowId, usage)
   }
 
   notify(notice: WorkflowNotice): void {

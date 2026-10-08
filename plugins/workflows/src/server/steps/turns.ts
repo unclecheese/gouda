@@ -23,6 +23,13 @@ export function turnRequest(ctx: StepHandlerContext, request: Pick<TurnRequest, 
   }
 }
 
+/** Runs a turn for the step and records what it spent against the step, however the turn ended. */
+export async function takeTurn(agents: StepTurns, ctx: StepHandlerContext, request: Pick<TurnRequest, 'prompt'> & Partial<TurnRequest>): Promise<TurnResult> {
+  const turn = await agents.executeTurn(turnRequest(ctx, request))
+  ctx.recordUsage(turn.usage)
+  return turn
+}
+
 /** A turn that didn't end ok, as the step's outcome. */
 export const failedTurn = (turn: TurnResult): StepHandlerOutcome =>
   turn.status === 'cancelled'

@@ -1,4 +1,5 @@
 // The definition format and the wire shapes the service and renderer share.
+import type { Usage } from '@gouda/protocol/domain.ts'
 
 export type WorkflowPosture = 'gated' | 'autonomous'
 
@@ -28,6 +29,24 @@ export type WorkflowBinding = (
   | { item: string }
   | { event: string }
 ) & { fallback?: JsonValue; as?: 'text' | 'json-text' }
+
+/** How an `if` comparison weighs its sides. `missing` and `present` look at the left side alone. */
+export type ConditionOperator = 'eq' | 'ne' | 'lt' | 'lte' | 'gt' | 'gte' | 'contains' | 'in' | 'missing' | 'present'
+
+/** An `if` step's condition: every condition, any condition, or one comparison. Nothing is coerced. */
+export type WorkflowCondition =
+  | { all: WorkflowCondition[] }
+  | { any: WorkflowCondition[] }
+  | { left: WorkflowBinding; op: ConditionOperator; right?: WorkflowBinding }
+
+/** One side of a comparison an `if` made: where it read, null for a literal, and the value, absent when it was missing. */
+export type ConditionOperand = { from: string | null; value?: JsonValue }
+
+/** A comparison an `if` made. Comparisons a group didn't need aren't made. */
+export type ConditionCheck = { op: ConditionOperator; left: ConditionOperand; right?: ConditionOperand; matched: boolean }
+
+/** An `if` step's structured output. `verdict` names the branch it took. */
+export type IfOutput = { matched: boolean; verdict: 'true' | 'otherwise'; checks: ConditionCheck[] }
 
 /** `[[outputs]]`: a value the run promises when it ends, read from a step's structured output and checked against `schema`. */
 export type WorkflowOutput = {
@@ -75,6 +94,7 @@ export type WorkflowStepDef = {
   policy?: string
   maxIterations?: number
   branches?: Record<string, string>
+  condition?: WorkflowCondition
   // A contributed kind's own configuration, straight off the file's `[steps.with]` table. The host
   // never looks inside it beyond the checks its `describe` states.
   with?: Record<string, unknown>
@@ -144,7 +164,7 @@ export type StepField = {
   templates?: boolean
 }
 
-export type StepBodyHint = 'command' | 'query' | 'agent' | 'gate' | 'output'
+export type StepBodyHint = 'command' | 'query' | 'agent' | 'gate' | 'condition' | 'output'
 
 export type StepKindDescription = {
   label: string
@@ -152,6 +172,8 @@ export type StepKindDescription = {
   icon: string
   /** True for a kind that runs an agent, and so may take `inputs`. */
   runsAgent?: boolean
+  /** True for a kind that waits on something other than this machine, or does next to nothing, so it takes no slot. */
+  slotless?: boolean
   /** How the renderer draws the step's detail. Without one it shows the step's output. */
   body?: StepBodyHint
   fields: StepField[]
@@ -175,6 +197,8 @@ export type WorkflowRun = {
   /** Present when a trigger started the run. */
   trigger?: WorkflowRunTrigger
   error: string | null
+  /** What every Claude turn in the run has spent. */
+  usage: Usage
   createdAt: number
   updatedAt: number
 }
@@ -194,6 +218,8 @@ export type WorkflowStep = {
   sessionId: string | null
   iteration: number
   error: string | null
+  /** What the step's Claude turns have spent, across every attempt. */
+  usage: Usage
   createdAt: number
   updatedAt: number
 }
@@ -272,6 +298,8 @@ export type StepHandlerContext = {
   checkpoint(progress: { iteration?: number; sessionId?: string }): void
   /** Tells the person the step is waiting on them, the way a gate does, such as when Claude asks permission. */
   needsYou(): void
+  /** Adds what a Claude turn spent to the step and its run. */
+  recordUsage(usage: Usage): void
 }
 
 type StepHandlerData = {
