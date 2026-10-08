@@ -6,7 +6,7 @@ import { workflowEdges } from '../../workflow-edges.ts'
 import type { StepKindEntry } from '../kinds.ts'
 import { collectOutputs } from '../outputs.ts'
 import { StepExecution } from '../steps/execution.ts'
-import type { NewRun, RunRecord, WorkflowGraph, WorkflowStore } from '../store.ts'
+import { runShown, type NewRun, type RunRecord, type WorkflowGraph, type WorkflowStore } from '../store.ts'
 import { ChildRuns, type NewChildRun } from './children.ts'
 import type { Handoffs } from './handoffs.ts'
 import { reconcileRuns } from './recovery.ts'
@@ -164,8 +164,7 @@ export class WorkflowRunner {
   detail(runId: string): WorkflowRunDetail | undefined {
     const run = this.state.run(runId)
     if (!run) return undefined
-    const { parentRunId: _parent, parentStepId: _step, rootRunId: _root, invocationKey: _key, graph: _graph, ...shown } = run
-    return { ...shown, steps: this.state.steps(runId), parent: this.children.parent(run), children: this.children.children(runId) }
+    return { ...runShown(run), steps: this.state.steps(runId), parent: this.children.parent(run), children: this.children.children(runId) }
   }
 
   /** One pass over the graph: start everything whose predecessors are settled, then return. */
