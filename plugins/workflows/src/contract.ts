@@ -67,7 +67,7 @@ export type WorkflowBudget = {
 }
 
 /** What starts a workflow on its own, as a `[[triggers]]` table names it. */
-export type WorkflowTriggerOn = 'pr-opened'
+export type WorkflowTriggerOn = 'checks-failed' | 'pr-opened'
 
 /**
  * `[[triggers]]`: starts the workflow when `on` happens in a worktree whose branch matches one of
