@@ -90,7 +90,8 @@ export function workflowRoutes(ctx: ServiceContext, { kinds, runner, drafts, hom
     const worktree = ctx.worktrees.get(c.req.param('id'))
     const { instruction, toml } = writeInput(await c.req.json().catch(() => ({})))
     const name = toml == null ? sources.read(worktree, ref).definition?.name : undefined
-    const others = readWorkflowFiles(worktree.path, home, validationCatalog(kinds)).workflows.filter((workflow) => workflow.id !== `${ref.layer}:${ref.file}`)
+    // A repo file that shadows the personal file being edited is that workflow, not another.
+    const others = readWorkflowFiles(worktree.path, home, validationCatalog(kinds)).workflows.filter((workflow) => workflow.file !== ref.file)
     try {
       return c.json(await writeWithClaude({
         generate: claude,
