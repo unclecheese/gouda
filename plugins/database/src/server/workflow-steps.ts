@@ -3,10 +3,11 @@
 // step's rows end up in the next step's prompt.
 import { cancelledOutcome, type StepField, type StepHandlerContext, type StepHandlerOutcome, type StepKindContribution, type StepValidator } from '@gouda/plugin-workflows/contract.ts'
 import type { Worktree } from '@gouda/protocol/domain.ts'
+import type { ClaudeGenerator } from '@gouda/server/claude.ts'
 import type { WorktreeStore } from '@gouda/server/worktrees.ts'
 import { connectionUrl } from './connection-url.ts'
 import { errorMessage, SYNTAX_ERROR, type DatabaseEngine } from './engine.ts'
-import { stripSqlFences, systemPrompt, type SqlGenerator } from './generate.ts'
+import { stripSqlFences, systemPrompt } from './generate.ts'
 import { readSchema } from './schema.ts'
 import type { DatabaseStore } from './store.ts'
 
@@ -15,7 +16,7 @@ export const MAX_STEP_ROWS = 200
 type QueryConfig = { savedQuery?: unknown; sql?: unknown; maxRows?: unknown }
 type GenerateConfig = { prompt?: unknown; maxRows?: unknown }
 
-export type DatabaseStepServices = { worktrees: WorktreeStore; engine: DatabaseEngine; store: DatabaseStore; env: NodeJS.ProcessEnv; generate: SqlGenerator }
+export type DatabaseStepServices = { worktrees: WorktreeStore; engine: DatabaseEngine; store: DatabaseStore; env: NodeJS.ProcessEnv; generate: ClaudeGenerator }
 
 const MAX_ROWS_FIELD: StepField = { id: 'maxRows', label: 'Row cap', type: 'number', min: 1, max: MAX_STEP_ROWS, hint: `Defaults to ${MAX_STEP_ROWS}, which is also the ceiling.` }
 
@@ -140,7 +141,7 @@ export function generateStep(services: () => DatabaseStepServices | null): StepK
       ctx.emit({ at: Date.now(), event: { type: 'progress', text: 'Writing the SQL' } })
       let reply: string
       try {
-        reply = await generate({ system: systemPrompt(schema, settings.schemaNotes, []), prompt: text((ctx.def.with as GenerateConfig | undefined)?.prompt), cwd: worktree.path, signal: ctx.signal })
+        reply = (await generate({ system: systemPrompt(schema, settings.schemaNotes, []), prompt: text((ctx.def.with as GenerateConfig | undefined)?.prompt), cwd: worktree.path, signal: ctx.signal })).text
       } catch (error) {
         if (ctx.signal.aborted) return cancelledOutcome
         return { status: 'failed', error: `Claude couldn't write the SQL: ${messageOf(error)}` }

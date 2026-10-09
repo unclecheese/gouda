@@ -1,0 +1,166 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { expect, test } from 'vitest'
+import type { ClaudeRequest } from '@gouda/server/claude.ts'
+import { MAX_CLAUDE_INSTRUCTION, type WorkflowCheck, type WorkflowSource, type WrittenByClaude } from '../src/contract.ts'
+import { EXAMPLE_WORKFLOW } from '../src/server/claude.ts'
+import { boot as bootService, flow } from './support.ts'
+
+const USAGE = { inputTokens: 12_000, cacheReadTokens: 3000, outputTokens: 800, costUsd: 0.05, turns: 1 }
+
+const TRIAGE = `format_version = 1
+name = "Triage PRs"
+
+[[steps]]
+id = "read"
+prompt = "Read the PR"
+
+[[steps]]
+id = "label"
+prompt = "Label it: \${steps.read.output}"
+inputs = "template"
+`
+
+const FIX_TEST = flow('Fix a test', '[[inputs]]\nname = "test"\nrequired = true\n[[inputs]]\nname = "tries"\nschema_json = \'{"type":"number"}\'\n[[steps]]\nid = "fix"\nprompt = "Fix ${inputs.test}"\n')
+
+const fenced = (toml: string, before = 'Here it is.') => `${before}\n\n\`\`\`toml\n${toml}\`\`\`\n`
+
+/** A service whose Claude answers each question with the next of `answers`, keeping the questions. */
+async function boot(...answers: Array<string | Error>) {
+  const requests: ClaudeRequest[] = []
+  const booted = await bootService({
+    options: {
+      claude: async (request) => {
+        requests.push(request)
+        const answer = answers.shift()
+        if (answer === undefined) throw new Error('No more answers.')
+        if (answer instanceof Error) throw answer
+        return { text: answer, usage: USAGE }
+      },
+    },
+  })
+  const { svc, worktree } = booted
+  const ask = (file: string, body: unknown) => svc.post(`/v1/worktrees/${worktree.id}/workflow-files/repo/${file}/claude`, body)
+  const create = async (name: string) => (await svc.post(`/v1/worktrees/${worktree.id}/workflow-files`, { layer: 'repo', name })).body as WorkflowSource
+  return { ...booted, requests, ask, create }
+}
+
+test('Claude writes a new workflow from a description, told the format, every step kind with its fields, and the project’s other workflows', async () => {
+  const { worktree, write, requests, ask, create } = await boot(fenced(TRIAGE))
+  write('fix-test', FIX_TEST)
+  const created = await create('Triage PRs')
+
+  const res = await ask('triage-prs', { instruction: '  Read each new PR and label it.\n' })
+
+  expect(res.status).toBe(200)
+  const written = res.body as WrittenByClaude
+  expect(written).toMatchObject({ toml: TRIAGE, problems: [], usage: USAGE, attempts: 1 })
+  expect(written.definition).toMatchObject({ name: 'Triage PRs', steps: [{ id: 'read' }, { id: 'label' }] })
+  expect(requests).toHaveLength(1)
+  const [request] = requests
+  expect(request!.cwd).toBe(worktree.path)
+  expect(request!.prompt).toBe('Write a new workflow called "Triage PRs" that does this:\n\nRead each new PR and label it.')
+  expect(request!.system).toContain('Answer with the whole workflow file in exactly one fenced code block marked toml, and nothing else.')
+  expect(request!.system).toContain('{ step = "<id>", pointer = "/field" }')
+  expect(request!.system).toContain('### agent: Ask an agent\nRun one agent turn and hand its answer to the steps that wait on it. It runs an agent. It can work apart.')
+  expect(request!.system).toContain('- schema_json (text): Result schema. JSON Schema.')
+  expect(request!.system).toContain('- item_key (text): Item key.')
+  expect(request!.system).toContain('- max_iterations (number): Iteration ceiling. Defaults to 3. Never more than 8. From 1 to 8.')
+  expect(request!.system).toContain('### test:scripted: Scripted\nDoes what its with table says.\nOutput: What it said.\nKeys in [steps.with]:\n- say (text): Say.')
+  expect(request!.system).toContain('- fix-test ("Fix a test"): inputs test (string, required), tries (number); no outputs')
+  expect(request!.system).not.toContain('- triage-prs')
+  // Nothing is written until the editor applies it and saves.
+  expect(readFileSync(join(worktree.path, '.gouda', 'workflows', 'triage-prs.toml'), 'utf8')).toBe(created.text)
+})
+
+test('Revise sends the TOML it’s given with the instruction', async () => {
+  const { write, requests, ask } = await boot(fenced(TRIAGE))
+  write('triage', flow('Triage', '[[steps]]\nid = "read"\n'))
+
+  const res = await ask('triage', { instruction: 'Label it too.', toml: 'format_version = 1\nname = "Triage"\n# unsaved\n[[steps]]\nid = "read"' })
+
+  expect(res.status).toBe(200)
+  expect(requests[0]!.prompt).toBe(
+    'This is the workflow now:\n\n```toml\nformat_version = 1\nname = "Triage"\n# unsaved\n[[steps]]\nid = "read"\n```\n\nRevise it as follows, and answer with the whole revised file:\n\nLabel it too.',
+  )
+})
+
+test('what’s wrong with an answer goes back to Claude with the answer, until it gets the workflow right', async () => {
+  const unparsed = 'format_version = 1\nname = "Triage PRs"\n[[steps]\nid = "read"\n'
+  const lost = flow('Triage PRs', '[[steps]]\nid = "read"\nafter = ["nowhere"]\n')
+  const { requests, ask, create } = await boot(
+    `${fenced(TRIAGE, 'One:')}${fenced(TRIAGE, 'Two:')}`,
+    'I would read the PR first.',
+    fenced(unparsed),
+    fenced(lost),
+  )
+  await create('Triage PRs')
+
+  const res = await ask('triage-prs', { instruction: 'Read each new PR.' })
+
+  expect(res.status).toBe(200)
+  const written = res.body as WrittenByClaude
+  expect(written.attempts).toBe(4)
+  expect(written.toml).toBe(lost)
+  expect(written.problems).toEqual([expect.stringContaining('nowhere')])
+  expect(written.definition).toMatchObject({ name: 'Triage PRs' })
+  expect(written.usage).toEqual({ inputTokens: 48_000, cacheReadTokens: 12_000, outputTokens: 3200, costUsd: 0.2, turns: 4 })
+
+  const asked = 'Write a new workflow called "Triage PRs" that does this:\n\nRead each new PR.'
+  expect(requests.map((request) => request.prompt.startsWith(`${asked}\n\nYour last answer was:\n\n`))).toEqual([false, true, true, true])
+  expect(requests[1]!.prompt).toContain(`\`\`\`toml\n${TRIAGE}\`\`\`\n\nRepair these exact problems, and answer with the whole corrected file:\n\n- The answer has 2 fenced blocks. Put the whole workflow in one.`)
+  expect(requests[2]!.prompt).toContain('```toml\nI would read the PR first.\n```\n\nRepair these exact problems, and answer with the whole corrected file:\n\n- The answer has no fenced TOML block. Put the whole workflow in one ```toml block.')
+  expect(requests[3]!.prompt).toContain(`\`\`\`toml\n${unparsed}\`\`\`\n\nRepair these exact problems`)
+  expect(requests[3]!.prompt).toMatch(/\n- .*Invalid TOML/)
+  // Each repair asks about the request and the last answer alone.
+  expect(requests[3]!.prompt).not.toContain('I would read the PR first.')
+})
+
+test('a fixed answer ends the repairs early, and every attempt’s spend is added up', async () => {
+  const { ask, requests, create } = await boot(fenced(flow('Triage PRs', '[[steps]]\nid = "read"\nafter = ["nowhere"]\n')), fenced(TRIAGE))
+  await create('Triage PRs')
+
+  const written = (await ask('triage-prs', { instruction: 'Read each new PR.' })).body as WrittenByClaude
+
+  expect(written).toMatchObject({ toml: TRIAGE, problems: [], attempts: 2, usage: { costUsd: 0.1, turns: 2 } })
+  expect(requests).toHaveLength(2)
+})
+
+test('an answer that never parses comes back with no definition', async () => {
+  const { ask, create } = await boot('No.', 'No.', 'No.', 'Still no.')
+  await create('Triage PRs')
+
+  const written = (await ask('triage-prs', { instruction: 'Read each new PR.' })).body as WrittenByClaude
+
+  expect(written).toMatchObject({ toml: 'Still no.', definition: null, attempts: 4 })
+  expect(written.problems).toEqual(['The answer has no fenced TOML block. Put the whole workflow in one ```toml block.'])
+})
+
+test('Claude’s failure comes back as the reason, and an instruction that’s blank, too long or not text is refused', async () => {
+  const { ask, create, write } = await boot(new Error("The Claude CLI at /nowhere/claude wasn't found. Check the path in Settings."))
+  await create('Triage PRs')
+  write('triage', flow('Triage', '[[steps]]\nid = "read"\n'))
+
+  const failed = await ask('triage-prs', { instruction: 'Read each new PR.' })
+  expect(failed.status).toBe(502)
+  expect(failed.body).toEqual({ error: 'claude_failed', message: "The Claude CLI at /nowhere/claude wasn't found. Check the path in Settings." })
+
+  for (const [body, code] of [
+    [{ instruction: '   ' }, 'invalid_instruction'],
+    [{}, 'invalid_instruction'],
+    [{ instruction: 'x'.repeat(MAX_CLAUDE_INSTRUCTION + 1) }, 'too_long'],
+    [{ instruction: 'Label it.', toml: 42 }, 'invalid_body'],
+  ] as const) {
+    const res = await ask('triage', body)
+    expect(res.status).toBe(400)
+    expect((res.body as { error: string }).error).toBe(code)
+  }
+  expect((await ask('gone', { instruction: 'Write it.' })).status).toBe(404)
+})
+
+test('the example the format reference shows Claude is a workflow that checks out', async () => {
+  const { svc, worktree } = await boot()
+  const check = (await svc.post(`/v1/worktrees/${worktree.id}/workflow-files/repo/example/validate`, { text: EXAMPLE_WORKFLOW })).body as WorkflowCheck
+  expect(check.problems).toEqual([])
+  expect(check.definition?.steps.map((step) => step.kind)).toEqual(['agent', 'if', 'agent', 'agent', 'gate-human'])
+})

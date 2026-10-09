@@ -198,6 +198,17 @@ export type SaveWorkflowDraft = { baseHash: string; base: WorkflowDef | null; de
 /** `GET …/workflow-files/:layer/:file/draft`, null when there's none. A repo file's draft is its worktree's; a personal file's is every worktree's. */
 export type WorkflowDraft = SaveWorkflowDraft & { updatedAt: number }
 
+export const MAX_CLAUDE_INSTRUCTION = 4000
+
+/** `POST …/workflow-files/:layer/:file/claude`: what Claude should write. With `toml`, it revises that text; without, it writes the file afresh. */
+export type WriteWithClaude = { instruction: string; toml?: string }
+
+/**
+ * What Claude wrote, as its last attempt left it: the TOML, the definition read from it (null when it
+ * doesn't parse), what's still wrong with it, what every attempt cost together, and how many there were.
+ */
+export type WrittenByClaude = { toml: string; definition: WorkflowDef | null; problems: string[]; usage: Usage; attempts: number }
+
 export type StepValidationContext = {
   label: string
   index: number

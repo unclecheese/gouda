@@ -5,20 +5,22 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'vitest
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import type { WorkflowCatalog, WorkflowListing, WorkflowRunDetail } from '@gouda/plugin-workflows/contract.ts'
 import { workflowsPlugin } from '@gouda/plugin-workflows/server/plugin.ts'
+import type { ClaudeGenerator, ClaudeRequest } from '@gouda/server/claude.ts'
 import { waitFor } from '@gouda/server/test/helpers.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
-import type { SqlGenerator, SqlRequest } from '../src/server/generate.ts'
 import { databasePlugin } from '../src/server/plugin.ts'
 import { MAX_STEP_ROWS } from '../src/server/workflow-steps.ts'
 import { startPostgres, type TestPostgres } from './postgres.ts'
 import { primaryWorktree, testEnv } from './support.ts'
 
+const USAGE = { inputTokens: 900, cacheReadTokens: 0, outputTokens: 40, costUsd: 0.01, turns: 1 }
+
 let pg: TestPostgres
 let svc: TestService
 let worktree: Worktree
 let home: string
-let requests: SqlRequest[]
-let reply: SqlGenerator
+let requests: ClaudeRequest[]
+let reply: (request: ClaudeRequest) => Promise<string>
 beforeAll(async () => {
   pg = await startPostgres()
 })
@@ -29,9 +31,9 @@ beforeEach(async () => {
   requests = []
   reply = async () => 'SELECT 1;'
   const workflows = workflowsPlugin({ home })
-  const generate: SqlGenerator = (request) => {
+  const generate: ClaudeGenerator = async (request) => {
     requests.push(request)
-    return reply(request)
+    return { text: await reply(request), usage: USAGE }
   }
   svc = await bootService({ plugins: [databasePlugin({ workflows, generate }), workflows], env: testEnv({ DATABASE_URL: pg.url }) })
   ;({ worktree } = await primaryWorktree(svc))
