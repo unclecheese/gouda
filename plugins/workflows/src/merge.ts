@@ -23,8 +23,20 @@ function weave(into: string[], from: string[], added: Set<string>): string[] {
   return order
 }
 
+/** The steps with a missing `after` written out as the step declared before it, each one that was noted in `implicit`. */
+function resolved(steps: WorkflowStepDef[], implicit: WeakSet<WorkflowStepDef>): WorkflowStepDef[] {
+  return steps.map((step, i) => {
+    if (step.after) return step
+    const written = { ...step, after: i > 0 ? [steps[i - 1]!.id] : [] }
+    implicit.add(written)
+    return written
+  })
+}
+
 function mergeSteps(base: WorkflowStepDef[], mine: WorkflowStepDef[], theirs: WorkflowStepDef[]): WorkflowStepDef[] {
-  const byId = (steps: WorkflowStepDef[]) => new Map(steps.map((step) => [step.id, step]))
+  // Every side's `after` is written out before anything moves, so a step never comes to wait on whatever lands before it.
+  const implicit = new WeakSet<WorkflowStepDef>()
+  const byId = (steps: WorkflowStepDef[]) => new Map(resolved(steps, implicit).map((step) => [step.id, step]))
   const [b, m, t] = [byId(base), byId(mine), byId(theirs)]
   const [baseIds, mineIds, theirIds] = [base, mine, theirs].map((steps) => steps.map((step) => step.id)) as [string[], string[], string[]]
   // A reorder only theirs made is kept; otherwise mine's order stands. The other side's steps are woven in.
@@ -32,9 +44,15 @@ function mergeSteps(base: WorkflowStepDef[], mine: WorkflowStepDef[], theirs: Wo
   const theirsLead = reordered(baseIds, theirIds, everywhere) && !reordered(baseIds, mineIds, everywhere)
   const [lead, follow] = theirsLead ? [theirIds, mineIds] : [mineIds, theirIds]
   const order = weave(lead, follow, new Set(follow.filter((id) => !lead.includes(id))))
-  return order.flatMap((id) => {
+  const steps = order.flatMap((id) => {
     const merged = b.has(id) ? pick(b.get(id), m.get(id), t.get(id)) : (m.get(id) ?? t.get(id))
     return merged ? [merged] : []
+  })
+  // A step that left `after` to its place does again wherever its place still says the same.
+  return steps.map((step, i) => {
+    if (!implicit.has(step) || !same(step.after, i > 0 ? [steps[i - 1]!.id] : [])) return step
+    const { after: _, ...rest } = step
+    return rest
   })
 }
 
