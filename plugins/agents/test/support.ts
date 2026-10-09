@@ -8,7 +8,7 @@ import { addProject, waitFor } from '@gouda/server/test/helpers.ts'
 import { initRepo } from '@gouda/server/test/repos.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
 import type { McpServer } from '@agentclientprotocol/sdk'
-import type { AgentEventRecord, AgentToolCall } from '../src/contract/events.ts'
+import type { AgentEvent, AgentEventRecord, AgentToolCall } from '../src/contract/events.ts'
 import { agentsPlugin, type AgentsPlugin } from '../src/server/plugin.ts'
 import type { ExternalSession } from '../src/contract/external.ts'
 import type { ContextSection } from '../src/server/context.ts'
@@ -105,6 +105,28 @@ export async function callTool(svc: TestService, sessionId: string, tool: string
   const call = events.flatMap((e) => (e.type === 'tool' ? [e.tool] : [])).at(-1)
   if (!call) throw new Error(`The turn made no tool call: ${JSON.stringify(events.at(-1))}`)
   return call
+}
+
+export type PermissionRequest = Extract<AgentEvent, { type: 'request' }>
+
+/**
+ * Has the fake agent call one of Gouda's tools that Claude must ask about, answers the permission
+ * request it makes with `optionId`, and returns the request and the call as the transcript shows them.
+ */
+export async function callAskedTool(svc: TestService, sessionId: string, tool: string, input: object, optionId: string): Promise<{ request: PermissionRequest; call: AgentToolCall }> {
+  const before = (await transcript(svc, sessionId)).length
+  await prompt(svc, sessionId, `mcp:${tool} ${JSON.stringify(input)}`)
+  const request = await waitFor(async () =>
+    (await transcript(svc, sessionId)).slice(before).find((e): e is PermissionRequest => e.type === 'request' && e.kind === 'permission'))
+  const answered = await svc.post(`/v1/sessions/${sessionId}/requests/${request.requestId}`, { optionId })
+  if (answered.status !== 204) throw new Error(JSON.stringify(answered.body))
+  const events = await waitFor(async () => {
+    const after = (await transcript(svc, sessionId)).slice(before)
+    return after.some((e) => e.type === 'turn_completed' || e.type === 'error') && after
+  })
+  const call = events.flatMap((e) => (e.type === 'tool' ? [e.tool] : [])).at(-1)
+  if (!call) throw new Error(`The turn made no tool call: ${JSON.stringify(events.at(-1))}`)
+  return { request, call }
 }
 
 /** The URL and bearer token the fake agent was last given for Gouda's MCP server. */

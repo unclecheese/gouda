@@ -21,7 +21,8 @@
 //   costs <n>        reports the session's running cost <n> times in the turn, a cent and a thousand tokens of context more each time
 //   mcp:<tool> <json> calls <tool> on the session's `gouda` MCP server with <json> as its input, as a real MCP
 //                    client over HTTP with the token it was given, and reports the call as a tool row the way
-//                    Claude's adapter does
+//                    Claude's adapter does. A tool the session's `allowedTools` leaves out asks permission first,
+//                    and "Always Allow" lets it through unasked for the rest of the session
 //
 // Only the first line of an echo or json argument counts, so material sent after the prompt doesn't come back.
 // A prompt starting "Your turn ended" is a caller telling Claude to carry on.
@@ -67,6 +68,8 @@ class FakeAgent implements acp.Agent {
   /** What a `slowjson` session gives when told to carry on. */
   readonly #later = new Map<string, string>()
   readonly #mcpServers = new Map<string, acp.McpServer[]>()
+  /** The tools each session may call without asking, wildcards included. */
+  readonly #allowed = new Map<string, string[]>()
   /** Each session's running cost in this process. */
   readonly #costs = new Map<string, number>()
 
@@ -86,6 +89,7 @@ class FakeAgent implements acp.Agent {
     recordStart('new', params)
     const sessionId = `fake-${Math.random().toString(16).slice(2)}`
     this.#mcpServers.set(sessionId, params.mcpServers)
+    this.#allow(sessionId, params)
     this.#sessions[sessionId] = 0
     save(this.#sessions)
     await this.#say(sessionId, `cwd=${params.cwd}`, 'boot')
@@ -97,6 +101,7 @@ class FakeAgent implements acp.Agent {
     const { sessionId } = params
     recordStart('load', params)
     this.#mcpServers.set(sessionId, params.mcpServers)
+    this.#allow(sessionId, params)
     if (sessionId.startsWith('ext-')) {
       const update = (u: acp.SessionNotification['update']) => this.#conn.sessionUpdate({ sessionId, update: u })
       await update({ sessionUpdate: 'user_message_chunk', messageId: 'u1', content: { type: 'text', text: 'Fix the ' } })
@@ -303,14 +308,38 @@ class FakeAgent implements acp.Agent {
     }
   }
 
+  #allow(sessionId: string, params: acp.NewSessionRequest | acp.LoadSessionRequest): void {
+    const meta = params._meta as { claudeCode?: { options?: { allowedTools?: string[] } } } | undefined
+    this.#allowed.set(sessionId, meta?.claudeCode?.options?.allowedTools ?? [])
+  }
+
+  #mayCall(sessionId: string, name: string): boolean {
+    return (this.#allowed.get(sessionId) ?? []).some((rule) => (rule.endsWith('*') ? name.startsWith(rule.slice(0, -1)) : name === rule))
+  }
+
   async #callGouda(sessionId: string, tool: string, input: string): Promise<void> {
     const toolCallId = `mcp-${Math.random().toString(16).slice(2)}`
     const args = input.trim() ? JSON.parse(input) : {}
-    await this.#update(sessionId, { sessionUpdate: 'tool_call', toolCallId, title: `mcp__gouda__${tool}`, kind: 'other', status: 'pending', rawInput: args })
+    const name = `mcp__gouda__${tool}`
+    await this.#update(sessionId, { sessionUpdate: 'tool_call', toolCallId, title: name, kind: 'other', status: 'pending', rawInput: args })
     const report = (status: 'completed' | 'failed', text: string) =>
       this.#update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId, status, content: [{ type: 'content', content: { type: 'text', text } }] })
     const server = this.#mcpServers.get(sessionId)?.find((s) => s.name === 'gouda')
     if (!server || !('url' in server) || !('headers' in server)) return report('failed', 'No gouda MCP server.')
+    if (!this.#mayCall(sessionId, name)) {
+      const res = await this.#conn.requestPermission({
+        sessionId,
+        toolCall: { toolCallId, title: name, kind: 'other', rawInput: args },
+        options: [
+          { optionId: 'allow_always', name: 'Always Allow', kind: 'allow_always' },
+          { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+          { optionId: 'reject', name: 'Reject', kind: 'reject_once' },
+        ],
+      })
+      const chosen = res.outcome.outcome === 'selected' ? res.outcome.optionId : null
+      if (chosen === 'allow_always') this.#allowed.get(sessionId)?.push(name)
+      if (chosen !== 'allow' && chosen !== 'allow_always') return report('failed', 'The user declined this tool call.')
+    }
     const client = new Client({ name: 'fake-agent', version: '0.0.0' })
     const headers = Object.fromEntries(server.headers.map((h) => [h.name, h.value]))
     try {

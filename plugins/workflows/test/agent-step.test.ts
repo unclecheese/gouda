@@ -204,7 +204,7 @@ test('an agent step’s Claude reads the worktree’s context through Gouda’s 
 
   const run = await settled(await start('repo:look'))
 
-  expect(sessionStarts(agentState).map((s) => [s.meta?.claudeCode?.options?.allowedTools, s.mcpServers.map((m) => m.name)])).toEqual([[['mcp__gouda__*'], ['gouda']]])
+  expect(sessionStarts(agentState).map((s) => [s.meta?.claudeCode?.options?.allowedTools, s.mcpServers.map((m) => m.name)])).toEqual([[['mcp__gouda__worktree_context'], ['gouda']]])
   const calls = (await transcript(svc, run.steps[0]!.sessionId!)).flatMap((e) => (e.type === 'tool' ? [e.tool] : []))
   expect(calls).toEqual([expect.objectContaining({ status: 'completed', title: 'Read worktree context', output: expect.stringMatching(/^# Worktree: .*\n\n## Notes\n- Use pnpm$/) })])
 })

@@ -20,6 +20,7 @@ import { filesResource, PullService, type WorktreePull } from './pulls.ts'
 import { actionsRoutes, pullRoutes, repoRoutes } from './routes.ts'
 import { discoveredPull, linkPulls, PrLinks, pullRequestRef } from './pr-sync.ts'
 import { pullRequestTools } from './tools.ts'
+import { PullWrites } from './writes.ts'
 
 const DEFAULT_CLIENT_ID = 'Ov23liRC5Y5yDF7BTSeg'
 const SYNC_INTERVAL_MS = 3 * 60_000
@@ -60,6 +61,11 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
   let markersFor: ((worktree: Worktree, path: string) => Promise<LineRange[]>) | null = null
   let detailFor: ((worktreeId: string) => Promise<WorktreePull<PullDetail> | null>) | null = null
   let filesFor: ((worktreeId: string) => Promise<WorktreePull<PullFiles> | null>) | null = null
+  let started: { writes: PullWrites; mirror: PrMirror } | null = null
+  const writes = () => {
+    if (!started) throw new Error('The github plugin has not started.')
+    return started.writes
+  }
   const pullDetail = async (worktreeId: string) => (await detailFor?.(worktreeId)) ?? null
   const pullFiles = async (worktreeId: string) => (await filesFor?.(worktreeId)) ?? null
   const checkWatch = new CheckWatch({
@@ -78,7 +84,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
     id: 'github',
     contextSection: pullRequestSection((worktree) => pullFor?.(worktree) ?? null),
     lineMarkers: { kind: 'pull-request', ranges: async (worktree, path) => (await markersFor?.(worktree, path)) ?? [] },
-    agentTools: pullRequestTools({ pullDetail, pullFiles }),
+    agentTools: pullRequestTools({ pullDetail, pullFiles, writes, threadPlace: (threadId) => started?.mirror.threadPlace(threadId) ?? null }),
     checkStates: async (worktreeId) => {
       const pull = await pullDetail(worktreeId).catch((error: unknown) => {
         if (error instanceof HttpError && error.code === 'pull_not_found') return null
@@ -98,6 +104,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       const accounts = new AccountStore(db, ctx.dataKey)
       const mirror = new PrMirror(db)
       const pulls = new PullService({ client, accounts, mirror, blobs: new BlobStore(join(ctx.dataDir, 'github-blobs')), events: ctx.events, now: options.now ?? Date.now })
+      started = { writes: new PullWrites(pulls), mirror }
       const links = new PrLinks(ctx)
       const linked = (worktree: Worktree) => {
         const link = links.all()[worktree.id]
@@ -138,13 +145,13 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         if (!found) return null
         const { link, repo } = found
         // A policy or Claude is only as good as its read, so GitHub is asked again; the mirror answers when it can't be reached.
-        return { ...(await pulls.detail(repo, link.number, { force: true })), number: link.number, url: link.url }
+        return { ...(await pulls.detail(repo, link.number, { force: true })), repo, number: link.number, url: link.url }
       }
       filesFor = async (worktreeId) => {
         const found = linkedTo(worktreeId)
         if (!found) return null
         const { link, repo } = found
-        return { ...(await pulls.files(repo, link.number, { force: true })), number: link.number, url: link.url }
+        return { ...(await pulls.files(repo, link.number, { force: true })), repo, number: link.number, url: link.url }
       }
       const announce = () => ctx.events.publish('github:account', accounts.account())
 
@@ -227,6 +234,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         markersFor = null
         detailFor = null
         filesFor = null
+        started = null
         db.close()
       })
 
@@ -253,7 +261,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         return c.body(null, 204)
       })
       app.get('/v1/github/prs', (c) => c.json(links.all()))
-      pullRoutes(ctx, pulls)
+      pullRoutes(ctx, pulls, started.writes)
       actionsRoutes(ctx, pulls)
       repoRoutes(ctx, pulls)
     },

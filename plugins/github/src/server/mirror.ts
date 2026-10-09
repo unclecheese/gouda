@@ -179,6 +179,11 @@ export class PrMirror {
     this.#db.run('UPDATE pr_threads SET resolved = ? WHERE repo = ? AND number = ? AND thread_id = ?', resolved ? 1 : 0, repo, number, threadId)
   }
 
+  /** Where a mirrored review thread sits, by its id alone, or null when no mirrored pull has it. */
+  threadPlace(threadId: string): { path: string | null; line: number | null } | null {
+    return this.#db.get<{ path: string | null; line: number | null }>('SELECT path, line FROM pr_threads WHERE thread_id = ? LIMIT 1', threadId) ?? null
+  }
+
   /** The newest comment goes after every mirrored one until the next refresh re-reads GitHub's order. */
   addComment(repo: string, number: number, comment: Comment): void {
     const last = this.#db.get<{ n: number | null }>('SELECT MAX(position) AS n FROM pr_comments WHERE repo = ? AND number = ?', repo, number)?.n ?? -1

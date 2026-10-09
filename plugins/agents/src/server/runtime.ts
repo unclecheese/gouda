@@ -6,6 +6,7 @@ import type { AgentCommand, AgentEvent, AgentEventRecord, AgentToolCall } from '
 import { addUsage, NO_USAGE, type TurnRequest, type TurnResult, type TurnStatus } from '../contract/turns.ts'
 import { startAcpSession, type DriverSession } from './acp-session.ts'
 import type { AcpLaunch } from './harness.ts'
+import type { AskTool } from './normalizer.ts'
 import { HarnessUnavailable } from './harness.ts'
 import type { ToolAccess } from './mcp.ts'
 import type { AgentToolCaller } from './tools.ts'
@@ -55,6 +56,8 @@ export type RuntimeDeps = {
   grantTools?(caller: AgentToolCaller): ToolAccess
   /** How a tool call reads in the transcript, for calls to Gouda's own tools. */
   labelTool?(tool: AgentToolCall): AgentToolCall
+  /** How a permission request reads, for calls to Gouda's own tools. */
+  askTool?: AskTool
 }
 
 const REFUSED = "Claude declined this request. Rephrase the step's prompt."
@@ -442,6 +445,7 @@ export class AgentRuntime {
           tools: live.toolset,
           mcpServers: access?.mcpServers,
           allowedTools: access?.allowedTools,
+          askTool: this.#deps.askTool,
           replay: session.acpSessionId != null && this.#deps.store.events(sessionId).length === 0,
           onEvent: (event) => this.#onEvent(sessionId, event),
           onClosed: (error) => {
