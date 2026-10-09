@@ -10,7 +10,7 @@ import type { WorkflowEditor } from './model.ts'
 const tries = (attempts: number) => (attempts === 1 ? '' : ` after ${attempts} tries`)
 
 /** Claude's answer as a diff against the text being edited, to apply as one step or discard. */
-function Proposal(props: { editor: WorkflowEditor; written: WrittenByClaude; revising: boolean }) {
+function Proposal(props: { editor: WorkflowEditor; written: WrittenByClaude; revising: boolean; onError(error: unknown): void }) {
   const rows = createMemo(() => diffLines(createTwoFilesPatch('now', 'claude', props.editor.text(), props.written.toml)))
   const title = () => (props.revising ? 'Claude’s revision' : 'Claude’s draft')
   return (
@@ -20,7 +20,7 @@ function Proposal(props: { editor: WorkflowEditor; written: WrittenByClaude; rev
         <UsageLine usage={props.written.usage} class="workflow-claude-usage" />
         <div class="workflow-claude-actions">
           <Button onClick={() => props.editor.claude.discard()}>Discard</Button>
-          <Button variant="filled" onClick={() => props.editor.claude.apply()}>Apply</Button>
+          <Button variant="filled" onClick={() => void props.editor.claude.apply().catch(props.onError)}>Apply</Button>
         </div>
       </div>
       <Show when={rows().length} fallback={<p class="workflow-claude-same">It’s the same as the workflow now.</p>}>
@@ -33,7 +33,7 @@ function Proposal(props: { editor: WorkflowEditor; written: WrittenByClaude; rev
 }
 
 /** What Claude is doing about the open workflow: waiting on it, its answer to review, or why there isn't one. */
-export function ClaudePanel(props: { editor: WorkflowEditor }) {
+export function ClaudePanel(props: { editor: WorkflowEditor; onError(error: unknown): void }) {
   const claude = props.editor.claude
   return (
     <Show when={claude.current()} keyed>
@@ -76,7 +76,7 @@ export function ClaudePanel(props: { editor: WorkflowEditor }) {
             )}
           </Match>
           <Match when={writing.state === 'answered' && writing}>
-            {(answered) => <Proposal editor={props.editor} written={answered().written} revising={answered().revising} />}
+            {(answered) => <Proposal editor={props.editor} written={answered().written} revising={answered().revising} onError={props.onError} />}
           </Match>
         </Switch>
       )}

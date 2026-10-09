@@ -89,15 +89,15 @@ export class WorkflowSources {
     return this.#source(worktree, ref, text)
   }
 
-  /** A new file from the template, named from `name`. */
-  create(worktree: Worktree, layer: WorkflowLayer, name: string): WorkflowSource {
+  /** A new file holding `text`, or else the template, named from `name`. A preview writes nothing. */
+  create(worktree: Worktree, layer: WorkflowLayer, name: string, { text, preview = false }: { text?: string; preview?: boolean } = {}): WorkflowSource {
     const file = workflowFileName(name)
     if (!file) throw badRequest('invalid_name', 'Give the workflow a name with a letter or digit in it.')
     const ref = { layer, file }
     if (existsSync(this.#path(worktree, ref))) throw conflict('workflow_exists', `There’s already a workflow file called ${file}.toml there.`)
-    const text = writeWorkflowToml(template(name.trim()))
-    this.#put(worktree, ref, text)
-    return this.#source(worktree, ref, text)
+    const content = text ?? writeWorkflowToml(template(name.trim()))
+    if (!preview) this.#put(worktree, ref, content)
+    return this.#source(worktree, ref, content)
   }
 
   remove(worktree: Worktree, ref: WorkflowRef): void {

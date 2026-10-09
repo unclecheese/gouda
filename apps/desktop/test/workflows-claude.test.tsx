@@ -171,15 +171,12 @@ test('when Claude can’t answer at all, the editor says why', async () => {
   expect(screen.queryByRole('alert')).toBeNull()
 })
 
-test('New workflow… with a description creates the file, and Claude drafts it for review before it applies', async () => {
-  const tidy = source('user', 'tidy-up', toml('Tidy up'))
-  const drafted = toml('Tidy up', 'posture = "autonomous"')
+/** Mounts the shell, and drafts Tidy up in My workflows from New workflow…, with Claude's route answering through `claude`. */
+async function draftTidy(claude: unknown) {
   const fake = mountShell(routes({
-    [`POST ${F}`]: tidy,
-    [`${F}/user/tidy-up`]: tidy,
-    [`${F}/user/tidy-up/draft`]: null,
+    [`POST ${F}`]: (body: { text?: string; preview?: boolean }) => source('user', 'tidy-up', body.text ?? toml('Tidy up')),
     [`POST ${F}/user/tidy-up/validate`]: check,
-    [`POST ${F}/user/tidy-up/claude`]: () => answer(drafted),
+    [`POST ${F}/user/tidy-up/claude`]: claude,
   }))
   await openSection()
   fireEvent.click(await screen.findByRole('button', { name: 'New workflow…' }))
@@ -189,16 +186,53 @@ test('New workflow… with a description creates the file, and Claude drafts it 
   expect(within(dialog).queryByRole('button', { name: 'Draft with Claude' })).toBeNull()
   fireEvent.input(within(dialog).getByRole('textbox', { name: 'What should it do?' }), { target: { value: ' Delete merged branches.\n' } })
   fireEvent.click(within(dialog).getByRole('button', { name: 'Draft with Claude' }))
+  return fake
+}
+
+const creates = (fake: { calls: Array<{ method: string; path: string; body?: unknown }> }) => fake.calls.filter((call) => call.method === 'POST' && call.path === F).map((call) => call.body)
+
+test('New workflow… with a description has Claude draft it for review, and its file is written only once the draft is applied', async () => {
+  const drafted = toml('Tidy up', 'posture = "autonomous"')
+  const fake = await draftTidy(() => answer(drafted))
 
   await screen.findByText('Claude’s draft')
   fireEvent.click(screen.getByRole('tab', { name: 'Code' }))
-  expect(fake.calls.find((call) => call.method === 'POST' && call.path === F)!.body).toEqual({ layer: 'user', name: 'Tidy up' })
-  expect(fake.calls.find((call) => call.path === `${F}/user/tidy-up/claude`)!.body).toEqual({ instruction: 'Delete merged branches.' })
+  expect(fake.calls.find((call) => call.path === `${F}/user/tidy-up/claude`)!.body).toEqual({ instruction: 'Delete merged branches.', name: 'Tidy up' })
+  expect(creates(fake)).toEqual([{ layer: 'user', name: 'Tidy up', preview: true }])
+  expect(fake.calls.some((call) => call.path.startsWith(`${F}/user/tidy-up/draft`))).toBe(false)
   expect(code().text()).toBe(toml('Tidy up'))
   expect(diff('add')).toEqual(['+posture = "autonomous"'])
+  expect(button('Run…').disabled).toBe(true)
 
   fireEvent.click(within(screen.getByRole('region', { name: 'Claude’s draft' })).getByRole('button', { name: 'Apply' }))
   expect(code().text()).toBe(drafted)
-  fireEvent.click(button('Undo'))
-  expect(code().text()).toBe(toml('Tidy up'))
+  await waitFor(() => expect(creates(fake)).toEqual([{ layer: 'user', name: 'Tidy up', preview: true }, { layer: 'user', name: 'Tidy up', text: drafted }]))
+  await waitFor(() => expect(button('Run…').disabled).toBe(false))
+  expect(document.querySelector('.workflow-editor-head')!.textContent).not.toContain('Unsaved changes')
+})
+
+test('a new workflow whose draft fails or is discarded is never written, and one finished by hand is written by Save anyway', async () => {
+  const broken = `${toml('Tidy up')}[[steps]\nid = "gate"\n`
+  const answers: unknown[] = [new ApiError(502, 'claude_failed', 'Claude took too long to answer.'), answer(toml('Tidy up', 'posture = "gated"')), answer(broken, { definition: null, problems: ['Invalid TOML at line 6'] })]
+  const fake = await draftTidy(() => {
+    const next = answers.shift()
+    if (next instanceof Error) throw next
+    return next
+  })
+
+  const failed = await screen.findByRole('alert')
+  fireEvent.click(within(failed).getByRole('button', { name: 'Dismiss' }))
+  await revise('Gate it.')
+  await screen.findByText('Claude’s revision')
+  fireEvent.click(within(screen.getByRole('region', { name: 'Claude’s revision' })).getByRole('button', { name: 'Discard' }))
+  expect(creates(fake)).toEqual([{ layer: 'user', name: 'Tidy up', preview: true }])
+
+  await revise('Add a gate.')
+  fireEvent.click(within(await screen.findByRole('alert')).getByRole('button', { name: 'Open in Code view' }))
+  expect(code().text()).toBe(broken)
+  fireEvent.click(button('Save'))
+  const held = await screen.findByText('This workflow has problems')
+  expect(creates(fake)).toEqual([{ layer: 'user', name: 'Tidy up', preview: true }])
+  fireEvent.click(within(held.closest('[role="alert"]')!).getByRole('button', { name: 'Save anyway' }))
+  await waitFor(() => expect(creates(fake)).toEqual([{ layer: 'user', name: 'Tidy up', preview: true }, { layer: 'user', name: 'Tidy up', text: broken }]))
 })

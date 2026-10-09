@@ -1,8 +1,8 @@
-import { readFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
 import type { ClaudeRequest } from '@gouda/server/claude.ts'
-import { MAX_CLAUDE_INSTRUCTION, type WorkflowCheck, type WorkflowSource, type WrittenByClaude } from '../src/contract.ts'
+import { MAX_CLAUDE_INSTRUCTION, type WorkflowCheck, type WrittenByClaude } from '../src/contract.ts'
 import { EXAMPLE_WORKFLOW, writeWithClaude } from '../src/server/claude.ts'
 import { boot as bootService, flow } from './support.ts'
 
@@ -41,16 +41,14 @@ async function boot(...answers: Array<string | Error>) {
   })
   const { svc, worktree } = booted
   const ask = (file: string, body: unknown) => svc.post(`/v1/worktrees/${worktree.id}/workflow-files/repo/${file}/claude`, body)
-  const create = async (name: string) => (await svc.post(`/v1/worktrees/${worktree.id}/workflow-files`, { layer: 'repo', name })).body as WorkflowSource
-  return { ...booted, requests, ask, create }
+  return { ...booted, requests, ask }
 }
 
-test('Claude writes a new workflow from a description, told the format, every step kind with its fields, and the project’s other workflows', async () => {
-  const { worktree, write, requests, ask, create } = await boot(fenced(TRIAGE))
+test('Claude drafts a new workflow under the name it’s given before its file is written, told the format, every step kind with its fields, and the project’s other workflows', async () => {
+  const { worktree, write, requests, ask } = await boot(fenced(TRIAGE))
   write('fix-test', FIX_TEST)
-  const created = await create('Triage PRs')
 
-  const res = await ask('triage-prs', { instruction: '  Read each new PR and label it.\n' })
+  const res = await ask('triage-prs', { instruction: '  Read each new PR and label it.\n', name: ' Triage PRs ' })
 
   expect(res.status).toBe(200)
   const written = res.body as WrittenByClaude
@@ -79,8 +77,8 @@ test('Claude writes a new workflow from a description, told the format, every st
   expect(request!.system).toContain('Never add a step that does nothing')
   expect(request!.system).toContain('### if: ')
   expect(request!.system).toContain('Structured output, which bindings and if conditions can read: {"type":"object","properties":{"matched":{"type":"boolean"}')
-  // Nothing is written until the editor applies it and saves.
-  expect(readFileSync(join(worktree.path, '.gouda', 'workflows', 'triage-prs.toml'), 'utf8')).toBe(created.text)
+  // Nothing is written until the editor applies it.
+  expect(existsSync(join(worktree.path, '.gouda', 'workflows', 'triage-prs.toml'))).toBe(false)
 })
 
 test('Revise sends the TOML it’s given with the instruction', async () => {
@@ -98,15 +96,14 @@ test('Revise sends the TOML it’s given with the instruction', async () => {
 test('what’s wrong with an answer goes back to Claude with the answer, until it gets the workflow right', async () => {
   const unparsed = 'format_version = 1\nname = "Triage PRs"\n[[steps]\nid = "read"\n'
   const lost = flow('Triage PRs', '[[steps]]\nid = "read"\nafter = ["nowhere"]\n')
-  const { requests, ask, create } = await boot(
+  const { requests, ask } = await boot(
     `${fenced(TRIAGE, 'One:')}${fenced(TRIAGE, 'Two:')}`,
     'I would read the PR first.',
     fenced(unparsed),
     fenced(lost),
   )
-  await create('Triage PRs')
 
-  const res = await ask('triage-prs', { instruction: 'Read each new PR.' })
+  const res = await ask('triage-prs', { instruction: 'Read each new PR.', name: 'Triage PRs' })
 
   expect(res.status).toBe(200)
   const written = res.body as WrittenByClaude
@@ -127,8 +124,7 @@ test('what’s wrong with an answer goes back to Claude with the answer, until i
 })
 
 test('a fixed answer ends the repairs early, and every attempt’s spend is added up', async () => {
-  const { ask, requests, create } = await boot(fenced(flow('Triage PRs', '[[steps]]\nid = "read"\nafter = ["nowhere"]\n')), fenced(TRIAGE))
-  await create('Triage PRs')
+  const { ask, requests } = await boot(fenced(flow('Triage PRs', '[[steps]]\nid = "read"\nafter = ["nowhere"]\n')), fenced(TRIAGE))
 
   const written = (await ask('triage-prs', { instruction: 'Read each new PR.' })).body as WrittenByClaude
 
@@ -137,8 +133,7 @@ test('a fixed answer ends the repairs early, and every attempt’s spend is adde
 })
 
 test('an answer that never parses comes back with no definition', async () => {
-  const { ask, create } = await boot('No.', 'No.', 'No.', 'Still no.')
-  await create('Triage PRs')
+  const { ask } = await boot('No.', 'No.', 'No.', 'Still no.')
 
   const written = (await ask('triage-prs', { instruction: 'Read each new PR.' })).body as WrittenByClaude
 
@@ -147,8 +142,7 @@ test('an answer that never parses comes back with no definition', async () => {
 })
 
 test('Claude’s failure comes back as the reason, and an instruction that’s blank, too long or not text is refused', async () => {
-  const { ask, create, write } = await boot(new Error("The Claude CLI at /nowhere/claude wasn't found. Check the path in Settings."))
-  await create('Triage PRs')
+  const { ask, write } = await boot(new Error("The Claude CLI at /nowhere/claude wasn't found. Check the path in Settings."))
   write('triage', flow('Triage', '[[steps]]\nid = "read"\n'))
 
   const failed = await ask('triage-prs', { instruction: 'Read each new PR.' })
@@ -160,12 +154,12 @@ test('Claude’s failure comes back as the reason, and an instruction that’s b
     [{}, 'invalid_instruction'],
     [{ instruction: 'x'.repeat(MAX_CLAUDE_INSTRUCTION + 1) }, 'too_long'],
     [{ instruction: 'Label it.', toml: 42 }, 'invalid_body'],
+    [{ instruction: 'Label it.', name: 42 }, 'invalid_body'],
   ] as const) {
     const res = await ask('triage', body)
     expect(res.status).toBe(400)
     expect((res.body as { error: string }).error).toBe(code)
   }
-  expect((await ask('gone', { instruction: 'Write it.' })).status).toBe(404)
 })
 
 test('the example the format reference shows Claude is a workflow that checks out', async () => {

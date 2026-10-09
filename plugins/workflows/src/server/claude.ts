@@ -168,13 +168,14 @@ export function systemPrompt(kinds: ReadonlyArray<{ id: string; describe: StepKi
   ].join('\n\n')
 }
 
-/** The instruction, trimmed, and the TOML to revise if there is some. A blank or oversized instruction is refused. */
+/** The instruction and name, trimmed, and the TOML to revise if there is some. A blank or oversized instruction is refused. */
 export function writeInput(body: Partial<Record<keyof WriteWithClaude, unknown>>): WriteWithClaude {
-  const { instruction, toml } = body
+  const { instruction, toml, name } = body
   if (typeof instruction !== 'string' || !instruction.trim()) throw badRequest('invalid_instruction', 'Say what Claude should write.')
   if (instruction.trim().length > MAX_CLAUDE_INSTRUCTION) throw badRequest('too_long', `The instruction is longer than ${MAX_CLAUDE_INSTRUCTION} characters.`)
   if (toml !== undefined && typeof toml !== 'string') throw badRequest('invalid_body', 'Send the workflow to revise as TOML text.')
-  return { instruction: instruction.trim(), ...(toml === undefined ? {} : { toml }) }
+  if (name !== undefined && typeof name !== 'string') throw badRequest('invalid_body', 'Send the new workflow’s name as text.')
+  return { instruction: instruction.trim(), ...(toml === undefined ? {} : { toml }), ...(name?.trim() ? { name: name.trim() } : {}) }
 }
 
 const fence = (toml: string) => `\`\`\`toml\n${toml.replace(/\n?$/, '\n')}\`\`\``

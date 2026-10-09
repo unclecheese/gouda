@@ -47,9 +47,11 @@ export function workflowRoutes(ctx: ServiceContext, { kinds, runner, drafts, hom
   app.post(files, async (c) => {
     const body = (await c.req.json().catch(() => ({}))) as Partial<CreateWorkflowSource>
     if (typeof body.name !== 'string') throw badRequest('invalid_body', 'Give the new workflow a name.')
+    if (body.text !== undefined && typeof body.text !== 'string') throw badRequest('invalid_body', 'Send the new workflow’s text as TOML.')
     const { layer } = workflowRef(body.layer, 'new')
     const worktree = writable(c.req.param('id'), layer)
-    const source = sources.create(worktree, layer, body.name)
+    if (body.preview === true) return c.json(sources.create(worktree, layer, body.name, { preview: true }))
+    const source = sources.create(worktree, layer, body.name, { text: body.text })
     wrote(worktree, layer)
     return c.json(source, 201)
   })
@@ -84,12 +86,11 @@ export function workflowRoutes(ctx: ServiceContext, { kinds, runner, drafts, hom
     return c.body(null, 204)
   })
 
-  // Claude writes the file afresh, or revises the TOML it's sent. Nothing is written: the editor shows the answer to apply or discard.
+  // Claude writes a new workflow, or revises the TOML it's sent. Nothing is written: the editor shows the answer to apply or discard.
   app.post(`${files}/:layer/:file/claude`, async (c) => {
     const ref = refOf(c)
     const worktree = ctx.worktrees.get(c.req.param('id'))
-    const { instruction, toml } = writeInput(await c.req.json().catch(() => ({})))
-    const name = toml == null ? sources.read(worktree, ref).definition?.name : undefined
+    const { instruction, toml, name } = writeInput(await c.req.json().catch(() => ({})))
     // A repo file that shadows the personal file being edited is that workflow, not another.
     const others = readWorkflowFiles(worktree.path, home, validationCatalog(kinds)).workflows.filter((workflow) => workflow.file !== ref.file)
     try {

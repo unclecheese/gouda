@@ -1,6 +1,6 @@
 import { batch, createSignal, type Accessor, type Setter } from 'solid-js'
 import { ApiError } from '@gouda/ui/errors.ts'
-import type { SaveWorkflowDraft, WorkflowChanged, WorkflowCheck, WorkflowDef, WorkflowDraft, WorkflowRef, WorkflowSource } from '../../contract.ts'
+import type { CreateWorkflowSource, SaveWorkflowDraft, WorkflowChanged, WorkflowCheck, WorkflowDef, WorkflowDraft, WorkflowRef, WorkflowSource } from '../../contract.ts'
 import { mergeWorkflow } from '../../merge.ts'
 import { hasTomlComments, writeWorkflowToml } from '../../toml.ts'
 import { errorText, type WorkflowsApi } from '../api.ts'
@@ -35,6 +35,8 @@ export type WorkflowEditor = {
   ref: WorkflowRef
   /** The file as last read or saved, or as a refused save found it. */
   source: Accessor<WorkflowSource | null>
+  /** Whether the file is on disk. A new workflow Claude drafts isn't, until its draft is applied or saved. */
+  written: Accessor<boolean>
   /** The definition the editor holds: the file's, then whatever text was last applied. */
   definition: Accessor<WorkflowDef | null>
   /** The TOML text being edited, applied or not. */
@@ -102,9 +104,13 @@ export type WorkflowEditor = {
 
 const fromSource = (source: WorkflowSource): Working => ({ text: source.text, applied: source.text, definition: source.definition })
 
-/** One workflow file open for editing: what's being edited, its undo history and draft, and what the file on disk holds. */
-export function createWorkflowEditor(api: WorkflowsApi, worktreeId: string, ref: WorkflowRef): WorkflowEditor {
-  const path = `/v1/worktrees/${encodeURIComponent(worktreeId)}/workflow-files/${ref.layer}/${encodeURIComponent(ref.file)}`
+/**
+ * One workflow file open for editing: what's being edited, its undo history and draft, and what the file
+ * on disk holds. With `unwritten`, the file a new workflow would be, which its first save writes.
+ */
+export function createWorkflowEditor(api: WorkflowsApi, worktreeId: string, ref: WorkflowRef, unwritten?: WorkflowSource): WorkflowEditor {
+  const files = `/v1/worktrees/${encodeURIComponent(worktreeId)}/workflow-files`
+  const path = `${files}/${ref.layer}/${encodeURIComponent(ref.file)}`
   const draftPath = `${path}/draft`
   const [source, setSource] = createSignal<WorkflowSource | null>(null)
   const [base, setBase] = createSignal<Base | null>(null)
@@ -116,6 +122,7 @@ export function createWorkflowEditor(api: WorkflowsApi, worktreeId: string, ref:
   const [draftError, setDraftError] = createSignal<string | null>(null)
   const [gone, setGone] = createSignal(false)
   const [busy, setBusy] = createSignal(false)
+  const [written, setWritten] = createSignal(unwritten == null)
   const [selection, setSelection] = createSignal<Selection>({ kind: 'settings' })
   let commentsAllowed = false
   let checkTimer: ReturnType<typeof setTimeout> | undefined
@@ -146,7 +153,7 @@ export function createWorkflowEditor(api: WorkflowsApi, worktreeId: string, ref:
 
   const keepDraft = async () => {
     const from = base()
-    if (!from) return
+    if (!from || !written()) return
     try {
       if (dirty()) {
         const draft: SaveWorkflowDraft = { baseHash: from.hash, base: from.definition, ...working() }
@@ -238,7 +245,9 @@ export function createWorkflowEditor(api: WorkflowsApi, worktreeId: string, ref:
       await keeping
       let saved: WorkflowSource
       try {
-        saved = await api.put<WorkflowSource>(path, { baseHash: from.hash, text: subject })
+        saved = written()
+          ? await api.put<WorkflowSource>(path, { baseHash: from.hash, text: subject })
+          : await api.post<WorkflowSource>(files, { layer: ref.layer, name: unwritten!.definition?.name ?? ref.file, text: subject } satisfies CreateWorkflowSource)
       } catch (error) {
         void flush()
         if (error instanceof ApiError && error.code === 'workflow_changed') {
@@ -252,6 +261,7 @@ export function createWorkflowEditor(api: WorkflowsApi, worktreeId: string, ref:
       // The service drops the draft with the write.
       stored = false
       batch(() => {
+        setWritten(true)
         setSource(saved)
         setBase({ hash: saved.hash, definition: saved.definition })
         setGone(false)
@@ -261,12 +271,13 @@ export function createWorkflowEditor(api: WorkflowsApi, worktreeId: string, ref:
       return 'saved'
     })
 
-  const claude = createClaudeWriter(api, `${path}/claude`, { text, change })
+  const claude = createClaudeWriter(api, `${path}/claude`, { text, change, applied: () => (written() ? undefined : save()) })
 
   return {
     worktreeId,
     ref,
     source,
+    written,
     definition: () => working().definition,
     text,
     applied,
@@ -304,6 +315,10 @@ export function createWorkflowEditor(api: WorkflowsApi, worktreeId: string, ref:
       commentsAllowed = true
     },
     async load() {
+      if (!written()) {
+        if (!source()) show(unwritten!)
+        return
+      }
       try {
         const [file, draft] = await Promise.all([api.get<WorkflowSource>(path), api.get<WorkflowDraft | null>(draftPath)])
         show(file)
@@ -389,6 +404,16 @@ export function createWorkflowEditors(api: WorkflowsApi) {
       let editor = editors.get(key(worktreeId, ref))
       if (!editor) editors.set(key(worktreeId, ref), (editor = createWorkflowEditor(api, worktreeId, ref)))
       if (!editor.dirty()) void editor.load()
+      setShown({ ...shown(), [worktreeId]: editor })
+      return editor
+    },
+    /** Shows a new workflow that isn't written yet, as `unwritten` says it would be, for Claude to draft. */
+    draft(worktreeId: string, unwritten: WorkflowSource): WorkflowEditor {
+      const ref = { layer: unwritten.layer, file: unwritten.file }
+      editors.get(key(worktreeId, ref))?.dispose()
+      const editor = createWorkflowEditor(api, worktreeId, ref, unwritten)
+      editors.set(key(worktreeId, ref), editor)
+      void editor.load()
       setShown({ ...shown(), [worktreeId]: editor })
       return editor
     },
