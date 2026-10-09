@@ -97,12 +97,12 @@ function reopen(state: RunState, reopening: Reopening): void {
   for (const row of rows) {
     if (fresh.has(row.stepId) && row.status !== 'pending') {
       const { originalPrompt } = retryRecord(row.inputs)
-      state.setStep(row.id, { status: 'pending', error: null, iteration: 0, inputs: originalPrompt == null ? null : { originalPrompt } })
+      state.setStep(row.id, { status: 'pending', error: null, iteration: 0, waitingSince: null, inputs: originalPrompt == null ? null : { originalPrompt } })
       state.turns.retire(run.id, row.stepId)
       state.dispatches.retire(run.id, row.stepId)
     } else if (row.stepId === stepId) {
-      // A fresh allowance of iterations, in the same session, for a step that loops, and of its own budget.
-      state.setStep(row.id, { status: 'pending', error: null, iteration: 0 })
+      // A fresh allowance of iterations, in the same session, for a step that loops, of waiting, and of its own budget.
+      state.setStep(row.id, { status: 'pending', error: null, iteration: 0, waitingSince: null })
       state.turns.retire(run.id, row.stepId)
     } else if ((row.status === 'skipped' && revived.has(row.stepId)) || row.status === 'cancelled') {
       state.setStep(row.id, { status: 'pending', error: null })

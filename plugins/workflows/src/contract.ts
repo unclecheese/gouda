@@ -341,6 +341,8 @@ export type WorkflowStep = {
   attemptUsage?: Usage
   /** The worktree an isolated step works in, once it has one. */
   worktreeId?: string
+  /** When a step that waits, such as a checks gate, started waiting, kept across restarts. */
+  waitingSince?: number
   createdAt: number
   updatedAt: number
 }
@@ -446,6 +448,9 @@ export type WorkflowStepEvent = {
   event: Record<string, unknown>
 }
 
+/** What a waiting checks gate emits each time it reads the checks and waits on: how they stand on the head commit, and how long it has waited. */
+export type ChecksWaitProgress = { type: 'checks'; headSha: string | null; running: number; passed: number; failed: number; waitedMs: number }
+
 /**
  * A Claude turn held to the step's and its run's budgets: refused, with the safety rail's words, when a
  * limit is already reached, or let through to `settle` with what it spent, which says the limit it went
@@ -476,7 +481,7 @@ export type StepHandlerContext = {
   emit(event: WorkflowStepEvent): void
   /** Saves progress on the step's row while it runs, so a step picked back up after a restart resumes
    *  where it was rather than starting over. */
-  checkpoint(progress: { iteration?: number; sessionId?: string }): void
+  checkpoint(progress: { iteration?: number; sessionId?: string; waitingSince?: number }): void
   /** Tells the person the step is waiting on them, the way a gate does, such as when Claude asks permission. */
   needsYou(): void
   /** Reserves a Claude turn against the budgets before it starts. Its `settle` adds what it spent to the step and its run. */
