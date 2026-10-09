@@ -1,17 +1,15 @@
 import { batch, createSignal, type Accessor, type Setter } from 'solid-js'
 import { ApiError } from '@gouda/ui/errors.ts'
-import { refId, type SaveWorkflowDraft, type WorkflowChanged, type WorkflowCheck, type WorkflowDef, type WorkflowDraft, type WorkflowRef, type WorkflowSource } from '../../contract.ts'
+import { refId, type SaveWorkflowDraft, type WorkflowChanged, type WorkflowCheck, type WorkflowDef, type WorkflowRef, type WorkflowSource } from '../../contract.ts'
 import { mergeWorkflow } from '../../merge.ts'
 import { hasTomlComments, writeWorkflowToml } from '../../toml.ts'
 import { errorText, type WorkflowsApi } from '../api.ts'
-import type { Selection } from './edits.ts'
 import { createClaudeWriter, type ClaudeWriter } from './claude.ts'
+import { createDraftKeeper } from './draft.ts'
+import type { Selection } from './edits.ts'
 
 /** How long the text has to rest before it's checked. */
 export const CHECK_MS = 400
-
-/** How long edits have to rest before they're kept as a draft. */
-export const DRAFT_MS = 750
 
 /** How many steps Undo goes back. */
 export const UNDO_DEPTH = 60
@@ -68,9 +66,12 @@ export type WorkflowEditor = {
   /** What the Outline has selected, which the inspector shows. */
   selection: Accessor<Selection>
   select(selection: Selection): void
-  /** Whether saving now would lose the file's comments to the Outline's edits, and nobody has yet said that's fine for this file. */
+  /**
+   * Whether saving now would lose the file's comments, and nobody has yet said that's fine for this file:
+   * to the Outline's edits, or to Keep mine, which writes the file afresh.
+   */
   dropsComments(): boolean
-  /** Lets this file's saves lose its comments without asking again. */
+  /** Lets this file's saves lose its comments without asking again, for as long as its draft lasts. */
   allowDroppingComments(): void
   /** Reads the file, and restores its draft if it has one. */
   load(): Promise<void>
@@ -103,7 +104,6 @@ const fromSource = (source: WorkflowSource): Working => ({ text: source.text, ap
 /** One workflow file open for editing: what's being edited, its undo history and draft, and what the file on disk holds. */
 export function createWorkflowEditor(api: WorkflowsApi, worktreeId: string, ref: WorkflowRef): WorkflowEditor {
   const path = `/v1/worktrees/${encodeURIComponent(worktreeId)}/workflow-files/${ref.layer}/${encodeURIComponent(ref.file)}`
-  const draftPath = `${path}/draft`
   const [source, setSource] = createSignal<WorkflowSource | null>(null)
   const [base, setBase] = createSignal<Base | null>(null)
   const [working, setWorking] = createSignal<Working>({ text: '', applied: '', definition: null })
@@ -111,25 +111,24 @@ export function createWorkflowEditor(api: WorkflowsApi, worktreeId: string, ref:
   const [future, setFuture] = createSignal<Working[]>([])
   const [problems, setProblems] = createSignal<string[]>([])
   const [loadError, setLoadError] = createSignal<string | null>(null)
-  const [draftError, setDraftError] = createSignal<string | null>(null)
   const [gone, setGone] = createSignal(false)
   const [busy, setBusy] = createSignal(false)
   const [selection, setSelection] = createSignal<Selection>({ kind: 'settings' })
-  let commentsAllowed = false
+  const [commentsAllowed, setCommentsAllowed] = createSignal(false)
   let checkTimer: ReturnType<typeof setTimeout> | undefined
-  let draftTimer: ReturnType<typeof setTimeout> | undefined
   let checks = 0
   let folding: { key: string; at: number } | null = null
-  // Whether the service holds a draft of this file, so one that's no longer needed gets deleted.
-  let stored = false
-  // Draft writes go one at a time, in order.
-  let keeping: Promise<void> = Promise.resolve()
 
   const text = () => working().text
   const applied = () => working().applied
   const dirty = () => {
     const file = source()
     return file != null && (text() !== file.text || applied() !== file.text)
+  }
+  const conflict = () => {
+    const file = source()
+    const from = base()
+    return file != null && from != null && file.hash !== from.hash
   }
 
   /** Checks the text as it is now. The problems shown follow the latest check to answer. */
@@ -142,37 +141,19 @@ export function createWorkflowEditor(api: WorkflowsApi, worktreeId: string, ref:
     return { text: subject, check }
   }
 
-  const keepDraft = async () => {
+  const drafts = createDraftKeeper(api, `${path}/draft`, (): SaveWorkflowDraft | null => {
     const from = base()
-    if (!from) return
-    try {
-      if (dirty()) {
-        const draft: SaveWorkflowDraft = { baseHash: from.hash, base: from.definition, ...working() }
-        await api.put<WorkflowDraft>(draftPath, draft)
-        stored = true
-      } else if (stored) {
-        stored = false
-        await api.del(draftPath)
-      }
-      setDraftError(null)
-    } catch (error) {
-      setDraftError(errorText(error))
-    }
-  }
-  const flush = () => {
-    clearTimeout(draftTimer)
-    keeping = keeping.then(keepDraft)
-    return keeping
-  }
+    if (!from || !dirty()) return null
+    return { baseHash: from.hash, base: from.definition, ...working(), ...(commentsAllowed() ? { commentsAllowed: true } : {}) }
+  })
 
   /** After the working copy or its base moves: the text is checked, and the draft kept, once each has rested. */
-  const moved = (textChanged: boolean) => {
+  const scheduleCheckAndDraft = (textChanged: boolean) => {
     if (textChanged) {
       clearTimeout(checkTimer)
       checkTimer = setTimeout(() => void checkNow().catch(() => {}), CHECK_MS)
     }
-    clearTimeout(draftTimer)
-    draftTimer = setTimeout(() => void flush(), DRAFT_MS)
+    drafts.later()
   }
 
   const change = (next: Partial<Working>, fold?: string) => {
@@ -187,7 +168,7 @@ export function createWorkflowEditor(api: WorkflowsApi, worktreeId: string, ref:
       setWorking(after)
     })
     folding = fold == null ? null : { key: fold, at: now }
-    moved(after.text !== current.text)
+    scheduleCheckAndDraft(after.text !== current.text)
   }
 
   /** Undo or redo: steps to the last entry of `from`, leaving the present on the end of `to`. */
@@ -201,7 +182,7 @@ export function createWorkflowEditor(api: WorkflowsApi, worktreeId: string, ref:
       setWorking(target)
     })
     folding = null
-    moved(target.text !== current.text)
+    scheduleCheckAndDraft(target.text !== current.text)
   }
 
   /** The file as read, with nothing edited and no history. */
@@ -232,13 +213,12 @@ export function createWorkflowEditor(api: WorkflowsApi, worktreeId: string, ref:
       const { text: subject, check } = await checkNow()
       if (check.problems.length && !anyway) return 'problems'
       // A draft written while the file is, after the service drops the old one, would outlive the save.
-      clearTimeout(draftTimer)
-      await keeping
+      await drafts.settle()
       let saved: WorkflowSource
       try {
         saved = await api.put<WorkflowSource>(path, { baseHash: from.hash, text: subject })
       } catch (error) {
-        void flush()
+        void drafts.flush()
         if (error instanceof ApiError && error.code === 'workflow_changed') {
           const current = (error.details as WorkflowChanged).current ?? null
           if (current) setSource(current)
@@ -248,14 +228,14 @@ export function createWorkflowEditor(api: WorkflowsApi, worktreeId: string, ref:
         throw error
       }
       // The service drops the draft with the write.
-      stored = false
+      drafts.dropped()
       batch(() => {
         setSource(saved)
         setBase({ hash: saved.hash, definition: saved.definition })
         setGone(false)
         if (saved.definition) setWorking({ ...working(), definition: saved.definition, applied: subject })
       })
-      if (dirty()) moved(false)
+      if (dirty()) scheduleCheckAndDraft(false)
       return 'saved'
     })
 
@@ -270,12 +250,8 @@ export function createWorkflowEditor(api: WorkflowsApi, worktreeId: string, ref:
     applied,
     problems,
     loadError,
-    draftError,
-    conflict: () => {
-      const file = source()
-      const from = base()
-      return file != null && from != null && file.hash !== from.hash
-    },
+    draftError: drafts.error,
+    conflict,
     gone,
     busy,
     dirty,
@@ -294,24 +270,27 @@ export function createWorkflowEditor(api: WorkflowsApi, worktreeId: string, ref:
     dropsComments: () => {
       const file = source()
       const definition = working().definition
-      if (commentsAllowed || !file || !definition || !hasTomlComments(file.text) || hasTomlComments(text())) return false
+      if (commentsAllowed() || !file || !hasTomlComments(file.text)) return false
+      if (conflict()) return true
+      if (!definition || hasTomlComments(text())) return false
       // Text the Outline wrote. Comments taken out in the Code view were taken out on purpose.
       return text() === applied() && text() === writeWorkflowToml(definition)
     },
     allowDroppingComments() {
-      commentsAllowed = true
+      setCommentsAllowed(true)
+      void drafts.flush()
     },
     async load() {
       try {
-        const [file, draft] = await Promise.all([api.get<WorkflowSource>(path), api.get<WorkflowDraft | null>(draftPath)])
+        const [file, draft] = await Promise.all([api.get<WorkflowSource>(path), drafts.load()])
         show(file)
         setLoadError(null)
         if (!draft) return
-        stored = true
-        if (draft.text === file.text && draft.applied === file.text) return void flush()
+        if (draft.text === file.text && draft.applied === file.text) return void drafts.flush()
         batch(() => {
           setWorking({ text: draft.text, applied: draft.applied, definition: draft.definition })
           setBase({ hash: draft.baseHash, definition: draft.base })
+          setCommentsAllowed(draft.commentsAllowed === true)
         })
         void checkNow().catch(() => {})
       } catch (error) {
@@ -343,8 +322,9 @@ export function createWorkflowEditor(api: WorkflowsApi, worktreeId: string, ref:
         setBase({ hash: file.hash, definition: file.definition })
         setProblems(file.problems)
         setGone(false)
+        setCommentsAllowed(false)
       })
-      await flush()
+      await drafts.flush()
     },
     async keepMine() {
       const theirs = source()
@@ -357,16 +337,16 @@ export function createWorkflowEditor(api: WorkflowsApi, worktreeId: string, ref:
         if (written.toml != null) change({ text: written.toml, applied: written.toml, definition: written.definition ?? merged })
       }
       setBase({ hash: theirs.hash, definition: theirs.definition })
-      moved(false)
+      scheduleCheckAndDraft(false)
       return save()
     },
-    flush,
+    flush: drafts.flush,
     remove: () => busyWith(() => api.del(path)),
     duplicate: () => busyWith(() => api.post<WorkflowSource>(`${path}/duplicate`)),
     claude,
     dispose() {
       clearTimeout(checkTimer)
-      clearTimeout(draftTimer)
+      drafts.dispose()
       claude.discard()
     },
   }

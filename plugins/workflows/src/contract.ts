@@ -195,8 +195,9 @@ export type WorkflowChanged = { current: WorkflowSource | null }
 /**
  * `PUT …/workflow-files/:layer/:file/draft`: unsaved edits to a workflow file. `baseHash` and `base` are
  * the file the edits began from, `text` is the TOML being edited, and `definition` was read from `applied`.
+ * `commentsAllowed` says the person has agreed saving them may drop the file's comments.
  */
-export type SaveWorkflowDraft = { baseHash: string; base: WorkflowDef | null; definition: WorkflowDef | null; text: string; applied: string }
+export type SaveWorkflowDraft = { baseHash: string; base: WorkflowDef | null; definition: WorkflowDef | null; text: string; applied: string; commentsAllowed?: boolean }
 
 /** `GET …/workflow-files/:layer/:file/draft`, null when there's none. A repo file's draft is its worktree's; a personal file's is every worktree's. */
 export type WorkflowDraft = SaveWorkflowDraft & { updatedAt: number }

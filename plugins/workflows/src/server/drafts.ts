@@ -16,20 +16,22 @@ const MIGRATIONS = [
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (worktree_id, workflow_id)
   );`,
+  `ALTER TABLE workflow_drafts ADD COLUMN comments_allowed INTEGER NOT NULL DEFAULT 0;`,
 ]
 
-type DraftRow = { base_hash: string; base_json: string | null; def_json: string | null; text: string; applied: string; updated_at: number }
+type DraftRow = { base_hash: string; base_json: string | null; def_json: string | null; text: string; applied: string; comments_allowed: number; updated_at: number }
 
 const fromJson = (json: string | null): WorkflowDef | null => (json == null ? null : (JSON.parse(json) as WorkflowDef))
 
 /** A draft as a route was sent it, refused unless every part is there. */
 export function draftBody(body: Partial<Record<keyof SaveWorkflowDraft, unknown>>): SaveWorkflowDraft {
-  const { baseHash, base, definition, text, applied } = body
+  const { baseHash, base, definition, text, applied, commentsAllowed } = body
   const definitionOrNull = (value: unknown) => value === null || isTable(value)
   if (typeof baseHash !== 'string' || typeof text !== 'string' || typeof applied !== 'string' || !definitionOrNull(base) || !definitionOrNull(definition)) {
     throw badRequest('invalid_body', 'A draft is the base hash and definition, the definition, its applied text and the text being edited.')
   }
-  return { baseHash, base: base as WorkflowDef | null, definition: definition as WorkflowDef | null, text, applied }
+  if (commentsAllowed !== undefined && typeof commentsAllowed !== 'boolean') throw badRequest('invalid_body', 'Whether a draft may drop the file’s comments is true or false.')
+  return { baseHash, base: base as WorkflowDef | null, definition: definition as WorkflowDef | null, text, applied, ...(commentsAllowed ? { commentsAllowed } : {}) }
 }
 
 /** Where a draft is kept: the worktree's for a repo file, and nobody's in particular for a personal one. */
@@ -50,17 +52,25 @@ export class DraftStore {
   get(worktreeId: string, ref: WorkflowRef): WorkflowDraft | null {
     const row = this.#db.get<DraftRow>('SELECT * FROM workflow_drafts WHERE worktree_id = ? AND workflow_id = ?', ...keyOf(worktreeId, ref))
     if (!row) return null
-    return { baseHash: row.base_hash, base: fromJson(row.base_json), definition: fromJson(row.def_json), text: row.text, applied: row.applied, updatedAt: row.updated_at }
+    return {
+      baseHash: row.base_hash,
+      base: fromJson(row.base_json),
+      definition: fromJson(row.def_json),
+      text: row.text,
+      applied: row.applied,
+      ...(row.comments_allowed ? { commentsAllowed: true } : {}),
+      updatedAt: row.updated_at,
+    }
   }
 
   put(worktreeId: string, ref: WorkflowRef, draft: SaveWorkflowDraft): WorkflowDraft {
     const updatedAt = Date.now()
     const encode = (def: WorkflowDef | null) => (def == null ? null : JSON.stringify(def))
     this.#db.run(
-      `INSERT INTO workflow_drafts (worktree_id, workflow_id, base_hash, base_json, def_json, text, applied, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO workflow_drafts (worktree_id, workflow_id, base_hash, base_json, def_json, text, applied, comments_allowed, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (worktree_id, workflow_id) DO UPDATE SET base_hash = excluded.base_hash, base_json = excluded.base_json, def_json = excluded.def_json,
-         text = excluded.text, applied = excluded.applied, updated_at = excluded.updated_at`,
-      ...keyOf(worktreeId, ref), draft.baseHash, encode(draft.base), encode(draft.definition), draft.text, draft.applied, updatedAt,
+         text = excluded.text, applied = excluded.applied, comments_allowed = excluded.comments_allowed, updated_at = excluded.updated_at`,
+      ...keyOf(worktreeId, ref), draft.baseHash, encode(draft.base), encode(draft.definition), draft.text, draft.applied, draft.commentsAllowed ? 1 : 0, updatedAt,
     )
     return { ...draft, updatedAt }
   }

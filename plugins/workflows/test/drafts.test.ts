@@ -94,3 +94,16 @@ test('a refused save keeps the draft, and a draft that isn’t one is refused', 
   expect((await svc.put(path, { ...draftOver(review), definition: 'nope' })).status).toBe(400)
   expect((await svc.put(draftOf(worktree, 'elsewhere', 'review'), draftOver(review))).status).toBe(400)
 })
+
+test('a draft keeps whether its edits may drop the file’s comments, and refuses anything but true or false', async () => {
+  const { svc, worktree, write } = await boot()
+  write('review', REVIEW)
+  const source = (await svc.get(files(worktree, 'repo', 'review'))).body as WorkflowSource
+  const path = draftOf(worktree, 'repo', 'review')
+
+  await svc.put(path, draftOver(source))
+  expect(await read(svc, path)).not.toHaveProperty('commentsAllowed')
+  await svc.put(path, { ...draftOver(source), commentsAllowed: true })
+  expect(await read(svc, path)).toMatchObject({ commentsAllowed: true })
+  expect((await svc.put(path, { ...draftOver(source), commentsAllowed: 'yes' })).status).toBe(400)
+})

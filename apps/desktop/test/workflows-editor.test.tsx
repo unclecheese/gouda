@@ -387,7 +387,7 @@ test('Duplicate copies the file to the other layer and opens the copy, and Delet
   fireEvent.click(button('More actions'))
   fireEvent.click(await screen.findByRole('menuitem', { name: 'Duplicate to my workflows' }))
   await waitFor(() => expect(document.querySelector('.workflow-editor-layer')!.textContent).toBe('personal'))
-  expect(document.querySelector('.workflow-editor-path')!.textContent).toBe('/home/me/.gouda/workflows/review.toml')
+  await waitFor(() => expect(document.querySelector('.workflow-editor-path')?.textContent).toBe('/home/me/.gouda/workflows/review.toml'))
 
   fireEvent.click(button('More actions'))
   expect(screen.getByRole('menuitem', { name: 'Duplicate to repo' })).toBeTruthy()

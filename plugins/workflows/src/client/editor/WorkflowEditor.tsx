@@ -83,9 +83,9 @@ export function WorkflowEditor(props: {
       setHeld((await editor.save(anyway)) === 'problems')
     }))
   const keepMine = () =>
-    run(async () => {
+    keepingComments(() => void run(async () => {
       setHeld((await editor.keepMine()) === 'problems')
-    })
+    }))
   const discard = () =>
     run(async () => {
       setHeld(false)
