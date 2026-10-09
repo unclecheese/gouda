@@ -216,3 +216,8 @@ button.g-chip:disabled { cursor: default; }
 .g-meter-fill { display: block; height: 100%; background: var(--good); transition: width var(--ease); }
 .g-meter[data-level='warn'] .g-meter-fill { background: var(--warn); }
 .g-meter[data-level='high'] .g-meter-fill { background: var(--bad); }
+
+.g-inline-input { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+.g-inline-input .g-input { height: 22px; padding: 0 6px; border-radius: 5px; font-size: 12px; }
+.g-inline-input .g-input[aria-invalid='true'] { border-color: var(--bad); }
+.g-inline-input-error { font-size: 11px; color: var(--bad); line-height: 1.4; white-space: normal; }

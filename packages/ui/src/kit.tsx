@@ -1,6 +1,7 @@
 import { createSignal, For, onCleanup, onMount, Show, splitProps, type JSX, type ParentProps } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import type { SessionState } from '@gouda/protocol/domain.ts'
+import { messageOf } from './errors.ts'
 import { Icon, type IconName } from './icons.tsx'
 import './kit.css'
 
@@ -204,6 +205,70 @@ export function TextInput(props: JSX.InputHTMLAttributes<HTMLInputElement>) {
   // `autofocus` is ignored for elements inserted after load (dialogs, portals), so focus by hand.
   const focus = (el: HTMLInputElement) => props.autofocus && requestAnimationFrame(() => el.focus())
   return <input ref={focus} class="g-input" spellcheck={false} autocomplete="off" {...props} />
+}
+
+/**
+ * A name typed in place, as in a file tree. It takes focus with the name's stem selected. Enter
+ * commits, Escape cancels, and leaving commits unless there's nothing to commit. A commit that rejects
+ * shows why under the box and keeps the text; leaving that same text cancels.
+ */
+export function InlineInput(props: { label: string; value?: string; placeholder?: string; onCommit(value: string): void | Promise<void>; onCancel(): void }) {
+  const [error, setError] = createSignal<string | null>(null)
+  let input!: HTMLInputElement
+  let refused: string | null = null
+  // Busy while a commit is out; closed once it lands or is cancelled, so a blur as the box goes doesn't commit again.
+  let state: 'open' | 'busy' | 'closed' = 'open'
+  onMount(() => {
+    const dot = input.value.lastIndexOf('.')
+    input.focus()
+    input.setSelectionRange(0, dot > 0 ? dot : input.value.length)
+  })
+  const cancel = () => {
+    state = 'closed'
+    props.onCancel()
+  }
+  const commit = async (leaving: boolean) => {
+    const value = input.value
+    if (state !== 'open') return
+    if (!value || value === refused) return cancel()
+    state = 'busy'
+    try {
+      await props.onCommit(value)
+      state = 'closed'
+    } catch (failure) {
+      state = 'open'
+      refused = value
+      setError(messageOf(failure))
+      if (!leaving) input.focus()
+    }
+  }
+  return (
+    <span class="g-inline-input">
+      <input
+        ref={input}
+        class="g-input"
+        aria-label={props.label}
+        aria-invalid={error() ? 'true' : undefined}
+        placeholder={props.placeholder}
+        value={props.value ?? ''}
+        spellcheck={false}
+        autocomplete="off"
+        onInput={() => {
+          refused = null
+          setError(null)
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter' && event.key !== 'Escape') return
+          event.preventDefault()
+          event.stopPropagation()
+          if (event.key === 'Enter') void commit(false)
+          else if (state === 'open') cancel()
+        }}
+        onBlur={() => void commit(true)}
+      />
+      <Show when={error()}><span class="g-inline-input-error" role="alert">{error()}</span></Show>
+    </span>
+  )
 }
 
 export function Spinner(props: { size?: number }) {
