@@ -277,12 +277,27 @@ export function Spinner(props: { size?: number }) {
 
 export type ContextMenuItem = { label: string; icon?: IconName; danger?: boolean; disabled?: boolean; onSelect(): void } | 'separator'
 
+/**
+ * A menu at a point, as from a right click or the menu key. It takes focus on its first item, and the
+ * arrow keys move between items. Closing it gives focus back to what had it, unless focus moved on.
+ */
 export function ContextMenu(props: { x: number; y: number; items: ContextMenuItem[]; onClose(): void }) {
   let ref: HTMLDivElement | undefined
+  const before = document.activeElement as HTMLElement | null
   const onDown = (event: MouseEvent) => {
     if (ref && !ref.contains(event.target as Node)) props.onClose()
   }
   const onKey = (event: KeyboardEvent) => event.key === 'Escape' && props.onClose()
+  const items = () => [...(ref?.querySelectorAll<HTMLButtonElement>('.g-menu-item:not(:disabled)') ?? [])]
+  const move = (event: KeyboardEvent) => {
+    const all = items()
+    const at = all.indexOf(document.activeElement as HTMLButtonElement)
+    const next = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: all.length - 1 }[event.key]
+    if (next === undefined || !all.length) return
+    event.preventDefault()
+    event.stopPropagation()
+    all[(next + all.length) % all.length]!.focus()
+  }
   onMount(() => {
     window.addEventListener('mousedown', onDown, true)
     window.addEventListener('keydown', onKey)
@@ -291,14 +306,17 @@ export function ContextMenu(props: { x: number; y: number; items: ContextMenuIte
       if (rect.right > window.innerWidth) ref.style.left = `${window.innerWidth - rect.width - 8}px`
       if (rect.bottom > window.innerHeight) ref.style.top = `${window.innerHeight - rect.height - 8}px`
     }
+    items()[0]?.focus()
   })
   onCleanup(() => {
     window.removeEventListener('mousedown', onDown, true)
     window.removeEventListener('keydown', onKey)
+    const focused = document.activeElement
+    if (!focused || focused === document.body || ref?.contains(focused)) before?.focus?.()
   })
   return (
     <Portal>
-      <div ref={ref} class="g-context" style={{ left: `${props.x}px`, top: `${props.y}px` }}>
+      <div ref={ref} class="g-context" style={{ left: `${props.x}px`, top: `${props.y}px` }} onKeyDown={move}>
         <Menu>
           <For each={props.items}>
             {(item) =>
