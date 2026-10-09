@@ -9,7 +9,7 @@ const isOpen = (pr: PullRequest) => pr.state === 'open' || pr.state === 'draft'
 const sameRepo = (a: string | null, b: string) => a != null && a.toLowerCase() === b.toLowerCase()
 const ownPull = (pr: RepoPull, repo: string) => sameRepo(pr.headRepo, repo) && sameRepo(pr.baseRepo, repo)
 
-const publicPull = ({ number, title, url, state, headBranch, updatedAt }: RepoPull): PullRequest =>
+export const publicPull = ({ number, title, url, state, headBranch, updatedAt }: RepoPull): PullRequest =>
   ({ number, title, url, state, headBranch, updatedAt })
 
 /** A pull request as the github events carry it, and nothing more. */

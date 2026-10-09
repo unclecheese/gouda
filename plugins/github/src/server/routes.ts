@@ -281,7 +281,7 @@ export function actionsRoutes(ctx: ServiceContext, pulls: PullService): void {
 
 }
 
-/** Repo-wide lists the label and reviewer pickers choose from. */
+/** Repo-wide lists the label, reviewer and base branch pickers choose from. */
 export function repoRoutes(ctx: ServiceContext, pulls: PullService): void {
   const { app } = ctx
   const base = '/v1/github/repos/:owner/:repo'
@@ -289,6 +289,10 @@ export function repoRoutes(ctx: ServiceContext, pulls: PullService): void {
     const res = await pulls.client.restOk(await pulls.token(), `/repos/${c.req.param('owner')}/${c.req.param('repo')}/labels?per_page=100`)
     const labels = ((await res.json()) as Label[]).map((l) => ({ name: l.name, color: l.color ?? null }))
     return c.json(labels.sort((a, b) => a.name.localeCompare(b.name)))
+  })
+  app.get(`${base}/branches`, async (c) => {
+    const branches = await pulls.client.branches(await pulls.token(), `${c.req.param('owner')}/${c.req.param('repo')}`)
+    return c.json(branches.sort((a, b) => a.localeCompare(b)))
   })
   app.get(`${base}/blobs/:sha`, async (c) => {
     const sha = c.req.param('sha')

@@ -6,18 +6,19 @@ import type { LineMarkerProvider } from '@gouda/plugin-editor/server/plugin.ts'
 import { HttpError } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { AgentTool } from '@gouda/plugin-agents/server/tools.ts'
-import type { ChecksSettled, DevicePoll, PullDetail, PullFiles } from '../contract.ts'
+import type { ChecksSettled, CreatePullInput, DevicePoll, PullDetail, PullFiles } from '../contract.ts'
 import { AccountStore } from './account.ts'
 import { GitHubClient, GitHubUnauthorized, type RepoPull } from './client.ts'
 import { BlobStore } from './blobs.ts'
 import { checkStates, settledChecks, type CheckStates } from './checks.ts'
 import { CheckWatch } from './check-watch.ts'
+import { createWorktreePull, pullCandidate } from './create-pull.ts'
 import { pullRequestSection, type ContextPull } from './context.ts'
 import { openGitHubDatabase } from './db.ts'
 import { pullRequestRanges, type PullPatch } from './line-markers.ts'
 import { PrMirror } from './mirror.ts'
 import { filesResource, PullService, type WorktreePull } from './pulls.ts'
-import { actionsRoutes, pullRoutes, repoRoutes } from './routes.ts'
+import { actionsRoutes, bodyOf, pullRoutes, repoRoutes } from './routes.ts'
 import { discoveredPull, linkPulls, PrLinks, pullRequestRef } from './pr-sync.ts'
 import { pullRequestTools } from './tools.ts'
 
@@ -253,6 +254,11 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         return c.body(null, 204)
       })
       app.get('/v1/github/prs', (c) => c.json(links.all()))
+      app.get('/v1/worktrees/:id/pull-request/new', async (c) => c.json(await pullCandidate(ctx, c.req.param('id'), c.req.query('base'))))
+      app.post('/v1/worktrees/:id/pull-request', async (c) => {
+        const input = (await bodyOf(c)) as CreatePullInput
+        return c.json(await createWorktreePull({ ctx, client, token: () => pulls.token(), links }, c.req.param('id'), input))
+      })
       pullRoutes(ctx, pulls)
       actionsRoutes(ctx, pulls)
       repoRoutes(ctx, pulls)
