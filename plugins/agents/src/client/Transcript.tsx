@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch } from 'solid-js'
 import type { Session } from '@gouda/protocol/domain.ts'
 import { Icon } from '@gouda/ui/kit.tsx'
+import { UsageLine } from '@gouda/ui/usage.tsx'
 import type { AgentEventRecord, AgentToolCall, RequestResolution } from '../contract/events.ts'
 import { Markdown } from './markdown.tsx'
 import { isAbsolute } from './paths.ts'
@@ -84,6 +85,7 @@ export function Transcript(props: {
                       <For each={agent().items}>
                         {(item) => <Item item={item} root={props.root} resolve={resolve} live={live()?.requestId} onAnswer={props.onAnswer} />}
                       </For>
+                      <UsageLine class="turn-usage" usage={agent().usage} />
                     </>
                   )}
                 </Show>

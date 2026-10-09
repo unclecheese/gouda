@@ -1,3 +1,4 @@
+import type { Usage } from '@gouda/protocol/domain.ts'
 import type { AgentEvent, AgentEventRecord, AgentPlanEntry, AgentToolCall } from '../contract/events.ts'
 
 export type RequestEvent = Extract<AgentEvent, { type: 'request' }>
@@ -13,7 +14,7 @@ export type AgentItem =
 
 export type Block =
   | { kind: 'user'; key: number; at: number; text: string }
-  | { kind: 'agent'; key: number; at: number; items: AgentItem[]; endedAt: number | null }
+  | { kind: 'agent'; key: number; at: number; items: AgentItem[]; endedAt: number | null; usage?: Usage }
 
 /** Folds transcript rows into the YOU / CLAUDE blocks the transcript draws. */
 export function toBlocks(records: readonly AgentEventRecord[]): Block[] {
@@ -62,7 +63,10 @@ export function toBlocks(records: readonly AgentEventRecord[]): Block[] {
       case 'turn_completed': {
         if (event.stopReason === 'cancelled') agentBlock(record).items.push({ kind: 'notice', key: record.seq, message: 'Interrupted.' })
         const ended = agent as Extract<Block, { kind: 'agent' }> | null
-        if (ended) ended.endedAt = record.at
+        if (ended) {
+          ended.endedAt = record.at
+          ended.usage = event.usage
+        }
         agent = null
         break
       }
