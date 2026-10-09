@@ -60,9 +60,9 @@ export async function createWorktreePull(deps: CreatePullDeps, worktreeId: strin
   }
   const pr = await client.createPull(token, project.githubRepo, {
     head: status.branch,
-    base: input.base || project.defaultBranch,
+    base: (typeof input.base === 'string' && input.base) || project.defaultBranch,
     title,
-    body: input.body ?? '',
+    body: typeof input.body === 'string' ? input.body : '',
     draft: input.draft === true,
   })
   links.link(worktree.id, pr)
