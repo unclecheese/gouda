@@ -68,23 +68,54 @@ export class GitChanges {
   }
 
   async stage(root: string, paths: string[]): Promise<void> {
-    await this.#git(root, ['add', '-A', '--', ...safePaths(root, paths)])
+    await this.#git(root, ['add', '-A', '--', ...literal(safePaths(root, paths))])
   }
 
   async unstage(root: string, paths: string[]): Promise<void> {
-    const safe = safePaths(root, paths)
+    const safe = literal(safePaths(root, paths))
     if (await this.#hasHead(root)) await this.#git(root, ['reset', '-q', 'HEAD', '--', ...safe], { ok: [0, 1] })
     else await this.#git(root, ['rm', '-q', '--cached', '-r', '--', ...safe])
   }
 
-  async commit(root: string, message: string, all: boolean): Promise<string> {
+  /**
+   * Puts `paths`, and a rename's old path `from`, back as the last commit has them, in both the index and the
+   * working tree; restoring only the working tree would copy a staged change back out of the index. Untracked
+   * paths are deleted, and ignored ones are left alone.
+   */
+  async discard(root: string, paths: string[], from?: string): Promise<void> {
+    const safe = safePaths(root, from == null ? paths : [...paths, from])
+    const untracked = (await this.#git(root, ['ls-files', '-z', '--others', '--exclude-standard', '--', ...literal(safe)])).stdout.split('\0').filter(Boolean)
+    const tracked = safe.filter((path) => !untracked.includes(path))
+    if (tracked.length) {
+      if (await this.#hasHead(root)) await this.#git(root, ['restore', '--source=HEAD', '--staged', '--worktree', '--', ...literal(tracked)])
+      else await this.#git(root, ['rm', '-q', '-f', '-r', '--', ...literal(tracked)])
+    }
+    if (untracked.length) await this.#git(root, ['clean', '-q', '-f', '--', ...literal(untracked)])
+  }
+
+  /** Puts every tracked file back as the last commit has it and deletes untracked files, leaving ignored ones. */
+  async discardAll(root: string): Promise<void> {
+    if (await this.#hasHead(root)) await this.#git(root, ['reset', '-q', '--hard', 'HEAD'])
+    else await this.#git(root, ['read-tree', '--empty'])
+    await this.#git(root, ['clean', '-q', '-f', '-d'])
+  }
+
+  /** The last commit, whose message an amend starts from. */
+  async head(root: string): Promise<{ sha: string; message: string }> {
+    const out = (await this.#git(root, ['log', '-1', '--format=%H%n%B'])).stdout
+    const cut = out.indexOf('\n')
+    return { sha: out.slice(0, cut), message: out.slice(cut + 1).trimEnd() }
+  }
+
+  /** Commits what's staged, or everything when `all`. An amend may have nothing staged, which rewords the last commit. */
+  async commit(root: string, message: string, all: boolean, amend = false): Promise<string> {
     const text = message.trim()
     if (!text) throw badRequest('message_required', 'A commit needs a message.')
     if (all) await this.#git(root, ['add', '-A'])
     const nothingStaged = (await this.#git(root, ['diff', '--cached', '--quiet'], { ok: [0, 1] })).code === 0
-    if (nothingStaged) throw conflict('nothing_staged', 'Nothing is staged to commit.')
+    if (nothingStaged && !amend) throw conflict('nothing_staged', 'Nothing is staged to commit.')
     // Hooks run, and can take as long as a remote does.
-    const result = await this.#git(root, ['commit', '-q', '-m', text], { ok: null, slow: true })
+    const result = await this.#git(root, ['commit', '-q', ...(amend ? ['--amend'] : []), '-m', text], { ok: null, slow: true })
     if (result.code !== 0) throw conflict('commit_failed', (result.stderr || result.stdout).trim() || 'git commit failed.')
     return (await this.#git(root, ['rev-parse', 'HEAD'])).stdout.trim()
   }
@@ -169,6 +200,11 @@ function safePath(root: string, path: string): string {
   const rel = relative(root, resolve(root, path))
   if (!rel || rel.startsWith('..') || isAbsolute(rel)) throw badRequest('bad_path', 'That path is outside the worktree.')
   return rel
+}
+
+/** Pathspecs that match `paths` exactly, so `app/[slug]/page.tsx` or `*.ts` never matches other files. */
+function literal(paths: string[]): string[] {
+  return paths.map((path) => `:(literal)${path}`)
 }
 
 function safePaths(root: string, paths: unknown): string[] {
