@@ -3,8 +3,10 @@ import { ApiError } from '@gouda/ui/errors.ts'
 import { Alert, Button, ConfirmButton, EmptyState, StatusDot } from '@gouda/ui/kit.tsx'
 import { UsageLine } from '@gouda/ui/usage.tsx'
 import type {
+  LoadedWorkflow,
   StepKindDescription,
   WorkflowCatalog,
+  WorkflowListing,
   WorkflowRun,
   WorkflowRunChanged,
   WorkflowRunDetail,
@@ -51,8 +53,11 @@ type WorkflowsToolProps = {
 /** A worktree's Workflows tool: the workflow open to edit, else its runs. */
 export function WorkflowsTool(props: WorkflowsToolProps) {
   const [kinds, setKinds] = createSignal<WorkflowCatalog['kinds']>([])
+  const [workflows, setWorkflows] = createSignal<LoadedWorkflow[]>([])
   createEffect(on(() => props.editors?.shown(props.worktreeId) != null, (editing) => {
-    if (editing) props.api.get<WorkflowCatalog>('/v1/workflows/catalog').then((catalog) => setKinds(catalog.kinds), () => {})
+    if (!editing) return
+    props.api.get<WorkflowCatalog>('/v1/workflows/catalog').then((catalog) => setKinds(catalog.kinds), () => {})
+    props.api.get<WorkflowListing>(`/v1/worktrees/${encodeURIComponent(props.worktreeId)}/workflows`).then((listing) => setWorkflows(listing.workflows), () => {})
   }))
   return (
     <Show when={props.editors?.shown(props.worktreeId)} keyed fallback={<RunsView {...props} />}>
@@ -60,6 +65,7 @@ export function WorkflowsTool(props: WorkflowsToolProps) {
         <WorkflowEditor
           editor={editor}
           kinds={kinds()}
+          workflows={workflows()}
           onClose={() => props.editors!.close(props.worktreeId)}
           onDeleted={() => props.editors!.forget(editor)}
           onDuplicated={(copy) => props.editors!.open(props.worktreeId, { layer: copy.layer, file: copy.file })}

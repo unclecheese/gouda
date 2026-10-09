@@ -29,6 +29,8 @@ export function WorkflowEditor(props: {
   editor: Editor
   /** The step kinds the service can run, which the Outline adds and edits. */
   kinds: WorkflowCatalog['kinds']
+  /** The workflows the worktree can run, which steps that run another pick from. */
+  workflows?: readonly LoadedWorkflow[]
   onClose(): void
   /** The file was deleted, so the editor should go. */
   onDeleted(): void
@@ -223,7 +225,7 @@ export function WorkflowEditor(props: {
       <Tabs tabs={VIEWS} active={view()} onChange={setPicked} label="Views" />
       <div class="workflow-editor-body">
         <Show when={editor.source()}>
-          <Show when={view() === 'code'} fallback={<Outline editor={editor} kinds={props.kinds} onCode={() => setPicked('code')} onError={props.onError} />}>
+          <Show when={view() === 'code'} fallback={<Outline editor={editor} kinds={props.kinds} workflows={props.workflows} onCode={() => setPicked('code')} onError={props.onError} />}>
             <CodeView editor={editor} onError={props.onError} />
           </Show>
         </Show>

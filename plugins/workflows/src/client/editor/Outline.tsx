@@ -1,11 +1,12 @@
 import { createSignal, For, Match, onCleanup, onMount, Show, Switch } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import { Alert, Button, EmptyState, Label, Menu, MenuItem, MenuSeparator, type IconName } from '@gouda/ui/kit.tsx'
-import type { StepKindDescription, WorkflowCatalog, WorkflowDef } from '../../contract.ts'
+import type { LoadedWorkflow, StepKindDescription, WorkflowCatalog, WorkflowDef } from '../../contract.ts'
 import { BUILTIN_STEP_DESCRIPTIONS } from '../../step-fields.ts'
 import { addStep, waitsOn } from './draft.ts'
+import { OutputsInspector, TriggersInspector } from './ContractInspectors.tsx'
 import { InputsInspector, SettingsInspector, StepInspector, type Edit } from './Inspector.tsx'
-import type { WorkflowEditor } from './model.ts'
+import { refId, type WorkflowEditor } from './model.ts'
 
 type Kind = { id: string; describe: StepKindDescription }
 
@@ -65,7 +66,14 @@ function AddStepMenu(props: { at: { x: number; y: number }; groups: { title: str
  * The workflow as a list: its settings, its inputs and its steps in order, with an inspector for
  * whichever is selected. Every change goes through the editor model as one undo step.
  */
-export function Outline(props: { editor: WorkflowEditor; kinds: WorkflowCatalog['kinds']; onCode(): void; onError(error: unknown): void }) {
+export function Outline(props: {
+  editor: WorkflowEditor
+  kinds: WorkflowCatalog['kinds']
+  /** The workflows the worktree can run, which steps that run another pick from. */
+  workflows?: readonly LoadedWorkflow[]
+  onCode(): void
+  onError(error: unknown): void
+}) {
   const editor = props.editor
   const [menu, setMenu] = createSignal<{ x: number; y: number } | null>(null)
   const describe = (kind: string) => props.kinds.find((each) => each.id === kind)?.describe ?? BUILTIN_STEP_DESCRIPTIONS[kind]
@@ -74,7 +82,10 @@ export function Outline(props: { editor: WorkflowEditor; kinds: WorkflowCatalog[
     const selection = selected()
     return selection.kind === 'step' && editor.definition()?.steps.some((step) => step.id === selection.id) ? selection.id : null
   }
-  const shown = () => (selectedStepId() ? 'step' : selected().kind === 'inputs' ? 'inputs' : 'settings')
+  const shown = () => {
+    const kind = selected().kind
+    return selectedStepId() ? 'step' : kind === 'step' ? 'settings' : kind
+  }
   const edit: Edit = (next, fold) => {
     try {
       editor.editDefinition(next, fold)
@@ -133,6 +144,14 @@ export function Outline(props: { editor: WorkflowEditor; kinds: WorkflowCatalog[
                   <span class="workflow-outline-row-name">Inputs</span>
                   <span class="workflow-outline-row-meta">{def().inputs?.length ?? 0}</span>
                 </button>
+                <button type="button" role="option" class="workflow-outline-row" aria-selected={shown() === 'outputs'} onClick={() => editor.select({ kind: 'outputs' })}>
+                  <span class="workflow-outline-row-name">Outputs</span>
+                  <span class="workflow-outline-row-meta">{def().outputs?.length ?? 0}</span>
+                </button>
+                <button type="button" role="option" class="workflow-outline-row" aria-selected={shown() === 'triggers'} onClick={() => editor.select({ kind: 'triggers' })}>
+                  <span class="workflow-outline-row-name">Triggers</span>
+                  <span class="workflow-outline-row-meta">{def().triggers?.length ?? 0}</span>
+                </button>
               </div>
               <div class="workflow-outline-steps-head">
                 <Label>Steps</Label>
@@ -157,6 +176,8 @@ export function Outline(props: { editor: WorkflowEditor; kinds: WorkflowCatalog[
               <Switch>
                 <Match when={shown() === 'settings'}><SettingsInspector def={def()} edit={edit} /></Match>
                 <Match when={shown() === 'inputs'}><InputsInspector def={def()} edit={edit} /></Match>
+                <Match when={shown() === 'outputs'}><OutputsInspector def={def()} describe={describe} edit={edit} /></Match>
+                <Match when={shown() === 'triggers'}><TriggersInspector def={def()} describe={describe} edit={edit} /></Match>
                 <Match when={selectedStepId()} keyed>
                   {(id) => (
                     <Show when={def().steps.find((step) => step.id === id)}>
@@ -165,6 +186,8 @@ export function Outline(props: { editor: WorkflowEditor; kinds: WorkflowCatalog[
                           def={def()}
                           step={step()}
                           describe={describe}
+                          workflows={props.workflows ?? []}
+                          self={refId(editor.ref)}
                           edit={edit}
                           onSelect={(next) => editor.select(next ? { kind: 'step', id: next } : { kind: 'settings' })}
                         />

@@ -1,7 +1,10 @@
 import { createSignal, For, Index, Show, untrack, type JSX } from 'solid-js'
 import { Button, Chip, Field, IconButton, Label, TextInput } from '@gouda/ui/kit.tsx'
-import type { StepField, StepKindDescription, WorkflowDef, WorkflowInput, WorkflowInputSchema, WorkflowStepDef, WorkflowValue } from '../../contract.ts'
-import { readStepField } from '../../step-fields.ts'
+import type { LoadedWorkflow, StepField, StepFieldOption, StepKindDescription, WorkflowDef, WorkflowInput, WorkflowInputSchema, WorkflowStepDef, WorkflowValue } from '../../contract.ts'
+import { schemaOf } from '../../json-schema.ts'
+import { POLICY_OPTIONS, readStepField } from '../../step-fields.ts'
+import { bindingOptions, syncedText } from './BindingEditor.tsx'
+import { ConditionBuilder } from './ConditionBuilder.tsx'
 import {
   inputNameProblem,
   moveStep,
@@ -18,6 +21,7 @@ import {
   waitCandidates,
   waitsOn,
 } from './draft.ts'
+import { BudgetFields, ChildFields, ChildWorkflowField, DecideBranches, IfBranches } from './StepPickers.tsx'
 
 /** A change to the definition, one undo step, folded with the last one of the same `fold`. */
 export type Edit = (next: WorkflowDef, fold?: string) => void
@@ -67,29 +71,40 @@ function TemplateText(props: { label: string; value: string; references: string[
   )
 }
 
-/** JSON in a textarea. What doesn't parse stays on screen and out of the definition. */
-function JsonText(props: { label: string; value: unknown; onChange(value: unknown): void }) {
-  const show = (value: unknown) => (value === undefined ? '' : JSON.stringify(value, null, 2))
-  const [text, setText] = createSignal(show(props.value))
-  const [error, setError] = createSignal<string | null>(null)
+/** JSON in a textarea. What doesn't parse stays on screen and out of the definition, and so does a schema that isn't an object. */
+export function JsonText(props: { label: string; value: unknown; schema?: boolean; onChange(value: unknown): void }) {
+  const read = (text: string): { value: unknown } | { problem: string } => {
+    if (!text.trim()) return { value: undefined }
+    let value: unknown
+    try {
+      value = JSON.parse(text)
+    } catch {
+      return { problem: 'This isn’t valid JSON yet, so the workflow keeps the last that was.' }
+    }
+    if (props.schema && (!value || typeof value !== 'object' || Array.isArray(value))) {
+      return { problem: 'A schema is a JSON object, such as { "type": "object" }, so the workflow keeps the last that was.' }
+    }
+    return { value }
+  }
+  const valueOf = (text: string) => {
+    const result = read(text)
+    return 'value' in result ? result.value : undefined
+  }
+  const [text, setText] = syncedText(() => props.value, (value) => (value === undefined ? '' : JSON.stringify(value, null, 2)), valueOf)
+  const problem = () => {
+    const result = read(text())
+    if ('problem' in result) return result.problem
+    return props.schema && result.value !== undefined && !schemaOf(result.value as object) ? 'Gouda can’t check results against this schema.' : null
+  }
   const onInput = (next: string) => {
     setText(next)
-    if (!next.trim()) {
-      setError(null)
-      return props.onChange(undefined)
-    }
-    try {
-      const parsed: unknown = JSON.parse(next)
-      setError(null)
-      props.onChange(parsed)
-    } catch {
-      setError('This isn’t valid JSON yet, so the workflow keeps the last that was.')
-    }
+    const result = read(next)
+    if ('value' in result) props.onChange(result.value)
   }
   return (
     <>
       <textarea class="g-input workflow-inspector-text" aria-label={props.label} rows={5} value={text()} onInput={(event) => onInput(event.currentTarget.value)} />
-      <Show when={error()}>{(message) => <span class="g-field-error">{message()}</span>}</Show>
+      <Show when={problem()}>{(message) => <span class="g-field-error">{message()}</span>}</Show>
     </>
   )
 }
@@ -102,7 +117,7 @@ function KindField(props: { field: StepField; value: unknown; references: string
   // Decided once, so the control isn't drawn afresh, losing the caret, as its value changes.
   const json = field.id === 'schema' || untrack(() => props.value != null && typeof props.value === 'object')
   const control = (): JSX.Element => {
-    if (json) return <JsonText label={field.label} value={props.value} onChange={props.onChange} />
+    if (json) return <JsonText label={field.label} value={props.value} schema={field.id === 'schema'} onChange={props.onChange} />
     switch (field.type) {
       case 'boolean':
         return (
@@ -117,7 +132,7 @@ function KindField(props: { field: StepField; value: unknown; references: string
         if (!field.options?.length) break
         return (
           <select class="g-input" aria-label={field.label} value={text()} onChange={(event) => props.onChange(event.currentTarget.value)}>
-            <Show when={!field.required}><option value="">Default</option></Show>
+            <Show when={!field.required || !text()}><option value="">{field.required ? 'Pick one…' : 'Default'}</option></Show>
             <For each={field.options}>{(option) => <option value={option.value} title={option.description}>{option.label}</option>}</For>
           </select>
         )
@@ -139,7 +154,7 @@ function KindField(props: { field: StepField; value: unknown; references: string
 }
 
 /** A name or id that's only taken once it's finished, so a half-typed one never renames anything. */
-function CommitText(props: { label: string; value: string; problem(next: string): string | null; onCommit(next: string): void; mono?: boolean }) {
+export function CommitText(props: { label: string; value: string; problem(next: string): string | null; onCommit(next: string): void; mono?: boolean }) {
   const [error, setError] = createSignal<string | null>(null)
   const commit = (input: HTMLInputElement) => {
     const next = input.value.trim()
@@ -182,6 +197,12 @@ export function SettingsInspector(props: { def: WorkflowDef; edit: Edit }) {
       <Field label="Max children" hint="How many child runs the whole tree may start.">
         <TextInput type="number" min={1} value={props.def.maxChildren ?? ''} onInput={(event) => set({ maxChildren: numberOrUndefined(event.currentTarget.value) }, 'settings:children')} />
       </Field>
+      <BudgetFields
+        budget={props.def.budget}
+        hint="What every Claude turn in a run may spend together. Empty for no limit."
+        fold="settings:budget"
+        onChange={(budget, fold) => set({ budget }, fold)}
+      />
     </div>
   )
 }
@@ -307,6 +328,12 @@ export function InputsInspector(props: { def: WorkflowDef; edit: Edit }) {
   )
 }
 
+/** Kinds whose steps run another workflow, named in their `workflow` field. */
+const CHILD_KINDS: ReadonlySet<string> = new Set(['workflow', 'for-each'])
+
+/** Choices a built-in kind's select takes from Gouda rather than its description. */
+const FIELD_OPTIONS: Record<string, readonly StepFieldOption[]> = { 'gate-policy.policy': POLICY_OPTIONS }
+
 const INPUT_MODES: { value: NonNullable<WorkflowStepDef['inputs']>; label: string }[] = [
   { value: 'append', label: 'After the prompt' },
   { value: 'template', label: 'Where the prompt references them' },
@@ -318,6 +345,10 @@ export function StepInspector(props: {
   def: WorkflowDef
   step: WorkflowStepDef
   describe(kind: string): StepKindDescription | undefined
+  /** The workflows the worktree can run, which Run a workflow and For each steps pick from. */
+  workflows: readonly LoadedWorkflow[]
+  /** The id of the workflow being edited, which its own steps can't run. */
+  self: string
   edit: Edit
   /** The step's id changed, or it's gone, so the selection follows. */
   onSelect(id: string | null): void
@@ -338,6 +369,10 @@ export function StepInspector(props: {
     props.onSelect(next)
   }
   const isolationField = () => described()?.fields.some((field) => field.id === 'isolation')
+  const withOptions = (field: StepField): StepField => {
+    const options = FIELD_OPTIONS[`${props.step.kind}.${field.id}`]
+    return options ? { ...field, options: [...options] } : field
+  }
 
   return (
     <div class="workflow-inspector-body">
@@ -386,14 +421,35 @@ export function StepInspector(props: {
       </div>
       <For each={described()?.fields ?? []}>
         {(field) => (
-          <KindField
-            field={field}
-            value={readStepField(props.step, props.step.kind, field.id)}
-            references={references(props.def, id())}
-            onChange={(value) => props.edit(setStepField(props.def, id(), field.id, value), fold(field.id))}
-          />
+          <Show
+            when={field.id === 'workflow' && CHILD_KINDS.has(props.step.kind)}
+            fallback={
+              <KindField
+                field={withOptions(field)}
+                value={readStepField(props.step, props.step.kind, field.id)}
+                references={references(props.def, id())}
+                onChange={(value) => props.edit(setStepField(props.def, id(), field.id, value), fold(field.id))}
+              />
+            }
+          >
+            <ChildWorkflowField label={field.label} value={props.step.workflow} workflows={props.workflows} self={props.self} onChange={(workflow) => update({ workflow })} />
+          </Show>
         )}
       </For>
+      <Show when={props.step.kind === 'if'}>
+        <div class="g-field">
+          <Label>Condition</Label>
+          <ConditionBuilder
+            condition={props.step.condition}
+            options={bindingOptions(props.def, props.describe, 'step', id())}
+            fold={fold('condition')}
+            onChange={(condition, each) => props.edit(updateStep(props.def, id(), { condition }), each)}
+          />
+        </div>
+        <IfBranches def={props.def} step={props.step} describe={props.describe} update={update} />
+      </Show>
+      <Show when={props.step.kind === 'decide'}><DecideBranches def={props.def} step={props.step} describe={props.describe} update={update} /></Show>
+      <Show when={CHILD_KINDS.has(props.step.kind)}><ChildFields def={props.def} step={props.step} describe={props.describe} update={update} workflows={props.workflows} /></Show>
       <Show when={described()?.runsAgent}>
         <Field label="Earlier results" hint="Where the outputs of the steps it waits on go.">
           <select class="g-input" value={props.step.inputs ?? 'append'} onChange={(event) => update({ inputs: event.currentTarget.value === 'append' ? undefined : (event.currentTarget.value as WorkflowStepDef['inputs']) })}>
@@ -413,6 +469,14 @@ export function StepInspector(props: {
       <Field label="Timeout (minutes)" hint="The step fails once it has run this long. Empty for no limit.">
         <TextInput type="number" min={0} value={minutes(props.step.timeoutMs)} onInput={(event) => update({ timeoutMs: fromMinutes(event.currentTarget.value) }, 'timeout')} />
       </Field>
+      <Show when={described()?.runsAgent}>
+        <BudgetFields
+          budget={props.step.budget}
+          hint="What this step’s Claude turns may spend on each attempt, beside the workflow’s budget. Empty for no limit."
+          fold={fold('budget')}
+          onChange={(budget, each) => props.edit(updateStep(props.def, id(), { budget }), each)}
+        />
+      </Show>
     </div>
   )
 }
