@@ -21,10 +21,10 @@ export function writeStored(key: string, value: unknown): void {
   }
 }
 
-/** Every stored key starting with `prefix`, or none when storage can't be read. */
+/** Every stored key starting with `prefix`. */
 export function storedKeys(prefix: string): string[] {
   try {
-    return Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index) ?? '').filter((key) => key.startsWith(prefix))
+    return Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)).filter((key): key is string => !!key?.startsWith(prefix))
   } catch {
     return []
   }
