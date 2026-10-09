@@ -1,4 +1,4 @@
-import { createEffect, createSignal, on, Show } from 'solid-js'
+import { createEffect, createSignal, on, Show, type JSX } from 'solid-js'
 import type { GitStatus } from '@gouda/protocol/domain.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
 import { Button, Icon } from '@gouda/ui/kit.tsx'
@@ -10,8 +10,8 @@ function syncLabel(git: GitStatus): string {
   return parts.length ? parts.join(' · ') : 'Up to date'
 }
 
-/** The worktree's branch, how it stands against its upstream, and Push. */
-export function BranchBar(props: { api: ChangesApi; worktreeId: string; git: GitStatus; onPushed?(): void }) {
+/** The worktree's branch, how it stands against its upstream, and Push, after any `actions` of its own. */
+export function BranchBar(props: { api: ChangesApi; worktreeId: string; git: GitStatus; actions?: JSX.Element; onPushed?(): void }) {
   const [pushing, setPushing] = createSignal(false)
   const [error, setError] = createSignal<string | null>(null)
   createEffect(on(() => props.worktreeId, () => setError(null)))
@@ -40,6 +40,7 @@ export function BranchBar(props: { api: ChangesApi; worktreeId: string; git: Git
               <span class="changes-branch-name">{branch()}</span>
               <span class="changes-sync" title={props.git.upstream ? `Against ${props.git.upstream}` : 'No upstream yet'}>{syncLabel(props.git)}</span>
               <div class="changes-branch-actions">
+                {props.actions}
                 <Button icon="arrow-up" disabled={!canPush()} onClick={() => void push()}>{pushing() ? 'Pushing…' : 'Push'}</Button>
               </div>
             </>
