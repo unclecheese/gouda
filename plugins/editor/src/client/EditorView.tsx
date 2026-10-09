@@ -205,7 +205,7 @@ export function EditorView(props: {
   const remove = async (path: string) => {
     await props.api.del(`${base}/entry${query(path)}`)
     for (const key of pool.keys()) if (under(key, path)) pool.forget(key)
-    for (const key of [...viewStates.keys()]) if (under(key, path)) viewStates.delete(key)
+    for (const key of viewStates.keys()) if (under(key, path)) viewStates.delete(key)
     for (const key of Object.keys(unreadable())) if (under(key, path)) readable(key, null)
     dropRecoveryUnder(props.worktreeId, path)
     update(closeTabsUnder(tabs(), path))
