@@ -3,6 +3,7 @@ import { Alert, Badge, Button, ContextMenu, Dialog, Fold, Icon, IconButton } fro
 import type { LoadedWorkflow, WorkflowSource, WorkflowValue } from '../../contract.ts'
 import { LAYER } from '../layers.ts'
 import { StartDialog } from '../StartDialog.tsx'
+import { ClaudePanel, ReviseDialog } from './ClaudePanel.tsx'
 import { CodeView } from './CodeView.tsx'
 import type { WorkflowEditor as Editor } from './model.ts'
 import './editor.css'
@@ -37,6 +38,7 @@ export function WorkflowEditor(props: {
   // Run… with unsaved changes asks whether to save them first.
   const [askingToSave, setAskingToSave] = createSignal(false)
   const [starting, setStarting] = createSignal<LoadedWorkflow | null>(null)
+  const [revising, setRevising] = createSignal(false)
 
   const run = async (work: () => Promise<void>) => {
     try {
@@ -112,6 +114,7 @@ export function WorkflowEditor(props: {
         <div class="workflow-editor-actions">
           <IconButton icon="undo" title="Undo" disabled={!editor.canUndo() || editor.busy()} onClick={() => editor.undo()} />
           <IconButton icon="redo" title="Redo" disabled={!editor.canRedo() || editor.busy()} onClick={() => editor.redo()} />
+          <Button disabled={!editor.source() || editor.claude.current()?.state === 'asking'} onClick={() => setRevising(true)}>Revise with Claude…</Button>
           <Button disabled={!runnable()} onClick={startRun}>Run…</Button>
           <Button variant="filled" disabled={!editor.dirty() || editor.conflict() || editor.busy()} onClick={() => void save()}>Save</Button>
           <IconButton icon="ellipsis" title="More actions" disabled={!editor.source()} onClick={openMenu} />
@@ -171,6 +174,7 @@ export function WorkflowEditor(props: {
           </Alert>
         </div>
       </Show>
+      <ClaudePanel editor={editor} />
       <div class="workflow-editor-body">
         <Show when={editor.source()}>
           <CodeView editor={editor} onError={props.onError} />
@@ -217,6 +221,9 @@ export function WorkflowEditor(props: {
         >
           <p class="workflow-editor-confirm">A run reads the file, so it won't see your unsaved changes.</p>
         </Dialog>
+      </Show>
+      <Show when={revising()}>
+        <ReviseDialog onRevise={(instruction) => editor.claude.ask(instruction, true)} onClose={() => setRevising(false)} />
       </Show>
       <Show when={starting()} keyed>
         {(workflow) => <StartDialog workflow={workflow} start={(inputs) => props.start(workflow, inputs)} onClose={() => setStarting(null)} />}

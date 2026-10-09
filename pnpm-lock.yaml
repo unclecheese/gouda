@@ -540,6 +540,9 @@ importers:
       '@gouda/plugin-agents':
         specifier: workspace:*
         version: link:../agents
+      '@gouda/plugin-changes':
+        specifier: workspace:*
+        version: link:../changes
       '@gouda/plugin-notes':
         specifier: workspace:*
         version: link:../notes
@@ -552,6 +555,9 @@ importers:
       '@gouda/ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      diff:
+        specifier: ^9.0.0
+        version: 9.0.0
       hono:
         specifier: 'catalog:'
         version: 4.13.13

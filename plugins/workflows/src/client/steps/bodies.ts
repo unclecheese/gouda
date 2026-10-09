@@ -30,8 +30,8 @@ export type HostNavigation = {
   worktreeName?(worktreeId: string): string | undefined
   /** Goes to a worktree, such as one a step made. */
   openWorktree?(worktreeId: string): void
-  /** Opens a workflow file in its worktree's Workflows tool, to edit. */
-  editWorkflow?(worktreeId: string, ref: WorkflowRef): void
+  /** Opens a workflow file in its worktree's Workflows tool, to edit. With `description`, Claude drafts it there. */
+  editWorkflow?(worktreeId: string, ref: WorkflowRef, description?: string): void
 }
 
 export type StepBodyProps = {
