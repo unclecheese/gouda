@@ -15,7 +15,7 @@ import type {
   WorkflowStepEventMessage,
 } from '../contract.ts'
 import { orderSteps } from '../graph-order.ts'
-import { isWorkflowStepEvent } from '../step-events.ts'
+import { isWorkflowStepEvent, type WorkflowStepEventBody } from '../step-events.ts'
 import { BUILTIN_STEP_DESCRIPTIONS } from '../step-fields.ts'
 import { errorText, startRun, type WorkflowsApi } from './api.ts'
 import type { WorkflowEditors } from './editor/model.ts'
@@ -89,6 +89,7 @@ function RunsView(props: WorkflowsToolProps) {
   const [detail, setDetail] = createSignal<WorkflowRunDetail | null>(null)
   const [chosenStepId, setChosenStepId] = createSignal<string | null>(null)
   const [tails, setTails] = createSignal<Record<string, string>>({})
+  const [progressed, setProgressed] = createSignal<Record<string, WorkflowStepEventBody>>({})
   const [kinds, setKinds] = createSignal<Record<string, StepKindDescription>>({})
   const [busy, setBusy] = createSignal(false)
   const [actionError, setActionError] = createSignal<string | null>(null)
@@ -152,6 +153,7 @@ function RunsView(props: WorkflowsToolProps) {
     setDetail(null)
     setChosenStepId(null)
     setTails({})
+    setProgressed({})
     setActionError(null)
     setArchiveRefusal(null)
     if (!runId) return
@@ -169,11 +171,17 @@ function RunsView(props: WorkflowsToolProps) {
     if (showsRun(payload)) reloadDetail()
   }))
   onCleanup(props.api.on('workflows:step-changed', (payload: WorkflowStepChanged) => {
+    // A step that moves on, or starts again, has left its last progress behind.
+    if (payload.runId === selectedRunId()) setProgressed(({ [payload.stepId]: _, ...rest }) => rest)
     if (showsRun(payload)) reloadDetail()
   }))
   onCleanup(props.api.on('workflows:step-event', (payload: WorkflowStepEventMessage) => {
     const event = payload.event
-    if (payload.runId !== selectedRunId() || !isWorkflowStepEvent(event) || (event.type !== 'stdout' && event.type !== 'stderr')) return
+    if (payload.runId !== selectedRunId() || !isWorkflowStepEvent(event)) return
+    if (event.type !== 'stdout' && event.type !== 'stderr') {
+      setProgressed((all) => ({ ...all, [payload.stepId]: event }))
+      return
+    }
     setTails((all) => ({ ...all, [payload.stepId]: ((all[payload.stepId] ?? '') + event.text).slice(-TAIL_CHARS) }))
   }))
 
@@ -356,6 +364,7 @@ function RunsView(props: WorkflowsToolProps) {
               run={current()}
               step={step()}
               tail={tails()[step()?.stepId ?? ''] ?? ''}
+              progress={progressed()[step()?.stepId ?? '']}
               now={now()}
               describe={describe}
               busy={busy()}

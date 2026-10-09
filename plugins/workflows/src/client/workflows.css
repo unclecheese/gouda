@@ -84,6 +84,8 @@
 .workflows-gate p, .workflows-gate-outcome { margin: 0; }
 .workflows-gate-outcome { font-size: 12.5px; color: var(--muted); }
 .workflows-gate-actions { display: flex; gap: 8px; }
+.workflows-checks-gate { display: flex; flex-direction: column; gap: 10px; font-size: 12.5px; color: var(--ink); }
+.workflows-checks-waiting { margin: 0; }
 .workflows-children { display: flex; flex-direction: column; gap: 6px; }
 .workflows-children-head { font-size: 11px; color: var(--muted); }
 .workflows-child { display: flex; flex-direction: column; gap: 4px; padding: 6px 0; border-bottom: 1px solid var(--stroke-soft); }
