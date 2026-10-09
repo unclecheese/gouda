@@ -3,7 +3,7 @@ import { Button, Field, IconButton, Label, TextInput } from '@gouda/ui/kit.tsx'
 import type { LoadedWorkflow, StepKindDescription, WorkflowBinding, WorkflowBudget, WorkflowDef, WorkflowStepDef } from '../../contract.ts'
 import { LAYER } from '../layers.ts'
 import { BindingEditor, bindingOptions, NamedBindings, type BindingSlot } from './BindingEditor.tsx'
-import { branchTargets } from './draft.ts'
+import { branchTargets } from './edits.ts'
 
 type StepProps = {
   def: WorkflowDef

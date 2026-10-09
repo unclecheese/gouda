@@ -4,7 +4,7 @@
 // branch to or read.
 import { isTable, same } from '@gouda/core/values.ts'
 import { hasStructuredOutput } from '../../binding-places.ts'
-import type { StepKindDescription, WorkflowDef, WorkflowInput, WorkflowOutput, WorkflowStepDef, WorkflowTrigger } from '../../contract.ts'
+import type { StepKindDescription, WorkflowDef, WorkflowStepDef } from '../../contract.ts'
 import { fieldHome } from '../../step-fields.ts'
 import { workflowEdges } from '../../workflow-edges.ts'
 
@@ -156,16 +156,35 @@ export function renameStep(def: WorkflowDef, from: string, to: string): Workflow
   return { ...def, steps, ...(outputs ? { outputs } : {}) }
 }
 
-/** Why `to` can't be the input's new name, or null when it can. */
-export function inputNameProblem(def: Pick<WorkflowDef, 'inputs'>, from: string, to: string): string | null {
+type Named = 'inputs' | 'outputs'
+
+const NOUN: Record<Named, string> = { inputs: 'input', outputs: 'output' }
+
+/** Why `to` can't be the new name of one of the workflow's inputs or outputs, or null when it can. */
+export function nameProblem(def: Pick<WorkflowDef, Named>, list: Named, from: string, to: string): string | null {
   if (!INPUT_NAME_RE.test(to)) return 'Use letters, numbers and underscores, starting with a letter.'
-  if (to !== from && def.inputs?.some((input) => input.name === to)) return `Another input is called ${to}.`
+  if (to !== from && def[list]?.some((each) => each.name === to)) return `Another ${NOUN[list]} is called ${to}.`
   return null
+}
+
+/** `stem`, or `stem_2`, `stem_3`… whichever is first not in `taken`. */
+export function freeName(taken: Iterable<string>, stem: string): string {
+  const names = new Set(taken)
+  let name = stem
+  for (let n = 2; names.has(name); n++) name = `${stem}_${n}`
+  return name
+}
+
+/** A list with the item at `index` moved one place up or down. */
+export function moved<T>(list: readonly T[], index: number, by: -1 | 1): T[] {
+  const next = [...list]
+  next.splice(index + by, 0, ...next.splice(index, 1))
+  return next
 }
 
 /** The input renamed, with every prompt, binding and trigger that reads it following. */
 export function renameInput(def: WorkflowDef, from: string, to: string): WorkflowDef {
-  if (from === to || inputNameProblem(def, from, to)) return def
+  if (from === to || nameProblem(def, 'inputs', from, to)) return def
   const token = (name: string) => `\${inputs.${name}}`
   const follow = <T>(value: T): T => retarget(value, token, 'input', from, to) as T
   return {
@@ -191,28 +210,10 @@ export function setSettings(def: WorkflowDef, patch: Partial<Omit<WorkflowDef, '
   return next as WorkflowDef
 }
 
-export function setInputs(def: WorkflowDef, inputs: WorkflowInput[]): WorkflowDef {
-  const next: WorkflowDef = { ...def, inputs }
-  if (!inputs.length) delete next.inputs
-  return next
-}
-
-/** Why `to` can't be the output's new name, or null when it can. */
-export function outputNameProblem(def: Pick<WorkflowDef, 'outputs'>, from: string, to: string): string | null {
-  if (!INPUT_NAME_RE.test(to)) return 'Use letters, numbers and underscores, starting with a letter.'
-  if (to !== from && def.outputs?.some((output) => output.name === to)) return `Another output is called ${to}.`
-  return null
-}
-
-export function setOutputs(def: WorkflowDef, outputs: WorkflowOutput[]): WorkflowDef {
-  const next: WorkflowDef = { ...def, outputs }
-  if (!outputs.length) delete next.outputs
-  return next
-}
-
-export function setTriggers(def: WorkflowDef, triggers: WorkflowTrigger[]): WorkflowDef {
-  const next: WorkflowDef = { ...def, triggers }
-  if (!triggers.length) delete next.triggers
+/** The workflow's inputs, outputs or triggers replaced, an empty list removing its key. */
+export function setList<K extends 'inputs' | 'outputs' | 'triggers'>(def: WorkflowDef, key: K, list: NonNullable<WorkflowDef[K]>): WorkflowDef {
+  const next: WorkflowDef = { ...def, [key]: list }
+  if (!list.length) delete next[key]
   return next
 }
 

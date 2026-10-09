@@ -3,7 +3,7 @@ import { same } from '@gouda/core/values.ts'
 import { Button, IconButton, Label, TextInput } from '@gouda/ui/kit.tsx'
 import { BINDING_PLACES, BINDING_SOURCES, type BindingPlace } from '../../binding-places.ts'
 import type { BindingSource, JsonValue, StepKindDescription, WorkflowBinding, WorkflowDef } from '../../contract.ts'
-import { bindableSteps, INPUT_NAME_RE } from './draft.ts'
+import { bindableSteps, INPUT_NAME_RE } from './edits.ts'
 
 /** What a binding may read where it sits: the sources its place allows, and what there is of each. */
 export type BindingOptions = {

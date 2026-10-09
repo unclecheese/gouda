@@ -6,13 +6,15 @@ import { POLICY_OPTIONS, readStepField } from '../../step-fields.ts'
 import { bindingOptions, syncedText } from './BindingEditor.tsx'
 import { ConditionBuilder } from './ConditionBuilder.tsx'
 import {
-  inputNameProblem,
+  freeName,
+  moved,
   moveStep,
+  nameProblem,
   references,
   removeStep,
   renameInput,
   renameStep,
-  setInputs,
+  setList,
   setSettings,
   setStepField,
   setWaitsOn,
@@ -20,7 +22,7 @@ import {
   updateStep,
   waitCandidates,
   waitsOn,
-} from './draft.ts'
+} from './edits.ts'
 import { BudgetFields, ChildFields, ChildWorkflowField, DecideBranches, IfBranches } from './StepPickers.tsx'
 
 /** A change to the definition, one undo step, folded with the last one of the same `fold`. */
@@ -153,6 +155,18 @@ function KindField(props: { field: StepField; value: unknown; references: string
   )
 }
 
+/** The card head every listed item has: its title, Move up and down, and Remove. */
+export function CardHead(props: { title: string; noun: string; index: number; count: number; onMove(by: -1 | 1): void; onRemove(): void }) {
+  return (
+    <div class="workflow-inspector-card-head">
+      <span class="workflow-inspector-card-title">{props.title}</span>
+      <IconButton icon="chevron-up" title={`Move ${props.noun} up`} disabled={props.index === 0} onClick={() => props.onMove(-1)} />
+      <IconButton icon="chevron-down" title={`Move ${props.noun} down`} disabled={props.index === props.count - 1} onClick={() => props.onMove(1)} />
+      <IconButton icon="trash" title={`Remove ${props.noun}`} onClick={() => props.onRemove()} />
+    </div>
+  )
+}
+
 /** A name or id that's only taken once it's finished, so a half-typed one never renames anything. */
 export function CommitText(props: { label: string; value: string; problem(next: string): string | null; onCommit(next: string): void; mono?: boolean }) {
   const [error, setError] = createSignal<string | null>(null)
@@ -234,20 +248,10 @@ function typedDefault(input: WorkflowInput, raw: string): WorkflowValue | undefi
 /** The inputs a run asks for, each with its name, type, choices, default and whether it's required. */
 export function InputsInspector(props: { def: WorkflowDef; edit: Edit }) {
   const inputs = () => props.def.inputs ?? []
-  const write = (next: WorkflowInput[], fold?: string) => props.edit(setInputs(props.def, next), fold)
+  const write = (next: WorkflowInput[], fold?: string) => props.edit(setList(props.def, 'inputs', next), fold)
   const patch = (index: number, change: Partial<WorkflowInput>, fold?: string) =>
     write(inputs().map((input, i) => (i === index ? trimmed({ ...input, ...change }) : input)), fold)
-  const add = () => {
-    const taken = new Set(inputs().map((input) => input.name))
-    let name = 'input'
-    for (let n = 2; taken.has(name); n++) name = `input_${n}`
-    write([...inputs(), { name }])
-  }
-  const move = (index: number, by: -1 | 1) => {
-    const next = [...inputs()]
-    next.splice(index + by, 0, ...next.splice(index, 1))
-    write(next)
-  }
+  const add = () => write([...inputs(), { name: freeName(inputs().map((input) => input.name), 'input') }])
   const setType = (index: number, input: WorkflowInput, type: InputType) =>
     patch(index, { schema: type === 'string' && !input.schema ? undefined : { type }, default: undefined })
   const setChoices = (index: number, input: WorkflowInput, raw: string) => {
@@ -267,17 +271,12 @@ export function InputsInspector(props: { def: WorkflowDef; edit: Edit }) {
           const label = () => input().label ?? input().name
           return (
             <section class="workflow-inspector-card" aria-label={`Input ${input().name}`}>
-              <div class="workflow-inspector-card-head">
-                <span class="workflow-inspector-card-title">{label()}</span>
-                <IconButton icon="chevron-up" title="Move input up" disabled={index === 0} onClick={() => move(index, -1)} />
-                <IconButton icon="chevron-down" title="Move input down" disabled={index === inputs().length - 1} onClick={() => move(index, 1)} />
-                <IconButton icon="trash" title="Remove input" onClick={() => write(inputs().filter((_, i) => i !== index))} />
-              </div>
+              <CardHead title={label()} noun="input" index={index} count={inputs().length} onMove={(by) => write(moved(inputs(), index, by))} onRemove={() => write(inputs().filter((_, i) => i !== index))} />
               <CommitText
                 label="Name"
                 mono
                 value={input().name}
-                problem={(next) => inputNameProblem(props.def, input().name, next)}
+                problem={(next) => nameProblem(props.def, 'inputs', input().name, next)}
                 onCommit={(next) => props.edit(renameInput(props.def, input().name, next))}
               />
               <Field label="Label">

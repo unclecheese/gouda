@@ -4,7 +4,7 @@ import { refId, type SaveWorkflowDraft, type WorkflowChanged, type WorkflowCheck
 import { mergeWorkflow } from '../../merge.ts'
 import { hasTomlComments, writeWorkflowToml } from '../../toml.ts'
 import { errorText, type WorkflowsApi } from '../api.ts'
-import type { Selection } from './draft.ts'
+import type { Selection } from './edits.ts'
 import { createClaudeWriter, type ClaudeWriter } from './claude.ts'
 
 /** How long the text has to rest before it's checked. */
