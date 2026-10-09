@@ -201,7 +201,7 @@ export const pullRequestTools = (github: PullAccess): AgentTool[] => [
     approval: 'ask',
     row: ({ threadId }) => {
       const place = github.threadPlace(threadId)
-      return { verb: 'replied', action: 'reply', subject: place?.path ? `on ${at(place)}` : 'on a thread' }
+      return { verb: 'replied', action: 'reply', subject: place?.path ? `on ${at(place)}` : `on thread ${threadId}` }
     },
     handler: async ({ threadId, body }, { worktreeId }) => {
       const pull = await reading(() => github.pullDetail(worktreeId))
@@ -221,7 +221,7 @@ export const pullRequestTools = (github: PullAccess): AgentTool[] => [
     approval: 'ask',
     row: ({ threadId }) => {
       const place = github.threadPlace(threadId)
-      return { verb: 'resolved', action: 'resolve', subject: place?.path ? `a thread on ${place.path}` : 'a thread' }
+      return { verb: 'resolved', action: 'resolve', subject: place?.path ? `a thread on ${place.path}` : `thread ${threadId}` }
     },
     handler: async ({ threadId }, { worktreeId }) => {
       const pull = await reading(() => github.pullDetail(worktreeId))

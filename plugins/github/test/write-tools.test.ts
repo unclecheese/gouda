@@ -103,6 +103,16 @@ test('an allowed resolve resolves the thread on GitHub and in the mirror', async
   expect(((await svc.get(`${PR}/7?force=1`)).body as PullDetail).threads[0]!.resolved).toBe(true)
 })
 
+test('a card for a thread Gouda has not read names it by its id', async () => {
+  const { svc, session } = await boot()
+
+  const { request: reply } = await callAskedTool(svc, session.id, 'pr_reply', { threadId: 'T_1', body: 'Renamed.' }, 'reject')
+  const { request: resolve } = await callAskedTool(svc, session.id, 'pr_resolve_thread', { threadId: 'T_1' }, 'reject')
+
+  expect(reply.title).toBe('Reply on thread T_1')
+  expect(resolve.title).toBe('Resolve thread T_1')
+})
+
 test('a write the user turns down never reaches GitHub', async () => {
   const { svc, gh, session } = await boot()
 
@@ -119,7 +129,7 @@ test('a thread the pull request lacks is named back to Claude, and nothing is wr
 
   const { call } = await callAskedTool(svc, session.id, 'pr_reply', { threadId: 'T_9', body: 'Done' }, 'allow')
 
-  expect(call).toMatchObject({ status: 'failed', title: 'Replied on a thread', output: "Pull request #7 has no review thread T_9. pr_review_comments lists its threads' ids." })
+  expect(call).toMatchObject({ status: 'failed', title: 'Replied on thread T_9', output: "Pull request #7 has no review thread T_9. pr_review_comments lists its threads' ids." })
   expect(posts(gh)).toEqual([])
 })
 
