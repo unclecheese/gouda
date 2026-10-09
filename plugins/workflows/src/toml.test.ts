@@ -107,6 +107,7 @@ id = "green"
 name = "green"
 kind = "gate-policy"
 policy = "checks-green"
+wait_minutes = 90
 
 [[steps]]
 id = "fix"
@@ -132,7 +133,7 @@ max_iterations = 4
     expect(parsed.steps[0]).toMatchObject({ inputs: 'none', timeoutMs: 30000, prompt: 'Reproduce it.', schema: { type: 'object' } })
     expect(parsed.steps[1]!.with).toEqual({ command: 'pnpm test', timeoutMs: 120000, allowFailure: true })
     expect(parsed.steps[2]!.branches).toEqual({ yes: 'ship', no: 'stop' })
-    expect(parsed.steps[5]!.policy).toBe('checks-green')
+    expect(parsed.steps[5]).toMatchObject({ policy: 'checks-green', wait: undefined, waitMinutes: 90 })
     expect(parsed.steps[6]!.maxIterations).toBe(4)
   })
 
@@ -151,12 +152,24 @@ with = { pr = { event = "/pr/number", as = "text" } }
 [[triggers]]
 on = "someday"
 
+[[triggers]]
+on = "schedule"
+weekly = "mon 09:00"
+timezone = "Pacific/Auckland"
+
+[[triggers]]
+on = "schedule"
+every = 30
+daily = "09:00"
+
 [[steps]]
 id = "work"
 `, 'w')
     expect(parsed.triggers).toEqual([
       { on: 'pr-opened', branches: ['feature/*'], with: { pr: { event: '/pr/number', as: 'text' } } },
       { on: 'someday' },
+      { on: 'schedule', weekly: 'mon 09:00', timezone: 'Pacific/Auckland' },
+      { on: 'schedule', every: 30, daily: '09:00' },
     ])
     expect(() => parseWorkflowToml('format_version = 1\ntriggers = [1]\n[[steps]]\nid = "a"\n', 'w')).toThrow('trigger 1 must be a table')
   })
@@ -295,7 +308,7 @@ id = "a"
   })
 
   it('round trips triggers, and what is wrong with them', () => {
-    roundTrip(`
+    const { parsed } = roundTrip(`
 format_version = 1
 [[triggers]]
 id = "on-pr"
@@ -308,9 +321,25 @@ branches = "main"
 with = "nothing"
 [[triggers]]
 branches = []
+[[triggers]]
+id = "nightly"
+on = "schedule"
+daily = "02:30"
+timezone = "Europe/London"
+with = { slot = { event = "/schedule/dueAt" } }
+[[triggers]]
+on = "schedule"
+every = "2h"
+weekly = 3
+timezone = ""
+branches = ["main"]
 [[steps]]
 id = "a"
 `)
+    expect(parsed.triggers!.slice(3)).toEqual([
+      { id: 'nightly', on: 'schedule', daily: '02:30', timezone: 'Europe/London', with: { slot: { event: '/schedule/dueAt' } } },
+      { on: 'schedule', branches: ['main'], every: '2h', weekly: 3, timezone: '' },
+    ])
   })
 
   it('round trips the graph: an absent after, an empty one, and edges', () => {
@@ -407,6 +436,8 @@ after = ["route"]
 id = "green"
 kind = "gate-policy"
 policy = "checks-green"
+wait = false
+wait_minutes = 30
 [[steps]]
 id = "fix"
 kind = "ci-loop"

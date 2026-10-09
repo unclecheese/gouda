@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { readdir, readFile, realpath, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { relative } from 'node:path'
-import { badRequest, HttpError, notFound } from '@gouda/server/http.ts'
+import { dirname, relative } from 'node:path'
+import { badRequest, conflict, HttpError, notFound } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { Terminals } from '@gouda/plugin-terminal/server/terminals.ts'
-import type { EditorEntry, EditorFile, EditorFiles, EditorListing, EditorSaved, EditorWrite, LocalFile } from '../contract/editor.ts'
+import type { EditorCreate, EditorCreated, EditorEntry, EditorFile, EditorFiles, EditorListing, EditorSaved, EditorWrite, LocalFile } from '../contract/editor.ts'
 import type { WorkingLine } from '../contract/markers.ts'
 import type { SearchQuery, SearchResult } from '../contract/search.ts'
 import { resolveInRoot } from './confine.ts'
@@ -43,6 +43,36 @@ const missing = (error: unknown) => {
   return code === 'ENOENT' || code === 'ENOTDIR' || code === 'EISDIR'
 }
 
+const invalidName = (message: string) => new HttpError(400, 'invalid_name', message)
+const protectedPath = (message: string) => new HttpError(403, 'protected_path', message)
+
+/** What a route that makes, renames or deletes may touch: a path of real names, short of the worktree itself and `.git`. */
+const entryPath = (path: unknown): string => {
+  if (path === '') throw protectedPath("Gouda won't change the worktree's own folder.")
+  if (typeof path !== 'string') throw invalidName('Give it a name.')
+  const names = path.split('/')
+  if (names.includes('')) throw invalidName("A name can't be empty.")
+  if (names.some((name) => name === '.' || name === '..')) throw invalidName("A name can't be . or ..")
+  if (path.includes('\0')) throw invalidName("A name can't hold a NUL character.")
+  if (names.some((name) => name.toLowerCase() === '.git')) throw protectedPath("Gouda won't change anything in .git.")
+  return path
+}
+
+const errnoOf = (error: unknown) => (error as NodeJS.ErrnoException).code
+
+/** A folder on the way to `path` can't be made. */
+const blocked = (path: string) => (error: unknown) => {
+  const code = errnoOf(error)
+  if (code === 'EEXIST' || code === 'ENOTDIR') throw new HttpError(409, 'exists', `There's a file where ${path} needs a folder.`)
+  throw error
+}
+
+/** `path` itself can't be made. */
+const taken = (path: string) => (error: unknown) => {
+  if (errnoOf(error) === 'EEXIST') throw new HttpError(409, 'exists', `${path} already exists.`)
+  return blocked(path)(error)
+}
+
 const SEARCH_STATUS = { invalid_query: 400, cancelled: 409, timeout: 504, search_failed: 500 } as const
 
 export type EditorPluginOptions = {
@@ -67,6 +97,11 @@ export function editorPlugin(options: EditorPluginOptions = {}): ServerPlugin {
         const abs = resolveInRoot(worktree.path, path ?? '')
         if (!abs) throw outside()
         return { worktree, abs }
+      }
+      const writable = (id: string, path: unknown) => {
+        const worktree = ctx.worktrees.get(id)
+        if (worktree.archivedAt != null || worktree.provisioning) throw conflict('worktree_unavailable', 'That worktree is archived or still being created.')
+        return confine(id, entryPath(path))
       }
 
       app.get('/v1/worktrees/:id/editor/list', async (c) => {
@@ -155,6 +190,25 @@ export function editorPlugin(options: EditorPluginOptions = {}): ServerPlugin {
         })
         void ctx.gitStatus.refresh(worktree, { force: true })
         return c.json({ revision: createHash('sha256').update(body.content, 'utf8').digest('hex') } satisfies EditorSaved)
+      })
+
+      const create = async (id: string, wanted: unknown, make: (abs: string, path: string) => Promise<unknown>) => {
+        const { worktree, abs } = writable(id, wanted)
+        const path = relative(worktree.path, abs)
+        await mkdir(dirname(abs), { recursive: true }).catch(blocked(path))
+        await make(abs, path)
+        void ctx.gitStatus.refresh(worktree, { force: true })
+        return { path } satisfies EditorCreated
+      }
+
+      app.post('/v1/worktrees/:id/editor/file', async (c) => {
+        const body = (await c.req.json().catch(() => null)) as Partial<EditorCreate> | null
+        return c.json(await create(c.req.param('id'), body?.path, (abs, path) => writeFile(abs, '', { flag: 'wx' }).catch(taken(path))), 201)
+      })
+
+      app.post('/v1/worktrees/:id/editor/folder', async (c) => {
+        const body = (await c.req.json().catch(() => null)) as Partial<EditorCreate> | null
+        return c.json(await create(c.req.param('id'), body?.path, (abs, path) => mkdir(abs).catch(taken(path))), 201)
       })
 
       app.post('/v1/worktrees/:id/editor/search', async (c) => {

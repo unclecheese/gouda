@@ -30,6 +30,15 @@ export type LocalFile = {
 /** The body of `PUT …/editor/file`. */
 export type EditorWrite = { path: string; content: string }
 
+/** What `POST …/editor/file` and `POST …/editor/folder` make. */
+export type EditorEntryKind = 'file' | 'folder'
+
+/** The body of `POST …/editor/file` and `POST …/editor/folder`, which make what's missing on the way to `path`. */
+export type EditorCreate = { path: string }
+
+/** Where the new file or folder is. */
+export type EditorCreated = { path: string }
+
 /** `revision` is the sha256 of the text as written. */
 export type EditorSaved = { revision: string }
 
@@ -45,6 +54,10 @@ export type EditorSaved = { revision: string }
  * - `not_a_file` (422): `local-file` was given a folder, device or socket.
  * - `file_too_large` (422): `local-file` was given a file over `MAX_LOCAL_FILE_BYTES`.
  * - `unreadable` (403): `local-file` isn't allowed to read the file.
+ * - `exists` (409): something is already where a new file or folder, or a folder on the way to it, would go.
+ * - `invalid_name` (400): a name in the path is empty, `.` or `..`, or holds a NUL.
+ * - `protected_path` (403): the path is the worktree itself, or is at or inside a `.git`.
+ * - `worktree_unavailable` (409): the worktree is archived or still being created, so its files can't change.
  */
 export type EditorErrorCode =
   | 'path_outside'
@@ -57,3 +70,7 @@ export type EditorErrorCode =
   | 'not_a_file'
   | 'file_too_large'
   | 'unreadable'
+  | 'exists'
+  | 'invalid_name'
+  | 'protected_path'
+  | 'worktree_unavailable'

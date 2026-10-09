@@ -4,7 +4,7 @@ import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount, 
 import type { CodeDocument } from '@gouda/ui/code-editor/document.ts'
 import { Alert, EmptyState, IconButton, Tabs } from '@gouda/ui/kit.tsx'
 import { ApiError, messageOf } from '@gouda/ui/errors.ts'
-import type { EditorFile, EditorListing, EditorSaved } from '../contract/editor.ts'
+import type { EditorCreated, EditorEntryKind, EditorFile, EditorListing, EditorSaved } from '../contract/editor.ts'
 import { imageType } from '../contract/image.ts'
 import type { LineMarkers } from '../contract/markers.ts'
 import type { EditorApi, EditorRequest } from './api.ts'
@@ -12,7 +12,7 @@ import { DocumentPane } from './DocumentPane.tsx'
 import { EditorActions } from './EditorActions.tsx'
 import { EditorTabs } from './EditorTabs.tsx'
 import { EditorTerminal } from './EditorTerminal.tsx'
-import { FileTree, type FileTreeHandle, type RevealRequest } from './FileTree.tsx'
+import { FileTree, parentOf, type FileTreeHandle, type RevealRequest } from './FileTree.tsx'
 import { ImagePreview } from './ImagePreview.tsx'
 import { lineMarkersEffect, lineMarkersExtension } from './line-markers.ts'
 import { readEditorMode, writeEditorMode } from './mode.ts'
@@ -178,6 +178,18 @@ export function EditorView(props: {
     update(closeTab(tabs(), path))
   }
 
+  // A new file opens pinned with the cursor in it; the tree shows where it went.
+  const create = async (kind: EditorEntryKind, path: string) => {
+    await props.api.post<EditorCreated>(`${base}/${kind}`, { path })
+    if (kind !== 'file') return
+    setLineToReveal({ path, line: 1 })
+    update(openTab(tabs(), path, false))
+  }
+  const askName = (kind: EditorEntryKind, dir: string) => {
+    showSidebar('files')
+    tree?.create(kind, dir)
+  }
+
   const openAt = (path: string, line?: number) => {
     setLineToReveal(line === undefined ? null : { path, line })
     update(openTab(tabs(), path, true))
@@ -222,6 +234,7 @@ export function EditorView(props: {
     if (!request) return
     props.onRequestTaken?.()
     if ('open' in request) return openAt(request.open.path, request.open.line)
+    if ('create' in request) return askName(request.create, parentOf(active() ?? ''))
     showSidebar('search')
     queueMicrotask(() => search?.show(request.find.query))
   }))
@@ -270,6 +283,10 @@ export function EditorView(props: {
           >
             <div class="editor-sidebar-head">
               <Tabs label="Sidebar" tabs={[{ id: 'files', label: 'Files' }, { id: 'search', label: 'Search' }]} active={sidebar()} onChange={setSidebar} />
+              <Show when={sidebar() === 'files'}>
+                <IconButton icon="file-plus" size={14} title="New file" onClick={() => askName('file', '')} />
+                <IconButton icon="folder-plus" size={14} title="New folder" onClick={() => askName('folder', '')} />
+              </Show>
               <IconButton icon="panel-left" size={14} title="Hide sidebar" onClick={() => collapse(true)} />
             </div>
           </Show>
@@ -282,6 +299,7 @@ export function EditorView(props: {
               reveal={reveal()}
               onOpen={(path) => update(openTab(tabs(), path, true))}
               onPin={(path) => update(openTab(tabs(), path, false))}
+              onCreate={create}
             />
           </div>
           <div class="editor-sidebar-panel" hidden={collapsed() || sidebar() !== 'search'}>

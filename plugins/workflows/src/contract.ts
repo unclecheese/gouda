@@ -71,15 +71,28 @@ export type WorkflowBudget = {
 }
 
 /** What starts a workflow on its own, as a `[[triggers]]` table names it. */
-export type WorkflowTriggerOn = 'checks-failed' | 'pr-opened' | 'worktree-created'
+export type WorkflowTriggerOn = 'checks-failed' | 'pr-opened' | 'worktree-created' | 'schedule'
 
 /**
  * `[[triggers]]`: starts the workflow when `on` happens in a worktree whose branch matches one of
  * `branches`, or any branch when there are none. `with` fills the inputs and may read the event.
  * Nothing fires until the trigger is switched on for the project. `id` names it, so its switch and
  * what it fired for stay with it wherever the file moves it; without one, it is known by what it does.
+ *
+ * A `schedule` names no branches and exactly one cadence: `every` a duration such as `"30m"`, `daily`
+ * a time such as `"09:00"`, or `weekly` a day and time such as `"mon 09:00"`, in `timezone`, an IANA
+ * name, or the system's without one.
  */
-export type WorkflowTrigger = { id?: string; on: WorkflowTriggerOn; branches?: string[]; with?: Record<string, WorkflowBinding> }
+export type WorkflowTrigger = {
+  id?: string
+  on: WorkflowTriggerOn
+  branches?: string[]
+  every?: string
+  daily?: string
+  weekly?: string
+  timezone?: string
+  with?: Record<string, WorkflowBinding>
+}
 
 // `${inputs.<name>}` reaches it from a prompt and from any string inside `with`.
 export type WorkflowInput = {
@@ -106,6 +119,10 @@ export type WorkflowStepDef = {
   // expects the prompt to place `${steps.x.output}` itself, 'none' sends the prompt alone.
   inputs?: 'append' | 'template' | 'none'
   policy?: string
+  /** `gate-policy` steps: whether checks still running are waited on. Defaults to true; false checks once. */
+  wait?: boolean
+  /** `gate-policy` steps: how long checks are waited on before the step fails. Defaults to 60. */
+  waitMinutes?: number
   maxIterations?: number
   branches?: Record<string, string>
   /** `workflow` and `for-each` steps: the workflow to run, by id or by file name, the repo's first. */
@@ -262,6 +279,8 @@ export type StepField = {
   placeholder?: string
   /** A select whose choices are fixed. The host checks the value against them before `validate` runs. */
   options?: StepFieldOption[]
+  /** What a missing value means, where it isn't empty. */
+  default?: WorkflowValue
   /** Numbers only. Checked by the host before `validate` runs. */
   min?: number
   max?: number
@@ -270,7 +289,7 @@ export type StepField = {
   templates?: boolean
 }
 
-export type StepBodyHint = 'command' | 'query' | 'agent' | 'gate' | 'condition' | 'output' | 'children'
+export type StepBodyHint = 'command' | 'query' | 'agent' | 'gate' | 'checks' | 'condition' | 'output' | 'children'
 
 export type StepKindDescription = {
   label: string
@@ -335,6 +354,8 @@ export type WorkflowStep = {
   attemptUsage?: Usage
   /** The worktree an isolated step works in, once it has one. */
   worktreeId?: string
+  /** When a step that waits, such as a checks gate, started waiting, kept across restarts. */
+  waitingSince?: number
   createdAt: number
   updatedAt: number
 }
@@ -440,6 +461,12 @@ export type WorkflowStepEvent = {
   event: Record<string, unknown>
 }
 
+/** What a waiting checks gate emits each time it reads the checks and waits on: how they stand on the head commit, and how long it has waited. */
+export type ChecksWaitProgress = { type: 'checks'; headSha: string | null; running: number; passed: number; failed: number; waitedMs: number }
+
+/** What a checks gate hands on, passing or failing: the head commit it judged, and every check it saw by name, by how it stands. */
+export type ChecksGateOutput = { pass: boolean; headSha: string | null; checks: { passed: string[]; failed: string[]; pending: string[] } }
+
 /**
  * A Claude turn held to the step's and its run's budgets: refused, with the safety rail's words, when a
  * limit is already reached, or let through to `settle` with what it spent, which says the limit it went
@@ -470,7 +497,7 @@ export type StepHandlerContext = {
   emit(event: WorkflowStepEvent): void
   /** Saves progress on the step's row while it runs, so a step picked back up after a restart resumes
    *  where it was rather than starting over. */
-  checkpoint(progress: { iteration?: number; sessionId?: string }): void
+  checkpoint(progress: { iteration?: number; sessionId?: string; waitingSince?: number }): void
   /** Tells the person the step is waiting on them, the way a gate does, such as when Claude asks permission. */
   needsYou(): void
   /** Reserves a Claude turn against the budgets before it starts. Its `settle` adds what it spent to the step and its run. */

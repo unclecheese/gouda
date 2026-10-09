@@ -98,6 +98,8 @@
 .workflow-binding-row > .g-icon-button, .workflow-binding-row > .g-button { flex: none; }
 .workflow-binding-row > .workflow-binding-source, .workflow-binding-row > .workflow-binding-as { flex: none; width: 150px; }
 .workflow-binding-row > .workflow-binding-format { flex: none; width: 76px; }
+.workflow-binding-row > .workflow-schedule-repeats { flex: none; width: 96px; }
+.workflow-schedule-runs { margin: 0; padding-left: 18px; font-size: 12px; line-height: 1.6; }
 .workflow-binding-json { display: flex; flex-direction: column; gap: 4px; }
 .workflow-binding-check { align-self: center; }
 .workflow-bindings { display: flex; flex-direction: column; gap: 10px; }

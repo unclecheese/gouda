@@ -4,6 +4,7 @@ import { addUsage, NO_USAGE } from '@gouda/plugin-agents/contract/turns.ts'
 import type { ClaudeGenerator } from '@gouda/server/claude.ts'
 import { badRequest } from '@gouda/server/http.ts'
 import { MAX_CLAUDE_INSTRUCTION, type LoadedWorkflow, type StepField, type StepKindDescription, type WorkflowCheck, type WriteWithClaude, type WrittenByClaude } from '../contract.ts'
+import { CADENCE_FORMS, CADENCE_KEYS } from '../cadence.ts'
 import { CONDITION_OPERATORS, PRESENCE_OPERATORS } from '../condition-operators.ts'
 import { fieldHome, POLICY_OPTIONS } from '../step-fields.ts'
 import { TRIGGER_EVENT_FIELDS, TRIGGER_EVENTS } from '../triggers.ts'
@@ -87,7 +88,7 @@ Top level:
 
 [[outputs]]: values the run promises when it ends. name, schema_json, from (a binding), and required = false when it may be missing.
 
-[[triggers]]: starts the workflow on its own once it's switched on for the project. on is one of ${TRIGGER_EVENTS.map((event) => `"${event}"`).join(', ')}. branches is an optional list of branch patterns. [triggers.with] fills inputs with bindings that may read the event, such as { event = "/pr/number" }. What each event holds:
+[[triggers]]: starts the workflow on its own once it's switched on for the project. on is one of ${TRIGGER_EVENTS.map((event) => `"${event}"`).join(', ')}. branches is an optional list of branch patterns. [triggers.with] fills inputs with bindings that may read the event, such as { event = "/pr/number" }. on = "schedule" runs it at a time instead, in a new worktree off the project's default branch. A schedule has no branches and exactly one of ${CADENCE_KEYS.map((key) => `${key} (${CADENCE_FORMS[key]})`).join(', ')}, and optionally timezone, an IANA name such as "Europe/London", which is the system's when absent. Cron syntax isn't supported. What each event holds:
 ${TRIGGER_EVENTS.map((event) => `- ${event}: ${TRIGGER_EVENT_FIELDS[event].map((field) => field.pointer).join(', ')}`).join('\n')}
 
 [[steps]]: the steps, in order. Every step has:

@@ -1,22 +1,26 @@
 import { localSearch, type Command, type CommandContext } from '@gouda/ui/palette/commands.ts'
-import type { EditorFiles } from '../contract/editor.ts'
+import type { EditorEntryKind, EditorFiles } from '../contract/editor.ts'
 import type { EditorApi } from './api.ts'
 import { rankFiles } from './go-to-file.ts'
 
 export const GO_TO_FILE = 'editor.go-to-file'
 export const FIND_IN_FILES = 'editor.find-in-files'
+export const NEW_FILE = 'editor.new-file'
+export const NEW_FOLDER = 'editor.new-folder'
 
 const editable = (ctx: CommandContext) => ctx.worktree != null && !ctx.worktree.archivedAt
 
 /**
  * The Editor's palette commands. Go to file lists the worktree's files once per opening and ranks
  * them over the whole path; Find in files hands the typed text to the Editor's search, or just shows
- * the search with nothing typed.
+ * the search with nothing typed. New file and New folder ask for a name in the tree, beside the file
+ * in front.
  */
 export function editorCommands<C extends CommandContext>(deps: {
   api: Pick<EditorApi, 'get'>
   open(ctx: C, path: string): void
   find(ctx: C, query?: string): void
+  create(ctx: C, kind: EditorEntryKind): void
 }): Command<C>[] {
   return [
     {
@@ -48,6 +52,22 @@ export function editorCommands<C extends CommandContext>(deps: {
         return [{ id: query, title: query ? `Find "${query}" in files` : 'Open Search in the Editor' }]
       },
       select: (item, ctx) => deps.find(ctx, item.id || undefined),
+    },
+    {
+      kind: 'action',
+      id: NEW_FILE,
+      title: 'New file…',
+      keywords: ['create'],
+      when: editable,
+      run: (ctx) => deps.create(ctx, 'file'),
+    },
+    {
+      kind: 'action',
+      id: NEW_FOLDER,
+      title: 'New folder…',
+      keywords: ['create', 'directory'],
+      when: editable,
+      run: (ctx) => deps.create(ctx, 'folder'),
     },
   ]
 }

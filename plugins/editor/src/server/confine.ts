@@ -21,7 +21,8 @@ export function resolveInRoot(root: string, relPath: string): string | null {
         lstatSync(probe)
         break
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return null
+        const code = (error as NodeJS.ErrnoException).code
+        if (code !== 'ENOENT' && code !== 'ENOTDIR') return null
         probe = dirname(probe)
       }
     }
