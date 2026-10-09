@@ -5,6 +5,7 @@
 import { parse } from 'smol-toml'
 import { isTable } from '@gouda/core/values.ts'
 import { BUDGET_LIMITS } from './budget.ts'
+import { SCHEDULE_KEYS } from './cadence.ts'
 import type { WorkflowBinding, WorkflowBudget, WorkflowCondition, WorkflowDef, WorkflowInput, WorkflowOutput, WorkflowStepDef, WorkflowTrigger } from './contract.ts'
 
 const str = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() ? value.trim() : undefined)
@@ -83,6 +84,7 @@ function parseTriggers(value: unknown): WorkflowTrigger[] | undefined {
       ...(raw.id !== undefined ? { id: raw.id as string } : {}),
       on: raw.on as WorkflowTrigger['on'],
       ...(raw.branches !== undefined ? { branches: raw.branches as string[] } : {}),
+      ...Object.fromEntries(SCHEDULE_KEYS.filter((key) => raw[key] !== undefined).map((key) => [key, raw[key] as string])),
       ...(raw.with !== undefined ? { with: raw.with as Record<string, WorkflowBinding> } : {}),
     }
   })
@@ -313,7 +315,7 @@ export function writeWorkflowToml(def: WorkflowDef): string {
     ...(isSection(budget) ? [section('[budget]', budget)] : []),
     ...(def.inputs ?? []).map((input) => section('[[inputs]]', tomlInput(input))),
     ...(def.outputs ?? []).map((output) => section('[[outputs]]', tomlOutput(output))),
-    ...(def.triggers ?? []).map((trigger) => section('[[triggers]]', { id: trigger.id, on: trigger.on, branches: trigger.branches }, { with: trigger.with })),
+    ...(def.triggers ?? []).map((trigger) => section('[[triggers]]', { id: trigger.id, on: trigger.on, branches: trigger.branches, every: trigger.every, daily: trigger.daily, weekly: trigger.weekly, timezone: trigger.timezone }, { with: trigger.with })),
     ...def.steps.map((step) =>
       section('[[steps]]', tomlStep(step), { branches: step.branches, condition: step.condition, title_with: step.titleWith, with: step.with })),
   ]
