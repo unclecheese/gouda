@@ -3,6 +3,7 @@ import { Dynamic } from 'solid-js/web'
 import { Alert, Button, EmptyState, StatusDot } from '@gouda/ui/kit.tsx'
 import { UsageLine } from '@gouda/ui/usage.tsx'
 import type { StepKindDescription, WorkflowRunDetail, WorkflowStep, WorkflowStepStatus } from '../contract.ts'
+import type { WorkflowStepEventBody } from '../step-events.ts'
 import type { WorkflowsApi } from './api.ts'
 import { RetryPromptDialog } from './RetryPromptDialog.tsx'
 import { isRetryable, shownStatus, statusLabel, statusTone, stepElapsed } from './run-display.ts'
@@ -22,6 +23,7 @@ type StepDetailProps = {
   run: WorkflowRunDetail
   step: WorkflowStep | undefined
   tail: string
+  progress?: WorkflowStepEventBody
   now: number
   /** How a kind describes itself: its label, whether it runs an agent, and the body that draws it. */
   describe(kind: string): StepKindDescription | undefined
@@ -86,7 +88,7 @@ export function StepDetail(props: StepDetailProps) {
             )}
           </Show>
           <div class="workflows-step-body">
-            <Dynamic component={stepBody(props.describe(step().kind)?.body)} api={props.api} run={props.run} step={step()} tail={props.tail} sessions={props.sessions} navigation={props.navigation} onError={props.onError} />
+            <Dynamic component={stepBody(props.describe(step().kind)?.body)} api={props.api} run={props.run} step={step()} tail={props.tail} progress={props.progress} now={props.now} sessions={props.sessions} navigation={props.navigation} onError={props.onError} />
           </div>
           <Show when={editing()}>
             {(stepId) => (

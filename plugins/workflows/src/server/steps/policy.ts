@@ -1,5 +1,5 @@
 import { messageOf } from '@gouda/ui/errors.ts'
-import { cancelledOutcome, type ChecksWaitProgress, type StepHandler, type StepHandlerContext, type StepHandlerOutcome } from '../../contract.ts'
+import { cancelledOutcome, type ChecksGateOutput, type ChecksWaitProgress, type StepHandler, type StepHandlerContext, type StepHandlerOutcome } from '../../contract.ts'
 import type { ChecksWatch } from '../triggers/service.ts'
 
 /**
@@ -37,7 +37,7 @@ const NO_PULL = 'No pull request is linked.'
 const NO_CHECKS = 'The pull request has no checks.'
 const REAUTH = "GitHub turned down Gouda's sign-in. Reconnect GitHub."
 
-const verdict = (states: CheckStates, pass: boolean) => ({ pass, headSha: states.headSha, checks: states.checks })
+const verdict = (states: CheckStates, pass: boolean): ChecksGateOutput => ({ pass, headSha: states.headSha, checks: states.checks })
 const passed = (states: CheckStates): StepHandlerOutcome => ({ status: 'done', result: verdict(states, true) })
 const failing = (states: CheckStates, lines: string): StepHandlerOutcome =>
   ({ status: 'failed', error: `Failing checks:\n${lines}`, result: verdict(states, false) })

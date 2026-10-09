@@ -3,8 +3,10 @@
 import type { Component, JSX } from 'solid-js'
 import type { Session } from '@gouda/protocol/domain.ts'
 import type { StepBodyHint, WorkflowRef, WorkflowRunDetail, WorkflowSource, WorkflowStep } from '../../contract.ts'
+import type { WorkflowStepEventBody } from '../../step-events.ts'
 import type { WorkflowsApi } from '../api.ts'
 import { AgentBody } from './AgentBody.tsx'
+import { ChecksBody } from './ChecksBody.tsx'
 import { ChildRunsBody } from './ChildRunsBody.tsx'
 import { CommandBody } from './CommandBody.tsx'
 import { ConditionBody } from './ConditionBody.tsx'
@@ -41,6 +43,10 @@ export type StepBodyProps = {
   step: WorkflowStep
   /** The streamed stdout and stderr the step has emitted since the tool started watching it. */
   tail: string
+  /** The last progress the step has emitted since the tool started watching it, other than its output. */
+  progress?: WorkflowStepEventBody
+  /** The time now, ticking, for what counts up while the step runs. */
+  now: number
   api: WorkflowsApi
   /** Absent where the host can't show sessions; agent steps then show their output. */
   sessions?: StepSessions
@@ -53,6 +59,7 @@ const BODIES: Record<StepBodyHint, Component<StepBodyProps>> = {
   command: CommandBody,
   query: QueryBody,
   gate: GateBody,
+  checks: ChecksBody,
   condition: ConditionBody,
   output: OutputBody,
   children: ChildRunsBody,
