@@ -1,17 +1,8 @@
 // Folding my unsaved edits onto a file that changed underneath them. Steps line up by id and the rest
 // of the definition by field. Whatever only one side changed takes that side's change, and whatever
 // both sides changed keeps mine, whole: a step is mine or theirs, never a blend of the two.
+import { same } from '@gouda/core/values.ts'
 import type { WorkflowDef, WorkflowStepDef } from './contract.ts'
-
-const isTable = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
-
-/** Deep equality that ignores the order of a table's keys and treats a missing key as undefined. */
-function same(a: unknown, b: unknown): boolean {
-  if (a === b) return true
-  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((item, i) => same(item, b[i]))
-  if (isTable(a) && isTable(b)) return [...new Set([...Object.keys(a), ...Object.keys(b)])].every((key) => same(a[key], b[key]))
-  return false
-}
 
 /** Mine, unless I left it as it was. */
 const pick = <T>(base: T, mine: T, theirs: T): T => (same(base, mine) ? theirs : mine)

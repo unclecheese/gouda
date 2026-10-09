@@ -1,6 +1,7 @@
 import { openDatabase, type Database } from '@gouda/server/db.ts'
 import { badRequest } from '@gouda/server/http.ts'
-import type { SaveWorkflowDraft, WorkflowDef, WorkflowDraft, WorkflowRef } from '../contract.ts'
+import { isTable } from '@gouda/core/values.ts'
+import { refId, type SaveWorkflowDraft, type WorkflowDef, type WorkflowDraft, type WorkflowRef } from '../contract.ts'
 
 // Append-only. A personal workflow's draft has an empty worktree id, since every worktree edits the same file.
 const MIGRATIONS = [
@@ -21,8 +22,6 @@ type DraftRow = { base_hash: string; base_json: string | null; def_json: string 
 
 const fromJson = (json: string | null): WorkflowDef | null => (json == null ? null : (JSON.parse(json) as WorkflowDef))
 
-const isTable = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
-
 /** A draft as a route was sent it, refused unless every part is there. */
 export function draftBody(body: Partial<Record<keyof SaveWorkflowDraft, unknown>>): SaveWorkflowDraft {
   const { baseHash, base, definition, text, applied } = body
@@ -34,7 +33,7 @@ export function draftBody(body: Partial<Record<keyof SaveWorkflowDraft, unknown>
 }
 
 /** Where a draft is kept: the worktree's for a repo file, and nobody's in particular for a personal one. */
-const keyOf = (worktreeId: string, ref: WorkflowRef): [string, string] => [ref.layer === 'repo' ? worktreeId : '', `${ref.layer}:${ref.file}`]
+const keyOf = (worktreeId: string, ref: WorkflowRef): [string, string] => [ref.layer === 'repo' ? worktreeId : '', refId(ref)]
 
 /** Unsaved edits to workflow files, kept apart from the runs: they outlive any run and belong to no file until saved. */
 export class DraftStore {

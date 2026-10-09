@@ -3,7 +3,7 @@ import { badRequest, conflict, HttpError, notFound } from '@gouda/server/http.ts
 import type { ServiceContext } from '@gouda/server/service.ts'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
-import type { CreateWorkflowSource, SaveWorkflowDraft, SaveWorkflowSource, StartWorkflowRun, WorkflowGateAnswer, WorkflowLayer, WorkflowListing } from '../contract.ts'
+import { refId, type CreateWorkflowSource, type SaveWorkflowDraft, type SaveWorkflowSource, type StartWorkflowRun, type WorkflowGateAnswer, type WorkflowLayer, type WorkflowListing } from '../contract.ts'
 import { requestPrompt, systemPrompt, writeInput, writeWithClaude } from './claude.ts'
 import { resolveWorkflowInputs, WorkflowValidationError } from './definition.ts'
 import { draftBody, type DraftStore } from './drafts.ts'
@@ -90,7 +90,7 @@ export function workflowRoutes(ctx: ServiceContext, { kinds, runner, drafts, hom
     const worktree = ctx.worktrees.get(c.req.param('id'))
     const { instruction, toml } = writeInput(await c.req.json().catch(() => ({})))
     const name = toml == null ? sources.read(worktree, ref).definition?.name : undefined
-    const others = readWorkflowFiles(worktree.path, home, validationCatalog(kinds)).workflows.filter((workflow) => workflow.id !== `${ref.layer}:${ref.file}`)
+    const others = readWorkflowFiles(worktree.path, home, validationCatalog(kinds)).workflows.filter((workflow) => workflow.id !== refId(ref))
     try {
       return c.json(await writeWithClaude({
         generate: claude,

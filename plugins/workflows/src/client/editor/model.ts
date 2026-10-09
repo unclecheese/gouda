@@ -1,13 +1,11 @@
 import { batch, createSignal, type Accessor, type Setter } from 'solid-js'
 import { ApiError } from '@gouda/ui/errors.ts'
-import type { SaveWorkflowDraft, WorkflowChanged, WorkflowCheck, WorkflowDef, WorkflowDraft, WorkflowRef, WorkflowSource } from '../../contract.ts'
+import { refId, type SaveWorkflowDraft, type WorkflowChanged, type WorkflowCheck, type WorkflowDef, type WorkflowDraft, type WorkflowRef, type WorkflowSource } from '../../contract.ts'
 import { mergeWorkflow } from '../../merge.ts'
 import { hasTomlComments, writeWorkflowToml } from '../../toml.ts'
 import { errorText, type WorkflowsApi } from '../api.ts'
 import type { Selection } from './draft.ts'
 import { createClaudeWriter, type ClaudeWriter } from './claude.ts'
-
-export const refId = (ref: WorkflowRef): string => `${ref.layer}:${ref.file}`
 
 /** How long the text has to rest before it's checked. */
 export const CHECK_MS = 400

@@ -1,13 +1,13 @@
 import { createSignal, For, Match, onCleanup, onMount, Show, Switch } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import { Alert, Button, EmptyState, Label, Menu, MenuItem, MenuSeparator, type IconName } from '@gouda/ui/kit.tsx'
-import type { LoadedWorkflow, StepKindDescription, WorkflowCatalog, WorkflowDef } from '../../contract.ts'
+import { refId, type LoadedWorkflow, type StepKindDescription, type WorkflowCatalog, type WorkflowDef } from '../../contract.ts'
 import { BUILTIN_STEP_DESCRIPTIONS } from '../../step-fields.ts'
 import { addStep, waitsOn } from './draft.ts'
 import { OutputsInspector, TriggersInspector } from './ContractInspectors.tsx'
 import { GraphView } from './GraphView.tsx'
 import { InputsInspector, SettingsInspector, StepInspector, type Edit } from './Inspector.tsx'
-import { refId, type WorkflowEditor } from './model.ts'
+import type { WorkflowEditor } from './model.ts'
 
 type Kind = { id: string; describe: StepKindDescription }
 

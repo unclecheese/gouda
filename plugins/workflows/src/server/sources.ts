@@ -6,7 +6,8 @@ import { join } from 'node:path'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
-import type { LoadedWorkflow, SaveWorkflowSource, WorkflowCheck, WorkflowDef, WorkflowLayer, WorkflowRef, WorkflowSource } from '../contract.ts'
+import { isTable } from '@gouda/core/values.ts'
+import { refId, type LoadedWorkflow, type SaveWorkflowSource, type WorkflowCheck, type WorkflowDef, type WorkflowLayer, type WorkflowRef, type WorkflowSource } from '../contract.ts'
 import { validateWorkflow, type WorkflowValidationCatalog } from './definition.ts'
 import { readWorkflowFiles, workflowsDir } from './files.ts'
 import { parseWorkflowToml, writeWorkflowToml } from '../toml.ts'
@@ -39,8 +40,6 @@ export function workflowRef(layer: string | undefined, file: string | undefined)
   if (!file || file === '.' || file === '..' || /[/\\\0]/.test(file)) throw badRequest('invalid_file', 'That isn’t a workflow file name.')
   return { layer: layer as WorkflowLayer, file }
 }
-
-const isTable = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
 
 /** The repo layer is the worktree's checkout, and the user layer the home folder. */
 export class WorkflowSources {
@@ -152,7 +151,7 @@ export class WorkflowSources {
   }
 
   #source(worktree: Worktree, ref: WorkflowRef, text: string): WorkflowSource {
-    return { id: `${ref.layer}:${ref.file}`, ...ref, path: this.#path(worktree, ref), text, hash: sourceHash(text), ...this.#parse(worktree, ref, text) }
+    return { id: refId(ref), ...ref, path: this.#path(worktree, ref), text, hash: sourceHash(text), ...this.#parse(worktree, ref, text) }
   }
 
   /** The text as a definition and what's wrong with it, as the catalogue would list the file. */
@@ -166,7 +165,7 @@ export class WorkflowSources {
     const problems = validateWorkflow(definition, this.#catalog)
     if (problems.length) return { definition, problems }
     // Its tree is checked against the other files as they are on disk, with this one in place of its own file.
-    const id = `${ref.layer}:${ref.file}`
+    const id = refId(ref)
     const listing = readWorkflowFiles(worktree.path, this.#home, this.#catalog)
     const loaded: LoadedWorkflow = { ...definition, id, ...ref }
     const others = { workflows: [...listing.workflows.filter((workflow) => workflow.id !== id), loaded], errors: listing.errors.filter((error) => error.id !== id) }

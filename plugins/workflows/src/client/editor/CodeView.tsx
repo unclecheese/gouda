@@ -4,7 +4,8 @@ import { createEffect, createSignal, on, Show } from 'solid-js'
 import { CodeEditor } from '@gouda/ui/code-editor/CodeEditor.tsx'
 import { CodeDocument } from '@gouda/ui/code-editor/document.ts'
 import { Button } from '@gouda/ui/kit.tsx'
-import { refId, type WorkflowEditor } from './model.ts'
+import { refId } from '../../contract.ts'
+import type { WorkflowEditor } from './model.ts'
 
 /**
  * The workflow's TOML in the code editor. The text is the editor model's, kept in step both ways:

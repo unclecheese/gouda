@@ -152,6 +152,9 @@ export type WorkflowLayer = 'repo' | 'user'
 /** A workflow file: which layer's folder it's in, and its name there without `.toml`. */
 export type WorkflowRef = { layer: WorkflowLayer; file: string }
 
+/** A workflow file's id, `<layer>:<file>`, as the merged list and a loaded workflow name it. */
+export const refId = (ref: WorkflowRef): string => `${ref.layer}:${ref.file}`
+
 /** A definition as the merged list holds it. `id` is `<layer>:<file>`. */
 export type LoadedWorkflow = WorkflowDef & { id: string; layer: WorkflowLayer; file: string }
 

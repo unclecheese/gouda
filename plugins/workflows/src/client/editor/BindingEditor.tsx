@@ -1,4 +1,5 @@
 import { createEffect, createSignal, createUniqueId, For, Match, on, Show, Switch, type Accessor } from 'solid-js'
+import { same } from '@gouda/core/values.ts'
 import { Button, IconButton, Label, TextInput } from '@gouda/ui/kit.tsx'
 import { BINDING_PLACES, BINDING_SOURCES, type BindingPlace } from '../../binding-places.ts'
 import type { BindingSource, JsonValue, StepKindDescription, WorkflowBinding, WorkflowDef } from '../../contract.ts'
@@ -67,8 +68,6 @@ export function showValue(value: JsonValue): string {
     return value
   }
 }
-
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 /**
  * Text that edits a value, kept as typed while it reads as the value, and shown afresh when the value

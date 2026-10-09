@@ -2,6 +2,7 @@
 // a step after another, removing one without reconnecting its neighbours, moving one without changing
 // what anything waits on, renaming with every reference following, and which steps a step may wait on,
 // branch to or read.
+import { isTable, same } from '@gouda/core/values.ts'
 import { hasStructuredOutput } from '../../binding-places.ts'
 import type { StepKindDescription, WorkflowDef, WorkflowInput, WorkflowOutput, WorkflowStepDef, WorkflowTrigger } from '../../contract.ts'
 import { fieldHome } from '../../step-fields.ts'
@@ -14,10 +15,6 @@ export const STEP_ID_RE = /^[A-Za-z0-9][A-Za-z0-9:_-]*$/
 export const INPUT_NAME_RE = /^[A-Za-z][A-Za-z0-9_]*$/
 
 type Table = Record<string, unknown>
-
-const isTable = (value: unknown): value is Table => value !== null && typeof value === 'object' && !Array.isArray(value)
-
-const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((id, i) => id === b[i])
 
 /** Every step `id` waits on, directly or through others. Null when the walk comes back to `id`. */
 export function ancestors(def: Pick<WorkflowDef, 'steps'>, id: string): Set<string> | null {
@@ -46,7 +43,7 @@ function keepEdges(steps: WorkflowStepDef[], edges: ReadonlyMap<string, string[]
     const was = edges.get(step.id)
     if (step.after || !was) return step
     const implied = index > 0 ? [steps[index - 1]!.id] : []
-    return sameList(implied, was) ? step : { ...step, after: was }
+    return same(implied, was) ? step : { ...step, after: was }
   })
 }
 

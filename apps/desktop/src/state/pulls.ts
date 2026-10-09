@@ -1,10 +1,11 @@
 import { createMemo, createResource, type Accessor } from 'solid-js'
+import { same } from '@gouda/core/values.ts'
 import type { GitStatus, Project, PullRequest, Worktree } from '@gouda/protocol/domain.ts'
 import type { PullCandidate } from '@gouda/plugin-github/contract.ts'
 import type { ApiClient } from '../api/client.ts'
 import type { App } from './app.tsx'
 
-type Asked = { worktreeId: string; git: string }
+type Asked = { worktreeId: string; git: GitStatus }
 
 /**
  * Whether a worktree can open a pull request: its project is on GitHub, it has none linked, and its
@@ -20,8 +21,8 @@ export function createPullReadiness(api: ApiClient, selection: {
     const worktree = selection.worktree()
     const git = worktree ? selection.data.git[worktree.id] : undefined
     if (!worktree || !git?.branch || !selection.project()?.githubRepo || selection.data.prs[worktree.id]) return null
-    return { worktreeId: worktree.id, git: JSON.stringify(git) }
-  }, null, { equals: (a, b) => a?.worktreeId === b?.worktreeId && a?.git === b?.git })
+    return { worktreeId: worktree.id, git: { ...git } }
+  }, null, { equals: same })
   const [ahead] = createResource(asked, async ({ worktreeId }) => {
     const candidate = await api.get<PullCandidate>(`/v1/worktrees/${worktreeId}/pull-request/new`).catch(() => null)
     return { worktreeId, commits: candidate?.commits.length ?? 0 }

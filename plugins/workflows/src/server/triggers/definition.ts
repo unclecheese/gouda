@@ -1,12 +1,11 @@
 // `[[triggers]]`: what is wrong with one as a file holds it, and what it does with an event.
 import { createHash } from 'node:crypto'
 import { matchesGlob } from 'node:path'
+import { isTable } from '@gouda/core/values.ts'
 import { BINDING_PLACES } from '../../binding-places.ts'
 import type { JsonValue, WorkflowInput, WorkflowTrigger } from '../../contract.ts'
 import { TRIGGER_EVENTS } from '../../triggers.ts'
 import { bindingProblems, MISSING, readBinding } from '../bindings.ts'
-
-const isTable = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 
 /** A value with its tables' keys in order, so two tables that say the same thing read the same. */
 const sorted = (value: unknown): unknown => {
