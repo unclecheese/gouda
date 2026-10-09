@@ -1,5 +1,6 @@
 import { createSignal } from 'solid-js'
 import type { EditorOpenRequest, EditorRequest } from '@gouda/plugin-editor/client/api.ts'
+import type { EditorEntryKind } from '@gouda/plugin-editor/contract/editor.ts'
 import type { WorkingLine } from '@gouda/plugin-editor/contract/markers.ts'
 import type { App } from './app.tsx'
 
@@ -45,3 +46,6 @@ export function openInEditor(app: App, request: EditorOpenRequest, from?: string
 
 /** Switches to the Editor with its Search tab showing, searching for `query` when given. */
 export const findInFiles = (app: App, query?: string) => ask(app, { find: { query } })
+
+/** Switches to the Editor, asking for a new file or folder's name beside the file in front. */
+export const createInEditor = (app: App, kind: EditorEntryKind) => ask(app, { create: kind })
