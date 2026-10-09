@@ -1,3 +1,4 @@
+import { BINDING_PLACES } from '../binding-places.ts'
 import type { StepFieldType, StepHandler, StepKindContribution, StepKindDescription, StepValidator, WorkflowCatalog, WorkflowDef, WorkflowStepDef } from '../contract.ts'
 import { BUILTIN_STEP_DESCRIPTIONS } from '../step-fields.ts'
 import { parsePointer } from './bindings.ts'
@@ -9,9 +10,6 @@ import type { WorkflowGraph } from './store.ts'
 export const BUILTIN_STEP_KINDS = ['agent', 'decide', 'if', 'gate-human', 'gate-policy', 'ci-loop', 'workflow', 'for-each'] as const
 export type BuiltinStepKind = (typeof BUILTIN_STEP_KINDS)[number]
 export const BUILTIN_POLICIES = ['checks-green'] as const
-
-/** What a For-each's titles and inputs may read: the item, beside what any step may. */
-const ITEM_SOURCES = ['literal', 'input', 'step', 'item'] as const
 
 export const BUILTIN_STEP_VALIDATORS: Partial<Record<BuiltinStepKind, StepValidator>> = {
   'gate-policy': (step, { label, policies }) => {
@@ -53,7 +51,7 @@ export const BUILTIN_STEP_VALIDATORS: Partial<Record<BuiltinStepKind, StepValida
   'for-each': (step, { label, bindingProblems }) => {
     const errors = step.items === undefined
       ? [`${label} needs items, such as { step = "plan", pointer = "/tests" }`]
-      : bindingProblems(`${label} items`, step.items, ['step'])
+      : bindingProblems(`${label} items`, step.items, BINDING_PLACES.items)
     if (step.itemKey === undefined) errors.push(`${label} needs an item key, such as "/id"`)
     else if (!parsePointer(step.itemKey)) errors.push(`${label} item key '${String(step.itemKey)}' is not a valid JSON pointer`)
     const titleWith = step.titleWith ?? {}
@@ -61,11 +59,11 @@ export const BUILTIN_STEP_VALIDATORS: Partial<Record<BuiltinStepKind, StepValida
     else {
       for (const [name, binding] of Object.entries(titleWith)) {
         if (!TITLE_NAME_RE.test(name)) errors.push(`${label} title_with has invalid name '${name}'`)
-        errors.push(...bindingProblems(`${label} title '${name}'`, binding, ITEM_SOURCES))
+        errors.push(...bindingProblems(`${label} title '${name}'`, binding, BINDING_PLACES.forEach))
       }
       errors.push(...titleProblems(label, step.title, new Set(Object.keys(titleWith))))
     }
-    for (const [name, binding] of Object.entries(step.with ?? {})) errors.push(...bindingProblems(`${label} input '${name}'`, binding, ITEM_SOURCES))
+    for (const [name, binding] of Object.entries(step.with ?? {})) errors.push(...bindingProblems(`${label} input '${name}'`, binding, BINDING_PLACES.forEach))
     return errors
   },
 }

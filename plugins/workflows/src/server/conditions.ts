@@ -1,13 +1,9 @@
 // `if` conditions: comparisons over bindings, grouped by all and any. Pure, so the validator and the
 // handler agree on what a condition means.
 import { messageOf } from '@gouda/ui/errors.ts'
+import { CONDITION_LIMITS, CONDITION_OPERATORS, PRESENCE_OPERATORS } from '../condition-operators.ts'
 import type { ConditionCheck, ConditionOperand, ConditionOperator, JsonValue, WorkflowBinding, WorkflowCondition } from '../contract.ts'
 import { MISSING, readBinding, type BindingContext, type BindingRead } from './bindings.ts'
-
-export const CONDITION_OPERATORS: readonly ConditionOperator[] = ['eq', 'ne', 'lt', 'lte', 'gt', 'gte', 'contains', 'in', 'missing', 'present']
-export const CONDITION_LIMITS = { depth: 4, comparisons: 32 }
-
-const PRESENCE = new Set<ConditionOperator>(['missing', 'present'])
 
 type Primitive = string | number | boolean | null
 const primitive = (value: JsonValue): value is Primitive => value === null || typeof value !== 'object'
@@ -110,8 +106,8 @@ export function conditionProblems(label: string, value: unknown, binding: (label
     const op = node.op as ConditionOperator
     if (!CONDITION_OPERATORS.includes(op)) {
       errors.push(`${label} ${where} op must be one of ${CONDITION_OPERATORS.slice(0, -1).join(', ')} or ${CONDITION_OPERATORS.at(-1)}`)
-    } else if (PRESENCE.has(op) && node.right !== undefined) errors.push(`${label} ${where} '${op}' takes no right side`)
-    else if (!PRESENCE.has(op) && node.right === undefined) errors.push(`${label} ${where} '${op}' needs a right side`)
+    } else if (PRESENCE_OPERATORS.has(op) && node.right !== undefined) errors.push(`${label} ${where} '${op}' takes no right side`)
+    else if (!PRESENCE_OPERATORS.has(op) && node.right === undefined) errors.push(`${label} ${where} '${op}' needs a right side`)
     errors.push(...binding(`${label} ${where} left`, node.left))
     if (node.right !== undefined) errors.push(...binding(`${label} ${where} right`, node.right))
   }

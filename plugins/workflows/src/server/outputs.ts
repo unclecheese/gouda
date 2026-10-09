@@ -1,5 +1,6 @@
 // `[[outputs]]`: the values a run promises its caller, checked when it has nothing left to do.
 import { z } from 'zod'
+import { BINDING_PLACES } from '../binding-places.ts'
 import type { JsonValue, WorkflowDef, WorkflowOutput, WorkflowStep, WorkflowStepStatus } from '../contract.ts'
 import { FINISHED_STEP } from '../statuses.ts'
 import { bindingProblems, MISSING, readBinding, stepValues, type BindingScope } from './bindings.ts'
@@ -32,7 +33,7 @@ export function outputProblems(outputs: readonly WorkflowOutput[], scope: Omit<B
     if (!output.schema || typeof output.schema !== 'object' || Array.isArray(output.schema)) errors.push(`${label} needs a schema`)
     else if (!schemaOf(output.schema)) errors.push(`${label} schema is not a JSON schema Gouda can check`)
     if (output.required != null && typeof output.required !== 'boolean') errors.push(`${label} required must be true or false`)
-    errors.push(...bindingProblems(`${label} from`, output.from, { ...scope, sources: ['step'] }))
+    errors.push(...bindingProblems(`${label} from`, output.from, { ...scope, sources: BINDING_PLACES.output }))
   }
   return errors
 }

@@ -1,6 +1,7 @@
 // Typed bindings: a value read from a literal, an input, an earlier step's structured output, the
 // For-each item or a trigger's event. Pure, so the runner, the kinds and the trigger service all
 // resolve them the same way.
+import { BINDING_PLACES } from '../binding-places.ts'
 import type { BindingSource, JsonValue, WorkflowBinding, WorkflowStep } from '../contract.ts'
 import { FINISHED_STEP } from '../statuses.ts'
 
@@ -17,7 +18,6 @@ export type BindingContext = {
 }
 
 const SOURCES: readonly BindingSource[] = ['literal', 'input', 'step', 'item', 'event']
-const DEFAULT_SOURCES: readonly BindingSource[] = ['literal', 'input', 'step']
 const SOURCE_FIELDS: Record<BindingSource, readonly string[]> = {
   literal: ['literal'],
   input: ['input', 'pointer'],
@@ -122,7 +122,7 @@ export function bindingProblems(label: string, value: unknown, scope: BindingSco
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return [`${label} must be a binding table, such as { step = "id", pointer = "/field" }`]
   }
-  const sources = scope.sources ?? DEFAULT_SOURCES
+  const sources = scope.sources ?? BINDING_PLACES.step
   const raw = value as Record<string, unknown>
   const present = SOURCES.filter((source) => Object.hasOwn(raw, source))
   if (present.length !== 1) return [`${label} must read exactly one of ${listed(sources)}`]
