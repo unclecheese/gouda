@@ -4,7 +4,8 @@ import { DiffLines } from '@gouda/plugin-changes/client/DiffLines.tsx'
 import { diffLines } from '@gouda/plugin-changes/client/model.ts'
 import { Alert, Button, Dialog, Field, Spinner } from '@gouda/ui/kit.tsx'
 import { UsageLine } from '@gouda/ui/usage.tsx'
-import { MAX_CLAUDE_INSTRUCTION, type WrittenByClaude } from '../../contract.ts'
+import type { WrittenByClaude } from '../../contract.ts'
+import { instructionTooLong, sendOnCommandEnter } from './claude.ts'
 import type { WorkflowEditor } from './model.ts'
 
 const tries = (attempts: number) => (attempts === 1 ? '' : ` after ${attempts} tries`)
@@ -87,7 +88,7 @@ export function ClaudePanel(props: { editor: WorkflowEditor }) {
 /** "Revise with Claude…": what should change about the open workflow. */
 export function ReviseDialog(props: { onRevise(instruction: string): void; onClose(): void }) {
   const [instruction, setInstruction] = createSignal('')
-  const ready = () => instruction().trim() !== '' && instruction().trim().length <= MAX_CLAUDE_INSTRUCTION
+  const ready = () => instruction().trim() !== '' && !instructionTooLong(instruction())
   const submit = () => {
     if (!ready()) return
     props.onRevise(instruction().trim())
@@ -116,11 +117,7 @@ export function ReviseDialog(props: { onRevise(instruction: string): void; onClo
           placeholder="Ask a person to approve before the fix step."
           value={instruction()}
           onInput={(e) => setInstruction(e.currentTarget.value)}
-          onKeyDown={(e) => {
-            if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey)) return
-            e.preventDefault()
-            submit()
-          }}
+          onKeyDown={sendOnCommandEnter(submit)}
         />
       </Field>
     </Dialog>

@@ -1,5 +1,5 @@
 import { createSignal, onCleanup, Show } from 'solid-js'
-import type { Session } from '@gouda/protocol/domain.ts'
+import type { Session, Worktree } from '@gouda/protocol/domain.ts'
 import { answerRequest } from '@gouda/plugin-agents/client/api.ts'
 import { Transcript } from '@gouda/plugin-agents/client/Transcript.tsx'
 import type { Transcripts } from '@gouda/plugin-agents/client/transcripts.ts'
@@ -18,12 +18,23 @@ import { createWorktreeFiles } from '../state/worktree-files.ts'
 
 const worktreeOf = (app: App, id: string) => app.data.worktrees.find((w) => w.id === id)
 
+/** Selects the worktree in its project. */
+function selectWorktree(app: App, worktree: Worktree): void {
+  app.setUi('projectId', worktree.projectId)
+  app.setUi('worktreeByProject', worktree.projectId, worktree.id)
+}
+
+/** Selects the worktree with its Workflows tool in front. */
+function showWorkflows(app: App, worktree: Worktree): void {
+  selectWorktree(app, worktree)
+  app.setUi({ tool: 'workflows', section: null })
+}
+
 /** Takes you to a worktree, such as one a workflow step made. */
 export function openWorktree(app: App, worktreeId: string): void {
   const worktree = worktreeOf(app, worktreeId)
   if (!worktree) return
-  app.setUi('projectId', worktree.projectId)
-  app.setUi('worktreeByProject', worktree.projectId, worktree.id)
+  selectWorktree(app, worktree)
   app.setUi('section', null)
 }
 
@@ -33,9 +44,7 @@ export function openWorkflowRun(app: App, worktreeId: string, runId?: string): v
   if (!worktree) return
   if (runId) rememberRun(worktreeId, runId)
   app.noteWorkflowRun(worktreeId)
-  app.setUi('projectId', worktree.projectId)
-  app.setUi('worktreeByProject', worktree.projectId, worktree.id)
-  app.setUi({ tool: 'workflows', section: null })
+  showWorkflows(app, worktree)
 }
 
 /** Takes you to a worktree's Workflows tool, with the workflow file open to edit. With `description`, Claude drafts it there. */
@@ -44,9 +53,7 @@ export function editWorkflow(app: App, worktreeId: string, ref: WorkflowRef, des
   if (!worktree) return
   const editor = app.workflowEditors.open(worktreeId, ref)
   if (description) editor.claude.ask(description, false)
-  app.setUi('projectId', worktree.projectId)
-  app.setUi('worktreeByProject', worktree.projectId, worktree.id)
-  app.setUi({ tool: 'workflows', section: null })
+  showWorkflows(app, worktree)
 }
 
 /** Where a workflow's runs and worktrees take you in the shell. */
