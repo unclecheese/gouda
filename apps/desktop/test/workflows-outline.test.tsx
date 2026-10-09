@@ -118,7 +118,7 @@ const stepOf = (def: WorkflowDef, id: string) => def.steps.find((step) => step.i
 test('the Outline lists settings, inputs and steps, and the inspector edits whichever is selected', async () => {
   await openShip()
   const parts = within(screen.getByRole('listbox', { name: 'Workflow parts' })).getAllByRole('option')
-  expect(parts.map((row) => row.textContent)).toEqual(['Settings', 'Inputs1'])
+  expect(parts.map((row) => row.textContent)).toEqual(['Settings', 'Inputs1', 'Outputs0', 'Triggers0'])
   expect(stepNames()).toEqual(['Plan', 'Build', 'Test'])
   expect(steps().getByRole('option', { name: /^Test/ }).textContent).toContain('Run a command')
   expect(parts[0]!.getAttribute('aria-selected')).toBe('true')
@@ -196,7 +196,8 @@ test('Add step offers each kind by group and adds it after the selection, waitin
 })
 
 test('every built-in and plugin kind’s fields are editable from what the catalogue says', async () => {
-  await openShip()
+  const fix = parseWorkflowToml('format_version = 1\nname = "Fix"\n[[steps]]\nid = "fix"\nname = "Fix"\n', 'fix')
+  await openShip(SHIP, { '/v1/worktrees/w1/workflows': { workflows: [...listing(SHIP).workflows, { ...fix, id: 'repo:fix', layer: 'repo', file: 'fix' }], errors: [] } })
   const kinds = [...Object.entries(BUILTIN_STEP_DESCRIPTIONS).map(([id, describe]) => ({ id, describe })), ...catalog.kinds]
   const expected: Array<{ id: string; kind: string; field: string; value: unknown }> = []
   for (const kind of kinds) {
@@ -213,6 +214,10 @@ test('every built-in and plugin kind’s fields are editable from what the catal
       } else if (each.type === 'number') {
         fireEvent.input(inspector().getByRole('spinbutton', { name: each.label }), { target: { value: String(each.min ?? 2) } })
         set(each.min ?? 2)
+      } else if (each.id === 'policy' || each.id === 'workflow') {
+        const value = each.id === 'policy' ? 'checks-green' : 'fix'
+        fireEvent.change(inspector().getByRole('combobox', { name: each.label }), { target: { value } })
+        set(value)
       } else if (each.type === 'select' && each.options?.length) {
         fireEvent.change(inspector().getByRole('combobox', { name: each.label }), { target: { value: each.options.at(-1)!.value } })
         set(each.options.at(-1)!.value)

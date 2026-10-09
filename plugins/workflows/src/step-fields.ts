@@ -1,6 +1,6 @@
 // How the built-in kinds describe themselves, and where each of their fields lands. A contributed
 // kind's fields all land in `with`; a built-in kind's are named fields on the step itself.
-import type { StepField, StepKindDescription } from './contract.ts'
+import type { StepField, StepFieldOption, StepKindDescription } from './contract.ts'
 
 const PROMPT_FIELD: StepField = { id: 'prompt', label: 'Prompt', type: 'prompt', required: true }
 // The plain agent step is the one kind whose prompt is optional, because `inputs = "append"` puts
@@ -18,6 +18,11 @@ const ISOLATION_FIELD: StepField = {
   ],
   hint: 'Defaults to this worktree.',
 }
+
+/** The policies a `gate-policy` step can name. */
+export const POLICY_OPTIONS: readonly StepFieldOption[] = [
+  { value: 'checks-green', label: 'Checks are green', description: 'The pull request has checks, and every one of them passed.' },
+]
 
 /** What `decide` asks for when its step declares no schema of its own. */
 export const VERDICT_SCHEMA = {

@@ -1,12 +1,14 @@
 // The editing rules the Outline follows, as pure functions from a definition to a definition: adding
 // a step after another, removing one without reconnecting its neighbours, moving one without changing
-// what anything waits on, renaming with every reference following, and which steps a step may wait on.
-import type { WorkflowDef, WorkflowInput, WorkflowStepDef } from '../../contract.ts'
+// what anything waits on, renaming with every reference following, and which steps a step may wait on,
+// branch to or read.
+import { hasStructuredOutput } from '../../binding-places.ts'
+import type { StepKindDescription, WorkflowDef, WorkflowInput, WorkflowOutput, WorkflowStepDef, WorkflowTrigger } from '../../contract.ts'
 import { fieldHome } from '../../step-fields.ts'
 import { workflowEdges } from '../../workflow-edges.ts'
 
-/** What the inspector shows: the workflow's settings, its inputs, or one step. */
-export type Selection = { kind: 'settings' } | { kind: 'inputs' } | { kind: 'step'; id: string }
+/** What the inspector shows: the workflow's settings, its inputs, outputs or triggers, or one step. */
+export type Selection = { kind: 'settings' } | { kind: 'inputs' } | { kind: 'outputs' } | { kind: 'triggers' } | { kind: 'step'; id: string }
 
 export const STEP_ID_RE = /^[A-Za-z0-9][A-Za-z0-9:_-]*$/
 export const INPUT_NAME_RE = /^[A-Za-z][A-Za-z0-9_]*$/
@@ -99,6 +101,20 @@ export function waitCandidates(def: Pick<WorkflowDef, 'steps'>, id: string): str
     .filter((candidate) => candidate !== id && !current.has(candidate) && !ancestors(def, candidate)?.has(id))
 }
 
+/** The steps a branch of `id` may take: those that wait on it, directly or through others. */
+export function branchTargets(def: Pick<WorkflowDef, 'steps'>, id: string): string[] {
+  return def.steps.map((step) => step.id).filter((candidate) => candidate !== id && ancestors(def, candidate)?.has(id))
+}
+
+/**
+ * The steps a step binding may read: those with structured output and, given the step that holds the
+ * binding, only those it waits on, directly or through others.
+ */
+export function bindableSteps(def: Pick<WorkflowDef, 'steps'>, describe: (kind: string) => StepKindDescription | undefined, holder?: string): string[] {
+  const before = holder == null ? null : (ancestors(def, holder) ?? new Set<string>())
+  return def.steps.filter((step) => (!before || before.has(step.id)) && hasStructuredOutput(step, describe(step.kind))).map((step) => step.id)
+}
+
 /** The step waiting on exactly `after`, written out. Empty makes it a root. */
 export function setWaitsOn(def: WorkflowDef, id: string, after: string[]): WorkflowDef {
   return { ...def, steps: def.steps.map((step) => (step.id === id ? { ...step, after } : step)) }
@@ -181,6 +197,25 @@ export function setSettings(def: WorkflowDef, patch: Partial<Omit<WorkflowDef, '
 export function setInputs(def: WorkflowDef, inputs: WorkflowInput[]): WorkflowDef {
   const next: WorkflowDef = { ...def, inputs }
   if (!inputs.length) delete next.inputs
+  return next
+}
+
+/** Why `to` can't be the output's new name, or null when it can. */
+export function outputNameProblem(def: Pick<WorkflowDef, 'outputs'>, from: string, to: string): string | null {
+  if (!INPUT_NAME_RE.test(to)) return 'Use letters, numbers and underscores, starting with a letter.'
+  if (to !== from && def.outputs?.some((output) => output.name === to)) return `Another output is called ${to}.`
+  return null
+}
+
+export function setOutputs(def: WorkflowDef, outputs: WorkflowOutput[]): WorkflowDef {
+  const next: WorkflowDef = { ...def, outputs }
+  if (!outputs.length) delete next.outputs
+  return next
+}
+
+export function setTriggers(def: WorkflowDef, triggers: WorkflowTrigger[]): WorkflowDef {
+  const next: WorkflowDef = { ...def, triggers }
+  if (!triggers.length) delete next.triggers
   return next
 }
 

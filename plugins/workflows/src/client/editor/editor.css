@@ -88,3 +88,24 @@
 .workflow-graph-add circle { fill: var(--accent); }
 .workflow-graph-add:hover circle, .workflow-graph-add:focus-visible circle { fill: var(--accent-hover); }
 .workflow-graph-add path { stroke: var(--on-accent); stroke-width: 1.75; stroke-linecap: round; }
+
+.workflow-binding { display: flex; flex-direction: column; gap: 6px; }
+.workflow-binding-row { display: flex; align-items: flex-start; gap: 6px; }
+.workflow-binding-row > * { flex: 1; min-width: 0; }
+.workflow-binding-row > .g-icon-button, .workflow-binding-row > .g-button { flex: none; }
+.workflow-binding-row > .workflow-binding-source, .workflow-binding-row > .workflow-binding-as { flex: none; width: 150px; }
+.workflow-bindings { display: flex; flex-direction: column; gap: 10px; }
+.workflow-bindings-row { display: flex; flex-direction: column; gap: 6px; padding-left: 10px; border-left: 2px solid var(--stroke-soft); }
+.workflow-bindings-head { display: flex; align-items: center; gap: 8px; min-height: 22px; }
+.workflow-bindings-name { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: 11.5px; color: var(--ink); }
+.workflow-bindings-head .g-button { height: 22px; padding: 0 8px; font-size: 11px; }
+
+.workflow-condition-group, .workflow-condition-comparison { display: flex; flex-direction: column; gap: 8px; padding: 8px 10px; border: 1px solid var(--stroke-soft); border-radius: 8px; }
+.workflow-condition-members { display: flex; flex-direction: column; gap: 8px; }
+.workflow-condition-head { display: flex; align-items: center; gap: 6px; }
+.workflow-condition-title { flex: 1; min-width: 0; font-size: 11.5px; color: var(--muted); }
+.workflow-condition-mode { flex: 1; min-width: 0; }
+.workflow-condition-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.workflow-condition-actions .g-button, .workflow-condition-head .g-button { height: 22px; padding: 0 8px; font-size: 11px; }
+
+.workflow-budget { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }

@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { WorkflowDef, WorkflowStepDef } from '../../contract.ts'
 import { workflowEdges } from '../../workflow-edges.ts'
+import { BUILTIN_STEP_DESCRIPTIONS } from '../../step-fields.ts'
 import {
   addStep,
+  bindableSteps,
+  branchTargets,
   moveStep,
   references,
   removeStep,
@@ -138,4 +141,26 @@ it('references are the declared inputs and every step that runs before, in order
   }
   expect(references(def, 'd')).toEqual(['${inputs.issue}', '${steps.a.output}', '${steps.c.output}'])
   expect(references(def, 'a')).toEqual(['${inputs.issue}'])
+})
+
+describe('what a step may branch to and read', () => {
+  it('branches only to steps that wait on it, directly or through others', () => {
+    const def = workflow(step('a'), step('decide', { kind: 'decide' }), step('b'), step('c', { after: ['b'] }), step('d', { after: ['a'] }))
+    expect(branchTargets(def, 'decide')).toEqual(['b', 'c'])
+    expect(branchTargets(def, 'd')).toEqual([])
+  })
+
+  it('reads only steps with structured output, and from a step only those it waits on', () => {
+    const describe = (kind: string) => BUILTIN_STEP_DESCRIPTIONS[kind]
+    const def = workflow(
+      step('plain'),
+      step('shaped', { schema: { type: 'object' } }),
+      step('apart', { isolation: 'worktree' }),
+      step('verdict', { kind: 'decide' }),
+      step('reader', { kind: 'if' }),
+      step('beside', { kind: 'decide', after: [] }),
+    )
+    expect(bindableSteps(def, describe, 'reader')).toEqual(['shaped', 'apart', 'verdict'])
+    expect(bindableSteps(def, describe)).toEqual(['shaped', 'apart', 'verdict', 'reader', 'beside'])
+  })
 })

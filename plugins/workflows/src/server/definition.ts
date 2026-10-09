@@ -8,6 +8,7 @@ import type {
   WorkflowStepDef,
   WorkflowValue,
 } from '../contract.ts'
+import { hasStructuredOutput } from '../binding-places.ts'
 import { BUDGET_LIMITS } from '../budget.ts'
 import { readStepField } from '../step-fields.ts'
 import { workflowEdges } from '../workflow-edges.ts'
@@ -240,12 +241,7 @@ export function validateWorkflow(def: WorkflowDef, catalog: WorkflowValidationCa
   )
   const after = (id: string): readonly string[] => edges.get(id) ?? []
   const precedes = (candidate: string, step: string): boolean => predecessors.get(step)?.has(candidate) ?? false
-  // A step binding can only read a step that promises structured output: one with a schema of its
-  // own, of a kind whose output always has one, or one in a worktree of its own, whose output names it.
-  const structured = new Map(def.steps.map((step) => [
-    step.id,
-    step.schema != null || catalog.describeStepKind?.(step.kind)?.output.schema != null || step.isolation === 'worktree',
-  ]))
+  const structured = new Map(def.steps.map((step) => [step.id, hasStructuredOutput(step, catalog.describeStepKind?.(step.kind))]))
 
   for (const [index, step] of def.steps.entries()) {
     const { kind } = step

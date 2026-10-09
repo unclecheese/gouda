@@ -1,6 +1,7 @@
 // `[[triggers]]`: what is wrong with one as a file holds it, and what it does with an event.
 import { createHash } from 'node:crypto'
 import { matchesGlob } from 'node:path'
+import { BINDING_PLACES } from '../../binding-places.ts'
 import type { JsonValue, WorkflowInput, WorkflowTrigger } from '../../contract.ts'
 import { TRIGGER_EVENTS } from '../../triggers.ts'
 import { bindingProblems, MISSING, readBinding } from '../bindings.ts'
@@ -50,7 +51,7 @@ export function triggerProblems(triggers: readonly WorkflowTrigger[], inputs: re
     }
     for (const [name, binding] of Object.entries(trigger.with ?? {})) {
       if (!declared.has(name)) errors.push(`${label} with names undeclared input '${name}'`)
-      else errors.push(...bindingProblems(`${label} with '${name}'`, binding, { inputs: declared, steps: new Map(), sources: ['literal', 'event'] }))
+      else errors.push(...bindingProblems(`${label} with '${name}'`, binding, { inputs: declared, steps: new Map(), sources: BINDING_PLACES.trigger }))
     }
     for (const input of inputs) {
       if (input.required && input.default == null && !Object.hasOwn(trigger.with ?? {}, input.name)) {
