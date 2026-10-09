@@ -307,6 +307,10 @@ importers:
       solid-js:
         specifier: 'catalog:'
         version: 1.9.15
+    devDependencies:
+      '@gouda/plugin-agents':
+        specifier: workspace:*
+        version: link:../agents
 
   plugins/database:
     dependencies:

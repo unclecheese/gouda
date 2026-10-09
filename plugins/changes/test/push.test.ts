@@ -1,8 +1,5 @@
-import { execFileSync } from 'node:child_process'
-import { realpathSync } from 'node:fs'
-import { mkdtemp, writeFile } from 'node:fs/promises'
-import { createServer, type Server } from 'node:http'
-import { tmpdir } from 'node:os'
+import { writeFile } from 'node:fs/promises'
+import type { Server } from 'node:http'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import type { GitStatus, Worktree } from '@gouda/protocol/domain.ts'
@@ -10,6 +7,7 @@ import { addProject, createWorktree } from '@gouda/server/test/helpers.ts'
 import { git, initRepo } from '@gouda/server/test/repos.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
 import { changesPlugin } from '../src/server/plugin.ts'
+import { bareRepo, commit, httpRemote, otherClone } from './remote.ts'
 
 let svc: TestService
 let server: Server | undefined
@@ -19,24 +17,12 @@ afterEach(async () => {
   server = undefined
 })
 
-async function bareRepo(): Promise<string> {
-  const dir = realpathSync(await mkdtemp(join(tmpdir(), 'gouda-origin-')))
-  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', dir])
-  return dir
-}
-
 async function setup(origin?: string) {
   svc = await bootService({ plugins: [changesPlugin()], env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' } })
   const repo = await initRepo({ origin })
   const project = await addProject(svc, repo)
   const worktree = ((await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[])[0]!
   return { repo, worktree }
-}
-
-async function commit(repo: string, file: string) {
-  await writeFile(join(repo, file), `${file}\n`)
-  git(repo, 'add', file)
-  git(repo, 'commit', '-qm', `Add ${file}`)
 }
 
 const status = async (id: string) => (await svc.get(`/v1/worktrees/${id}/status`)).body as GitStatus
@@ -74,10 +60,7 @@ test('a push the remote rejects says so, and changes nothing', async () => {
   const origin = await bareRepo()
   const { repo, worktree } = await setup(origin)
   await push(worktree.id)
-  const other = join(await mkdtemp(join(tmpdir(), 'gouda-clone-')), 'clone')
-  git(tmpdir(), 'clone', '-q', origin, other)
-  git(other, 'config', 'user.email', 'other@example.com')
-  git(other, 'config', 'user.name', 'Other')
+  const other = await otherClone(origin)
   await commit(other, 'theirs.txt')
   git(other, 'push', '-q', 'origin', 'main')
   await commit(repo, 'mine.txt')
@@ -133,13 +116,12 @@ test('a repo with no remote says there is nowhere to push', async () => {
 })
 
 test('a remote that refuses the credentials reports an auth failure', async () => {
-  server = createServer((_req, res) => {
+  const remote = await httpRemote((_req, res) => {
     res.writeHead(401, { 'www-authenticate': 'Basic realm="test"' })
     res.end()
   })
-  await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve))
-  const { port } = server.address() as { port: number }
-  const { worktree } = await setup(`http://127.0.0.1:${port}/repo.git`)
+  server = remote.server
+  const { worktree } = await setup(remote.url)
 
   const res = await push(worktree.id)
 

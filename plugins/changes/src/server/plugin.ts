@@ -1,38 +1,52 @@
+import type { Worktree } from '@gouda/protocol/domain.ts'
 import { pushWorktree } from '@gouda/server/push.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
-import { GitChanges } from './git-changes.ts'
+import { failing } from './failures.ts'
+import { GitChanges, type GitTimeouts } from './git-changes.ts'
+import { operable, refuseBusy, type WorktreeBusy } from './guards.ts'
 
-export function changesPlugin(): ServerPlugin {
+export type ChangesPluginOptions = {
+  /** What can be working in a worktree, such as a Claude turn or a workflow run, which pull asks before changing. */
+  busy?: WorktreeBusy[]
+  /** Replaces how long git may run, for tests. */
+  timeouts?: Partial<GitTimeouts>
+}
+
+export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin {
+  const busy = options.busy ?? []
   return {
     id: 'changes',
     init(ctx) {
-      const git = new GitChanges(ctx.env)
+      const git = new GitChanges(ctx.env, options.timeouts)
       const { app } = ctx
       const rootOf = (id: string) => ctx.worktrees.get(id).path
       const refresh = (id: string) => void ctx.gitStatus.refresh(ctx.worktrees.get(id))
       const pathsOf = async (req: { json(): Promise<unknown> }) => ((await req.json()) as { paths?: unknown }).paths as string[]
+      const forced = async (req: { json(): Promise<unknown> }) => ((await req.json().catch(() => null)) as { force?: unknown } | null)?.force === true
+      // Published even when the counts read the same, so the editor reloads files the operation rewrote.
+      const changed = async (worktree: Worktree) => (await ctx.gitStatus.refresh(worktree, { force: true })) ?? (await ctx.gitStatus.status(worktree.id))
 
-      app.get('/v1/worktrees/:id/changes', async (c) => c.json({ files: await git.list(rootOf(c.req.param('id'))) }))
+      app.get('/v1/worktrees/:id/changes', async (c) => c.json({ files: await failing(git.list(rootOf(c.req.param('id')))) }))
       app.get('/v1/worktrees/:id/changes/diff', async (c) => {
         const staged = c.req.query('staged') === '1'
-        return c.json({ diff: await git.diff(rootOf(c.req.param('id')), c.req.query('path') ?? '', staged) })
+        return c.json({ diff: await failing(git.diff(rootOf(c.req.param('id')), c.req.query('path') ?? '', staged)) })
       })
       app.post('/v1/worktrees/:id/changes/stage', async (c) => {
         const id = c.req.param('id')
-        await git.stage(rootOf(id), await pathsOf(c.req))
+        await failing(git.stage(rootOf(id), await pathsOf(c.req)))
         refresh(id)
         return c.body(null, 204)
       })
       app.post('/v1/worktrees/:id/changes/unstage', async (c) => {
         const id = c.req.param('id')
-        await git.unstage(rootOf(id), await pathsOf(c.req))
+        await failing(git.unstage(rootOf(id), await pathsOf(c.req)))
         refresh(id)
         return c.body(null, 204)
       })
       app.post('/v1/worktrees/:id/changes/commit', async (c) => {
         const id = c.req.param('id')
         const body = (await c.req.json()) as { message?: unknown; all?: unknown }
-        const sha = await git.commit(rootOf(id), String(body.message ?? ''), body.all === true)
+        const sha = await failing(git.commit(rootOf(id), String(body.message ?? ''), body.all === true))
         refresh(id)
         return c.json({ sha })
       })
@@ -40,6 +54,17 @@ export function changesPlugin(): ServerPlugin {
         const worktree = ctx.worktrees.get(c.req.param('id'))
         await pushWorktree(ctx, worktree)
         return c.json({ status: await ctx.gitStatus.status(worktree.id) })
+      })
+      app.post('/v1/worktrees/:id/changes/fetch', async (c) => {
+        const worktree = operable(ctx, c.req.param('id'))
+        await failing(git.fetch(worktree.path))
+        return c.json({ status: await changed(worktree) })
+      })
+      app.post('/v1/worktrees/:id/changes/pull', async (c) => {
+        const worktree = operable(ctx, c.req.param('id'))
+        refuseBusy(worktree, busy, await forced(c.req))
+        await failing(git.pull(worktree.path))
+        return c.json({ status: await changed(worktree) })
       })
     },
   }
