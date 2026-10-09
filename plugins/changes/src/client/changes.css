@@ -66,6 +66,53 @@
   font-size: 11.5px;
   color: var(--bad);
 }
+.changes-operation {
+  border-bottom: 1px solid var(--stroke-soft);
+  background: var(--warn-soft);
+}
+.changes-operation-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 10px 0 14px;
+  font-size: 12px;
+  color: var(--warn-ink);
+}
+.changes-operation-title {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.changes-operation-hint {
+  font-size: 11px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.changes-operation-actions {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+}
+.changes-operation-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 0 14px 10px 35px;
+  font-size: 12px;
+}
+.changes-operation-file {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--ink);
+  cursor: pointer;
+}
+.changes-operation-file:hover .changes-name { text-decoration: underline; }
+.changes-operation-file:disabled { cursor: default; }
 .changes-loading {
   flex: 1;
   display: grid;

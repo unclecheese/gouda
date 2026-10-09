@@ -115,6 +115,7 @@
 .wt-meta { font-size: 10.5px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wt-meta[data-error] { color: var(--bad); }
 .wt-origin { color: var(--muted); background: var(--surface-high); }
+.wt-operation { color: var(--warn-ink); background: var(--warn-soft); }
 .wt-indicator { align-self: center; display: grid; place-items: center; width: 10px; }
 .wt-docker { align-self: center; display: grid; place-items: center; color: var(--accent); }
 
@@ -203,6 +204,7 @@
 .footer .lost { margin-left: auto; color: var(--warn-ink); }
 .footer .docker-footer { display: flex; align-items: center; gap: 6px; color: var(--ink); }
 .footer .docker-footer[data-idle] { color: var(--faint); }
+.footer .footer-operation { display: flex; align-items: center; gap: 6px; color: var(--warn-ink); }
 
 .project-look { display: flex; align-items: center; gap: 14px; }
 .project-look .g-segmented { flex: 1; }

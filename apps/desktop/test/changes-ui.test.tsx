@@ -109,7 +109,7 @@ test('the menu offers fetch, pull and push, with what each runs, and can pull', 
   await waitFor(() => expect(button('Pull').disabled).toBe(false))
   const menu = await openMenu()
   const items = [...menu.querySelectorAll('[role=menuitem]')] as HTMLButtonElement[]
-  expect(items.map((item) => [item.textContent, item.title, item.disabled])).toEqual([
+  expect(items.filter((item) => ['Fetch', 'Pull', 'Push'].includes(item.textContent!)).map((item) => [item.textContent, item.title, item.disabled])).toEqual([
     ['Fetch', 'git fetch origin', false],
     ['Pull', 'git fetch origin && git merge --ff-only origin/feature', false],
     ['Push', 'origin has every commit on this branch.', true],

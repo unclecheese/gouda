@@ -210,10 +210,12 @@ export function Spinner(props: { size?: number }) {
   return <Icon name="loader" size={props.size ?? 12} class="g-spinner" />
 }
 
-export type ContextMenuItem = { label: string; icon?: IconName; danger?: boolean; disabled?: boolean; title?: string; onSelect(): void } | 'separator'
+/** An item with `confirm` asks twice: selecting it arms it, reading `confirm`, and selecting it again runs it. */
+export type ContextMenuItem = { label: string; icon?: IconName; danger?: boolean; disabled?: boolean; title?: string; confirm?: string; onSelect(): void } | 'separator'
 
 export function ContextMenu(props: { x: number; y: number; items: ContextMenuItem[]; onClose(): void }) {
   let ref: HTMLDivElement | undefined
+  const [armed, setArmed] = createSignal<string | null>(null)
   const onDown = (event: MouseEvent) => {
     if (ref && !ref.contains(event.target as Node)) props.onClose()
   }
@@ -238,8 +240,18 @@ export function ContextMenu(props: { x: number; y: number; items: ContextMenuIte
           <For each={props.items}>
             {(item) =>
               item === 'separator' ? <MenuSeparator /> : (
-                <MenuItem icon={item.icon} danger={item.danger} disabled={item.disabled} title={item.title} onClick={() => { props.onClose(); item.onSelect() }}>
-                  {item.label}
+                <MenuItem
+                  icon={item.icon}
+                  danger={item.danger || armed() === item.label}
+                  disabled={item.disabled}
+                  title={item.title}
+                  onClick={() => {
+                    if (item.confirm && armed() !== item.label) return setArmed(item.label)
+                    props.onClose()
+                    item.onSelect()
+                  }}
+                >
+                  {armed() === item.label ? item.confirm : item.label}
                 </MenuItem>
               )}
           </For>
