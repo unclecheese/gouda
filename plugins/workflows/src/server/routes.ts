@@ -1,8 +1,9 @@
 import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
 import type { Worktree } from '@gouda/protocol/domain.ts'
-import type { CreateWorkflowSource, SaveWorkflowSource, StartWorkflowRun, WorkflowGateAnswer, WorkflowLayer, WorkflowListing } from '../contract.ts'
+import type { CreateWorkflowSource, SaveWorkflowDraft, SaveWorkflowSource, StartWorkflowRun, WorkflowGateAnswer, WorkflowLayer, WorkflowListing } from '../contract.ts'
 import { resolveWorkflowInputs, WorkflowValidationError } from './definition.ts'
+import { draftBody, type DraftStore } from './drafts.ts'
 import { loadWorkflowFiles } from './files.ts'
 import { unavailableSteps, validationCatalog, workflowCatalog, type StepKindEntry } from './kinds.ts'
 import { otherLayer, WorkflowSources, workflowRef } from './sources.ts'
@@ -15,10 +16,11 @@ const MAX_RECENT_RUNS = 100
 export type WorkflowRoutesOptions = {
   kinds: ReadonlyMap<string, StepKindEntry>
   runner: WorkflowRunner
+  drafts: DraftStore
   home: string
 }
 
-export function workflowRoutes(ctx: ServiceContext, { kinds, runner, home }: WorkflowRoutesOptions): void {
+export function workflowRoutes(ctx: ServiceContext, { kinds, runner, drafts, home }: WorkflowRoutesOptions): void {
   const { app } = ctx
   const listing = (path: string): WorkflowListing => loadWorkflowFiles(path, home, validationCatalog(kinds))
 
@@ -63,6 +65,7 @@ export function workflowRoutes(ctx: ServiceContext, { kinds, runner, home }: Wor
     const body = (await c.req.json().catch(() => ({}))) as Partial<SaveWorkflowSource>
     const worktree = writable(c.req.param('id'), ref.layer)
     const source = sources.save(worktree, ref, body)
+    drafts.remove(worktree.id, ref)
     wrote(worktree, ref.layer)
     return c.json(source)
   })
@@ -71,7 +74,25 @@ export function workflowRoutes(ctx: ServiceContext, { kinds, runner, home }: Wor
     const ref = refOf(c)
     const worktree = writable(c.req.param('id'), ref.layer)
     sources.remove(worktree, ref)
+    drafts.remove(worktree.id, ref)
     wrote(worktree, ref.layer)
+    return c.body(null, 204)
+  })
+
+  app.get(`${files}/:layer/:file/draft`, (c) => {
+    const ref = refOf(c)
+    return c.json(drafts.get(ctx.worktrees.get(c.req.param('id')).id, ref))
+  })
+
+  app.put(`${files}/:layer/:file/draft`, async (c) => {
+    const ref = refOf(c)
+    const body = (await c.req.json().catch(() => ({}))) as Partial<SaveWorkflowDraft>
+    return c.json(drafts.put(ctx.worktrees.get(c.req.param('id')).id, ref, draftBody(body)))
+  })
+
+  app.delete(`${files}/:layer/:file/draft`, (c) => {
+    const ref = refOf(c)
+    drafts.remove(ctx.worktrees.get(c.req.param('id')).id, ref)
     return c.body(null, 204)
   })
 

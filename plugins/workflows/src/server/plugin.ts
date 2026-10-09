@@ -2,6 +2,7 @@ import { homedir } from 'node:os'
 import type { AgentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { StepKindContribution } from '../contract.ts'
+import { DraftStore } from './drafts.ts'
 import { loadWorkflowFiles } from './files.ts'
 import { builtinStepKinds, registerStepKind, unavailableSteps, validationCatalog } from './kinds.ts'
 import { runActionRoutes } from './run-actions.ts'
@@ -65,6 +66,7 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
       children = runner.children
       const home = options.home ?? homedir()
       const triggerStore = new TriggerStore(ctx.dataDir)
+      const drafts = new DraftStore(ctx.dataDir)
       const triggers = new TriggerService({
         ctx,
         store: triggerStore,
@@ -79,10 +81,14 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
         runner.stop()
         store.close()
         triggerStore.close()
+        drafts.close()
       })
       ctx.onArchive((worktree) => runner.cancelWorktreeRuns(worktree.id, 'The worktree was archived.'))
-      ctx.onDelete((worktree) => runner.deleteWorktreeRuns(worktree.id))
-      workflowRoutes(ctx, { kinds, runner, home })
+      ctx.onDelete((worktree) => {
+        runner.deleteWorktreeRuns(worktree.id)
+        drafts.removeWorktree(worktree.id)
+      })
+      workflowRoutes(ctx, { kinds, runner, drafts, home })
       runActionRoutes(ctx, runner)
       triggerRoutes(ctx, { triggers, store: triggerStore })
       // After every plugin listed before this one has started, so a contributed kind's handler is ready to run.
