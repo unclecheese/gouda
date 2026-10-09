@@ -72,6 +72,16 @@ test("a worktree's candidate lists its commits not on the base, oldest first, an
   expect(pushed.commits.map((c) => c.subject)).toEqual(['Add b'])
 })
 
+test('a worktree cut from a remote base needs pushing to its own branch, however far it is from the base', async () => {
+  const { svc, repo, project } = await setup()
+  git(repo, 'update-ref', 'refs/remotes/origin/spike', 'main')
+  const worktree = await createWorktree(svc, project, { name: 'Off spike', base: 'origin/spike' })
+
+  const candidate = (await svc.get(`/v1/worktrees/${worktree.id}/pull-request/new`)).body as PullCandidate
+
+  expect(candidate).toMatchObject({ head: worktree.branch, needsPush: true })
+})
+
 test('a branch already on origin is not pushed again', async () => {
   const { svc, gh, repo, worktree } = await setup()
   await commit(worktree, 'a.txt', 'Add a')
@@ -84,7 +94,7 @@ test('a branch already on origin is not pushed again', async () => {
   expect(JSON.parse(created(gh)[0]!.body)).toMatchObject({ base: 'main', body: '', draft: false })
 })
 
-test("GitHub's reason for turning a pull request down comes back as its own words, and nothing links", async () => {
+test("GitHub's reason for turning a pull request down comes back as its own words, and the one already open links", async () => {
   const { svc, gh, worktree } = await setup()
   await commit(worktree, 'a.txt', 'Add a')
   gh.state.pulls.set('acme/widgets', [{ number: 7, title: 'Made elsewhere', state: 'open', head: worktree.branch }])
@@ -93,7 +103,21 @@ test("GitHub's reason for turning a pull request down comes back as its own word
 
   expect(res.status).toBe(422)
   expect(res.body).toMatchObject({ error: 'pull_rejected', message: `A pull request already exists for acme:${worktree.branch}.` })
-  expect(((await svc.get('/v1/github/prs')).body as Record<string, PullRequest>)[worktree.id]).toBeUndefined()
+  expect(((await svc.get('/v1/github/prs')).body as Record<string, PullRequest>)[worktree.id]).toMatchObject({ number: 7, title: 'Made elsewhere' })
+})
+
+test('a base that could pass as a git option is refused before anything runs', async () => {
+  const { svc, gh, origin, worktree } = await setup()
+  await commit(worktree, 'a.txt', 'Add a')
+
+  const candidate = await svc.get(`/v1/worktrees/${worktree.id}/pull-request/new?base=--output=x`)
+  const res = await svc.post(`/v1/worktrees/${worktree.id}/pull-request`, { title: 'Add a', base: '--output=x' })
+
+  expect(candidate.status).toBe(400)
+  expect(res.status).toBe(400)
+  expect(res.body.error).toBe('unsafe_branch')
+  expect(created(gh)).toEqual([])
+  expect(execFileSync('git', ['-C', origin, 'branch', '--list', worktree.branch!], { encoding: 'utf8' })).toBe('')
 })
 
 test('a rejected push stops before GitHub is asked', async () => {

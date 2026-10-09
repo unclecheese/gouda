@@ -1,11 +1,12 @@
+import { isSafeBranchName } from '@gouda/core/command/ref-safety.ts'
 import { needsPush, type PullRequest } from '@gouda/protocol/domain.ts'
 import type { Git } from '@gouda/server/git.ts'
-import { badRequest, conflict } from '@gouda/server/http.ts'
-import type { ServiceContext } from '@gouda/server/service.ts'
+import { badRequest, conflict, HttpError } from '@gouda/server/http.ts'
 import { pushWorktree } from '@gouda/server/push.ts'
+import type { ServiceContext } from '@gouda/server/service.ts'
 import type { CandidateCommit, CreatePullInput, PullCandidate } from '../contract.ts'
 import type { GitHubClient } from './client.ts'
-import { publicPull, type PrLinks } from './pr-sync.ts'
+import { discoveredPull, publicPull, type PrLinks } from './pr-sync.ts'
 
 const MAX_COMMITS = 100
 
@@ -22,10 +23,17 @@ async function commitsNotOn(git: Git, cwd: string, base: string): Promise<Candid
   return []
 }
 
+/** The branch a pull request from the worktree goes into: `base` when it names one, the project's default branch otherwise. */
+export function pullBase(ctx: ServiceContext, worktreeId: string, base?: unknown): string {
+  if (typeof base !== 'string' || !base) return ctx.projects.get(ctx.worktrees.get(worktreeId).projectId).defaultBranch
+  if (!isSafeBranchName(base)) throw badRequest('unsafe_branch', `"${base}" isn't a safe base branch.`)
+  return base
+}
+
 /** What the worktree's branch would open as a pull request into `base`, the project's default branch unless named. */
 export async function pullCandidate(ctx: ServiceContext, worktreeId: string, base?: string): Promise<PullCandidate> {
+  const into = pullBase(ctx, worktreeId, base)
   const worktree = ctx.worktrees.get(worktreeId)
-  const into = base || ctx.projects.get(worktree.projectId).defaultBranch
   const status = await ctx.gitStatus.status(worktree.id)
   return {
     head: status.branch,
@@ -39,15 +47,17 @@ export type CreatePullDeps = { ctx: ServiceContext; client: GitHubClient; token(
 
 /**
  * Opens a pull request from the worktree's branch, pushing it first when origin doesn't have all of
- * it, and links it to the worktree straight away.
+ * it, and links it to the worktree straight away. When GitHub turns it down because one is already
+ * open from the branch, that one is linked and GitHub's words still come back.
  */
 export async function createWorktreePull(deps: CreatePullDeps, worktreeId: string, input: CreatePullInput): Promise<PullRequest> {
   const { ctx, client, links } = deps
   const title = typeof input.title === 'string' ? input.title.trim() : ''
   if (!title) throw badRequest('empty_title', 'A pull request needs a title.')
+  const base = pullBase(ctx, worktreeId, input.base)
   const worktree = ctx.worktrees.get(worktreeId)
-  const project = ctx.projects.get(worktree.projectId)
-  if (!project.githubRepo) throw conflict('no_github_repo', "This project's origin isn't on GitHub.")
+  const repo = ctx.projects.get(worktree.projectId).githubRepo
+  if (!repo) throw conflict('no_github_repo', "This project's origin isn't on GitHub.")
   if (links.all()[worktree.id]) throw conflict('pull_linked', 'This worktree already has a pull request.')
   const token = await deps.token()
   const status = await ctx.gitStatus.status(worktree.id)
@@ -56,12 +66,14 @@ export async function createWorktreePull(deps: CreatePullDeps, worktreeId: strin
     await pushWorktree(ctx, worktree)
     void ctx.gitStatus.refresh(worktree)
   }
-  const pr = await client.createPull(token, project.githubRepo, {
-    head: status.branch,
-    base: (typeof input.base === 'string' && input.base) || project.defaultBranch,
-    title,
-    body: typeof input.body === 'string' ? input.body : '',
-    draft: input.draft === true,
+  const head = status.branch
+  const body = typeof input.body === 'string' ? input.body : ''
+  const pr = await client.createPull(token, repo, { head, base, title, body, draft: input.draft === true }).catch(async (error: unknown) => {
+    if (error instanceof HttpError && error.code === 'pull_rejected') {
+      const open = discoveredPull(await client.openPullsFor(token, repo, head).catch(() => []), repo, head)
+      if (open) links.link(worktree.id, open)
+    }
+    throw error
   })
   links.link(worktree.id, pr)
   return publicPull(pr)
