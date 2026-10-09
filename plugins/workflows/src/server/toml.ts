@@ -1,5 +1,7 @@
 // Workflow files: `.gouda/workflows/*.toml`, snake case, with nested typed values (a schema, a
-// typed default) as JSON in strings because TOML can't hold nulls or mixed arrays.
+// typed default) as JSON in strings because TOML can't hold nulls or mixed arrays. The writer is the
+// parser's mirror, and what keeps the two honest is a round trip: parse, write, parse again, and the
+// two definitions must match.
 import { parse } from 'smol-toml'
 import { BUDGET_LIMITS } from '../budget.ts'
 import type { WorkflowBinding, WorkflowBudget, WorkflowCondition, WorkflowDef, WorkflowInput, WorkflowOutput, WorkflowStepDef, WorkflowTrigger } from '../contract.ts'
@@ -153,4 +155,150 @@ export function parseWorkflowToml(text: string, file: string): WorkflowDef {
     triggers: parseTriggers(doc.triggers),
     steps: rawSteps.map(parseStep),
   }
+}
+
+type Fields = Record<string, unknown>
+
+// Only `undefined` goes. An empty array is not the same as an absent one: `after = []` is how a step
+// says it is a root.
+const drop = (entries: Fields): Fields => Object.fromEntries(Object.entries(entries).filter(([, value]) => value !== undefined))
+
+const isTable = (value: unknown): value is Fields =>
+  value !== null && typeof value === 'object' && !Array.isArray(value) && !(value instanceof Date)
+
+// oxlint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u0008\u000a-\u001f\u007f]/
+// oxlint-disable-next-line no-control-regex
+const BLOCK_CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/
+// oxlint-disable-next-line no-control-regex
+const ESCAPED = /["\\\u0000-\u001f\u007f]/g
+const ESCAPES: Record<string, string> = { '"': '\\"', '\\': '\\\\', '\b': '\\b', '\t': '\\t', '\n': '\\n', '\f': '\\f', '\r': '\\r' }
+
+const quoted = (value: string): string =>
+  `"${value.replace(ESCAPED, (char) => ESCAPES[char] ?? `\\u${char.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}`)}"`
+
+const tomlKey = (key: string) => (/^[A-Za-z0-9_-]+$/.test(key) ? key : quoted(key))
+
+// A single-line string with quotes or backslashes in it, such as a JSON schema, reads better as a
+// literal string, which has no escapes, when it holds no apostrophe of its own.
+const text = (value: string): string =>
+  /["\\]/.test(value) && !value.includes("'") && !CONTROL.test(value) ? `'${value}'` : quoted(value)
+
+function number(value: number): string {
+  if (Number.isNaN(value)) return 'nan'
+  if (!Number.isFinite(value)) return value > 0 ? 'inf' : '-inf'
+  return String(value)
+}
+
+/** A value on one line: an inline table or array, however deep. */
+function inline(value: unknown, at: string): string {
+  if (value === null) throw new Error(`TOML can’t hold null, which ${at} is`)
+  if (typeof value === 'string') return text(value)
+  if (typeof value === 'number') return number(value)
+  if (typeof value === 'boolean' || typeof value === 'bigint') return String(value)
+  if (value instanceof Date) return value.toISOString()
+  if (Array.isArray(value)) return `[${value.map((item, index) => inline(item, `${at}[${index}]`)).join(', ')}]`
+  if (isTable(value)) {
+    const entries = Object.entries(drop(value)).map(([key, item]) => `${tomlKey(key)} = ${inline(item, `${at}.${key}`)}`)
+    return entries.length ? `{ ${entries.join(', ')} }` : '{}'
+  }
+  throw new Error(`TOML can’t hold ${typeof value}, which ${at} is`)
+}
+
+// A literal block has no escapes, so a prompt's lines and `${…}` land as written. It can't hold its
+// own delimiter, a trailing quote that would run into the closing one, a carriage return a reader
+// may normalise, or a control character other than tab and newline.
+const blockSafe = (value: string) =>
+  value.includes('\n') && !value.includes("'''") && !value.endsWith("'") && !BLOCK_CONTROL.test(value)
+
+/** A value as the right side of a `key = …` line: a multi-line string as a literal block, and a list of tables one per line. */
+function value(item: unknown, at: string): string {
+  if (typeof item === 'string' && blockSafe(item)) return `'''\n${item}'''`
+  if (Array.isArray(item) && item.some((entry) => isTable(entry) || Array.isArray(entry)))
+    return `[\n${item.map((entry, index) => `  ${inline(entry, `${at}[${index}]`)},\n`).join('')}]`
+  return inline(item, at)
+}
+
+const keyLines = (fields: Fields, at: string): string[] =>
+  Object.entries(drop(fields)).map(([key, item]) => `${tomlKey(key)} = ${value(item, `${at}.${key}`)}`)
+
+/**
+ * A table's lines under `header`: its keys, then each of `tables` that holds a table as a section of
+ * its own. One that holds anything else, as a file may have written it, stays a key.
+ */
+function section(header: string, fields: Fields, tables: Fields = {}): string[] {
+  const at = header.replace(/[[\]]/g, '')
+  const own = Object.entries(drop(tables))
+  const sections = own.filter((entry): entry is [string, Fields] => isTable(entry[1]))
+  const keys = { ...fields, ...Object.fromEntries(own.filter(([, item]) => !isTable(item))) }
+  return [
+    header,
+    ...keyLines(keys, at),
+    ...sections.flatMap(([key, item]) => ['', `[${at}.${key}]`, ...keyLines(item, `${at}.${key}`)]),
+  ]
+}
+
+const BUDGET_FILE_KEYS: Record<string, string> = Object.fromEntries(BUDGET_LIMITS.map((limit) => [limit.key, limit.file]))
+
+// The mirror of `parseBudget`: known limits under their file keys, anything else as it is.
+const tomlBudget = (budget: unknown): unknown =>
+  isTable(budget) ? Object.fromEntries(Object.entries(budget).map(([key, limit]) => [Object.hasOwn(BUDGET_FILE_KEYS, key) ? BUDGET_FILE_KEYS[key]! : key, limit])) : budget
+
+const asJson = (item: unknown): string | undefined => (item === undefined ? undefined : JSON.stringify(item))
+
+const tomlInput = (input: WorkflowInput): Fields => ({
+  name: input.name,
+  label: input.label,
+  description: input.description,
+  required: input.required === true ? true : undefined,
+  ...(input.schema ? { schema_json: asJson(input.schema), default_json: asJson(input.default) } : { default: input.default }),
+})
+
+const tomlOutput = (output: WorkflowOutput): Fields => ({
+  name: output.name,
+  schema_json: asJson(output.schema),
+  from: output.from,
+  required: output.required,
+})
+
+const tomlStep = (step: WorkflowStepDef): Fields => ({
+  id: step.id,
+  name: step.name,
+  kind: step.kind,
+  after: step.after,
+  timeout_ms: step.timeoutMs,
+  isolation: step.isolation,
+  inputs: step.inputs,
+  workflow: step.workflow,
+  items: step.items,
+  item_key: step.itemKey,
+  title: step.title,
+  policy: step.policy,
+  max_iterations: step.maxIterations,
+  budget: tomlBudget(step.budget),
+  prompt: step.prompt,
+  schema_json: asJson(step.schema),
+})
+
+/** The definition as the text of a `.gouda/workflows/*.toml` file, ending in a newline. */
+export function writeWorkflowToml(def: WorkflowDef): string {
+  const budget = tomlBudget(def.budget)
+  const blocks = [
+    keyLines({
+      format_version: def.formatVersion,
+      name: def.name,
+      posture: def.posture,
+      max_concurrency: def.maxConcurrency,
+      max_children: def.maxChildren,
+      max_wall_time_ms: def.maxWallTimeMs,
+      ...(isTable(budget) ? {} : { budget }),
+    }, 'workflow'),
+    ...(isTable(budget) ? [section('[budget]', budget)] : []),
+    ...(def.inputs ?? []).map((input) => section('[[inputs]]', tomlInput(input))),
+    ...(def.outputs ?? []).map((output) => section('[[outputs]]', tomlOutput(output))),
+    ...(def.triggers ?? []).map((trigger) => section('[[triggers]]', { id: trigger.id, on: trigger.on, branches: trigger.branches }, { with: trigger.with })),
+    ...def.steps.map((step) =>
+      section('[[steps]]', tomlStep(step), { branches: step.branches, condition: step.condition, title_with: step.titleWith, with: step.with })),
+  ]
+  return `${blocks.map((lines) => lines.join('\n')).join('\n\n')}\n`
 }
