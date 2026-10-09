@@ -82,7 +82,7 @@ export function createService(options: ServiceOptions) {
     return next()
   })
   app.onError((error, c) => {
-    if (error instanceof HttpError) return c.json({ error: error.code, message: error.message }, error.status)
+    if (error instanceof HttpError) return c.json({ ...error.details, error: error.code, message: error.message }, error.status)
     console.error(error)
     return c.json({ error: 'internal', message: error instanceof Error ? error.message : String(error) }, 500)
   })

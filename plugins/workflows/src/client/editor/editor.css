@@ -1,0 +1,20 @@
+.workflow-editor { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.workflow-editor-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 12px 8px 16px; min-width: 0; border-bottom: 1px solid var(--stroke-soft); }
+.workflow-editor-icon { flex: none; color: var(--faint); }
+.workflow-editor-name { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--ink-strong); }
+.workflow-editor-layer { flex: none; font-size: 10.5px; color: var(--faint); }
+.workflow-editor-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; font-family: var(--font-mono); font-size: 10.5px; color: var(--faint); }
+.workflow-editor-actions { flex: none; display: flex; align-items: center; gap: 4px; margin-left: auto; }
+.workflow-editor-actions .g-button { height: 24px; padding: 0 10px; font-size: 11.5px; }
+.workflow-editor-alert { flex: none; padding: 8px 16px 0; }
+.workflow-editor-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.workflow-editor-problems { flex: none; max-height: 30%; overflow-y: auto; border-top: 1px solid var(--stroke-soft); }
+.workflow-editor-problem-list { margin: 0; padding: 0 16px 10px 30px; font-size: 11.5px; color: var(--ink-2); white-space: pre-line; overflow-wrap: anywhere; user-select: text; }
+.workflow-editor-problem-list li + li { margin-top: 4px; }
+.workflow-editor-clean { margin: 0; padding: 0 16px 10px; font-size: 11.5px; color: var(--faint); }
+.workflow-editor-confirm { margin: 0; font-size: 12px; color: var(--ink-2); }
+
+.workflow-code { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.workflow-code-bar { flex: none; display: flex; align-items: center; gap: 4px; padding: 6px 12px; }
+.workflow-code-bar .g-button { height: 22px; padding: 0 8px; font-size: 11px; }
+.workflow-code-note { margin-left: 6px; font-size: 11px; color: var(--warn-ink); }

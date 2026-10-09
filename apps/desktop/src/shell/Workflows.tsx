@@ -3,9 +3,10 @@ import type { Session } from '@gouda/protocol/domain.ts'
 import { answerRequest } from '@gouda/plugin-agents/client/api.ts'
 import { Transcript } from '@gouda/plugin-agents/client/Transcript.tsx'
 import type { Transcripts } from '@gouda/plugin-agents/client/transcripts.ts'
-import type { LoadedWorkflow, WorkflowValue } from '@gouda/plugin-workflows/contract.ts'
+import type { LoadedWorkflow, WorkflowRef, WorkflowValue } from '@gouda/plugin-workflows/contract.ts'
 import { startRun } from '@gouda/plugin-workflows/client/api.ts'
 import { workflowCommands } from '@gouda/plugin-workflows/client/commands.ts'
+import { NewWorkflowDialog } from '@gouda/plugin-workflows/client/NewWorkflowDialog.tsx'
 import { StartDialog } from '@gouda/plugin-workflows/client/StartDialog.tsx'
 import type { HostNavigation, StepSessions } from '@gouda/plugin-workflows/client/steps/bodies.ts'
 import { rememberRun } from '@gouda/plugin-workflows/client/view-state.ts'
@@ -37,11 +38,22 @@ export function openWorkflowRun(app: App, worktreeId: string, runId?: string): v
   app.setUi({ tool: 'workflows', section: null })
 }
 
+/** Takes you to a worktree's Workflows tool, with the workflow file open to edit. */
+export function editWorkflow(app: App, worktreeId: string, ref: WorkflowRef): void {
+  const worktree = worktreeOf(app, worktreeId)
+  if (!worktree) return
+  app.workflowEditors.open(worktreeId, ref)
+  app.setUi('projectId', worktree.projectId)
+  app.setUi('worktreeByProject', worktree.projectId, worktree.id)
+  app.setUi({ tool: 'workflows', section: null })
+}
+
 /** Where a workflow's runs and worktrees take you in the shell. */
 const hostNavigation = (app: App): HostNavigation => ({
   openRun: (worktreeId, runId) => openWorkflowRun(app, worktreeId, runId),
   worktreeName: (worktreeId) => worktreeOf(app, worktreeId)?.name,
   openWorktree: (worktreeId) => openWorktree(app, worktreeId),
+  editWorkflow: (worktreeId, ref) => editWorkflow(app, worktreeId, ref),
 })
 
 export function Workflows() {
@@ -89,6 +101,7 @@ export function WorkflowsTool(props: { transcripts: Transcripts }) {
           worktreeId={id}
           sessions={sessions}
           navigation={hostNavigation(app)}
+          editors={app.workflowEditors}
           onError={app.fail}
         />
       )}
@@ -96,21 +109,40 @@ export function WorkflowsTool(props: { transcripts: Transcripts }) {
   )
 }
 
-/** The Workflows palette commands. A workflow picked in Start workflow… opens its start dialog, and its run opens in the Workflows tool. */
+/**
+ * The Workflows palette commands. A workflow picked in Start workflow… opens its start dialog, and its
+ * run opens in the Workflows tool. New workflow… asks for a place and a name, and it and Edit workflow…
+ * open the file in the Workflows tool.
+ */
 export function WorkflowsCommands() {
   const app = useApp()
   const [starting, setStarting] = createSignal<{ worktreeId: string; workflow: LoadedWorkflow } | null>(null)
+  const [creating, setCreating] = createSignal<string | null>(null)
   onCleanup(app.commands.register(...workflowCommands<ShellContext>({
     api: app.api,
     start: (ctx, workflow) => setStarting({ worktreeId: ctx.worktree!.id, workflow }),
+    create: (ctx) => setCreating(ctx.worktree!.id),
+    edit: (ctx, ref) => editWorkflow(app, ctx.worktree!.id, ref),
   })))
   const start = async (worktreeId: string, workflow: LoadedWorkflow, inputs: Record<string, WorkflowValue>) => {
     const run = await startRun(app.api, worktreeId, workflow, inputs)
     openWorkflowRun(app, worktreeId, run.id)
   }
   return (
-    <Show when={starting()} keyed>
-      {(pick) => <StartDialog workflow={pick.workflow} start={(inputs) => start(pick.worktreeId, pick.workflow, inputs)} onClose={() => setStarting(null)} />}
-    </Show>
+    <>
+      <Show when={starting()} keyed>
+        {(pick) => <StartDialog workflow={pick.workflow} start={(inputs) => start(pick.worktreeId, pick.workflow, inputs)} onClose={() => setStarting(null)} />}
+      </Show>
+      <Show when={creating()} keyed>
+        {(worktreeId) => (
+          <NewWorkflowDialog
+            api={app.api}
+            worktreeId={worktreeId}
+            onCreated={(source) => editWorkflow(app, worktreeId, { layer: source.layer, file: source.file })}
+            onClose={() => setCreating(null)}
+          />
+        )}
+      </Show>
+    </>
   )
 }

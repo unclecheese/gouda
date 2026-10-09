@@ -27,6 +27,8 @@ export function CodeEditor(props: {
   readOnly?: boolean
   /** Gets each document's view state when the editor leaves it, and puts it back, clamped to the text, when it returns. */
   viewState?: CodeViewStateStore
+  /** Hears the text after every change to the document on screen, typed or not. */
+  onChange?(text: string): void
 }) {
   let parent!: HTMLDivElement
   let view: EditorView | undefined
@@ -35,6 +37,7 @@ export function CodeEditor(props: {
     EditorView.contentAttributes.of({ 'aria-label': props.label }),
     props.readOnly ? EditorState.readOnly.of(true) : [],
     props.extensions ?? [],
+    props.onChange ? EditorView.updateListener.of((update) => update.docChanged && props.onChange?.(update.state.sliceDoc())) : [],
   ]
 
   const leave = (view: EditorView, document: CodeDocument) => {

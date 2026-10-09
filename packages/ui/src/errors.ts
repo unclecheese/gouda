@@ -2,11 +2,14 @@
 export class ApiError extends Error {
   readonly status: number
   readonly code: string
+  /** The rest of the error's body, beside `error` and `message`. */
+  readonly details: Record<string, unknown>
 
-  constructor(status: number, code: string, message: string) {
+  constructor(status: number, code: string, message: string, details: Record<string, unknown> = {}) {
     super(message)
     this.status = status
     this.code = code
+    this.details = details
   }
 }
 

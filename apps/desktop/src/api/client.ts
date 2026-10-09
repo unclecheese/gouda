@@ -64,8 +64,8 @@ export function createApiClient(endpoint: Endpoint): ApiClient & { close(): void
       body: body !== undefined ? JSON.stringify(body) : undefined,
     })
     if (!res.ok) {
-      const data = await res.json().catch(() => null)
-      throw new ApiError(res.status, data?.error ?? 'error', data?.message ?? res.statusText)
+      const { error, message, ...details } = (await res.json().catch(() => null)) ?? {}
+      throw new ApiError(res.status, error ?? 'error', message ?? res.statusText, details)
     }
     return res
   }

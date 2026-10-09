@@ -296,3 +296,14 @@ test('putting the saved text back lets go of held text without saving', async ()
   await doc.flush()
   expect(saves).toEqual([])
 })
+
+test('onChange hears the text after a typed edit and after a replace, and nothing for a selection', () => {
+  const heard: string[] = []
+  const pool = createDocumentPool()
+  const document = pool.open('a.toml', { text: 'a = 1\n', path: 'a.toml', save: async () => {} })
+  render(() => <CodeEditor document={document} label="Code" onChange={(text) => heard.push(text)} />)
+  codeEditor().type('# hi\n', 0)
+  codeEditor().select(2)
+  document.replace('b = 2\n')
+  expect(heard).toEqual(['# hi\na = 1\n', 'b = 2\n'])
+})

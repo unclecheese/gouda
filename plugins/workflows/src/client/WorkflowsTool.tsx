@@ -16,6 +16,8 @@ import { orderSteps } from '../graph-order.ts'
 import { isWorkflowStepEvent } from '../step-events.ts'
 import { BUILTIN_STEP_DESCRIPTIONS } from '../step-fields.ts'
 import { errorText, type WorkflowsApi } from './api.ts'
+import type { WorkflowEditors } from './editor/model.ts'
+import { WorkflowEditor } from './editor/WorkflowEditor.tsx'
 import { pressable } from './pressable.ts'
 import { ago, childProgress, isLiveRun, isLiveStep, isRetryable, neverRan, runElapsed, shownStatus, statusLabel, statusTone, stepChildren, stepElapsed } from './run-display.ts'
 import { OutputList, TriggerCause } from './run-parts.tsx'
@@ -41,11 +43,30 @@ type WorkflowsToolProps = {
   sessions?: StepSessions
   /** Where the host takes you: runs in other worktrees, and the worktrees steps made. */
   navigation?: HostNavigation
+  /** The workflow each worktree has open to edit, which the tool shows in place of its runs. */
+  editors?: WorkflowEditors
   onError(error: unknown): void
 }
 
-/** A worktree's Workflows tool: its runs newest first, the selected run's steps, and one step's detail. */
+/** A worktree's Workflows tool: the workflow open to edit, else its runs. */
 export function WorkflowsTool(props: WorkflowsToolProps) {
+  return (
+    <Show when={props.editors?.shown(props.worktreeId)} keyed fallback={<RunsView {...props} />}>
+      {(editor) => (
+        <WorkflowEditor
+          editor={editor}
+          onClose={() => props.editors!.close(props.worktreeId)}
+          onDeleted={() => props.editors!.forget(editor)}
+          onDuplicated={(copy) => props.editors!.open(props.worktreeId, { layer: copy.layer, file: copy.file })}
+          onError={props.onError}
+        />
+      )}
+    </Show>
+  )
+}
+
+/** A worktree's runs newest first, the selected run's steps, and one step's detail. */
+function RunsView(props: WorkflowsToolProps) {
   const [runs, setRuns] = createSignal<WorkflowRun[] | null>(null)
   const [selectedRunId, setSelectedRunId] = createSignal<string | null>(null)
   const [detail, setDetail] = createSignal<WorkflowRunDetail | null>(null)
