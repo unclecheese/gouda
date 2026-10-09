@@ -9,7 +9,7 @@ import { messageOf } from '@gouda/ui/errors.ts'
 import type { LoadedWorkflow, SaveWorkflowSource, WorkflowCheck, WorkflowDef, WorkflowLayer, WorkflowRef, WorkflowSource } from '../contract.ts'
 import { validateWorkflow, type WorkflowValidationCatalog } from './definition.ts'
 import { readWorkflowFiles, workflowsDir } from './files.ts'
-import { parseWorkflowToml, writeWorkflowToml } from './toml.ts'
+import { parseWorkflowToml, writeWorkflowToml } from '../toml.ts'
 import { workflowTree } from './tree.ts'
 
 const LAYERS: ReadonlySet<string> = new Set<WorkflowLayer>(['repo', 'user'])

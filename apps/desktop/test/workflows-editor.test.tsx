@@ -77,11 +77,15 @@ const openSection = async () => {
 }
 const sectionRow = (name: string) => screen.getAllByRole('listitem').find((row) => row.textContent?.includes(name))!
 
-/** Mounts the shell and opens `name` from the Workflows section's Edit. */
+const tab = (name: string) => screen.getByRole('tab', { name })
+
+/** Mounts the shell and opens `name` from the Workflows section's Edit, in the Code view. */
 async function editFromSection(name: string, extra: Record<string, unknown> = {}) {
   const fake = mountShell(routes(extra))
   await openSection()
   fireEvent.click(within(await waitFor(() => sectionRow(name))).getByRole('button', { name: 'Edit' }))
+  await waitFor(() => expect(document.querySelector('.workflow-editor-path')).toBeTruthy())
+  fireEvent.click(tab('Code'))
   await waitFor(() => codeEditor(document, 'Workflow TOML'))
   return fake
 }
@@ -92,9 +96,14 @@ const problems = () => [...document.querySelectorAll('.workflow-editor-problem-l
 const shownTool = () => document.querySelector('.tool[aria-pressed="true"]')?.getAttribute('title')
 const puts = (calls: Array<{ method: string; path: string; body?: unknown }>) => calls.filter((call) => call.method === 'PUT').map((call) => call.body)
 
-test('Edit opens the workflow’s TOML in the Workflows tool with its name, layer and path, even with no runs', async () => {
-  await editFromSection('Review a PR')
-  expect(code().text()).toBe(REVIEW)
+test('Edit opens the workflow in the Workflows tool with its name, layer and path, in the Outline, even with no runs', async () => {
+  mountShell(routes())
+  await openSection()
+  fireEvent.click(within(await waitFor(() => sectionRow('Review a PR'))).getByRole('button', { name: 'Edit' }))
+  await waitFor(() => expect(tab('Outline').getAttribute('aria-selected')).toBe('true'))
+  expect(screen.getByRole('listbox', { name: 'Steps' })).toBeTruthy()
+  fireEvent.click(tab('Code'))
+  await waitFor(() => expect(code().text()).toBe(REVIEW))
   expect(shownTool()).toBe('Workflows')
   expect(document.querySelector('.workflow-editor-name')!.textContent).toBe('Review a PR')
   expect(document.querySelector('.workflow-editor-layer')!.textContent).toBe('repo')
@@ -113,6 +122,10 @@ test('a workflow that can’t be read opens in the code view with its problems',
   expect(code().text()).toBe(broken)
   expect(document.querySelector('.workflow-editor-name')!.textContent).toBe('loop')
   expect(problems()).toEqual(['Invalid TOML at line 2'])
+  fireEvent.click(tab('Outline'))
+  expect(screen.getByText('This workflow can’t be read')).toBeTruthy()
+  fireEvent.click(button('Open the Code view'))
+  await waitFor(() => expect(code().text()).toBe(broken))
 })
 
 test('edits are checked as they rest, Apply reads them into the definition, and Revert drops what isn’t applied', async () => {
@@ -346,6 +359,8 @@ test('New workflow… asks where it goes and what it’s called, then opens the 
   fireEvent.click(within(dialog).getByRole('radio', { name: 'My workflows' }))
   fireEvent.input(within(dialog).getByRole('textbox', { name: 'Name' }), { target: { value: ' Tidy up ' } })
   fireEvent.click(create)
+  await waitFor(() => expect(name()).toBe('Tidy up'))
+  fireEvent.click(tab('Code'))
   await waitFor(() => expect(code().text()).toBe(toml('Tidy up')))
   expect(fake.calls.find((call) => call.method === 'POST' && call.path === F)!.body).toEqual({ layer: 'user', name: 'Tidy up' })
   expect(screen.queryByRole('dialog', { name: 'New workflow' })).toBeNull()
@@ -396,6 +411,7 @@ test('a closed editor keeps its edits until the workflow opens again', async () 
   expect(draftPuts(fake.calls)).toMatchObject([{ text: toml('Unsaved') }])
   await openSection()
   fireEvent.click(within(await waitFor(() => sectionRow('Review a PR'))).getByRole('button', { name: 'Edit' }))
+  fireEvent.click(await screen.findByRole('tab', { name: 'Code' }))
   await waitFor(() => expect(code().text()).toBe(toml('Unsaved')))
   expect(fake.calls.filter((call) => call.path === `${F}/repo/review`)).toHaveLength(1)
 })

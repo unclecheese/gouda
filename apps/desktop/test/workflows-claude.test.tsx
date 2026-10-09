@@ -63,6 +63,7 @@ async function editReview(claude: unknown) {
   await openSection()
   const row = await waitFor(() => screen.getAllByRole('listitem').find((item) => item.textContent?.includes('Review a PR'))!)
   fireEvent.click(within(row).getByRole('button', { name: 'Edit' }))
+  fireEvent.click(await screen.findByRole('tab', { name: 'Code' }))
   await waitFor(() => codeEditor(document, 'Workflow TOML'))
   return fake
 }
@@ -190,6 +191,7 @@ test('New workflow… with a description creates the file, and Claude drafts it 
   fireEvent.click(within(dialog).getByRole('button', { name: 'Draft with Claude' }))
 
   await screen.findByText('Claude’s draft')
+  fireEvent.click(screen.getByRole('tab', { name: 'Code' }))
   expect(fake.calls.find((call) => call.method === 'POST' && call.path === F)!.body).toEqual({ layer: 'user', name: 'Tidy up' })
   expect(fake.calls.find((call) => call.path === `${F}/user/tidy-up/claude`)!.body).toEqual({ instruction: 'Delete merged branches.' })
   expect(code().text()).toBe(toml('Tidy up'))

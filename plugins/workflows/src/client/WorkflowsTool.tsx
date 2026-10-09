@@ -50,11 +50,16 @@ type WorkflowsToolProps = {
 
 /** A worktree's Workflows tool: the workflow open to edit, else its runs. */
 export function WorkflowsTool(props: WorkflowsToolProps) {
+  const [kinds, setKinds] = createSignal<WorkflowCatalog['kinds']>([])
+  createEffect(on(() => props.editors?.shown(props.worktreeId) != null, (editing) => {
+    if (editing) props.api.get<WorkflowCatalog>('/v1/workflows/catalog').then((catalog) => setKinds(catalog.kinds), () => {})
+  }))
   return (
     <Show when={props.editors?.shown(props.worktreeId)} keyed fallback={<RunsView {...props} />}>
       {(editor) => (
         <WorkflowEditor
           editor={editor}
+          kinds={kinds()}
           onClose={() => props.editors!.close(props.worktreeId)}
           onDeleted={() => props.editors!.forget(editor)}
           onDuplicated={(copy) => props.editors!.open(props.worktreeId, { layer: copy.layer, file: copy.file })}
