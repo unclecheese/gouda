@@ -1,7 +1,8 @@
 import { homedir } from 'node:os'
 import type { AgentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
+import type { ChecksSettled } from '@gouda/plugin-github/contract.ts'
 import { claudeGenerator, type ClaudeGenerator } from '@gouda/server/claude.ts'
-import type { ServerPlugin } from '@gouda/server/service.ts'
+import type { ServerPlugin, ServiceContext } from '@gouda/server/service.ts'
 import type { StepKindContribution } from '../contract.ts'
 import { DraftStore } from './drafts.ts'
 import { loadWorkflowFiles } from './files.ts'
@@ -17,7 +18,7 @@ import { ciLoopStep } from './steps/ci-loop.ts'
 import { decideStep } from './steps/decide.ts'
 import { humanGate } from './steps/gate.ts'
 import { ifStep } from './steps/if.ts'
-import { policyStep, type ChecksSource } from './steps/policy.ts'
+import { policyStep, type ChecksSettledListener, type ChecksSource } from './steps/policy.ts'
 import { WorkflowStore } from './store.ts'
 import { triggerRoutes } from './triggers/routes.ts'
 import { TriggerService, type ChecksWatch } from './triggers/service.ts'
@@ -33,8 +34,13 @@ export type WorkflowsPluginOptions = {
   github?: ChecksSource & ChecksWatch
   /** How long `ci-loop` waits between reads of checks that are still running. */
   checksPollMs?: number
-  /** How long `ci-loop` waits for checks to appear, or for a fix to be pushed, before it reads on. */
+  /**
+   * How long `ci-loop` waits for checks to appear, or for a fix to be pushed, before it reads on, and
+   * how long a waiting `gate-policy` gives a pull request, or a new head commit, to show checks.
+   */
   checksGraceMs?: number
+  /** How often a waiting `gate-policy` reads checks that the github plugin's watch hasn't said settled. */
+  gatePollMs?: number
   /** Runs the steps that ask Claude, and stops their sessions when a run ends. Without it, a workflow with one can be listed but not run. */
   agents?: Pick<AgentsPlugin, 'executeTurn' | 'stopRunSessions'>
   /** Where each run's handoff note is kept. Without it, runs keep no handoff note. */
@@ -46,27 +52,37 @@ export type WorkflowsPluginOptions = {
 export type WorkflowsPlugin = ServerPlugin & {
   /** Adds another plugin's step kind. Its id is `<pluginId>:<entryId>`, the way a workflow file names it. */
   register(id: string, contribution: StepKindContribution): void
+  /** Says so when a workflow run is live in the worktree. */
+  busy(worktreeId: string): string | null
 }
 
 export function workflowsPlugin(options: WorkflowsPluginOptions = {}): WorkflowsPlugin {
-  // The runner starts child runs, and exists once the service starts.
+  // The runner starts child runs, and exists once the service starts, as does the bus a gate hears checks settle on.
   let children: ChildRuns | undefined
+  let started: WorkflowRunner | undefined
+  let events: ServiceContext['events'] | undefined
+  const onChecksSettled: ChecksSettledListener = (worktreeId, listener) => events!.subscribe((channel, payload) => {
+    if (channel === 'github:checks-settled' && (payload as ChecksSettled).worktreeId === worktreeId) listener()
+  })
   const kinds = builtinStepKinds({
     'gate-human': humanGate,
     if: ifStep,
     workflow: (ctx) => children!.runSingle(ctx),
     'for-each': (ctx) => children!.runEach(ctx),
-    ...(options.github ? { 'gate-policy': policyStep(options.github) } : {}),
+    ...(options.github ? { 'gate-policy': policyStep(options.github, onChecksSettled, { pollMs: options.gatePollMs, graceMs: options.checksGraceMs }) } : {}),
     ...(options.agents ? { agent: agentStep(options.agents), decide: decideStep(options.agents) } : {}),
     ...(options.github && options.agents ? { 'ci-loop': ciLoopStep(options.github, options.agents, { pollMs: options.checksPollMs, graceMs: options.checksGraceMs }) } : {}),
   })
   return {
     id: 'workflows',
     register: (id, contribution) => registerStepKind(kinds, id, contribution),
+    busy: (worktreeId) => (started?.state.liveRuns().some((run) => run.worktreeId === worktreeId) ? 'A workflow run is working in this worktree.' : null),
     init(ctx) {
+      events = ctx.events
       const store = new WorkflowStore(ctx.dataDir)
       const runner = new WorkflowRunner(store, ctx.events, kinds, handoffNotes(options.notes), options.agents, new Isolation(ctx))
       children = runner.children
+      started = runner
       const home = options.home ?? homedir()
       const triggerStore = new TriggerStore(ctx.dataDir)
       const drafts = new DraftStore(ctx.dataDir)

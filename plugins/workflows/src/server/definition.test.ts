@@ -226,6 +226,12 @@ describe('the host checks a kind’s fields before its validator', () => {
     expect(check({ name: 'w', steps: [{ name: 'green', kind: 'gate-policy', policy: 'vibes' }] })).toEqual(["step 'green' names unknown policy 'vibes'"])
     expect(check({ name: 'w', steps: [{ name: 'green', kind: 'gate-policy', policy: 'checks-green' }] })).toEqual([])
   })
+
+  it('holds a policy gate’s wait to true or false, and its limit to a day', () => {
+    expect(check({ name: 'w', steps: [{ name: 'green', kind: 'gate-policy', policy: 'checks-green', wait: 'yes' as never, waitMinutes: 0 }] }))
+      .toEqual(["step 'green' wait for running checks must be true or false", "step 'green' wait limit (minutes) must be between 1 and 1440"])
+    expect(check({ name: 'w', steps: [{ name: 'green', kind: 'gate-policy', policy: 'checks-green', wait: false, waitMinutes: 1440 }] })).toEqual([])
+  })
 })
 
 describe('decide and join under the graph rule', () => {

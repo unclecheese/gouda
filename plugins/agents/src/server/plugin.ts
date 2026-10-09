@@ -27,6 +27,8 @@ export type AgentsPlugin = ServerPlugin & {
   executeTurn: ExecuteTurn
   /** Stops the Claude process behind each session a workflow run started. The sessions stay, and a later turn starts Claude again. */
   stopRunSessions(runId: string): Promise<void>
+  /** Says so when a person's Claude turn is running in the worktree, or waiting on them mid-turn. */
+  busy(worktreeId: string): string | null
 }
 
 export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
@@ -44,6 +46,10 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
     id: 'agents',
     executeTurn: async (request) => ready().executeTurn(request),
     stopRunSessions: async (runId) => ready().stopRunSessions(runId),
+    busy: (worktreeId) => {
+      const working = started?.list(worktreeId).some((s) => !s.origin && (s.state === 'running' || s.state === 'needs_input'))
+      return working ? 'Claude is working in this worktree.' : null
+    },
     init(ctx) {
       const store = new SessionStore(ctx.dataDir)
       contextOf = (worktreeId, include) => {

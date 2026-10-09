@@ -154,7 +154,7 @@ export function EditorView(props: {
     }
   }
 
-  // On focus, clean files take what's on disk and a file that couldn't be read is tried again.
+  // On focus or a git status change, clean files take what's on disk and a file that couldn't be read is tried again.
   const reload = () => {
     for (const doc of Object.values(documents())) {
       reloadClean(doc, () => read(doc.key)).then(
@@ -243,6 +243,8 @@ export function EditorView(props: {
       if (path) void close(path)
     }))
     onCleanup(onTreeStale(props.api, props.worktreeId, () => void tree?.refresh()))
+    // A pull or a discard rewrites files without the window losing focus.
+    onCleanup(props.api.on('git:status', (payload: { worktreeId: string }) => payload.worktreeId === props.worktreeId && reload()))
     window.addEventListener('focus', reload)
     window.addEventListener('beforeunload', flushRecovery)
     onCleanup(() => {

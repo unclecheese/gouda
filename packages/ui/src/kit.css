@@ -83,6 +83,7 @@
 }
 .g-menu-item:hover { background: var(--surface-high); color: var(--ink); }
 .g-menu-item[data-danger]:hover { color: var(--bad); }
+.g-menu-item:disabled { opacity: 0.45; background: none; color: var(--ink-2); cursor: default; }
 .g-menu-separator { height: 1px; background: var(--stroke-soft); margin: 4px 0; }
 
 .g-overlay {
