@@ -68,7 +68,7 @@ test('with nothing staged, ⌘⏎ commits everything', async () => {
   fireEvent.input(box, { target: { value: 'Ship it' } })
   fireEvent.keyDown(box, { key: 'Enter', metaKey: true })
   await waitFor(() => expect(onCommitted).toHaveBeenCalledWith('abc'))
-  expect(calls).toContainEqual({ method: 'POST', path: `${base}/commit`, body: { message: 'Ship it', all: true } })
+  expect(calls).toContainEqual({ method: 'POST', path: `${base}/commit`, body: { message: 'Ship it', all: true, amend: false } })
 })
 
 test('a git status event for the worktree reloads the list', async () => {
