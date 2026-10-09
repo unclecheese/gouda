@@ -51,8 +51,8 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
         const project = ctx.projects.get(worktree.projectId)
         return sections.assemble(worktree, project.githubRepo ?? project.name, sections.include(include, store.selection(worktree.id)))
       }
-      const mcp = new McpEndpoint(tools, ctx.baseUrl)
-      const runtime = new AgentRuntime({
+      const mcp: McpEndpoint = new McpEndpoint(tools, ctx.baseUrl, (caller, request, signal) => runtime.ask(caller.sessionId, request, signal))
+      const runtime: AgentRuntime = new AgentRuntime({
         store,
         events: ctx.events,
         env: ctx.env,

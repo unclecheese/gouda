@@ -24,6 +24,9 @@
 //                    Claude's adapter does. A tool the session's `allowedTools` leaves out asks permission first,
 //                    and "Always Allow" lets it through unasked for the rest of the session
 //
+// FAKE_AGENT_PERMISSIONS stands in for the permission mode in the user's Claude settings: `auto` runs every tool
+// unasked, and `ask` asks before every one of Gouda's tools, `allowedTools` or not.
+//
 // Only the first line of an echo or json argument counts, so material sent after the prompt doesn't come back.
 // A prompt starting "Your turn ended" is a caller telling Claude to carry on.
 //
@@ -57,6 +60,7 @@ const recordPrompt = (sessionId: string, text: string) =>
 type TurnSpend = { input: number; output: number; cachedRead?: number; cachedWrite?: number; cost: number }
 const spend: TurnSpend | null = process.env.FAKE_AGENT_USAGE ? JSON.parse(process.env.FAKE_AGENT_USAGE) : null
 const lateCost = Number(process.env.FAKE_AGENT_LATE_COST ?? 0)
+const permissions = process.env.FAKE_AGENT_PERMISSIONS
 const costsPath = stateDir ? join(stateDir, 'costs.json') : null
 const loadCosts = (): Record<string, number> => (costsPath && existsSync(costsPath) ? JSON.parse(readFileSync(costsPath, 'utf8')) : {})
 const saveCosts = (costs: Record<string, number>) => costsPath && writeFileSync(costsPath, JSON.stringify(costs))
@@ -314,6 +318,8 @@ class FakeAgent implements acp.Agent {
   }
 
   #mayCall(sessionId: string, name: string): boolean {
+    if (permissions === 'auto') return true
+    if (permissions === 'ask') return false
     return (this.#allowed.get(sessionId) ?? []).some((rule) => (rule.endsWith('*') ? name.startsWith(rule.slice(0, -1)) : name === rule))
   }
 
@@ -331,9 +337,10 @@ class FakeAgent implements acp.Agent {
         sessionId,
         toolCall: { toolCallId, title: name, kind: 'other', rawInput: args },
         options: [
-          { optionId: 'allow_always', name: 'Always Allow', kind: 'allow_always' },
+          { optionId: 'allow_always', name: `Always Allow all ${name}`, kind: 'allow_always' },
           { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
           { optionId: 'reject', name: 'Reject', kind: 'reject_once' },
+          { optionId: 'reject_always', name: `Always Reject ${name}`, kind: 'reject_always' },
         ],
       })
       const chosen = res.outcome.outcome === 'selected' ? res.outcome.optionId : null

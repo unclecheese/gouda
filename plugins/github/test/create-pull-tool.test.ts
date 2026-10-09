@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import type { PullRequest, Worktree } from '@gouda/protocol/domain.ts'
 import { agentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
+import { DECLINED } from '@gouda/plugin-agents/server/tools.ts'
 import { callAskedTool, FAKE_AGENT, newSession, sessionStarts, prompt } from '@gouda/plugin-agents/test/support.ts'
 import { createWorktree, waitFor } from '@gouda/server/test/helpers.ts'
 import { git } from '@gouda/server/test/repos.ts'
@@ -51,14 +52,13 @@ const created = (gh: NonNullable<typeof env>['gh']) => gh.state.requests.filter(
 const linkedPull = async (svc: NonNullable<typeof env>['svc'], worktree: Worktree) =>
   ((await svc.get('/v1/github/prs')).body as Record<string, PullRequest>)[worktree.id]
 
-test('Claude must ask before creating a pull request', async () => {
+test('Claude calls github_pull_create without a card of its own, so Gouda’s card is the only one', async () => {
   const { svc, agentState, session } = await setup()
   await prompt(svc, session.id, 'echo hi')
   await waitFor(async () => sessionStarts(agentState).length > 0)
 
   const allowed = sessionStarts(agentState)[0]!.meta?.claudeCode?.options?.allowedTools ?? []
-  expect(allowed).toContain('mcp__gouda__pr_overview')
-  expect(allowed).not.toContain('mcp__gouda__github_pull_create')
+  expect(allowed).toEqual(expect.arrayContaining(['mcp__gouda__pr_overview', 'mcp__gouda__github_pull_create']))
 })
 
 test('an allowed pull request is pushed, opened and linked, and the card showed what it would open', async () => {
@@ -94,7 +94,7 @@ test('a pull request the user turns down is neither pushed nor opened', async ()
 
   const { call } = await callAskedTool(svc, session.id, 'github_pull_create', { title: 'Add widgets' }, 'reject')
 
-  expect(call).toMatchObject({ status: 'failed', title: 'Opened a pull request', output: 'The user declined this tool call.' })
+  expect(call).toMatchObject({ status: 'failed', title: 'Declined: open a pull request', output: DECLINED })
   expect(created(gh)).toEqual([])
   expect(execFileSync('git', ['-C', origin, 'branch', '--list', worktree.branch!], { encoding: 'utf8' })).toBe('')
   expect(await linkedPull(svc, worktree)).toBeUndefined()
@@ -106,7 +106,7 @@ test("GitHub's reason for turning it down is told to Claude, and the pull reques
 
   const { call } = await callAskedTool(svc, session.id, 'github_pull_create', { title: 'Add widgets' }, 'allow')
 
-  expect(call).toMatchObject({ status: 'failed', title: 'Opened a pull request', output: `A pull request already exists for acme:${worktree.branch}.` })
+  expect(call).toMatchObject({ status: 'failed', title: 'Failed: open a pull request', output: `A pull request already exists for acme:${worktree.branch}.` })
   expect(gh.state.pulls.get('acme/widgets')!.map((p) => p.number)).toEqual([7])
   expect(await linkedPull(svc, worktree)).toMatchObject({ number: 7 })
 })

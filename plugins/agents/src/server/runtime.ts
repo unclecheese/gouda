@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { Session, SessionState, Usage } from '@gouda/protocol/domain.ts'
 import type { EventBus } from '@gouda/server/events.ts'
 import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
@@ -8,7 +9,7 @@ import { startAcpSession, type DriverSession } from './acp-session.ts'
 import type { AcpLaunch } from './harness.ts'
 import { HarnessUnavailable } from './harness.ts'
 import type { ToolAccess } from './mcp.ts'
-import type { AgentToolAsk, AgentToolCaller } from './tools.ts'
+import { ASK_OPTIONS, type AgentToolAsk, type AgentToolCaller } from './tools.ts'
 import { continuationPrompt, MAX_CONTINUATIONS, parseStructuredResult, turnText, validResultSchema } from './result-contract.ts'
 import type { NewSession, SessionStore } from './store.ts'
 
@@ -33,12 +34,14 @@ type Live = {
   /** Set when an interrupt arrives before the turn reached the agent. */
   cancelled: boolean
   pending: Map<string, number>
+  /** The cards Gouda raised for calls to its tools that ask, each told the user's answer. */
+  asks: Map<string, (resolution: unknown) => void>
   /** Prompts waiting for the turn to end, delivered in order unless the turn is interrupted or fails. */
   queue: string[]
   error: boolean
   message: { type: string; messageId: string; seq: number } | null
-  /** Each tool call's transcript row, with the title and input the agent gave it, so updates that leave them out are labelled too. */
-  tools: Map<string, { seq: number; title: string; input?: string }>
+  /** Each tool call's transcript row, with what the agent gave it, so updates that leave some of it out are labelled too. */
+  tools: Map<string, { seq: number } & Pick<AgentToolCall, 'title' | 'input' | 'status' | 'output'>>
   changes: Map<string, number>
   planSeq: number | null
 }
@@ -259,6 +262,7 @@ export class AgentRuntime {
     if (!live?.turn) return
     live.cancelled = true
     live.queue = []
+    this.#withdraw(sessionId, live)
     const driver = live.driver ?? (await live.starting?.catch(() => null))
     await driver?.cancel()
   }
@@ -266,9 +270,40 @@ export class AgentRuntime {
   resolve(sessionId: string, requestId: string, resolution: unknown): void {
     this.#session(sessionId)
     const live = this.#live.get(sessionId)
-    if (!live?.driver || !live.pending.has(requestId)) throw conflict('request_gone', 'That request is no longer pending.')
-    live.driver.resolveRequest(requestId, resolution)
+    const asked = live?.asks.get(requestId)
+    if (asked) asked(resolution)
+    else if (live?.driver && live.pending.has(requestId)) live.driver.resolveRequest(requestId, resolution)
+    else throw conflict('request_gone', 'That request is no longer pending.')
     this.#onEvent(sessionId, { type: 'request_resolved', requestId, resolution })
+  }
+
+  /**
+   * Asks the user, in the session, to allow one call to one of Gouda's tools that asks, and waits for the
+   * answer. False when they turn it down, or when the call or the turn is given up first.
+   */
+  ask(sessionId: string, request: AgentToolAsk, signal: AbortSignal): Promise<boolean> {
+    const live = this.#live.get(sessionId)
+    if (!live?.turn || signal.aborted) return Promise.resolve(false)
+    const requestId = randomUUID()
+    const withdraw = () => this.#withdraw(sessionId, live, requestId)
+    return new Promise((resolve) => {
+      live.asks.set(requestId, (resolution) => {
+        live.asks.delete(requestId)
+        signal.removeEventListener('abort', withdraw)
+        resolve((resolution as { optionId?: unknown } | null)?.optionId === 'allow')
+      })
+      signal.addEventListener('abort', withdraw, { once: true })
+      this.#onEvent(sessionId, { type: 'request', requestId, kind: 'permission', ...request, options: ASK_OPTIONS })
+    })
+  }
+
+  /** Takes back a card Gouda raised, or every one the session has open, as when its turn ends. */
+  #withdraw(sessionId: string, live: Live, only?: string): void {
+    for (const [requestId, asked] of live.asks) {
+      if (only != null && requestId !== only) continue
+      asked({ cancelled: true })
+      this.#onEvent(sessionId, { type: 'request_resolved', requestId, resolution: { cancelled: true } })
+    }
   }
 
   async close(sessionId: string): Promise<Session> {
@@ -334,7 +369,7 @@ export class AgentRuntime {
   #liveFor(sessionId: string): Live {
     let live = this.#live.get(sessionId)
     if (!live) {
-      live = { driver: null, access: null, stopped: false, starting: null, turn: false, ending: null, spent: NO_USAGE, late: null, completed: null, cancelled: false, pending: new Map(), queue: [], error: false, message: null, tools: new Map(), changes: new Map(), planSeq: null }
+      live = { driver: null, access: null, stopped: false, starting: null, turn: false, ending: null, spent: NO_USAGE, late: null, completed: null, cancelled: false, pending: new Map(), asks: new Map(), queue: [], error: false, message: null, tools: new Map(), changes: new Map(), planSeq: null }
       this.#live.set(sessionId, live)
     }
     return live
@@ -355,6 +390,7 @@ export class AgentRuntime {
     } catch (error) {
       if (!live.error) this.#fail(sessionId, error)
     } finally {
+      this.#withdraw(sessionId, live)
       live.turn = false
       if (live.error) live.queue = []
       const next = this.#live.get(sessionId) === live ? live.queue.shift() : undefined
@@ -451,6 +487,7 @@ export class AgentRuntime {
           onEvent: (event) => this.#onEvent(sessionId, event),
           onClosed: (error) => {
             live.driver = null
+            this.#withdraw(sessionId, live)
             live.pending.clear()
             this.#revoke(live)
             if (error) this.#fail(sessionId, error)
@@ -489,6 +526,7 @@ export class AgentRuntime {
     live.stopped = true
     const driver = live.driver ?? (await live.starting?.catch(() => null))
     live.driver = null
+    this.#withdraw(sessionId, live)
     live.pending.clear()
     live.queue = []
     live.turn = false
@@ -547,15 +585,22 @@ export class AgentRuntime {
       case 'tool': {
         live.message = null
         const known = live.tools.get(event.tool.id)
-        const named = { ...event.tool, title: event.tool.title || (known?.title ?? ''), input: event.tool.input ?? known?.input }
+        const named = {
+          ...event.tool,
+          title: event.tool.title || (known?.title ?? ''),
+          input: event.tool.input ?? known?.input,
+          status: event.tool.status ?? known?.status,
+          output: event.tool.output ?? known?.output,
+        }
         const tool = this.#deps.labelTool?.(named) ?? named
+        const { title, input, status, output } = named
         if (known) {
           const record = this.#deps.store.event(sessionId, known.seq)!
           const previous = (record.event as { tool: AgentToolCall }).tool
           this.#rewrite({ ...record, event: { type: 'tool', tool: { ...previous, ...defined(tool) } } })
-          Object.assign(known, { title: named.title, input: named.input })
+          Object.assign(known, { title, input, status, output })
         } else {
-          live.tools.set(tool.id, { seq: this.#write(sessionId, { type: 'tool', tool }).seq, title: named.title, input: named.input })
+          live.tools.set(tool.id, { seq: this.#write(sessionId, { type: 'tool', tool }).seq, title, input, status, output })
         }
         return
       }

@@ -7,12 +7,15 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
 import { HttpError } from '@gouda/server/http.ts'
-import { GOUDA_SERVER, ToolError, type AgentToolCaller, type AgentTools } from './tools.ts'
+import { DECLINED, GOUDA_SERVER, ToolError, type AgentToolAsk, type AgentToolCaller, type AgentTools } from './tools.ts'
 
 export const MCP_PATH = '/mcp'
 
 /** What a session's Claude is started with to reach Gouda's tools, until the access is revoked. */
 export type ToolAccess = { mcpServers: McpServer[]; allowedTools: string[]; revoke(): void }
+
+/** Asks the user in the calling session whether one call may run, resolving with whether they allowed it. */
+export type Approve = (caller: AgentToolCaller, request: AgentToolAsk, signal: AbortSignal) => Promise<boolean>
 
 const failed = (text: string): CallToolResult => ({ isError: true, content: [{ type: 'text', text }] })
 
@@ -21,11 +24,13 @@ const unauthorized = () => Response.json({ error: 'unauthorized' }, { status: 40
 export class McpEndpoint {
   readonly #tools: AgentTools
   readonly #baseUrl: () => string
+  readonly #approve: Approve
   readonly #callers = new Map<string, AgentToolCaller>()
 
-  constructor(tools: AgentTools, baseUrl: () => string) {
+  constructor(tools: AgentTools, baseUrl: () => string, approve: Approve) {
     this.#tools = tools
     this.#baseUrl = baseUrl
+    this.#approve = approve
   }
 
   /** Mints a token for a session's Claude, and the MCP server entry that carries it. */
@@ -77,6 +82,7 @@ export class McpEndpoint {
       const input = tool.input.safeParse(request.params.arguments ?? {})
       if (!input.success) return failed(z.prettifyError(input.error))
       try {
+        if (tool.approval === 'ask' && !(await this.#approve(caller, this.#tools.request(tool, input.data, caller), extra.signal))) return failed(DECLINED)
         const result = await tool.handler(input.data, { ...caller, signal: extra.signal })
         return { content: [{ type: 'text', text: typeof result === 'string' ? result : JSON.stringify(result, null, 2) }] }
       } catch (error) {

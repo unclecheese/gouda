@@ -5,7 +5,7 @@ import type { PlanLimit } from '../contract/limits.ts'
 import type { AgentEvent, AgentPermissionOption, AgentToolCall } from '../contract/events.ts'
 import { formElicitationResponse, normalizeFormElicitation } from './formElicitation.ts'
 import { diffHunks, hunksText } from './patchText.ts'
-import type { AgentToolAsk } from './tools.ts'
+import { ASK_OPTIONS, type AgentToolAsk } from './tools.ts'
 
 const permissionKind = (kind: string): AgentPermissionOption['kind'] =>
   kind === 'allow_once' || kind === 'allow_always' || kind === 'reject_once' || kind === 'reject_always' ? kind : 'other'
@@ -15,14 +15,25 @@ export type AskTool = (title: string, rawInput: unknown) => AgentToolAsk | null
 
 export function normalizeAcpPermission(requestId: string, request: RequestPermissionRequest, askTool?: AskTool): AgentEvent {
   const asked = request.toolCall.title ? askTool?.(request.toolCall.title, request.toolCall.rawInput) : null
+  const options = request.options.map((option): AgentPermissionOption => ({ id: option.optionId, label: option.name, kind: permissionKind(option.kind) }))
   return {
     type: 'request',
     requestId,
     kind: 'permission',
     ...(asked ?? { title: request.toolCall.title ?? 'Allow tool?', detail: request.toolCall.kind ?? undefined }),
-    options: request.options.map((option) => ({ id: option.optionId, label: option.name, kind: permissionKind(option.kind) })),
+    options: asked ? onceOnly(options) : options,
   }
 }
+
+/**
+ * The answers about this call alone, labelled as Gouda's own cards are. Claude's labels name the tool
+ * by its MCP name, and allowing one of Gouda's tools for good would stop it asking each time.
+ */
+const onceOnly = (options: AgentPermissionOption[]): AgentPermissionOption[] =>
+  options.flatMap((option) => {
+    const label = ASK_OPTIONS.find((once) => once.kind === option.kind)?.label
+    return label ? [{ ...option, label }] : []
+  })
 
 export function normalizeAcpElicitation(requestId: string, request: CreateElicitationRequest): AgentEvent {
   return normalizeFormElicitation(requestId, {

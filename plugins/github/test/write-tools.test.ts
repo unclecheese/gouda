@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import type { Session, Worktree } from '@gouda/protocol/domain.ts'
 import { agentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
+import { DECLINED } from '@gouda/plugin-agents/server/tools.ts'
 import { bootWithAgents, callAskedTool, callTool, FAKE_AGENT, newSession, sessionStarts, sessionState, transcript } from '@gouda/plugin-agents/test/support.ts'
 import type { WorkflowRunDetail } from '@gouda/plugin-workflows/contract.ts'
 import { workflowsPlugin } from '@gouda/plugin-workflows/server/plugin.ts'
@@ -53,14 +54,13 @@ async function boot(pulls: StubPull[] = [OPEN]) {
 
 const posts = (gh: Awaited<ReturnType<typeof boot>>['gh']) => gh.state.requests.filter((r) => r.method === 'POST' && r.path.startsWith('/repos/'))
 
-test('Claude may read the pull request unasked, but must ask before writing to it', async () => {
+test('Claude calls the pull request tools without a card of its own, so Gouda’s card for a write is the only one', async () => {
   const { svc, agentState, session } = await boot()
   await svc.post(`/v1/sessions/${session.id}/prompt`, { text: 'echo hi' })
   await waitFor(async () => sessionStarts(agentState).length > 0)
 
   const allowed = sessionStarts(agentState)[0]!.meta?.claudeCode?.options?.allowedTools ?? []
-  expect(allowed).toEqual(expect.arrayContaining(['mcp__gouda__pr_overview', 'mcp__gouda__pr_review_comments']))
-  for (const tool of ['pr_reply', 'pr_resolve_thread', 'pr_comment']) expect(allowed).not.toContain(`mcp__gouda__${tool}`)
+  expect(allowed).toEqual(expect.arrayContaining(['mcp__gouda__pr_overview', 'mcp__gouda__pr_review_comments', 'mcp__gouda__pr_reply', 'mcp__gouda__pr_resolve_thread', 'mcp__gouda__pr_comment']))
 })
 
 test('an allowed comment posts to the conversation and lands in the mirror', async () => {
@@ -118,7 +118,7 @@ test('a write the user turns down never reaches GitHub', async () => {
 
   for (const [tool, input] of [['pr_comment', { body: 'Hi' }], ['pr_reply', { threadId: 'T_1', body: 'Hi' }], ['pr_resolve_thread', { threadId: 'T_1' }]] as const) {
     const { call } = await callAskedTool(svc, session.id, tool, input, 'reject')
-    expect(call).toMatchObject({ status: 'failed', output: 'The user declined this tool call.' })
+    expect(call).toMatchObject({ status: 'failed', verb: 'declined', output: DECLINED })
   }
   expect(posts(gh)).toEqual([])
   expect(graphqlCalls(gh).filter((r) => r.body.includes('mutation'))).toEqual([])
@@ -129,7 +129,7 @@ test('a thread the pull request lacks is named back to Claude, and nothing is wr
 
   const { call } = await callAskedTool(svc, session.id, 'pr_reply', { threadId: 'T_9', body: 'Done' }, 'allow')
 
-  expect(call).toMatchObject({ status: 'failed', title: 'Replied on thread T_9', output: "Pull request #7 has no review thread T_9. pr_review_comments lists its threads' ids." })
+  expect(call).toMatchObject({ status: 'failed', title: 'Failed: reply on thread T_9', output: "Pull request #7 has no review thread T_9. pr_review_comments lists its threads' ids." })
   expect(posts(gh)).toEqual([])
 })
 
