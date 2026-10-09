@@ -8,7 +8,7 @@ import type { TestService } from '@gouda/server/testkit'
 import { createWorktree } from '@gouda/server/test/helpers.ts'
 import { agentsPlugin } from '../src/server/plugin.ts'
 import { agentTool, ToolError } from '../src/server/tools.ts'
-import { bootWithAgents, callTool, goudaServer, newSession, primaryWorktree, sessionStarts, transcript, turn } from './support.ts'
+import { bootWithAgents, callAskedTool, callTool, goudaServer, newSession, primaryWorktree, sessionStarts, transcript, turn } from './support.ts'
 
 let svc: TestService | undefined
 afterEach(async () => {
@@ -36,8 +36,18 @@ const broken = agentTool({
   },
 })
 
+const post = agentTool({
+  name: 'post',
+  description: 'Says something in public.',
+  input: z.object({ text: z.string() }),
+  risk: 'write',
+  approval: 'ask',
+  row: ({ text }) => ({ verb: 'posted', subject: text }),
+  handler: ({ text }) => `posted ${text}`,
+})
+
 async function boot(options: Parameters<typeof bootWithAgents>[0] = {}) {
-  const booted = await bootWithAgents({ tools: [lookup, broken], ...options })
+  const booted = await bootWithAgents({ tools: [lookup, broken, post], ...options })
   svc = booted.svc
   return { ...booted, worktree: await primaryWorktree(booted.svc) }
 }
@@ -49,7 +59,7 @@ const initialize = (url: string, authorization?: string) =>
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '0' } } }),
   })
 
-test('new and loaded sessions get Gouda’s MCP server with a token of their own, and may use its tools without asking', async () => {
+test('new and loaded sessions get Gouda’s MCP server with a token of their own, and may use its auto tools without asking', async () => {
   const dataDir = await mkdtemp(join(tmpdir(), 'gouda-tools-'))
   const agentState = await mkdtemp(join(tmpdir(), 'gouda-agent-'))
   const first = await boot({ dataDir, agentState })
@@ -62,7 +72,7 @@ test('new and loaded sessions get Gouda’s MCP server with a token of their own
   const starts = sessionStarts(agentState)
   expect(starts.map((start) => start.method)).toEqual(['new', 'load'])
   for (const start of starts) {
-    expect(start.meta?.claudeCode?.options?.allowedTools).toEqual(['mcp__gouda__*'])
+    expect(start.meta?.claudeCode?.options?.allowedTools).toEqual(['mcp__gouda__worktree_context', 'mcp__gouda__lookup', 'mcp__gouda__broken'])
     expect(start.mcpServers).toEqual([{ type: 'http', name: 'gouda', url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/), headers: [{ name: 'Authorization', value: expect.stringMatching(/^Bearer \w+$/) }] }])
   }
   expect(starts[1]!.mcpServers[0]).toMatchObject({ url: `${second.svc.url}/mcp` })
@@ -108,6 +118,27 @@ test('bad input returns the validation message, and a failing tool says what wen
   expect(invalid.output).toMatch(/expected string.*\n.*word/i)
 
   expect(await callTool(svc, session.id, 'broken')).toMatchObject({ status: 'failed', title: 'Break things', output: 'That went wrong.' })
+})
+
+test('a tool that asks runs once Claude’s permission request is allowed, and not when it is turned down', async () => {
+  const { svc, worktree } = await boot()
+  const session = await newSession(svc, worktree)
+
+  const allowed = await callAskedTool(svc, session.id, 'post', { text: 'hello' }, 'allow')
+  expect(allowed.request).toMatchObject({ kind: 'permission', options: [{ id: 'allow_always' }, { id: 'allow', kind: 'allow_once' }, { id: 'reject', kind: 'reject_once' }] })
+  expect(allowed.call).toMatchObject({ status: 'completed', title: 'Posted hello', output: 'posted hello' })
+
+  const declined = await callAskedTool(svc, session.id, 'post', { text: 'again' }, 'reject')
+  expect(declined.call).toMatchObject({ status: 'failed', title: 'Posted again', output: 'The user declined this tool call.' })
+})
+
+test('a tool allowed for the session runs unasked from then on', async () => {
+  const { svc, worktree } = await boot()
+  const session = await newSession(svc, worktree)
+
+  await callAskedTool(svc, session.id, 'post', { text: 'one' }, 'allow_always')
+  expect(await callTool(svc, session.id, 'post', { text: 'two' })).toMatchObject({ status: 'completed', output: 'posted two' })
+  expect((await transcript(svc, session.id)).filter((e) => e.type === 'request')).toHaveLength(1)
 })
 
 test('the endpoint refuses an unknown token, and a session’s token once its Claude stops', async () => {

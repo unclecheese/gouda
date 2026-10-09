@@ -34,7 +34,7 @@ export class McpEndpoint {
     this.#callers.set(token, caller)
     return {
       mcpServers: [{ type: 'http', name: GOUDA_SERVER, url: `${this.#baseUrl()}${MCP_PATH}`, headers: [{ name: 'Authorization', value: `Bearer ${token}` }] }],
-      allowedTools: [`mcp__${GOUDA_SERVER}__*`],
+      allowedTools: this.#tools.allowed(),
       revoke: () => void this.#callers.delete(token),
     }
   }

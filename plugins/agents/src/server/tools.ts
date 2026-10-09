@@ -22,6 +22,8 @@ export type AgentTool<Input = any> = {
   input: z.ZodType<Input>
   /** Whether the tool only reads, or changes something. */
   risk: 'read' | 'write'
+  /** Whether Claude may call it unasked (`auto`, the default), or must ask the user each time (`ask`). */
+  approval?: 'auto' | 'ask'
   row(input: Input): AgentToolRow
   /** Returns text, or a value Claude reads as JSON. Throws a `ToolError` to tell Claude what went wrong. */
   handler(input: Input, context: AgentToolContext): unknown
@@ -49,6 +51,11 @@ export class AgentTools {
 
   get(name: string): AgentTool | undefined {
     return this.#tools.get(name)
+  }
+
+  /** The tools Claude may call without asking, by the names Claude knows them by. */
+  allowed(): string[] {
+    return this.list().filter((tool) => (tool.approval ?? 'auto') === 'auto').map((tool) => `${PREFIX}${tool.name}`)
   }
 
   /** A transcript row for one of Gouda's tools, reading like "read note plan" rather than the MCP name. */
