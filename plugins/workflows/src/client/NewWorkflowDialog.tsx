@@ -1,8 +1,9 @@
 import { createSignal, Show } from 'solid-js'
 import { Alert, Button, Dialog, Field, Label, TextInput } from '@gouda/ui/kit.tsx'
-import { MAX_CLAUDE_INSTRUCTION, type CreateWorkflowSource, type WorkflowLayer, type WorkflowSource } from '../contract.ts'
+import type { CreateWorkflowSource, WorkflowLayer, WorkflowSource } from '../contract.ts'
 import type { WorkflowsApi } from './api.ts'
 import { dialogSubmit } from './dialog-submit.ts'
+import { instructionTooLong, sendOnCommandEnter } from './editor/claude.ts'
 
 const PLACES: Array<{ layer: WorkflowLayer; label: string; hint: string }> = [
   { layer: 'repo', label: 'This repo', hint: 'In .gouda/workflows, shared with everyone through git.' },
@@ -11,12 +12,13 @@ const PLACES: Array<{ layer: WorkflowLayer; label: string; hint: string }> = [
 
 /**
  * "New workflow": where it goes, what it's called, and optionally what it should do. It starts as a
- * name and one step that asks Claude; with a description, Claude drafts it for the editor to show.
+ * name and one step that asks Claude; with a description, Claude drafts it for the editor to show, and
+ * its file isn't written until the draft is applied or saved.
  */
 export function NewWorkflowDialog(props: {
   api: Pick<WorkflowsApi, 'post'>
   worktreeId: string
-  /** The file was made. With `description`, Claude should draft it. */
+  /** The file was made, or with `description`, is the file Claude should draft, not written yet. */
   onCreated(source: WorkflowSource, description?: string): void
   onClose(): void
 }) {
@@ -25,12 +27,12 @@ export function NewWorkflowDialog(props: {
   const [description, setDescription] = createSignal('')
   const { busy, error, submit } = dialogSubmit(() => props.onClose())
   const drafting = () => description().trim() !== ''
-  const ready = () => !busy() && name().trim() !== '' && description().trim().length <= MAX_CLAUDE_INSTRUCTION
+  const ready = () => !busy() && name().trim() !== '' && !instructionTooLong(description())
 
   const create = async () => {
     if (!ready()) return
     await submit(async () => {
-      const body: CreateWorkflowSource = { layer: layer(), name: name().trim() }
+      const body: CreateWorkflowSource = { layer: layer(), name: name().trim(), ...(drafting() ? { preview: true } : {}) }
       const source = await props.api.post<WorkflowSource>(`/v1/worktrees/${encodeURIComponent(props.worktreeId)}/workflow-files`, body)
       props.onCreated(source, drafting() ? description().trim() : undefined)
     })
@@ -81,11 +83,7 @@ export function NewWorkflowDialog(props: {
             placeholder="Read the PR, run the tests, and ask me before fixing anything."
             value={description()}
             onInput={(e) => setDescription(e.currentTarget.value)}
-            onKeyDown={(e) => {
-              if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey)) return
-              e.preventDefault()
-              void create()
-            }}
+            onKeyDown={sendOnCommandEnter(() => void create())}
           />
         </Field>
       </div>

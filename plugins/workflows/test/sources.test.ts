@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
+import { same } from '@gouda/core/values.ts'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import type { TestService } from '@gouda/server/testkit'
 import type { WorkflowCheck, WorkflowListing, WorkflowSource } from '../src/contract.ts'
@@ -97,6 +98,41 @@ test('validate checks unsaved text or a definition the way the catalogue would, 
   expect((await svc.post(`${sources(worktree, 'repo', 'parent')}/validate`, {})).status).toBe(400)
 })
 
+test('problems the checks can place say which step and field, input, output or trigger they’re about', async () => {
+  const { svc, worktree } = await boot()
+  const text = flow('Placed', `max_concurrency = 9
+
+[[inputs]]
+name = "9lives"
+
+[[steps]]
+id = "go"
+kind = "terminal:command"
+timeout_ms = -1
+
+[[steps]]
+id = "then"
+after = ["gone"]
+
+[[outputs]]
+name = "result"
+from = { step = "go" }
+
+[[triggers]]
+on = "nothing-happened"
+`)
+  const check = (await svc.post(`${sources(worktree, 'repo', 'placed')}/validate`, { text })).body as WorkflowCheck
+  const placed = check.placed ?? []
+  const at = (place: object) => placed.filter((problem) => same(problem.at, place)).map((problem) => problem.message)
+  expect(at({ input: 0 })).toEqual(["input 1 has an invalid name '9lives'"])
+  expect(at({ step: 'go', field: 'timeoutMs' })).toEqual(["step 'go' timeout_ms must be a positive integer"])
+  expect(at({ step: 'then', field: 'after' })).toEqual(["step 'then' waits on unknown step 'gone'"])
+  expect(at({ output: 0 })).toEqual(["output 'result' needs a schema", expect.stringContaining("output 'result' from")])
+  expect(at({ trigger: 0 })).toEqual([expect.stringContaining('trigger 1 on must be one of')])
+  expect(check.problems).toEqual(expect.arrayContaining(['max_concurrency must be an integer from 1 to 4', ...placed.map((problem) => problem.message)]))
+  expect(placed.some((problem) => problem.message.startsWith('max_concurrency'))).toBe(false)
+})
+
 test('save writes the file against its base hash and republishes the worktree’s git status', async () => {
   const { svc, worktree, write } = await boot()
   write('review', REVIEW)
@@ -148,6 +184,25 @@ test('a new workflow starts from a valid template under a file name made from it
   expect(again.status).toBe(409)
   expect((await svc.post(sources(worktree), { layer: 'user', name: '!!!' })).status).toBe(400)
   expect((await svc.post(sources(worktree), { layer: 'elsewhere', name: 'Tidy' })).status).toBe(400)
+})
+
+test('a preview says what a new workflow’s file would be without writing it, and a new workflow can start from text of its own', async () => {
+  const { svc, worktree, home, write } = await boot()
+  write('review', REVIEW)
+
+  const preview = await svc.post(sources(worktree), { layer: 'user', name: 'Tidy up', preview: true })
+  expect(preview.status).toBe(200)
+  expect(preview.body).toMatchObject({ id: 'user:tidy-up', path: fileOf(home, 'tidy-up'), problems: [], definition: { name: 'Tidy up' } })
+  expect(existsSync(fileOf(home, 'tidy-up'))).toBe(false)
+  expect((await svc.post(sources(worktree), { layer: 'repo', name: 'Review', preview: true })).status).toBe(409)
+  expect((await svc.post(sources(worktree), { layer: 'repo', name: '!!!', preview: true })).status).toBe(400)
+
+  const drafted = REVIEW.replace('name = "Review"', 'name = "Tidy up"')
+  const created = await svc.post(sources(worktree), { layer: 'user', name: 'Tidy up', text: drafted })
+  expect(created.status).toBe(201)
+  expect(created.body).toMatchObject({ id: 'user:tidy-up', text: drafted, definition: { name: 'Tidy up' } })
+  expect(readFileSync(fileOf(home, 'tidy-up'), 'utf8')).toBe(drafted)
+  expect((await svc.post(sources(worktree), { layer: 'user', name: 'Other', text: 42 })).status).toBe(400)
 })
 
 test('delete removes the file, and duplicate copies it to the other layer unless one is there', async () => {

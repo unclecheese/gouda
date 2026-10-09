@@ -1,4 +1,4 @@
-import type { Usage } from '@gouda/protocol/domain.ts'
+import { roundCost, type Usage } from '@gouda/protocol/domain.ts'
 import { findOnPath, scrubbedEnv } from './child-env.ts'
 
 /** One question for Claude: the system prompt, the question, the folder to run in, and a signal that cancels it. */
@@ -19,6 +19,7 @@ const ANSWER_TIMEOUT_MS = 120_000
  */
 export function claudeGenerator(env: NodeJS.ProcessEnv, claudePath: () => string | null): ClaudeGenerator {
   return async ({ system, prompt, cwd, signal }) => {
+    if (signal?.aborted) throw new Error('Cancelled.')
     const configured = claudePath()
     const executable = findOnPath(configured || 'claude', env)
     if (configured && !executable) throw new Error(`The Claude CLI at ${configured} wasn't found. Check the path in Settings.`)
@@ -53,7 +54,7 @@ export function claudeGenerator(env: NodeJS.ProcessEnv, claudePath: () => string
               inputTokens: usage.input_tokens + (usage.cache_creation_input_tokens ?? 0),
               cacheReadTokens: usage.cache_read_input_tokens ?? 0,
               outputTokens: usage.output_tokens,
-              costUsd: message.total_cost_usd,
+              costUsd: roundCost(message.total_cost_usd),
               turns: message.num_turns || 1,
             },
           }

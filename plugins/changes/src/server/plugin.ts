@@ -1,6 +1,6 @@
+import { pushWorktree } from '@gouda/server/push.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import { GitChanges } from './git-changes.ts'
-import { pushWorktree } from './push.ts'
 
 export function changesPlugin(): ServerPlugin {
   return {

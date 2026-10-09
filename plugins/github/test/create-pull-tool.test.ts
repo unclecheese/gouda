@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import type { PullRequest, Worktree } from '@gouda/protocol/domain.ts'
 import { agentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
+import { DECLINED } from '@gouda/plugin-agents/server/tools.ts'
 import { callAskedTool, FAKE_AGENT, newSession, sessionStarts, prompt } from '@gouda/plugin-agents/test/support.ts'
 import { createWorktree, waitFor } from '@gouda/server/test/helpers.ts'
 import { git } from '@gouda/server/test/repos.ts'
@@ -51,14 +52,13 @@ const created = (gh: NonNullable<typeof env>['gh']) => gh.state.requests.filter(
 const linkedPull = async (svc: NonNullable<typeof env>['svc'], worktree: Worktree) =>
   ((await svc.get('/v1/github/prs')).body as Record<string, PullRequest>)[worktree.id]
 
-test('Claude must ask before creating a pull request', async () => {
+test('Claude calls github_pull_create without a card of its own, so Gouda’s card is the only one', async () => {
   const { svc, agentState, session } = await setup()
   await prompt(svc, session.id, 'echo hi')
   await waitFor(async () => sessionStarts(agentState).length > 0)
 
   const allowed = sessionStarts(agentState)[0]!.meta?.claudeCode?.options?.allowedTools ?? []
-  expect(allowed).toContain('mcp__gouda__pr_overview')
-  expect(allowed).not.toContain('mcp__gouda__github_pull_create')
+  expect(allowed).toEqual(expect.arrayContaining(['mcp__gouda__pr_overview', 'mcp__gouda__github_pull_create']))
 })
 
 test('an allowed pull request is pushed, opened and linked, and the card showed what it would open', async () => {
@@ -66,22 +66,27 @@ test('an allowed pull request is pushed, opened and linked, and the card showed 
 
   const { request, call } = await callAskedTool(svc, session.id, 'github_pull_create', { title: 'Add widgets', body: 'Adds them.', draft: true }, 'allow')
 
-  expect(request).toMatchObject({ kind: 'permission', title: 'Open a pull request', body: 'Title: Add widgets\nBase: main\nDraft: yes\n\nAdds them.' })
+  expect(request).toMatchObject({
+    kind: 'permission',
+    title: 'Open a pull request',
+    body: `Title: Add widgets\nHead: ${worktree.branch}\nBase: main\nDraft: yes\nPush: ${worktree.branch} to origin first\n\nAdds them.`,
+  })
   expect(git(origin, 'rev-parse', worktree.branch)).toBe(git(worktree.path, 'rev-parse', 'HEAD'))
   expect(JSON.parse(created(gh)[0]!.body)).toEqual({ head: worktree.branch, base: 'main', title: 'Add widgets', body: 'Adds them.', draft: true })
   const pr = await linkedPull(svc, worktree)
   expect(pr).toMatchObject({ title: 'Add widgets', state: 'draft', headBranch: worktree.branch })
   expect(call).toMatchObject({ status: 'completed', title: `Opened PR #${pr!.number}` })
-  expect(call.output).toContain(`Opened pull request #${pr!.number}`)
-  expect(call.output).toContain(pr!.url)
+  expect(JSON.parse(call.output!)).toMatchObject({ number: pr!.number, url: pr!.url, title: 'Add widgets' })
 })
 
-test('the card names the base and draft as given', async () => {
-  const { svc, session } = await setup()
+test('the card names the base and draft as given, and leaves out the push when origin has the branch', async () => {
+  const { svc, worktree, session } = await setup()
+  git(worktree.path, 'push', '-q', '--set-upstream', 'origin', 'HEAD')
+  await svc.get(`/v1/worktrees/${worktree.id}/status`)
 
   const { request } = await callAskedTool(svc, session.id, 'github_pull_create', { title: 'Add widgets', base: 'release' }, 'reject')
 
-  expect(request).toMatchObject({ title: 'Open a pull request', body: 'Title: Add widgets\nBase: release\nDraft: no' })
+  expect(request).toMatchObject({ title: 'Open a pull request', body: `Title: Add widgets\nHead: ${worktree.branch}\nBase: release\nDraft: no` })
 })
 
 test('a pull request the user turns down is neither pushed nor opened', async () => {
@@ -89,20 +94,21 @@ test('a pull request the user turns down is neither pushed nor opened', async ()
 
   const { call } = await callAskedTool(svc, session.id, 'github_pull_create', { title: 'Add widgets' }, 'reject')
 
-  expect(call).toMatchObject({ status: 'failed', title: 'Opened a pull request', output: 'The user declined this tool call.' })
+  expect(call).toMatchObject({ status: 'failed', title: 'Declined: open a pull request', output: DECLINED })
   expect(created(gh)).toEqual([])
   expect(execFileSync('git', ['-C', origin, 'branch', '--list', worktree.branch!], { encoding: 'utf8' })).toBe('')
   expect(await linkedPull(svc, worktree)).toBeUndefined()
 })
 
-test("GitHub's reason for turning it down is told to Claude", async () => {
+test("GitHub's reason for turning it down is told to Claude, and the pull request already open links", async () => {
   const { svc, gh, worktree, session } = await setup()
   gh.state.pulls.set('acme/widgets', [{ number: 7, title: 'Made elsewhere', state: 'open', head: worktree.branch! }])
 
   const { call } = await callAskedTool(svc, session.id, 'github_pull_create', { title: 'Add widgets' }, 'allow')
 
-  expect(call).toMatchObject({ status: 'failed', title: 'Opened a pull request', output: `A pull request already exists for acme:${worktree.branch}.` })
+  expect(call).toMatchObject({ status: 'failed', title: 'Failed: open a pull request', output: `A pull request already exists for acme:${worktree.branch}.` })
   expect(gh.state.pulls.get('acme/widgets')!.map((p) => p.number)).toEqual([7])
+  expect(await linkedPull(svc, worktree)).toMatchObject({ number: 7 })
 })
 
 test('a worktree that already has a pull request says so', async () => {

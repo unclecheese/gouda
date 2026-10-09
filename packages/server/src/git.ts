@@ -13,19 +13,13 @@ export class GitError extends Error {
 
 export type PushFailure = 'rejected' | 'no_remote' | 'auth'
 
-const PUSH_MESSAGES: Record<PushFailure, string> = {
-  rejected: "The remote has commits this branch doesn't. Pull them in, then push again.",
-  no_remote: 'This repository has no remote to push to. Add one named origin, then push again.',
-  auth: "Git couldn't sign in to the remote. Check your git credentials, then push again.",
-}
-
 /** A push that failed for a reason the user can act on. Anything else fails as a `GitError`. */
 export class PushError extends Error {
   readonly reason: PushFailure
   readonly stderr: string
 
   constructor(reason: PushFailure, stderr = '') {
-    super(PUSH_MESSAGES[reason])
+    super(`git push failed: ${reason}`)
     this.reason = reason
     this.stderr = stderr
   }
@@ -33,7 +27,7 @@ export class PushError extends Error {
 
 /** Why a `git push` failed, read from its stderr, when it's a reason the user can act on. */
 function pushFailure(stderr: string): PushFailure | null {
-  if (/! \[rejected\]|non-fast-forward|fetch first|Updates were rejected/i.test(stderr)) return 'rejected'
+  if (/! \[(remote )?rejected\]|non-fast-forward|fetch first|Updates were rejected/i.test(stderr)) return 'rejected'
   if (/does not appear to be a git repository|No configured push destination|No such remote/i.test(stderr)) return 'no_remote'
   if (/Authentication failed|could not read (Username|Password)|Permission denied|Host key verification failed|returned error: 40[13]/i.test(stderr)) return 'auth'
   return null
@@ -110,11 +104,15 @@ export class Git {
     return parseWorktreeList((await this.tryRun(cwd, ['worktree', 'list', '--porcelain'])) ?? '')
   }
 
-  /** Pushes the current branch with the user's own credentials, setting its upstream on origin when it has none. */
+  /**
+   * Pushes the current branch to the branch of the same name on origin, with the user's own credentials,
+   * and makes that its upstream. Whatever the branch tracked before, such as the base it was cut from, is left alone.
+   */
   async push(cwd: string): Promise<void> {
-    const upstream = await this.tryRun(cwd, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'])
-    if (!upstream && !(await this.remoteUrl(cwd))) throw new PushError('no_remote')
-    const args = upstream ? ['push'] : ['push', '--set-upstream', 'origin', 'HEAD']
+    const branch = await this.currentBranch(cwd)
+    if (!branch) throw new GitError(['push'], 'HEAD is detached, so there is no branch to push.')
+    if (!(await this.remoteUrl(cwd))) throw new PushError('no_remote')
+    const args = ['push', '--set-upstream', 'origin', `HEAD:refs/heads/${branch}`]
     const result = await exec('git', args, { cwd, env: this.#env, timeoutMs: 120_000 })
     if (result.code === 0) return
     const reason = pushFailure(result.stderr)
@@ -141,6 +139,15 @@ export class Git {
       }
     }
     status.dirty = status.modified + status.untracked > 0
+    if (status.branch && status.upstream !== `origin/${status.branch}`) Object.assign(status, await this.#againstOrigin(cwd, status.branch))
     return status
+  }
+
+  /** How the branch stands against origin's copy of it, which is where a push sends it, whatever it tracks. */
+  async #againstOrigin(cwd: string, branch: string): Promise<Pick<GitStatus, 'upstream' | 'ahead' | 'behind'>> {
+    const counts = await this.tryRun(cwd, ['rev-list', '--left-right', '--count', `HEAD...refs/remotes/origin/${branch}`])
+    if (!counts) return { upstream: null, ahead: 0, behind: 0 }
+    const [ahead, behind] = counts.split(/\s+/).map(Number)
+    return { upstream: `origin/${branch}`, ahead: ahead ?? 0, behind: behind ?? 0 }
   }
 }

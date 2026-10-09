@@ -1,7 +1,7 @@
 // Gouda's own tools for Claude, served to every session over MCP. Plugins contribute them as `agentTools`.
 import type { z } from 'zod'
 import type { SessionOrigin } from '@gouda/protocol/domain.ts'
-import type { AgentToolCall } from '../contract/events.ts'
+import type { AgentPermissionOption, AgentToolCall } from '../contract/events.ts'
 
 /** The MCP server name Claude knows Gouda by, so its tools reach Claude as `mcp__gouda__<name>`. */
 export const GOUDA_SERVER = 'gouda'
@@ -21,6 +21,15 @@ export type AgentToolRow = { verb: string; subject: string; action?: string }
 /** A permission request for one of Gouda's tools, as the user reads it. */
 export type AgentToolAsk = { title: string; body?: string }
 
+/** What the user may answer about a call to one of Gouda's tools: that call, and no other. */
+export const ASK_OPTIONS: AgentPermissionOption[] = [
+  { id: 'allow', label: 'Allow', kind: 'allow_once' },
+  { id: 'reject', label: 'Reject', kind: 'reject_once' },
+]
+
+/** What Claude is told when the user doesn't allow a call to a tool that asks. */
+export const DECLINED = "The user didn't allow this call, so it didn't run. Don't try it again unless they ask you to."
+
 export type AgentTool<Input = any> = {
   name: string
   /** What Claude reads to decide when to call the tool. */
@@ -28,7 +37,7 @@ export type AgentTool<Input = any> = {
   input: z.ZodType<Input>
   /** Whether the tool only reads, or changes something. */
   risk: 'read' | 'write'
-  /** Whether Claude may call it unasked (`auto`, the default), or must ask the user each time (`ask`). */
+  /** Whether it runs unasked (`auto`, the default), or Gouda asks the user before each call (`ask`). */
   approval?: 'auto' | 'ask'
   /** The call's row, from its input and, once it has finished, what it told Claude. */
   row(input: Input, output?: string): AgentToolRow
@@ -62,9 +71,12 @@ export class AgentTools {
     return this.#tools.get(name)
   }
 
-  /** The tools Claude may call without asking, by the names Claude knows them by. */
+  /**
+   * Every tool, by the name Claude knows it by, for Claude to call without asking: Gouda asks the user
+   * itself about a tool that asks, so the card is the same whatever Claude's permission mode.
+   */
   allowed(): string[] {
-    return this.list().filter((tool) => (tool.approval ?? 'auto') === 'auto').map((tool) => `${PREFIX}${tool.name}`)
+    return this.list().map((tool) => `${PREFIX}${tool.name}`)
   }
 
   /** A transcript row for one of Gouda's tools, reading like "read note plan" rather than the MCP name. */
@@ -74,12 +86,21 @@ export class AgentTools {
     const tool = this.get(name)
     const parsed = tool?.input.safeParse(parseInput(call.input))
     const row = tool && parsed?.success ? tool.row(parsed.data, call.output) : { verb: 'tool', subject: name.replaceAll('_', ' ') }
-    return { ...call, title: `${capital(row.verb)} ${row.subject}`, verb: row.verb, subject: row.subject }
+    const shown = tool?.approval === 'ask' ? answered(row, call) : { verb: row.verb, subject: row.subject }
+    return { ...call, title: shown.title ?? `${capital(shown.verb)} ${shown.subject}`, verb: shown.verb, subject: shown.subject }
+  }
+
+  /** What the user is asked about a call to the tool, reading like "Reply on src/a.ts:4", with what it would post. */
+  request(tool: AgentTool, input: unknown, caller: AgentToolCaller): AgentToolAsk {
+    const asked = tool.asked?.(input, caller) ?? input
+    const row = tool.row(asked)
+    const body = posted(asked)
+    return { title: `${capital(row.action ?? row.verb)} ${row.subject}`, ...(body ? { body } : {}) }
   }
 
   /**
-   * A permission request for one of Gouda's tools, reading like "Reply on src/a.ts:4" rather than the
-   * MCP name, with what it would post. Null for any other tool.
+   * A permission request Claude raised for one of Gouda's tools, reading as `request` does rather than
+   * by the MCP name. Null for any other tool.
    */
   ask(title: string, rawInput: unknown, caller: AgentToolCaller): AgentToolAsk | null {
     if (!title.startsWith(PREFIX)) return null
@@ -87,14 +108,23 @@ export class AgentTools {
     const tool = this.get(name)
     const parsed = tool?.input.safeParse(rawInput ?? {})
     if (!tool || !parsed?.success) return { title: capital(name.replaceAll('_', ' ')) }
-    const input = tool.asked?.(parsed.data, caller) ?? parsed.data
-    const row = tool.row(input)
-    const body = posted(input)
-    return { title: `${capital(row.action ?? row.verb)} ${row.subject}`, ...(body ? { body } : {}) }
+    return this.request(tool, parsed.data, caller)
   }
 }
 
 const capital = (text: string) => `${text[0]!.toUpperCase()}${text.slice(1)}`
+
+/**
+ * A call to a tool that asks reads as what it asks to do until it has run, in the past tense once it
+ * has, and says so when the user turned it down or it failed.
+ */
+function answered(row: AgentToolRow, call: AgentToolCall): { verb: string; subject: string; title?: string } {
+  const action = row.action ?? row.verb
+  if (call.status === 'completed') return { verb: row.verb, subject: row.subject }
+  if (call.status !== 'failed') return { verb: action, subject: row.subject }
+  if (call.output === DECLINED) return { verb: 'declined', subject: `${action} ${row.subject}`, title: `Declined: ${action} ${row.subject}` }
+  return { verb: action, subject: row.subject, title: `Failed: ${action} ${row.subject}` }
+}
 
 /**
  * A tool's input as text to read: each plain field as "Name: value", then `body` as written. Ids are

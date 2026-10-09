@@ -3,7 +3,7 @@ import { badRequest } from '@gouda/server/http.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
 import type { Label, PullConflicts, RunJob } from '../contract.ts'
 import { failure, ghError, notLoaded } from './errors.ts'
-import { detailResource, type PullService } from './pulls.ts'
+import type { PullService } from './pulls.ts'
 import { mirroredTarget, type PullWrites } from './writes.ts'
 
 type RouteContext = { req: { param(name: string): string | undefined; json(): Promise<unknown>; query(name: string): string | undefined } }
@@ -45,6 +45,10 @@ export function pullRoutes(ctx: ServiceContext, pulls: PullService, writes: Pull
   const done = <T>(repo: string, number: number, result: T) => {
     pulls.synced(repo, number)
     return result
+  }
+  const afterWrite = (repo: string, number: number) => {
+    pulls.written(repo, number)
+    return { ok: true }
   }
   const flip = async (c: RouteContext, mutation: string, patch: { draft?: boolean; autoMergeEnabled?: boolean }) => {
     const { repo, number, ref, token } = await writeTarget(pulls, c)
@@ -153,14 +157,8 @@ export function pullRoutes(ctx: ServiceContext, pulls: PullService, writes: Pull
     if (event !== 'APPROVE' && !trimmed) throw badRequest('body_required', 'Say what needs to change.')
     const { repo, number, token } = await writeTarget(pulls, c)
     await pulls.client.restOk(token, `/repos/${repo}/pulls/${number}/reviews`, { method: 'POST', body: { event, body: trimmed } })
-    pulls.mirror.invalidate(detailResource(repo, number))
-    return c.json(done(repo, number, { ok: true }))
+    return c.json(afterWrite(repo, number))
   })
-
-  const afterWrite = (repo: string, number: number) => {
-    pulls.mirror.invalidate(detailResource(repo, number))
-    return done(repo, number, { ok: true })
-  }
 
   app.post(`${base}/runs/:runId/rerun`, async (c) => {
     const runId = Number(c.req.param('runId'))

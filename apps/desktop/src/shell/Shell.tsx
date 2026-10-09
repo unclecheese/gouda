@@ -1,4 +1,5 @@
 import { createMemo, createSignal, Show } from 'solid-js'
+import { same } from '@gouda/core/values.ts'
 import { ContextMenu, ToastStack, type ContextMenuItem } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
 import { addProject as pickProject, removeProject, reorderProjects } from '../state/projects.ts'
@@ -45,7 +46,7 @@ export function Shell() {
     const worktree = app.data.worktrees.find((w) => w.id === app.ui.createPullWorktreeId)
     const project = worktree && app.data.projects.find((p) => p.id === worktree.projectId)
     return worktree && project?.githubRepo ? { worktreeId: worktree.id, repo: project.githubRepo, defaultBase: project.defaultBranch } : null
-  }, null, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) })
+  }, null, { equals: same })
   return (
     <div class="app">
       <TitleBar attentionCount={app.attentionCount()} />

@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest'
 import type { WorkflowDef, WorkflowStepDef } from './contract.ts'
 import { mergeWorkflow } from './merge.ts'
+import { workflowEdges } from './workflow-edges.ts'
 
 const step = (id: string, extra: Partial<WorkflowStepDef> = {}): WorkflowStepDef => ({ id, name: id, kind: 'agent', ...extra })
 const def = (steps: WorkflowStepDef[], extra: Partial<WorkflowDef> = {}): WorkflowDef => ({ formatVersion: 1, name: 'Review', steps, ...extra })
@@ -39,7 +40,8 @@ test('a step removed on one side stays removed, unless it’s mine that changed 
 
   const editedFix = def([base.steps[0]!, step('fix', { prompt: 'Fix it properly' }), base.steps[2]!])
   expect(ids(mergeWorkflow(base, removed, editedFix))).toEqual(['read', 'ship'])
-  expect(mergeWorkflow(base, editedFix, removed).steps).toEqual(editedFix.steps)
+  expect(ids(mergeWorkflow(base, editedFix, removed))).toEqual(ids(editedFix))
+  expect(mergeWorkflow(base, editedFix, removed).steps[1]).toEqual(editedFix.steps[1])
 
   const shipFirstWithoutFix = def([base.steps[2]!, base.steps[0]!])
   expect(ids(mergeWorkflow(base, editedFix, shipFirstWithoutFix))).toEqual(['ship', 'read', 'fix'])
@@ -72,4 +74,21 @@ test('with nothing changed on my side the result is theirs, and with nothing cha
   const theirs = def([step('read'), step('announce')], { posture: 'autonomous' })
   expect(mergeWorkflow(base, base, theirs)).toEqual(theirs)
   expect(mergeWorkflow(base, theirs, base)).toEqual(theirs)
+})
+
+test('steps both sides add after the same step each keep waiting on it, not on each other', () => {
+  const settled = def([step('a'), step('b')])
+  const mine = def([step('a'), step('b'), step('c')])
+  const theirs = def([step('a'), step('b'), step('d')])
+  const edges = workflowEdges(mergeWorkflow(settled, mine, theirs).steps)
+  expect(edges.get('c')).toEqual(['b'])
+  expect(edges.get('d')).toEqual(['b'])
+})
+
+test('a step keeps what it waited on wherever the merge puts it, and an explicit after stays written out', () => {
+  const settled = def([step('a'), step('b', { after: ['a'] }), step('c')])
+  const theirs = def([step('lint'), step('a'), step('b', { after: ['a'] }), step('c')])
+  const mine = def([step('a'), step('b', { after: ['a'] }), step('c', { prompt: 'Mine' })])
+  const merged = mergeWorkflow(settled, mine, theirs)
+  expect(merged.steps.map((s) => [s.id, s.after])).toEqual([['lint', undefined], ['a', undefined], ['b', ['a']], ['c', undefined]])
 })

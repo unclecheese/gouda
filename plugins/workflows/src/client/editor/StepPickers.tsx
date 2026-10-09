@@ -3,7 +3,7 @@ import { Button, Field, IconButton, Label, TextInput } from '@gouda/ui/kit.tsx'
 import type { LoadedWorkflow, StepKindDescription, WorkflowBinding, WorkflowBudget, WorkflowDef, WorkflowStepDef } from '../../contract.ts'
 import { LAYER } from '../layers.ts'
 import { BindingEditor, bindingOptions, NamedBindings, type BindingSlot } from './BindingEditor.tsx'
-import { branchTargets } from './draft.ts'
+import { branchTargets } from './edits.ts'
 
 type StepProps = {
   def: WorkflowDef
@@ -132,6 +132,7 @@ export function ChildFields(props: StepProps & { workflows: readonly LoadedWorkf
       name: input.name,
       required: input.required === true && input.default == null,
       hint: [input.description, input.default != null ? `Defaults to ${String(input.default)}.` : ''].filter(Boolean).join(' ') || undefined,
+      type: input.schema?.type ?? 'string',
     }))
   return (
     <>
@@ -184,7 +185,7 @@ const BUDGET_FIELDS: { key: keyof WorkflowBudget; label: string; step?: number }
 ]
 
 /** What Claude's turns may spend before they stop at a safety rail. Empty is no limit. */
-export function BudgetFields(props: { budget: WorkflowBudget | undefined; hint: string; fold: string; onChange(next: WorkflowBudget | undefined, fold: string): void }) {
+export function BudgetFields(props: { budget: WorkflowBudget | undefined; hint: string; fold: string; error?: string | null; onChange(next: WorkflowBudget | undefined, fold: string): void }) {
   const set = (key: keyof WorkflowBudget, text: string) => {
     const value = Number(text)
     const next: WorkflowBudget = { ...props.budget }
@@ -205,6 +206,7 @@ export function BudgetFields(props: { budget: WorkflowBudget | undefined; hint: 
           )}
         </Index>
       </div>
+      <Show when={props.error}><span class="g-field-error">{props.error}</span></Show>
     </div>
   )
 }

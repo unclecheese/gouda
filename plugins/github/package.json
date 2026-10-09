@@ -11,6 +11,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@gouda/core": "workspace:*",
     "@gouda/plugin-agents": "workspace:*",
     "@gouda/plugin-changes": "workspace:*",
     "@gouda/plugin-editor": "workspace:*",

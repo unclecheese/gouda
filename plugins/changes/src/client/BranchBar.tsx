@@ -1,5 +1,5 @@
 import { createEffect, createSignal, on, Show, type JSX } from 'solid-js'
-import type { GitStatus } from '@gouda/protocol/domain.ts'
+import { needsPush, type GitStatus } from '@gouda/protocol/domain.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
 import { Button, Icon } from '@gouda/ui/kit.tsx'
 import type { ChangesApi } from './api.ts'
@@ -10,13 +10,13 @@ function syncLabel(git: GitStatus): string {
   return parts.length ? parts.join(' · ') : 'Up to date'
 }
 
-/** The worktree's branch, how it stands against its upstream, and Push, after any `actions` of its own. */
+/** The worktree's branch, how it stands against origin's copy of it, and Push, after any `actions` of its own. */
 export function BranchBar(props: { api: ChangesApi; worktreeId: string; git: GitStatus; actions?: JSX.Element; onPushed?(): void }) {
   const [pushing, setPushing] = createSignal(false)
   const [error, setError] = createSignal<string | null>(null)
   createEffect(on(() => props.worktreeId, () => setError(null)))
 
-  const canPush = () => !pushing() && (props.git.upstream == null || props.git.ahead > 0)
+  const canPush = () => !pushing() && needsPush(props.git)
   const push = async () => {
     setPushing(true)
     setError(null)

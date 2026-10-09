@@ -133,6 +133,12 @@ export class PullService {
     return text
   }
 
+  /** After a write the mirror can't patch in: its detail is read afresh next time, and the pull is announced as synced. */
+  written(repo: string, number: number): void {
+    this.#deps.mirror.invalidate(detailResource(repo, number))
+    this.synced(repo, number)
+  }
+
   synced(repo: string, number: number): void {
     const headSha = this.#deps.mirror.ref(repo, number)?.headSha ?? null
     this.#deps.events.publish('github:pr-synced', { repo, number, headSha } satisfies PrSynced)

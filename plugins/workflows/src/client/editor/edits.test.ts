@@ -17,7 +17,7 @@ import {
   uniqueStepId,
   updateStep,
   waitCandidates,
-} from './draft.ts'
+} from './edits.ts'
 
 const step = (id: string, extra: Partial<WorkflowStepDef> = {}): WorkflowStepDef => ({ id, name: id, kind: 'agent', ...extra })
 const workflow = (...steps: WorkflowStepDef[]): WorkflowDef => ({ formatVersion: 1, name: 'Flow', steps })

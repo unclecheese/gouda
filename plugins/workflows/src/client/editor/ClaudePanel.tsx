@@ -4,13 +4,14 @@ import { DiffLines } from '@gouda/plugin-changes/client/DiffLines.tsx'
 import { diffLines } from '@gouda/plugin-changes/client/model.ts'
 import { Alert, Button, Dialog, Field, Spinner } from '@gouda/ui/kit.tsx'
 import { UsageLine } from '@gouda/ui/usage.tsx'
-import { MAX_CLAUDE_INSTRUCTION, type WrittenByClaude } from '../../contract.ts'
+import type { WrittenByClaude } from '../../contract.ts'
+import { instructionTooLong, sendOnCommandEnter } from './claude.ts'
 import type { WorkflowEditor } from './model.ts'
 
 const tries = (attempts: number) => (attempts === 1 ? '' : ` after ${attempts} tries`)
 
 /** Claude's answer as a diff against the text being edited, to apply as one step or discard. */
-function Proposal(props: { editor: WorkflowEditor; written: WrittenByClaude; revising: boolean }) {
+function Proposal(props: { editor: WorkflowEditor; written: WrittenByClaude; revising: boolean; onError(error: unknown): void }) {
   const rows = createMemo(() => diffLines(createTwoFilesPatch('now', 'claude', props.editor.text(), props.written.toml)))
   const title = () => (props.revising ? 'Claude’s revision' : 'Claude’s draft')
   return (
@@ -20,7 +21,7 @@ function Proposal(props: { editor: WorkflowEditor; written: WrittenByClaude; rev
         <UsageLine usage={props.written.usage} class="workflow-claude-usage" />
         <div class="workflow-claude-actions">
           <Button onClick={() => props.editor.claude.discard()}>Discard</Button>
-          <Button variant="filled" onClick={() => props.editor.claude.apply()}>Apply</Button>
+          <Button variant="filled" onClick={() => void props.editor.claude.apply().catch(props.onError)}>Apply</Button>
         </div>
       </div>
       <Show when={rows().length} fallback={<p class="workflow-claude-same">It’s the same as the workflow now.</p>}>
@@ -33,7 +34,7 @@ function Proposal(props: { editor: WorkflowEditor; written: WrittenByClaude; rev
 }
 
 /** What Claude is doing about the open workflow: waiting on it, its answer to review, or why there isn't one. */
-export function ClaudePanel(props: { editor: WorkflowEditor }) {
+export function ClaudePanel(props: { editor: WorkflowEditor; onError(error: unknown): void }) {
   const claude = props.editor.claude
   return (
     <Show when={claude.current()} keyed>
@@ -76,7 +77,7 @@ export function ClaudePanel(props: { editor: WorkflowEditor }) {
             )}
           </Match>
           <Match when={writing.state === 'answered' && writing}>
-            {(answered) => <Proposal editor={props.editor} written={answered().written} revising={answered().revising} />}
+            {(answered) => <Proposal editor={props.editor} written={answered().written} revising={answered().revising} onError={props.onError} />}
           </Match>
         </Switch>
       )}
@@ -87,7 +88,7 @@ export function ClaudePanel(props: { editor: WorkflowEditor }) {
 /** "Revise with Claude…": what should change about the open workflow. */
 export function ReviseDialog(props: { onRevise(instruction: string): void; onClose(): void }) {
   const [instruction, setInstruction] = createSignal('')
-  const ready = () => instruction().trim() !== '' && instruction().trim().length <= MAX_CLAUDE_INSTRUCTION
+  const ready = () => instruction().trim() !== '' && !instructionTooLong(instruction())
   const submit = () => {
     if (!ready()) return
     props.onRevise(instruction().trim())
@@ -116,11 +117,7 @@ export function ReviseDialog(props: { onRevise(instruction: string): void; onClo
           placeholder="Ask a person to approve before the fix step."
           value={instruction()}
           onInput={(e) => setInstruction(e.currentTarget.value)}
-          onKeyDown={(e) => {
-            if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey)) return
-            e.preventDefault()
-            submit()
-          }}
+          onKeyDown={sendOnCommandEnter(submit)}
         />
       </Field>
     </Dialog>

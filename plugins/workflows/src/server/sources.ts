@@ -1,13 +1,14 @@
 // Workflow files as the editor reads and writes them. Every path is a file name inside one of the two
 // layers' folders, and every write goes to a temp file there first, then renames over the file.
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
-import type { LoadedWorkflow, SaveWorkflowSource, WorkflowCheck, WorkflowDef, WorkflowLayer, WorkflowRef, WorkflowSource } from '../contract.ts'
-import { validateWorkflow, type WorkflowValidationCatalog } from './definition.ts'
+import { isTable } from '@gouda/core/values.ts'
+import { refId, type LoadedWorkflow, type SaveWorkflowSource, type WorkflowCheck, type WorkflowDef, type WorkflowLayer, type WorkflowRef, type WorkflowProblem, type WorkflowSource } from '../contract.ts'
+import { workflowProblems, type WorkflowValidationCatalog } from './definition.ts'
 import { readWorkflowFiles, workflowsDir } from './files.ts'
 import { parseWorkflowToml, writeWorkflowToml } from '../toml.ts'
 import { workflowTree } from './tree.ts'
@@ -40,8 +41,6 @@ export function workflowRef(layer: string | undefined, file: string | undefined)
   return { layer: layer as WorkflowLayer, file }
 }
 
-const isTable = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
-
 /** The repo layer is the worktree's checkout, and the user layer the home folder. */
 export class WorkflowSources {
   readonly #home: string
@@ -61,8 +60,8 @@ export class WorkflowSources {
   /** Unsaved text, or a definition, checked as if it were the file. */
   check(worktree: Worktree, ref: WorkflowRef, body: { text?: unknown; definition?: unknown }): WorkflowCheck {
     if (typeof body.text === 'string') {
-      const { definition, problems } = this.#parse(worktree, ref, body.text)
-      return { definition, problems, toml: definition && writeWorkflowToml(definition) }
+      const parsed = this.#parse(worktree, ref, body.text)
+      return { ...parsed, toml: parsed.definition && writeWorkflowToml(parsed.definition) }
     }
     if (!isTable(body.definition)) throw badRequest('invalid_body', 'Send the TOML text or a definition to check.')
     let toml: string
@@ -89,15 +88,15 @@ export class WorkflowSources {
     return this.#source(worktree, ref, text)
   }
 
-  /** A new file from the template, named from `name`. */
-  create(worktree: Worktree, layer: WorkflowLayer, name: string): WorkflowSource {
+  /** A new file holding `text`, or else the template, named from `name`. A preview writes nothing. */
+  create(worktree: Worktree, layer: WorkflowLayer, name: string, { text, preview = false }: { text?: string; preview?: boolean } = {}): WorkflowSource {
     const file = workflowFileName(name)
     if (!file) throw badRequest('invalid_name', 'Give the workflow a name with a letter or digit in it.')
     const ref = { layer, file }
     if (existsSync(this.#path(worktree, ref))) throw conflict('workflow_exists', `There’s already a workflow file called ${file}.toml there.`)
-    const text = writeWorkflowToml(template(name.trim()))
-    this.#put(worktree, ref, text)
-    return this.#source(worktree, ref, text)
+    const content = text ?? writeWorkflowToml(template(name.trim()))
+    if (!preview) this.#put(worktree, ref, content)
+    return this.#source(worktree, ref, content)
   }
 
   remove(worktree: Worktree, ref: WorkflowRef): void {
@@ -108,14 +107,12 @@ export class WorkflowSources {
 
   /** Copies the file to the same name in the other layer, unless one is there already. */
   duplicate(worktree: Worktree, ref: WorkflowRef): WorkflowSource {
-    const from = this.#path(worktree, ref)
-    if (!existsSync(from)) throw notFound('Workflow file')
+    const text = this.#text(worktree, ref)
+    if (text == null) throw notFound('Workflow file')
     const copy = { layer: otherLayer(ref.layer), file: ref.file }
-    const to = this.#path(worktree, copy)
-    if (existsSync(to)) throw conflict('workflow_exists', `There’s already a workflow file called ${ref.file}.toml there.`)
-    mkdirSync(workflowsDir(this.#base(worktree, copy.layer)), { recursive: true })
-    copyFileSync(from, to)
-    return this.read(worktree, copy)
+    if (existsSync(this.#path(worktree, copy))) throw conflict('workflow_exists', `There’s already a workflow file called ${ref.file}.toml there.`)
+    this.#put(worktree, copy, text)
+    return this.#source(worktree, copy, text)
   }
 
   #base(worktree: Worktree, layer: WorkflowLayer): string {
@@ -139,8 +136,13 @@ export class WorkflowSources {
     const path = this.#path(worktree, ref)
     mkdirSync(workflowsDir(this.#base(worktree, ref.layer)), { recursive: true })
     const temp = `${path}.${process.pid}.${Date.now()}.tmp`
-    writeFileSync(temp, text)
-    renameSync(temp, path)
+    try {
+      writeFileSync(temp, text)
+      renameSync(temp, path)
+    } catch (error) {
+      rmSync(temp, { force: true })
+      throw error
+    }
   }
 
   #write(definition: WorkflowDef): string {
@@ -152,21 +154,24 @@ export class WorkflowSources {
   }
 
   #source(worktree: Worktree, ref: WorkflowRef, text: string): WorkflowSource {
-    return { id: `${ref.layer}:${ref.file}`, ...ref, path: this.#path(worktree, ref), text, hash: sourceHash(text), ...this.#parse(worktree, ref, text) }
+    return { id: refId(ref), ...ref, path: this.#path(worktree, ref), text, hash: sourceHash(text), ...this.#parse(worktree, ref, text) }
   }
 
-  /** The text as a definition and what's wrong with it, as the catalogue would list the file. */
-  #parse(worktree: Worktree, ref: WorkflowRef, text: string): { definition: WorkflowDef | null; problems: string[] } {
+  /** The text as a definition and what's wrong with it, as the catalogue would list the file, with those problems it can place. */
+  #parse(worktree: Worktree, ref: WorkflowRef, text: string): Pick<WorkflowCheck, 'definition' | 'problems' | 'placed'> {
     let definition: WorkflowDef
     try {
       definition = parseWorkflowToml(text, ref.file)
     } catch (error) {
       return { definition: null, problems: [messageOf(error, 'unreadable workflow file')] }
     }
-    const problems = validateWorkflow(definition, this.#catalog)
-    if (problems.length) return { definition, problems }
+    const found = workflowProblems(definition, this.#catalog)
+    if (found.length) {
+      const placed = found.filter((problem): problem is Required<WorkflowProblem> => problem.at != null)
+      return { definition, problems: found.map((problem) => problem.message), ...(placed.length ? { placed } : {}) }
+    }
     // Its tree is checked against the other files as they are on disk, with this one in place of its own file.
-    const id = `${ref.layer}:${ref.file}`
+    const id = refId(ref)
     const listing = readWorkflowFiles(worktree.path, this.#home, this.#catalog)
     const loaded: LoadedWorkflow = { ...definition, id, ...ref }
     const others = { workflows: [...listing.workflows.filter((workflow) => workflow.id !== id), loaded], errors: listing.errors.filter((error) => error.id !== id) }

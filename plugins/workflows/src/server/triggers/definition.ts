@@ -1,12 +1,11 @@
 // `[[triggers]]`: what is wrong with one as a file holds it, and what it does with an event.
 import { createHash } from 'node:crypto'
 import { matchesGlob } from 'node:path'
+import { isTable } from '@gouda/core/values.ts'
 import { BINDING_PLACES } from '../../binding-places.ts'
-import type { JsonValue, WorkflowInput, WorkflowTrigger } from '../../contract.ts'
+import type { JsonValue, WorkflowInput, WorkflowProblem, WorkflowTrigger } from '../../contract.ts'
 import { TRIGGER_EVENTS } from '../../triggers.ts'
 import { bindingProblems, MISSING, readBinding } from '../bindings.ts'
-
-const isTable = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 
 /** A value with its tables' keys in order, so two tables that say the same thing read the same. */
 const sorted = (value: unknown): unknown => {
@@ -23,39 +22,41 @@ export const triggerId = (trigger: WorkflowTrigger): string =>
  * What is wrong with a definition's triggers. Each fills the inputs a run can't start without, from
  * literals or the event, and two can't share a name, given or made from what they do.
  */
-export function triggerProblems(triggers: readonly WorkflowTrigger[], inputs: readonly WorkflowInput[], declared: ReadonlySet<string>): string[] {
-  const errors: string[] = []
+export function triggerProblems(triggers: readonly WorkflowTrigger[], inputs: readonly WorkflowInput[], declared: ReadonlySet<string>): WorkflowProblem[] {
+  const errors: WorkflowProblem[] = []
   const names = new Map<string, number>()
   for (const [index, trigger] of triggers.entries()) {
     const label = `trigger ${index + 1}`
+    const at = { trigger: index }
+    const add = (...messages: string[]) => errors.push(...messages.map((message) => ({ message, at })))
     if (!isTable(trigger)) {
-      errors.push(`${label} must be a table`)
+      add(`${label} must be a table`)
       continue
     }
     if (trigger.id !== undefined && (typeof trigger.id !== 'string' || !trigger.id.trim() || trigger.id.startsWith('~'))) {
-      errors.push(`${label} id must be text that doesn't start with ~`)
+      add(`${label} id must be text that doesn't start with ~`)
     } else {
       const name = triggerId(trigger)
       const first = names.get(name)
       if (first == null) names.set(name, index + 1)
-      else errors.push(trigger.id === undefined ? `${label} does what trigger ${first} does: give one of them an id` : `${label} has the same id as trigger ${first}: '${name}'`)
+      else add(trigger.id === undefined ? `${label} does what trigger ${first} does: give one of them an id` : `${label} has the same id as trigger ${first}: '${name}'`)
     }
-    if (!TRIGGER_EVENTS.includes(trigger.on)) errors.push(`${label} on must be one of ${TRIGGER_EVENTS.join(', ')}`)
+    if (!TRIGGER_EVENTS.includes(trigger.on)) add(`${label} on must be one of ${TRIGGER_EVENTS.join(', ')}`)
     const { branches } = trigger
     if (branches !== undefined && (!Array.isArray(branches) || !branches.every((branch) => typeof branch === 'string' && !!branch.trim()))) {
-      errors.push(`${label} branches must be a list of branch patterns`)
+      add(`${label} branches must be a list of branch patterns`)
     }
     if (trigger.with !== undefined && !isTable(trigger.with)) {
-      errors.push(`${label} with must be a table of bindings`)
+      add(`${label} with must be a table of bindings`)
       continue
     }
     for (const [name, binding] of Object.entries(trigger.with ?? {})) {
-      if (!declared.has(name)) errors.push(`${label} with names undeclared input '${name}'`)
-      else errors.push(...bindingProblems(`${label} with '${name}'`, binding, { inputs: declared, steps: new Map(), sources: BINDING_PLACES.trigger }))
+      if (!declared.has(name)) add(`${label} with names undeclared input '${name}'`)
+      else add(...bindingProblems(`${label} with '${name}'`, binding, { inputs: declared, steps: new Map(), sources: BINDING_PLACES.trigger }))
     }
     for (const input of inputs) {
       if (input.required && input.default == null && !Object.hasOwn(trigger.with ?? {}, input.name)) {
-        errors.push(`${label} doesn't fill required input '${input.name}'`)
+        add(`${label} doesn't fill required input '${input.name}'`)
       }
     }
   }

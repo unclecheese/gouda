@@ -2,7 +2,7 @@
 // none shows its output as JSON.
 import type { Component, JSX } from 'solid-js'
 import type { Session } from '@gouda/protocol/domain.ts'
-import type { StepBodyHint, WorkflowRef, WorkflowRunDetail, WorkflowStep } from '../../contract.ts'
+import type { StepBodyHint, WorkflowRef, WorkflowRunDetail, WorkflowSource, WorkflowStep } from '../../contract.ts'
 import type { WorkflowsApi } from '../api.ts'
 import { AgentBody } from './AgentBody.tsx'
 import { ChildRunsBody } from './ChildRunsBody.tsx'
@@ -30,8 +30,10 @@ export type HostNavigation = {
   worktreeName?(worktreeId: string): string | undefined
   /** Goes to a worktree, such as one a step made. */
   openWorktree?(worktreeId: string): void
-  /** Opens a workflow file in its worktree's Workflows tool, to edit. With `description`, Claude drafts it there. */
-  editWorkflow?(worktreeId: string, ref: WorkflowRef, description?: string): void
+  /** Opens a workflow file in its worktree's Workflows tool, to edit. */
+  editWorkflow?(worktreeId: string, ref: WorkflowRef): void
+  /** Opens a new workflow in its worktree's Workflows tool for Claude to draft from `description`. `unwritten` is the file it would be. */
+  draftWorkflow?(worktreeId: string, unwritten: WorkflowSource, description: string): void
 }
 
 export type StepBodyProps = {

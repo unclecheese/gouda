@@ -49,6 +49,9 @@ export type SessionOrigin = { kind: 'workflow'; runId: string; stepId: string }
 /** What Claude turns spent. Input counts tokens Claude read afresh or wrote to its cache; cache reads, re-sent each turn and cheap, count apart. */
 export type Usage = { inputTokens: number; cacheReadTokens: number; outputTokens: number; costUsd: number; turns: number }
 
+/** A cost to the millionth of a dollar, so that adding up what turns spent doesn't drift into float noise. */
+export const roundCost = (usd: number): number => Math.round(usd * 1e6) / 1e6
+
 export type Session = {
   id: string
   worktreeId: string
@@ -74,8 +77,12 @@ export type GitStatus = {
   untracked: number
   ahead: number
   behind: number
+  /** origin's copy of the branch, which `ahead` and `behind` count against. Null until the branch is pushed. */
   upstream: string | null
 }
+
+/** Whether origin is missing any of the branch: it was never pushed, or has commits since. */
+export const needsPush = (status: GitStatus): boolean => status.upstream == null || status.ahead > 0
 
 export type PullRequestState = 'open' | 'draft' | 'merged' | 'closed'
 

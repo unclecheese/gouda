@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { messageOf } from '@gouda/ui/errors.ts'
-import type { LoadedWorkflow, WorkflowFileError, WorkflowLayer, WorkflowListing } from '../contract.ts'
+import { refId, type LoadedWorkflow, type WorkflowFileError, type WorkflowLayer, type WorkflowListing } from '../contract.ts'
 import { validateWorkflow, type WorkflowValidationCatalog } from './definition.ts'
 import { parseWorkflowToml } from '../toml.ts'
 import { checkWorkflowTrees } from './tree.ts'
@@ -20,7 +20,7 @@ function scan(base: string | null, layer: WorkflowLayer, catalog: WorkflowValida
   }
   for (const entry of entries) {
     const file = entry.slice(0, -'.toml'.length)
-    const id = `${layer}:${file}`
+    const id = refId({ layer, file })
     const fail = (message: string) => listing.errors.push({ id, layer, file, message })
     let def
     try {

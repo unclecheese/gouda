@@ -436,6 +436,9 @@ importers:
 
   plugins/github:
     dependencies:
+      '@gouda/core':
+        specifier: workspace:*
+        version: link:../../packages/core
       '@gouda/plugin-agents':
         specifier: workspace:*
         version: link:../agents
@@ -537,6 +540,9 @@ importers:
       '@codemirror/view':
         specifier: 'catalog:'
         version: 6.43.13
+      '@gouda/core':
+        specifier: workspace:*
+        version: link:../../packages/core
       '@gouda/plugin-agents':
         specifier: workspace:*
         version: link:../agents

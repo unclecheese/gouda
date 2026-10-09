@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import type { GitStatus, Worktree } from '@gouda/protocol/domain.ts'
-import { addProject } from '@gouda/server/test/helpers.ts'
+import { addProject, createWorktree } from '@gouda/server/test/helpers.ts'
 import { git, initRepo } from '@gouda/server/test/repos.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
 import { changesPlugin } from '../src/server/plugin.ts'
@@ -89,6 +89,40 @@ test('a push the remote rejects says so, and changes nothing', async () => {
   expect(res.status).toBe(409)
   expect(res.body).toEqual({ error: 'push_rejected', message: expect.stringMatching(/remote has commits/i) })
   expect(git(origin, 'log', '-1', '--format=%s', 'main')).toBe('Add theirs.txt')
+})
+
+test('a worktree cut from a remote base pushes to its own branch and leaves the base alone', async () => {
+  const origin = await bareRepo()
+  const { repo } = await setup(origin)
+  git(repo, 'push', '-q', 'origin', 'main', 'main:spike')
+  git(repo, 'fetch', '-q', 'origin')
+  const project = (await svc.get('/v1/projects')).body[0]
+  const worktree = await createWorktree(svc, project, { name: 'feature', base: 'origin/spike' })
+  expect(git(worktree.path, 'rev-parse', '--abbrev-ref', '@{upstream}')).toBe('origin/spike')
+  const spike = git(origin, 'rev-parse', 'spike')
+  await commit(worktree.path, 'feature.txt')
+  expect(await status(worktree.id)).toMatchObject({ upstream: null, ahead: 0 })
+
+  const res = await push(worktree.id)
+
+  expect(res.status).toBe(200)
+  expect(res.body.status).toMatchObject({ upstream: 'origin/feature', ahead: 0, behind: 0 })
+  expect(git(origin, 'rev-parse', 'feature')).toBe(git(worktree.path, 'rev-parse', 'HEAD'))
+  expect(git(origin, 'rev-parse', 'spike')).toBe(spike)
+  expect(git(worktree.path, 'rev-parse', '--abbrev-ref', '@{upstream}')).toBe('origin/feature')
+})
+
+test('a push a hook on the remote refuses reads as rejected', async () => {
+  const origin = await bareRepo()
+  const { repo, worktree } = await setup(origin)
+  await push(worktree.id)
+  await writeFile(join(origin, 'hooks', 'pre-receive'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+  await commit(repo, 'refused.txt')
+
+  const res = await push(worktree.id)
+
+  expect(res.status).toBe(409)
+  expect(res.body).toEqual({ error: 'push_rejected', message: 'The remote refused the push (pre-receive hook declined).' })
 })
 
 test('a repo with no remote says there is nowhere to push', async () => {

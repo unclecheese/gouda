@@ -1,6 +1,6 @@
 import type { Comment } from '../contract.ts'
 import { notLoaded } from './errors.ts'
-import { detailResource, type PullService } from './pulls.ts'
+import type { PullService } from './pulls.ts'
 
 /** A pull request as the mirror keys it: lower-case `owner/name` and a number. */
 export type PullKey = { repo: string; number: number }
@@ -38,8 +38,7 @@ export class PullWrites {
   async reply(pull: PullKey, commentId: number, body: string): Promise<void> {
     const { repo, number, token } = await mirroredTarget(this.#pulls, pull)
     await this.#pulls.client.restOk(token, `/repos/${repo}/pulls/${number}/comments/${commentId}/replies`, { method: 'POST', body: { body } })
-    this.#pulls.mirror.invalidate(detailResource(repo, number))
-    this.#pulls.synced(repo, number)
+    this.#pulls.written(repo, number)
   }
 
   async resolve(pull: PullKey, threadId: string, resolved: boolean): Promise<void> {

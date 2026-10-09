@@ -3,13 +3,13 @@
 // parser's mirror, and what keeps the two honest is a round trip: parse, write, parse again, and the
 // two definitions must match.
 import { parse } from 'smol-toml'
+import { isTable } from '@gouda/core/values.ts'
 import { BUDGET_LIMITS } from './budget.ts'
 import type { WorkflowBinding, WorkflowBudget, WorkflowCondition, WorkflowDef, WorkflowInput, WorkflowOutput, WorkflowStepDef, WorkflowTrigger } from './contract.ts'
 
 const str = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() ? value.trim() : undefined)
 
-const table = (value: unknown): Record<string, unknown> | undefined =>
-  value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined
+const table = (value: unknown): Record<string, unknown> | undefined => (isTable(value) ? value : undefined)
 
 const json = (value: unknown, what: string): unknown => {
   try {
@@ -163,8 +163,7 @@ type Fields = Record<string, unknown>
 // says it is a root.
 const drop = (entries: Fields): Fields => Object.fromEntries(Object.entries(entries).filter(([, value]) => value !== undefined))
 
-const isTable = (value: unknown): value is Fields =>
-  value !== null && typeof value === 'object' && !Array.isArray(value) && !(value instanceof Date)
+const isSection = (value: unknown): value is Fields => isTable(value) && !(value instanceof Date)
 
 // oxlint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0008\u000a-\u001f\u007f]/
@@ -198,7 +197,7 @@ function inline(value: unknown, at: string): string {
   if (typeof value === 'boolean' || typeof value === 'bigint') return String(value)
   if (value instanceof Date) return value.toISOString()
   if (Array.isArray(value)) return `[${value.map((item, index) => inline(item, `${at}[${index}]`)).join(', ')}]`
-  if (isTable(value)) {
+  if (isSection(value)) {
     const entries = Object.entries(drop(value)).map(([key, item]) => `${tomlKey(key)} = ${inline(item, `${at}.${key}`)}`)
     return entries.length ? `{ ${entries.join(', ')} }` : '{}'
   }
@@ -214,7 +213,7 @@ const blockSafe = (value: string) =>
 /** A value as the right side of a `key = …` line: a multi-line string as a literal block, and a list of tables one per line. */
 function value(item: unknown, at: string): string {
   if (typeof item === 'string' && blockSafe(item)) return `'''\n${item}'''`
-  if (Array.isArray(item) && item.some((entry) => isTable(entry) || Array.isArray(entry)))
+  if (Array.isArray(item) && item.some((entry) => isSection(entry) || Array.isArray(entry)))
     return `[\n${item.map((entry, index) => `  ${inline(entry, `${at}[${index}]`)},\n`).join('')}]`
   return inline(item, at)
 }
@@ -229,8 +228,8 @@ const keyLines = (fields: Fields, at: string): string[] =>
 function section(header: string, fields: Fields, tables: Fields = {}): string[] {
   const at = header.replace(/[[\]]/g, '')
   const own = Object.entries(drop(tables))
-  const sections = own.filter((entry): entry is [string, Fields] => isTable(entry[1]))
-  const keys = { ...fields, ...Object.fromEntries(own.filter(([, item]) => !isTable(item))) }
+  const sections = own.filter((entry): entry is [string, Fields] => isSection(entry[1]))
+  const keys = { ...fields, ...Object.fromEntries(own.filter(([, item]) => !isSection(item))) }
   return [
     header,
     ...keyLines(keys, at),
@@ -242,7 +241,7 @@ const BUDGET_FILE_KEYS: Record<string, string> = Object.fromEntries(BUDGET_LIMIT
 
 // The mirror of `parseBudget`: known limits under their file keys, anything else as it is.
 const tomlBudget = (budget: unknown): unknown =>
-  isTable(budget) ? Object.fromEntries(Object.entries(budget).map(([key, limit]) => [Object.hasOwn(BUDGET_FILE_KEYS, key) ? BUDGET_FILE_KEYS[key]! : key, limit])) : budget
+  isSection(budget) ? Object.fromEntries(Object.entries(budget).map(([key, limit]) => [Object.hasOwn(BUDGET_FILE_KEYS, key) ? BUDGET_FILE_KEYS[key]! : key, limit])) : budget
 
 const asJson = (item: unknown): string | undefined => (item === undefined ? undefined : JSON.stringify(item))
 
@@ -309,9 +308,9 @@ export function writeWorkflowToml(def: WorkflowDef): string {
       max_concurrency: def.maxConcurrency,
       max_children: def.maxChildren,
       max_wall_time_ms: def.maxWallTimeMs,
-      ...(isTable(budget) ? {} : { budget }),
+      ...(isSection(budget) ? {} : { budget }),
     }, 'workflow'),
-    ...(isTable(budget) ? [section('[budget]', budget)] : []),
+    ...(isSection(budget) ? [section('[budget]', budget)] : []),
     ...(def.inputs ?? []).map((input) => section('[[inputs]]', tomlInput(input))),
     ...(def.outputs ?? []).map((output) => section('[[outputs]]', tomlOutput(output))),
     ...(def.triggers ?? []).map((trigger) => section('[[triggers]]', { id: trigger.id, on: trigger.on, branches: trigger.branches }, { with: trigger.with })),
