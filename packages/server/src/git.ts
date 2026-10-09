@@ -1,5 +1,7 @@
+import { readFile, stat } from 'node:fs/promises'
+import { join } from 'node:path'
 import { parseWorktreeList, type DiscoveredWorktree } from '@gouda/core/worktrees/list.ts'
-import type { GitStatus } from '@gouda/protocol/domain.ts'
+import type { GitOperation, GitStatus } from '@gouda/protocol/domain.ts'
 import { exec } from './exec.ts'
 
 export class GitError extends Error {
@@ -11,7 +13,7 @@ export class GitError extends Error {
   }
 }
 
-export type PushFailure = 'rejected' | 'no_remote' | 'auth'
+export type PushFailure = 'rejected' | 'lease_stale' | 'no_remote' | 'auth'
 
 /** A push that failed for a reason the user can act on. Anything else fails as a `GitError`. */
 export class PushError extends Error {
@@ -34,6 +36,7 @@ export function remoteFailure(stderr: string): 'no_remote' | 'auth' | null {
 
 /** Why a `git push` failed, read from its stderr, when it's a reason the user can act on. */
 function pushFailure(stderr: string): PushFailure | null {
+  if (/\(stale info\)/.test(stderr)) return 'lease_stale'
   if (/! \[(remote )?rejected\]|non-fast-forward|fetch first|Updates were rejected/i.test(stderr)) return 'rejected'
   return remoteFailure(stderr)
 }
@@ -112,12 +115,15 @@ export class Git {
   /**
    * Pushes the current branch to the branch of the same name on origin, with the user's own credentials,
    * and makes that its upstream. Whatever the branch tracked before, such as the base it was cut from, is left alone.
+   * `force` replaces origin's copy only while it's still what the last fetch saw of it.
    */
-  async push(cwd: string): Promise<void> {
+  async push(cwd: string, options: { force?: boolean } = {}): Promise<void> {
     const branch = await this.currentBranch(cwd)
     if (!branch) throw new GitError(['push'], 'HEAD is detached, so there is no branch to push.')
     if (!(await this.remoteUrl(cwd))) throw new PushError('no_remote')
-    const args = ['push', '--set-upstream', 'origin', `HEAD:refs/heads/${branch}`]
+    const seen = options.force ? ((await this.tryRun(cwd, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`])) ?? '') : null
+    const lease = seen == null ? [] : [`--force-with-lease=refs/heads/${branch}:${seen}`]
+    const args = ['push', '--set-upstream', ...lease, 'origin', `HEAD:refs/heads/${branch}`]
     const result = await exec('git', args, { cwd, env: this.#env, timeoutMs: 120_000 })
     if (result.code === 0) return
     const reason = pushFailure(result.stderr)
@@ -126,7 +132,7 @@ export class Git {
 
   async status(cwd: string): Promise<GitStatus> {
     const out = await this.run(cwd, ['--no-optional-locks', 'status', '--porcelain=v2', '--branch', '--untracked-files=all'])
-    const status: GitStatus = { branch: null, dirty: false, modified: 0, untracked: 0, ahead: 0, behind: 0, upstream: null }
+    const status: GitStatus = { branch: null, dirty: false, modified: 0, untracked: 0, ahead: 0, behind: 0, upstream: null, operation: null, conflicted: 0 }
     for (const line of out.split('\n')) {
       if (line.startsWith('# branch.head ')) {
         const head = line.slice(14)
@@ -141,9 +147,16 @@ export class Git {
         status.untracked++
       } else if (/^[12u] /.test(line)) {
         status.modified++
+        if (line.startsWith('u ')) status.conflicted++
       }
     }
     status.dirty = status.modified + status.untracked > 0
+    const gitDir = await this.tryRun(cwd, ['rev-parse', '--absolute-git-dir'])
+    if (gitDir) {
+      const stopped = await operationIn(gitDir)
+      status.operation = stopped.operation
+      status.branch ??= stopped.branch
+    }
     if (status.branch && status.upstream !== `origin/${status.branch}`) Object.assign(status, await this.#againstOrigin(cwd, status.branch))
     return status
   }
@@ -156,3 +169,15 @@ export class Git {
     return { upstream: `origin/${branch}`, ahead: ahead ?? 0, behind: behind ?? 0 }
   }
 }
+
+/** The operation stopped partway in a worktree's git dir, and while it's a rebase, the branch being rebased. */
+export async function operationIn(gitDir: string): Promise<{ operation: GitOperation | null; branch: string | null }> {
+  for (const dir of ['rebase-merge', 'rebase-apply']) {
+    if (!(await exists(join(gitDir, dir)))) continue
+    const head = await readFile(join(gitDir, dir, 'head-name'), 'utf8').catch(() => '')
+    return { operation: 'rebase', branch: head.trim().startsWith('refs/heads/') ? head.trim().slice(11) : null }
+  }
+  return { operation: (await exists(join(gitDir, 'MERGE_HEAD'))) ? 'merge' : null, branch: null }
+}
+
+const exists = (path: string) => stat(path).then(() => true, () => false)

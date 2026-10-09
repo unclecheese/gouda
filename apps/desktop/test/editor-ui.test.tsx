@@ -414,7 +414,7 @@ test('a CRLF file is hashed with its own line endings', async () => {
   await waitFor(() => expect(marked()).toEqual([2]))
 })
 
-const status = { branch: 'checkout', dirty: false, modified: 0, untracked: 0, ahead: 1, behind: 0, upstream: null }
+const status = { branch: 'checkout', dirty: false, modified: 0, untracked: 0, ahead: 1, behind: 0, upstream: null, operation: null, conflicted: 0 }
 
 test('pull request and uncommitted lines get lanes of their own', async () => {
   await mountEditor({

@@ -6,6 +6,9 @@ const STDERR_LIMIT = 400
 const MESSAGES: Record<Exclude<GitFailureCode, 'git_failed' | 'timeout'>, string> = {
   pull_not_fast_forward: "This branch and origin's copy of it have both moved on, so it can't fast-forward. Use Pull with rebase.",
   pull_conflict: 'Pulling would overwrite uncommitted changes. Commit or discard them, then pull again.',
+  rebase_dirty: 'Commit or discard your changes first, then rebase.',
+  rebase_conflict: 'Some files are still conflicted. Resolve them and mark them resolved, then continue.',
+  no_operation: 'No rebase or merge is in progress.',
   no_remote: 'This repository has no remote. Add one named origin, then try again.',
   no_upstream: 'origin has no copy of this branch yet. Publish it first.',
   auth: "Git couldn't sign in to the remote. Check your git credentials, then try again.",
