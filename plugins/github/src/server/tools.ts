@@ -1,7 +1,8 @@
 import { z } from 'zod'
 import { agentTool, ToolError, type AgentTool } from '@gouda/plugin-agents/server/tools.ts'
+import type { PullRequest } from '@gouda/protocol/domain.ts'
 import { HttpError } from '@gouda/server/http.ts'
-import type { Comment, PullDetail, PullFile, PullFiles, Review, Thread } from '../contract.ts'
+import type { Comment, CreatePullInput, PullDetail, PullFile, PullFiles, Review, Thread } from '../contract.ts'
 import { checksReport, count } from './checks.ts'
 import { plainText } from './context.ts'
 import type { WorktreePull } from './pulls.ts'
@@ -16,6 +17,10 @@ export type PullAccess = {
   pullFiles(worktreeId: string): Promise<WorktreePull<PullFiles> | null>
   /** What Gouda posts to pull requests as the user. */
   writes(): PullWrites
+  /** Opens a pull request from the worktree's branch, pushing it first when it needs to, and links it. */
+  createPull(worktreeId: string, input: CreatePullInput): Promise<PullRequest>
+  /** The branch a pull request from the worktree goes into unless another is named. */
+  defaultBase(worktreeId: string): string
   /** Where a review thread sits, for its row, or null before Gouda has read it. */
   threadPlace(threadId: string): Place | null
 }
@@ -162,6 +167,27 @@ export const pullRequestTools = (github: PullAccess): AgentTool[] => [
       const pull = await reading(() => github.pullFiles(worktreeId))
       if (!pull) return NO_PULL
       return path ? filePatch(pull, path) : changedFiles(pull)
+    },
+  }),
+  agentTool({
+    name: 'github_pull_create',
+    description: "Opens a pull request from the current worktree's branch, pushing the branch first if origin doesn't have all of it, and links it to the worktree. Posts publicly as the user. The user is asked first.",
+    input: z.object({
+      title: z.string().trim().min(1).describe("The pull request's title."),
+      body: z.string().optional().describe('Its description, in GitHub Markdown.'),
+      base: z.string().min(1).optional().describe("The branch to merge into (default: the project's default branch)."),
+      draft: z.boolean().optional().describe('Open it as a draft (default: false).'),
+    }),
+    risk: 'write',
+    approval: 'ask',
+    asked: ({ title, base, draft, body }, { worktreeId }) => ({ title, base: base ?? github.defaultBase(worktreeId), draft: draft ?? false, body }),
+    row: (_input, output) => {
+      const number = output ? /^Opened pull request #(\d+)/.exec(output)?.[1] : undefined
+      return { verb: 'opened', action: 'open', subject: number ? `PR #${number}` : 'a pull request' }
+    },
+    handler: async (input, { worktreeId }) => {
+      const pr = await writing(() => github.createPull(worktreeId, input))
+      return `Opened pull request #${pr.number}: ${pr.url}`
     },
   }),
   agentTool({
