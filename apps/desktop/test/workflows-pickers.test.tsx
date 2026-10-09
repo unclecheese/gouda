@@ -206,6 +206,7 @@ test('the condition builder shows and writes back every operator, and builds con
     const comparison = stepOf(written(), 'check').condition as Extract<WorkflowCondition, { op: string }>
     expect(comparison.op).toBe(op)
     expect(comparison.right === undefined).toBe(PRESENCE_OPERATORS.has(op))
+    expect(screen.queryByRole('group', { name: 'Comparison right' }) == null).toBe(PRESENCE_OPERATORS.has(op))
   }
   choose('Comparison operator', 'in')
   type('Comparison right value', '["a", 2]')

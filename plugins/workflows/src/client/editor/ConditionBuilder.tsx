@@ -1,7 +1,7 @@
-import { For, Index, Match, Show, Switch } from 'solid-js'
+import { createMemo, For, Index, Match, Show, Switch } from 'solid-js'
 import { Button, IconButton } from '@gouda/ui/kit.tsx'
 import { CONDITION_LIMITS, CONDITION_OPERATOR_LABEL, CONDITION_OPERATORS, PRESENCE_OPERATORS } from '../../condition-operators.ts'
-import type { ConditionOperator, WorkflowCondition } from '../../contract.ts'
+import type { ConditionOperator, WorkflowBinding, WorkflowCondition } from '../../contract.ts'
 import { BindingEditor, freshBinding, suggestedBinding, type BindingOptions } from './BindingEditor.tsx'
 
 type Comparison = Extract<WorkflowCondition, { op: ConditionOperator }>
@@ -28,6 +28,8 @@ type NodeProps = {
 function ComparisonRow(props: NodeProps & { node: Comparison }) {
   const name = () => (props.path ? `Comparison ${props.path}` : 'Comparison')
   const fold = (part: string) => `${props.fold}:${props.path}:${part}`
+  // The last right side, rather than Show's accessor, which throws when an operator that needs none drops it while its editor is still updating.
+  const right = createMemo<WorkflowBinding | undefined>((last) => props.node.right ?? last)
   const setOp = (op: ConditionOperator) => {
     const { left, right } = props.node
     if (PRESENCE_OPERATORS.has(op)) props.onChange({ left, op })
@@ -47,7 +49,7 @@ function ComparisonRow(props: NodeProps & { node: Comparison }) {
         <For each={CONDITION_OPERATORS}>{(op) => <option value={op}>{CONDITION_OPERATOR_LABEL[op]}</option>}</For>
       </select>
       <Show when={props.node.right}>
-        {(right) => <BindingEditor label={`${name()} right`} binding={right()} options={props.options} fold={fold('right')} onChange={(next, each) => props.onChange({ ...props.node, right: next }, each)} />}
+        <BindingEditor label={`${name()} right`} binding={right()!} options={props.options} fold={fold('right')} onChange={(next, each) => props.onChange({ ...props.node, right: next }, each)} />
       </Show>
     </div>
   )
