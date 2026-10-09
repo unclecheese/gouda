@@ -1,4 +1,5 @@
-import { createEffect, createSignal, For, on, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, on, Show } from 'solid-js'
+import { same } from '@gouda/core/values.ts'
 import { Alert, Badge, Button, ContextMenu, Dialog, Fold, Icon, IconButton, Tabs } from '@gouda/ui/kit.tsx'
 import type { LoadedWorkflow, WorkflowCatalog, WorkflowSource, WorkflowValue } from '../../contract.ts'
 import { LAYER } from '../layers.ts'
@@ -7,6 +8,7 @@ import { ClaudePanel, ReviseDialog } from './ClaudePanel.tsx'
 import { CodeView } from './CodeView.tsx'
 import type { WorkflowEditor as Editor } from './model.ts'
 import { WorkflowPanes } from './Panes.tsx'
+import { shownOnFields, unplaced } from './problems.ts'
 import './editor.css'
 
 /** ⌘Z undoes and ⇧⌘Z or ⌘Y redoes, Ctrl in place of ⌘ off the Mac. Null for any other key. */
@@ -59,6 +61,9 @@ export function WorkflowEditor(props: {
   // Text that isn't applied, such as Claude's answer opened to finish by hand, is the Code view's to show.
   createEffect(on(editor.unapplied, (unapplied) => unapplied && setPicked('code'), { defer: true }))
   const [revising, setRevising] = createSignal(false)
+  // Problems with a place show on its field in the Outline and the Graph, and the rest in the Problems fold. The Code view's fold has them all.
+  const onFields = createMemo(() => (view() === 'code' || editor.unapplied() ? [] : shownOnFields(editor.definition(), editor.placed())), [], { equals: same })
+  const folded = () => unplaced(editor.problems(), onFields())
 
   const run = async (work: () => Promise<void>) => {
     try {
@@ -226,16 +231,16 @@ export function WorkflowEditor(props: {
       <Tabs tabs={VIEWS} active={view()} onChange={setPicked} label="Views" />
       <div class="workflow-editor-body">
         <Show when={editor.source()}>
-          <Show when={view() === 'code'} fallback={<WorkflowPanes editor={editor} view={view() === 'graph' ? 'graph' : 'outline'} kinds={props.kinds} workflows={props.workflows} onCode={() => setPicked('code')} onError={props.onError} />}>
+          <Show when={view() === 'code'} fallback={<WorkflowPanes editor={editor} view={view() === 'graph' ? 'graph' : 'outline'} kinds={props.kinds} workflows={props.workflows} placed={onFields()} onCode={() => setPicked('code')} onError={props.onError} />}>
             <CodeView editor={editor} onError={props.onError} />
           </Show>
         </Show>
       </div>
       <div class="workflow-editor-problems">
-        <Fold title="Problems" count={editor.problems().length}>
-          <Show when={editor.problems().length} fallback={<p class="workflow-editor-clean">No problems.</p>}>
+        <Fold title="Problems" count={folded().length}>
+          <Show when={folded().length} fallback={<p class="workflow-editor-clean">{onFields().length ? 'Each problem shows on its field.' : 'No problems.'}</p>}>
             <ul class="workflow-editor-problem-list" aria-label="Problems">
-              <For each={editor.problems()}>{(problem) => <li>{problem}</li>}</For>
+              <For each={folded()}>{(problem) => <li>{problem}</li>}</For>
             </ul>
           </Show>
         </Fold>

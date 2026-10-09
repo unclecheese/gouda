@@ -4,12 +4,14 @@ import type { StepKindDescription, WorkflowDef, WorkflowOutput, WorkflowTrigger,
 import { TRIGGER_EVENT_FIELDS, TRIGGER_EVENTS, TRIGGER_LABEL } from '../../triggers.ts'
 import { BindingEditor, bindingOptions, NamedBindings } from './BindingEditor.tsx'
 import { freeName, moved, nameProblem, setList } from './edits.ts'
-import { CardHead, CommitText, JsonText, type Edit } from './Inspector.tsx'
+import { CardHead, CommitText, FieldProblems, JsonText, type Edit } from './Inspector.tsx'
+import { useProblems } from './problems.ts'
 
 type Props = { def: WorkflowDef; describe(kind: string): StepKindDescription | undefined; edit: Edit }
 
 /** The values a run promises when it ends: each read from a step's result and checked against its schema. */
 export function OutputsInspector(props: Props) {
+  const problems = useProblems()
   const outputs = () => props.def.outputs ?? []
   const write = (next: WorkflowOutput[], fold?: string) => props.edit(setList(props.def, 'outputs', next), fold)
   const patch = (index: number, change: Partial<WorkflowOutput>, fold?: string) =>
@@ -31,6 +33,7 @@ export function OutputsInspector(props: Props) {
         {(output, index) => (
           <section class="workflow-inspector-card" aria-label={`Output ${output().name}`}>
             <CardHead title={output().name} noun="output" index={index} count={outputs().length} onMove={(by) => write(moved(outputs(), index, by))} onRemove={() => write(outputs().filter((_, i) => i !== index))} />
+            <FieldProblems messages={problems.item('output', index)} />
             <CommitText label="Name" mono value={output().name} problem={(next) => nameProblem(props.def, 'outputs', output().name, next)} onCommit={(name) => patch(index, { name })} />
             <div class="g-field">
               <Label>From</Label>
@@ -82,6 +85,7 @@ function BranchPatterns(props: { value: string[] | undefined; onChange(next: str
 
 /** What starts the workflow on its own: each trigger's event, the branches it fires on, and the inputs it fills from the event. */
 export function TriggersInspector(props: Props) {
+  const problems = useProblems()
   const triggers = () => props.def.triggers ?? []
   const write = (next: WorkflowTrigger[], fold?: string) => props.edit(setList(props.def, 'triggers', next), fold)
   const patch = (index: number, change: Partial<WorkflowTrigger>, fold?: string) =>
@@ -102,6 +106,7 @@ export function TriggersInspector(props: Props) {
         {(trigger, index) => (
           <section class="workflow-inspector-card" aria-label={`Trigger ${index + 1}`}>
             <CardHead title={TRIGGER_LABEL[trigger().on] ?? trigger().on} noun="trigger" index={index} count={triggers().length} onMove={(by) => write(moved(triggers(), index, by))} onRemove={() => write(triggers().filter((_, i) => i !== index))} />
+            <FieldProblems messages={problems.item('trigger', index)} />
             <Field label="Event">
               <select class="g-input" aria-label="Event" value={trigger().on} onChange={(event) => patch(index, { on: event.currentTarget.value as WorkflowTriggerOn })}>
                 <For each={TRIGGER_EVENTS}>{(on) => <option value={on}>{TRIGGER_LABEL[on]}</option>}</For>

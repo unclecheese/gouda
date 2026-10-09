@@ -97,6 +97,41 @@ test('validate checks unsaved text or a definition the way the catalogue would, 
   expect((await svc.post(`${sources(worktree, 'repo', 'parent')}/validate`, {})).status).toBe(400)
 })
 
+test('problems the checks can place say which step and field, input, output or trigger they’re about', async () => {
+  const { svc, worktree } = await boot()
+  const text = flow('Placed', `max_concurrency = 9
+
+[[inputs]]
+name = "9lives"
+
+[[steps]]
+id = "go"
+kind = "terminal:command"
+timeout_ms = -1
+
+[[steps]]
+id = "then"
+after = ["gone"]
+
+[[outputs]]
+name = "result"
+from = { step = "go" }
+
+[[triggers]]
+on = "nothing-happened"
+`)
+  const check = (await svc.post(`${sources(worktree, 'repo', 'placed')}/validate`, { text })).body as WorkflowCheck
+  const placed = check.placed ?? []
+  const at = (place: object) => placed.filter((problem) => JSON.stringify(problem.at) === JSON.stringify(place)).map((problem) => problem.message)
+  expect(at({ input: 0 })).toEqual(["input 1 has an invalid name '9lives'"])
+  expect(at({ step: 'go', field: 'timeoutMs' })).toEqual(["step 'go' timeout_ms must be a positive integer"])
+  expect(at({ step: 'then', field: 'after' })).toEqual(["step 'then' waits on unknown step 'gone'"])
+  expect(at({ output: 0 })).toEqual(["output 'result' needs a schema", expect.stringContaining("output 'result' from")])
+  expect(at({ trigger: 0 })).toEqual([expect.stringContaining('trigger 1 on must be one of')])
+  expect(check.problems).toEqual(expect.arrayContaining(['max_concurrency must be an integer from 1 to 4', ...placed.map((problem) => problem.message)]))
+  expect(placed.some((problem) => problem.message.startsWith('max_concurrency'))).toBe(false)
+})
+
 test('save writes the file against its base hash and republishes the worktree’s git status', async () => {
   const { svc, worktree, write } = await boot()
   write('review', REVIEW)

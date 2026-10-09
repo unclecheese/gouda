@@ -1,6 +1,6 @@
 // `[[outputs]]`: the values a run promises its caller, checked when it has nothing left to do.
 import { BINDING_PLACES } from '../binding-places.ts'
-import type { JsonValue, WorkflowDef, WorkflowOutput, WorkflowStep, WorkflowStepStatus } from '../contract.ts'
+import type { JsonValue, WorkflowDef, WorkflowOutput, WorkflowProblem, WorkflowStep, WorkflowStepStatus } from '../contract.ts'
 import { schemaOf } from '../json-schema.ts'
 import { FINISHED_STEP } from '../statuses.ts'
 import { bindingProblems, MISSING, readBinding, stepValues, type BindingScope } from './bindings.ts'
@@ -11,19 +11,21 @@ const OUTPUT_NAME_RE = /^[A-Za-z][A-Za-z0-9_]*$/
 const PARTIAL_STEP: ReadonlySet<WorkflowStepStatus> = new Set([...FINISHED_STEP, 'safety-rail'])
 
 /** What is wrong with a definition's outputs. Each reads a step, any step, with structured output. */
-export function outputProblems(outputs: readonly WorkflowOutput[], scope: Omit<BindingScope, 'precedes' | 'sources'>): string[] {
-  const errors: string[] = []
+export function outputProblems(outputs: readonly WorkflowOutput[], scope: Omit<BindingScope, 'precedes' | 'sources'>): WorkflowProblem[] {
+  const errors: WorkflowProblem[] = []
   const names = new Set<string>()
   for (const [index, output] of outputs.entries()) {
+    const at = { output: index }
+    const add = (...messages: string[]) => errors.push(...messages.map((message) => ({ message, at })))
     const name = output?.name ?? ''
-    if (!OUTPUT_NAME_RE.test(name)) errors.push(`output ${index + 1} has an invalid name '${name}'`)
-    else if (names.has(name)) errors.push(`output '${name}' is declared more than once`)
+    if (!OUTPUT_NAME_RE.test(name)) add(`output ${index + 1} has an invalid name '${name}'`)
+    else if (names.has(name)) add(`output '${name}' is declared more than once`)
     else names.add(name)
     const label = `output '${name || index + 1}'`
-    if (!output.schema || typeof output.schema !== 'object' || Array.isArray(output.schema)) errors.push(`${label} needs a schema`)
-    else if (!schemaOf(output.schema)) errors.push(`${label} schema is not a JSON schema Gouda can check`)
-    if (output.required != null && typeof output.required !== 'boolean') errors.push(`${label} required must be true or false`)
-    errors.push(...bindingProblems(`${label} from`, output.from, { ...scope, sources: BINDING_PLACES.output }))
+    if (!output.schema || typeof output.schema !== 'object' || Array.isArray(output.schema)) add(`${label} needs a schema`)
+    else if (!schemaOf(output.schema)) add(`${label} schema is not a JSON schema Gouda can check`)
+    if (output.required != null && typeof output.required !== 'boolean') add(`${label} required must be true or false`)
+    add(...bindingProblems(`${label} from`, output.from, { ...scope, sources: BINDING_PLACES.output }))
   }
   return errors
 }

@@ -9,6 +9,7 @@ import { GraphView } from './GraphView.tsx'
 import { InputsInspector, SettingsInspector, StepInspector, type Edit } from './Inspector.tsx'
 import type { WorkflowEditor } from './model.ts'
 import { Outline } from './Outline.tsx'
+import { PlacedProblems, type PlacedProblem } from './problems.ts'
 
 type Kind = { id: string; describe: StepKindDescription }
 
@@ -74,6 +75,8 @@ export function WorkflowPanes(props: {
   kinds: WorkflowCatalog['kinds']
   /** The workflows the worktree can run, which steps that run another pick from. */
   workflows?: readonly LoadedWorkflow[]
+  /** The problems to show on their fields, and mark in the Outline and the Graph. */
+  placed: readonly PlacedProblem[]
   onCode(): void
   onError(error: unknown): void
 }) {
@@ -137,46 +140,48 @@ export function WorkflowPanes(props: {
               </Alert>
             </div>
           </Show>
-          <fieldset class="workflow-panes" classList={{ 'workflow-panes-graph': props.view === 'graph' }} disabled={editor.unapplied()}>
-            <Show
-              when={props.view === 'graph'}
-              fallback={<Outline def={def()} shown={shown()} selectedStep={selectedStepId()} describe={describe} onSelect={editor.select} onAdd={openMenu} />}
-            >
-              <GraphView
-                def={def()}
-                selected={selectedStepId()}
-                describe={describe}
-                disabled={editor.unapplied()}
-                onSelect={(id) => editor.select(id ? { kind: 'step', id } : { kind: 'settings' })}
-                onAdd={openMenu}
-              />
-            </Show>
-            <div class="workflow-inspector" aria-label="Inspector" role="region">
-              <Switch>
-                <Match when={shown() === 'settings'}><SettingsInspector def={def()} edit={edit} /></Match>
-                <Match when={shown() === 'inputs'}><InputsInspector def={def()} edit={edit} /></Match>
-                <Match when={shown() === 'outputs'}><OutputsInspector def={def()} describe={describe} edit={edit} /></Match>
-                <Match when={shown() === 'triggers'}><TriggersInspector def={def()} describe={describe} edit={edit} /></Match>
-                <Match when={selectedStepId()} keyed>
-                  {(id) => (
-                    <Show when={def().steps.find((step) => step.id === id)}>
-                      {(step) => (
-                        <StepInspector
-                          def={def()}
-                          step={step()}
-                          describe={describe}
-                          workflows={props.workflows ?? []}
-                          self={refId(editor.ref)}
-                          edit={edit}
-                          onSelect={(next) => editor.select(next ? { kind: 'step', id: next } : { kind: 'settings' })}
-                        />
-                      )}
-                    </Show>
-                  )}
-                </Match>
-              </Switch>
-            </div>
-          </fieldset>
+          <PlacedProblems.Provider value={() => props.placed}>
+            <fieldset class="workflow-panes" classList={{ 'workflow-panes-graph': props.view === 'graph' }} disabled={editor.unapplied()}>
+              <Show
+                when={props.view === 'graph'}
+                fallback={<Outline def={def()} shown={shown()} selectedStep={selectedStepId()} describe={describe} onSelect={editor.select} onAdd={openMenu} />}
+              >
+                <GraphView
+                  def={def()}
+                  selected={selectedStepId()}
+                  describe={describe}
+                  disabled={editor.unapplied()}
+                  onSelect={(id) => editor.select(id ? { kind: 'step', id } : { kind: 'settings' })}
+                  onAdd={openMenu}
+                />
+              </Show>
+              <div class="workflow-inspector" aria-label="Inspector" role="region">
+                <Switch>
+                  <Match when={shown() === 'settings'}><SettingsInspector def={def()} edit={edit} /></Match>
+                  <Match when={shown() === 'inputs'}><InputsInspector def={def()} edit={edit} /></Match>
+                  <Match when={shown() === 'outputs'}><OutputsInspector def={def()} describe={describe} edit={edit} /></Match>
+                  <Match when={shown() === 'triggers'}><TriggersInspector def={def()} describe={describe} edit={edit} /></Match>
+                  <Match when={selectedStepId()} keyed>
+                    {(id) => (
+                      <Show when={def().steps.find((step) => step.id === id)}>
+                        {(step) => (
+                          <StepInspector
+                            def={def()}
+                            step={step()}
+                            describe={describe}
+                            workflows={props.workflows ?? []}
+                            self={refId(editor.ref)}
+                            edit={edit}
+                            onSelect={(next) => editor.select(next ? { kind: 'step', id: next } : { kind: 'settings' })}
+                          />
+                        )}
+                      </Show>
+                    )}
+                  </Match>
+                </Switch>
+              </div>
+            </fieldset>
+          </PlacedProblems.Provider>
           <Show when={menu()}>{(at) => <AddStepMenu at={at()} groups={stepGroups(props.kinds)} onPick={(kind) => add(def(), kind)} onClose={() => setMenu(null)} />}</Show>
         </div>
       )}

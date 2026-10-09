@@ -343,6 +343,34 @@ test('saying the comments can go is kept with the draft, so the file doesn’t a
   expect(screen.queryByText('Saving drops the file’s comments')).toBeNull()
 })
 
+test('problems with a place show on their field and mark their row, and the rest stay in the Problems fold', async () => {
+  const problems = ["step 'test' needs command", "step 'build' waits on unknown step 'gone'", "input 'issue' default must be a string", 'max_concurrency must be an integer from 1 to 4']
+  const placed = [
+    { message: problems[0]!, at: { step: 'test', field: 'command' } },
+    { message: problems[1]!, at: { step: 'build', field: 'after' } },
+    { message: problems[2]!, at: { input: 0 } },
+    { message: 'a step that is gone', at: { step: 'gone' } },
+  ]
+  await openShip(SHIP, { [`${F}/repo/ship`]: { ...source(SHIP), problems: [...problems, 'a step that is gone'], placed } })
+  const folded = () => [...document.querySelectorAll('.workflow-editor-problem-list li')].map((item) => item.textContent)
+  const marked = (row: HTMLElement) => row.querySelector('.workflow-outline-row-problem')?.getAttribute('title') ?? null
+
+  await waitFor(() => expect(folded()).toEqual(['max_concurrency must be an integer from 1 to 4', 'a step that is gone']))
+  expect(marked(steps().getByRole('option', { name: /^Test/ }))).toBe(problems[0])
+  expect(marked(steps().getByRole('option', { name: /^Plan/ }))).toBeNull()
+  expect(marked(screen.getByRole('option', { name: /^Inputs/ }))).toBe(problems[2])
+
+  pick('Test')
+  expect(inspector().getByRole('textbox', { name: 'Command' }).closest('.g-field')!.querySelector('.g-field-error')!.textContent).toBe(problems[0])
+  pick('Build')
+  expect(inspector().getByRole('group', { name: 'Waits on' }).closest('.g-field')!.querySelector('.g-field-error')!.textContent).toBe(problems[1])
+  fireEvent.click(screen.getByRole('option', { name: /^Inputs/ }))
+  expect(within(inspector().getByRole('list', { name: 'Problems here' })).getByText(problems[2]!)).toBeTruthy()
+
+  fireEvent.click(tab('Code'))
+  expect(folded()).toEqual([...problems, 'a step that is gone'])
+})
+
 test('the Outline waits for TOML the Code view hasn’t applied', async () => {
   await openShip()
   fireEvent.click(tab('Code'))

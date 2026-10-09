@@ -7,6 +7,7 @@ import { errorText, type WorkflowsApi } from '../api.ts'
 import { createClaudeWriter, type ClaudeWriter } from './claude.ts'
 import { createDraftKeeper } from './draft.ts'
 import type { Selection } from './edits.ts'
+import type { PlacedProblem } from './problems.ts'
 
 /** How long the text has to rest before it's checked. */
 export const CHECK_MS = 400
@@ -39,6 +40,8 @@ export type WorkflowEditor = {
   applied: Accessor<string>
   /** What's wrong with the text, as the catalogue would say, once it has rested. */
   problems: Accessor<string[]>
+  /** Those of `problems` the checks placed on a step's field, an input, output or trigger. */
+  placed: Accessor<PlacedProblem[]>
   /** Why the file couldn't be loaded. */
   loadError: Accessor<string | null>
   /** Why the draft couldn't be kept, until it next is. */
@@ -110,6 +113,12 @@ export function createWorkflowEditor(api: WorkflowsApi, worktreeId: string, ref:
   const [past, setPast] = createSignal<Working[]>([])
   const [future, setFuture] = createSignal<Working[]>([])
   const [problems, setProblems] = createSignal<string[]>([])
+  const [placed, setPlaced] = createSignal<PlacedProblem[]>([])
+  const report = (checked: { problems: string[]; placed?: PlacedProblem[] }) =>
+    batch(() => {
+      setProblems(checked.problems)
+      setPlaced(checked.placed ?? [])
+    })
   const [loadError, setLoadError] = createSignal<string | null>(null)
   const [gone, setGone] = createSignal(false)
   const [busy, setBusy] = createSignal(false)
@@ -137,7 +146,7 @@ export function createWorkflowEditor(api: WorkflowsApi, worktreeId: string, ref:
     const mine = ++checks
     const subject = text()
     const check = await api.post<WorkflowCheck>(`${path}/validate`, { text: subject })
-    if (mine === checks) setProblems(check.problems)
+    if (mine === checks) report(check)
     return { text: subject, check }
   }
 
@@ -193,7 +202,7 @@ export function createWorkflowEditor(api: WorkflowsApi, worktreeId: string, ref:
       setWorking(fromSource(file))
       setPast([])
       setFuture([])
-      setProblems(file.problems)
+      report(file)
       setGone(false)
     })
 
@@ -249,6 +258,7 @@ export function createWorkflowEditor(api: WorkflowsApi, worktreeId: string, ref:
     text,
     applied,
     problems,
+    placed,
     loadError,
     draftError: drafts.error,
     conflict,
@@ -320,7 +330,7 @@ export function createWorkflowEditor(api: WorkflowsApi, worktreeId: string, ref:
       batch(() => {
         change(fromSource(file))
         setBase({ hash: file.hash, definition: file.definition })
-        setProblems(file.problems)
+        report(file)
         setGone(false)
         setCommentsAllowed(false)
       })

@@ -184,7 +184,7 @@ const BUDGET_FIELDS: { key: keyof WorkflowBudget; label: string; step?: number }
 ]
 
 /** What Claude's turns may spend before they stop at a safety rail. Empty is no limit. */
-export function BudgetFields(props: { budget: WorkflowBudget | undefined; hint: string; fold: string; onChange(next: WorkflowBudget | undefined, fold: string): void }) {
+export function BudgetFields(props: { budget: WorkflowBudget | undefined; hint: string; fold: string; error?: string | null; onChange(next: WorkflowBudget | undefined, fold: string): void }) {
   const set = (key: keyof WorkflowBudget, text: string) => {
     const value = Number(text)
     const next: WorkflowBudget = { ...props.budget }
@@ -205,6 +205,7 @@ export function BudgetFields(props: { budget: WorkflowBudget | undefined; hint: 
           )}
         </Index>
       </div>
+      <Show when={props.error}><span class="g-field-error">{props.error}</span></Show>
     </div>
   )
 }
