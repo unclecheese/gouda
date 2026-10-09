@@ -6,7 +6,7 @@ import { StartDialog } from '../StartDialog.tsx'
 import { ClaudePanel, ReviseDialog } from './ClaudePanel.tsx'
 import { CodeView } from './CodeView.tsx'
 import type { WorkflowEditor as Editor } from './model.ts'
-import { Outline } from './Outline.tsx'
+import { WorkflowPanes } from './Panes.tsx'
 import './editor.css'
 
 /** ⌘Z undoes and ⇧⌘Z or ⌘Y redoes, Ctrl in place of ⌘ off the Mac. Null for any other key. */
@@ -226,7 +226,7 @@ export function WorkflowEditor(props: {
       <Tabs tabs={VIEWS} active={view()} onChange={setPicked} label="Views" />
       <div class="workflow-editor-body">
         <Show when={editor.source()}>
-          <Show when={view() === 'code'} fallback={<Outline editor={editor} kinds={props.kinds} workflows={props.workflows} graph={view() === 'graph'} onCode={() => setPicked('code')} onError={props.onError} />}>
+          <Show when={view() === 'code'} fallback={<WorkflowPanes editor={editor} view={view() === 'graph' ? 'graph' : 'outline'} kinds={props.kinds} workflows={props.workflows} onCode={() => setPicked('code')} onError={props.onError} />}>
             <CodeView editor={editor} onError={props.onError} />
           </Show>
         </Show>

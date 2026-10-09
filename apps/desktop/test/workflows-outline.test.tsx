@@ -350,7 +350,7 @@ test('the Outline waits for TOML the Code view hasn’t applied', async () => {
   await waitFor(() => codeEditor(document, 'Workflow TOML').setText(edited))
   fireEvent.click(tab('Outline'))
   expect(screen.getByText('The Code view has changes that aren’t applied')).toBeTruthy()
-  expect((document.querySelector('.workflow-outline-panes') as HTMLFieldSetElement).disabled).toBe(true)
+  expect((document.querySelector('.workflow-panes') as HTMLFieldSetElement).disabled).toBe(true)
   fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Apply' }))
   await waitFor(() => expect(screen.queryByText('The Code view has changes that aren’t applied')).toBeNull())
   expect(field('Name').value).toBe('Ship it soon')
