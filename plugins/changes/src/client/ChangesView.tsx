@@ -15,11 +15,12 @@ export function ChangesView(props: {
   api: ChangesApi
   worktreeId: string
   git?: GitStatus
-  /** Further actions on the branch bar, beside Push. */
+  /** Further actions on the branch bar, before its remote actions. */
   branchActions?: JSX.Element
   onError(error: unknown): void
   onCommitted?(sha: string): void
   onPushed?(): void
+  onPulled?(): void
   onOpenInEditor?: OpenInEditor
 }) {
   const [files, setFiles] = createSignal<ChangedFile[] | null>(null)
@@ -100,7 +101,7 @@ export function ChangesView(props: {
   return (
     <div class="changes">
       <Show when={props.git}>
-        {(git) => <BranchBar api={props.api} worktreeId={props.worktreeId} git={git()} actions={props.branchActions} onPushed={props.onPushed} />}
+        {(git) => <BranchBar api={props.api} worktreeId={props.worktreeId} git={git()} actions={props.branchActions} onPushed={props.onPushed} onPulled={props.onPulled} />}
       </Show>
       <div class="changes-body">
         <Show when={files()} fallback={<div class="changes-loading"><Spinner /></div>}>

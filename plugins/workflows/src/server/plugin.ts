@@ -46,11 +46,14 @@ export type WorkflowsPluginOptions = {
 export type WorkflowsPlugin = ServerPlugin & {
   /** Adds another plugin's step kind. Its id is `<pluginId>:<entryId>`, the way a workflow file names it. */
   register(id: string, contribution: StepKindContribution): void
+  /** Says so when a workflow run is live in the worktree. */
+  busy(worktreeId: string): string | null
 }
 
 export function workflowsPlugin(options: WorkflowsPluginOptions = {}): WorkflowsPlugin {
   // The runner starts child runs, and exists once the service starts.
   let children: ChildRuns | undefined
+  let started: WorkflowRunner | undefined
   const kinds = builtinStepKinds({
     'gate-human': humanGate,
     if: ifStep,
@@ -63,10 +66,12 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
   return {
     id: 'workflows',
     register: (id, contribution) => registerStepKind(kinds, id, contribution),
+    busy: (worktreeId) => (started?.state.liveRuns().some((run) => run.worktreeId === worktreeId) ? 'A workflow run is working in this worktree.' : null),
     init(ctx) {
       const store = new WorkflowStore(ctx.dataDir)
       const runner = new WorkflowRunner(store, ctx.events, kinds, handoffNotes(options.notes), options.agents, new Isolation(ctx))
       children = runner.children
+      started = runner
       const home = options.home ?? homedir()
       const triggerStore = new TriggerStore(ctx.dataDir)
       const drafts = new DraftStore(ctx.dataDir)

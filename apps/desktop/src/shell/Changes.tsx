@@ -21,6 +21,7 @@ export function Changes() {
           onError={app.fail}
           onCommitted={() => app.notify('info', 'Committed.')}
           onPushed={() => app.notify('info', 'Pushed.')}
+          onPulled={() => app.notify('info', 'Pulled.')}
           onOpenInEditor={(path, line, from) => openInEditor(app, { path, line }, from)}
         />
       )}

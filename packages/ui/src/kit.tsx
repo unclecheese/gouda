@@ -276,7 +276,7 @@ export function Spinner(props: { size?: number }) {
   return <Icon name="loader" size={props.size ?? 12} class="g-spinner" />
 }
 
-export type ContextMenuItem = { label: string; icon?: IconName; danger?: boolean; disabled?: boolean; onSelect(): void } | 'separator'
+export type ContextMenuItem = { label: string; icon?: IconName; danger?: boolean; disabled?: boolean; title?: string; onSelect(): void } | 'separator'
 
 /**
  * A menu at a point, as from a right click or the menu key. It takes focus on its first item, and the
@@ -322,7 +322,7 @@ export function ContextMenu(props: { x: number; y: number; items: ContextMenuIte
           <For each={props.items}>
             {(item) =>
               item === 'separator' ? <MenuSeparator /> : (
-                <MenuItem icon={item.icon} danger={item.danger} disabled={item.disabled} onClick={() => { props.onClose(); item.onSelect() }}>
+                <MenuItem icon={item.icon} danger={item.danger} disabled={item.disabled} title={item.title} onClick={() => { props.onClose(); item.onSelect() }}>
                   {item.label}
                 </MenuItem>
               )}
