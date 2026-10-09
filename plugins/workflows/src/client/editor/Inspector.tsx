@@ -1,0 +1,418 @@
+import { createSignal, For, Index, Show, untrack, type JSX } from 'solid-js'
+import { Button, Chip, Field, IconButton, Label, TextInput } from '@gouda/ui/kit.tsx'
+import type { StepField, StepKindDescription, WorkflowDef, WorkflowInput, WorkflowInputSchema, WorkflowStepDef, WorkflowValue } from '../../contract.ts'
+import { readStepField } from '../../step-fields.ts'
+import {
+  inputNameProblem,
+  moveStep,
+  references,
+  removeStep,
+  renameInput,
+  renameStep,
+  setInputs,
+  setSettings,
+  setStepField,
+  setWaitsOn,
+  stepIdProblem,
+  updateStep,
+  waitCandidates,
+  waitsOn,
+} from './draft.ts'
+
+/** A change to the definition, one undo step, folded with the last one of the same `fold`. */
+export type Edit = (next: WorkflowDef, fold?: string) => void
+
+const MINUTE = 60_000
+
+const numberOrUndefined = (text: string): number | undefined => {
+  const value = Number(text)
+  return text.trim() === '' || !Number.isFinite(value) ? undefined : value
+}
+
+const minutes = (ms: number | undefined) => (ms == null ? '' : String(ms / MINUTE))
+const fromMinutes = (text: string) => {
+  const value = numberOrUndefined(text)
+  return value == null ? undefined : Math.round(value * MINUTE)
+}
+
+/** A textarea that inserts a reference where the caret is, from chips that only offer what the step may read. */
+function TemplateText(props: { label: string; value: string; references: string[]; placeholder?: string; rows?: number; onInput(text: string): void }) {
+  let area!: HTMLTextAreaElement
+  const insert = (token: string) => {
+    const start = area.selectionStart ?? props.value.length
+    const end = area.selectionEnd ?? start
+    props.onInput(props.value.slice(0, start) + token + props.value.slice(end))
+    queueMicrotask(() => {
+      area.focus()
+      area.setSelectionRange(start + token.length, start + token.length)
+    })
+  }
+  return (
+    <>
+      <textarea
+        ref={area}
+        class="g-input workflow-inspector-text"
+        aria-label={props.label}
+        rows={props.rows ?? 5}
+        placeholder={props.placeholder}
+        value={props.value}
+        onInput={(event) => props.onInput(event.currentTarget.value)}
+      />
+      <Show when={props.references.length}>
+        <div class="workflow-inspector-chips" role="group" aria-label={`Insert into ${props.label}`}>
+          <For each={props.references}>{(token) => <Chip title={`Insert ${token}`} onClick={() => insert(token)}>{token}</Chip>}</For>
+        </div>
+      </Show>
+    </>
+  )
+}
+
+/** JSON in a textarea. What doesn't parse stays on screen and out of the definition. */
+function JsonText(props: { label: string; value: unknown; onChange(value: unknown): void }) {
+  const show = (value: unknown) => (value === undefined ? '' : JSON.stringify(value, null, 2))
+  const [text, setText] = createSignal(show(props.value))
+  const [error, setError] = createSignal<string | null>(null)
+  const onInput = (next: string) => {
+    setText(next)
+    if (!next.trim()) {
+      setError(null)
+      return props.onChange(undefined)
+    }
+    try {
+      const parsed: unknown = JSON.parse(next)
+      setError(null)
+      props.onChange(parsed)
+    } catch {
+      setError('This isn’t valid JSON yet, so the workflow keeps the last that was.')
+    }
+  }
+  return (
+    <>
+      <textarea class="g-input workflow-inspector-text" aria-label={props.label} rows={5} value={text()} onInput={(event) => onInput(event.currentTarget.value)} />
+      <Show when={error()}>{(message) => <span class="g-field-error">{message()}</span>}</Show>
+    </>
+  )
+}
+
+/** One field a kind describes, drawn by its type. */
+function KindField(props: { field: StepField; value: unknown; references: string[]; onChange(value: unknown): void }) {
+  const field = props.field
+  const text = () => (props.value == null ? '' : String(props.value))
+  const templated = field.templates ?? field.type === 'prompt'
+  // Decided once, so the control isn't drawn afresh, losing the caret, as its value changes.
+  const json = field.id === 'schema' || untrack(() => props.value != null && typeof props.value === 'object')
+  const control = (): JSX.Element => {
+    if (json) return <JsonText label={field.label} value={props.value} onChange={props.onChange} />
+    switch (field.type) {
+      case 'boolean':
+        return (
+          <label class="g-check">
+            <input type="checkbox" checked={props.value === true} onChange={(event) => props.onChange(event.currentTarget.checked || undefined)} />
+            {field.label}
+          </label>
+        )
+      case 'number':
+        return <TextInput type="number" aria-label={field.label} min={field.min} max={field.max} placeholder={field.placeholder} value={text()} onInput={(event) => props.onChange(numberOrUndefined(event.currentTarget.value))} />
+      case 'select':
+        if (!field.options?.length) break
+        return (
+          <select class="g-input" aria-label={field.label} value={text()} onChange={(event) => props.onChange(event.currentTarget.value)}>
+            <Show when={!field.required}><option value="">Default</option></Show>
+            <For each={field.options}>{(option) => <option value={option.value} title={option.description}>{option.label}</option>}</For>
+          </select>
+        )
+      case 'prompt':
+      case 'textarea':
+        return <TemplateText label={field.label} value={text()} references={templated ? props.references : []} placeholder={field.placeholder} onInput={props.onChange} />
+    }
+    return <TextInput aria-label={field.label} placeholder={field.placeholder} value={text()} onInput={(event) => props.onChange(event.currentTarget.value)} />
+  }
+  return (
+    <Show when={field.type !== 'boolean'} fallback={<div class="g-field">{control()}<Show when={field.hint}><span class="g-field-hint">{field.hint}</span></Show></div>}>
+      <div class="g-field">
+        <Label>{field.required ? `${field.label} *` : field.label}</Label>
+        {control()}
+        <Show when={field.hint}><span class="g-field-hint">{field.hint}</span></Show>
+      </div>
+    </Show>
+  )
+}
+
+/** A name or id that's only taken once it's finished, so a half-typed one never renames anything. */
+function CommitText(props: { label: string; value: string; problem(next: string): string | null; onCommit(next: string): void; mono?: boolean }) {
+  const [error, setError] = createSignal<string | null>(null)
+  const commit = (input: HTMLInputElement) => {
+    const next = input.value.trim()
+    const problem = next === props.value ? null : props.problem(next)
+    setError(problem)
+    if (!problem && next !== props.value) props.onCommit(next)
+  }
+  return (
+    <Field label={props.label} error={error()}>
+      <TextInput
+        class={props.mono ? 'g-input workflow-inspector-mono' : 'g-input'}
+        value={props.value}
+        onChange={(event) => commit(event.currentTarget)}
+        onKeyDown={(event) => event.key === 'Enter' && commit(event.currentTarget)}
+      />
+    </Field>
+  )
+}
+
+/** The workflow's own settings. */
+export function SettingsInspector(props: { def: WorkflowDef; edit: Edit }) {
+  const set = (patch: Parameters<typeof setSettings>[1], fold: string) => props.edit(setSettings(props.def, patch), fold)
+  return (
+    <div class="workflow-inspector-body">
+      <Field label="Name">
+        <TextInput value={props.def.name} onInput={(event) => set({ name: event.currentTarget.value }, 'settings:name')} />
+      </Field>
+      <Field label="Posture" hint="An autonomous run passes Wait for a person steps straight through.">
+        <select class="g-input" value={props.def.posture ?? 'gated'} onChange={(event) => set({ posture: event.currentTarget.value as WorkflowDef['posture'] }, 'settings:posture')}>
+          <option value="gated">Gated</option>
+          <option value="autonomous">Autonomous</option>
+        </select>
+      </Field>
+      <Field label="Max concurrency" hint="How many steps run at once, from 1 to 4.">
+        <TextInput type="number" min={1} max={4} value={props.def.maxConcurrency ?? ''} onInput={(event) => set({ maxConcurrency: numberOrUndefined(event.currentTarget.value) }, 'settings:concurrency')} />
+      </Field>
+      <Field label="Wall time (minutes)" hint="The run stops once it has gone on this long. Empty for no limit.">
+        <TextInput type="number" min={0} value={minutes(props.def.maxWallTimeMs)} onInput={(event) => set({ maxWallTimeMs: fromMinutes(event.currentTarget.value) }, 'settings:wall-time')} />
+      </Field>
+      <Field label="Max children" hint="How many child runs the whole tree may start.">
+        <TextInput type="number" min={1} value={props.def.maxChildren ?? ''} onInput={(event) => set({ maxChildren: numberOrUndefined(event.currentTarget.value) }, 'settings:children')} />
+      </Field>
+    </div>
+  )
+}
+
+type InputType = WorkflowInputSchema['type']
+
+const INPUT_TYPES: { value: InputType; label: string }[] = [
+  { value: 'string', label: 'Text' },
+  { value: 'number', label: 'Number' },
+  { value: 'boolean', label: 'True or false' },
+]
+
+const inputType = (input: WorkflowInput): InputType => input.schema?.type ?? 'string'
+
+/** An input with only what's set, so clearing a field takes its key out of the file. */
+function trimmed(input: WorkflowInput): WorkflowInput {
+  return Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined && value !== '')) as WorkflowInput
+}
+
+/** The default an input's type takes from what was typed or picked. */
+function typedDefault(input: WorkflowInput, raw: string): WorkflowValue | undefined {
+  if (raw === '') return undefined
+  const type = inputType(input)
+  if (type === 'boolean') return raw === 'true'
+  if (type === 'number') return numberOrUndefined(raw)
+  return raw
+}
+
+/** The inputs a run asks for, each with its name, type, choices, default and whether it's required. */
+export function InputsInspector(props: { def: WorkflowDef; edit: Edit }) {
+  const inputs = () => props.def.inputs ?? []
+  const write = (next: WorkflowInput[], fold?: string) => props.edit(setInputs(props.def, next), fold)
+  const patch = (index: number, change: Partial<WorkflowInput>, fold?: string) =>
+    write(inputs().map((input, i) => (i === index ? trimmed({ ...input, ...change }) : input)), fold)
+  const add = () => {
+    const taken = new Set(inputs().map((input) => input.name))
+    let name = 'input'
+    for (let n = 2; taken.has(name); n++) name = `input_${n}`
+    write([...inputs(), { name }])
+  }
+  const move = (index: number, by: -1 | 1) => {
+    const next = [...inputs()]
+    next.splice(index + by, 0, ...next.splice(index, 1))
+    write(next)
+  }
+  const setType = (index: number, input: WorkflowInput, type: InputType) =>
+    patch(index, { schema: type === 'string' && !input.schema ? undefined : { type }, default: undefined })
+  const setChoices = (index: number, input: WorkflowInput, raw: string) => {
+    const type = inputType(input)
+    const parts = raw.split(',').map((part) => part.trim()).filter(Boolean)
+    const choices = type === 'number' ? parts.map(Number).filter(Number.isFinite) : parts
+    const keeps = input.default != null && (choices as WorkflowValue[]).includes(input.default)
+    patch(index, { schema: choices.length ? { type, enum: choices } : { type }, ...(keeps ? {} : { default: undefined }) })
+  }
+
+  return (
+    <div class="workflow-inspector-body">
+      <p class="workflow-inspector-note">What a run asks for when it starts. Prompts read them as {'${inputs.name}'}.</p>
+      <Index each={inputs()}>
+        {(input, index) => {
+          const choices = () => input().schema?.enum
+          const label = () => input().label ?? input().name
+          return (
+            <section class="workflow-inspector-card" aria-label={`Input ${input().name}`}>
+              <div class="workflow-inspector-card-head">
+                <span class="workflow-inspector-card-title">{label()}</span>
+                <IconButton icon="chevron-up" title="Move input up" disabled={index === 0} onClick={() => move(index, -1)} />
+                <IconButton icon="chevron-down" title="Move input down" disabled={index === inputs().length - 1} onClick={() => move(index, 1)} />
+                <IconButton icon="trash" title="Remove input" onClick={() => write(inputs().filter((_, i) => i !== index))} />
+              </div>
+              <CommitText
+                label="Name"
+                mono
+                value={input().name}
+                problem={(next) => inputNameProblem(props.def, input().name, next)}
+                onCommit={(next) => props.edit(renameInput(props.def, input().name, next))}
+              />
+              <Field label="Label">
+                <TextInput value={input().label ?? ''} placeholder={input().name} onInput={(event) => patch(index, { label: event.currentTarget.value }, `input:${index}:label`)} />
+              </Field>
+              <Field label="Description">
+                <TextInput value={input().description ?? ''} onInput={(event) => patch(index, { description: event.currentTarget.value }, `input:${index}:description`)} />
+              </Field>
+              <Field label="Type">
+                <select class="g-input" value={inputType(input())} onChange={(event) => setType(index, input(), event.currentTarget.value as InputType)}>
+                  <For each={INPUT_TYPES}>{(type) => <option value={type.value}>{type.label}</option>}</For>
+                </select>
+              </Field>
+              <Show when={inputType(input()) !== 'boolean'}>
+                <Field label="Choices" hint="Separated by commas. Empty for any value.">
+                  <TextInput value={choices()?.join(', ') ?? ''} onChange={(event) => setChoices(index, input(), event.currentTarget.value)} />
+                </Field>
+              </Show>
+              <Field label="Default">
+                <Show
+                  when={inputType(input()) === 'boolean' || choices()}
+                  fallback={
+                    <TextInput
+                      type={inputType(input()) === 'number' ? 'number' : 'text'}
+                      value={input().default == null ? '' : String(input().default)}
+                      onInput={(event) => patch(index, { default: typedDefault(input(), event.currentTarget.value) }, `input:${index}:default`)}
+                    />
+                  }
+                >
+                  <select class="g-input" value={input().default == null ? '' : String(input().default)} onChange={(event) => patch(index, { default: typedDefault(input(), event.currentTarget.value) })}>
+                    <option value="">None</option>
+                    <For each={(choices() ?? [true, false]).map(String)}>{(choice) => <option value={choice}>{choice}</option>}</For>
+                  </select>
+                </Show>
+              </Field>
+              <label class="g-check">
+                <input type="checkbox" checked={input().required === true} onChange={(event) => patch(index, { required: event.currentTarget.checked || undefined })} />
+                Required
+              </label>
+            </section>
+          )
+        }}
+      </Index>
+      <div>
+        <Button variant="quiet" icon="plus" onClick={add}>Add input</Button>
+      </div>
+    </div>
+  )
+}
+
+const INPUT_MODES: { value: NonNullable<WorkflowStepDef['inputs']>; label: string }[] = [
+  { value: 'append', label: 'After the prompt' },
+  { value: 'template', label: 'Where the prompt references them' },
+  { value: 'none', label: 'Left out' },
+]
+
+/** One step: its name, id and what it waits on, its kind's own fields, and the common ones its kind takes. */
+export function StepInspector(props: {
+  def: WorkflowDef
+  step: WorkflowStepDef
+  describe(kind: string): StepKindDescription | undefined
+  edit: Edit
+  /** The step's id changed, or it's gone, so the selection follows. */
+  onSelect(id: string | null): void
+}) {
+  const id = () => props.step.id
+  const described = () => props.describe(props.step.kind)
+  const after = () => waitsOn(props.def, id())
+  const name = (stepId: string) => props.def.steps.find((step) => step.id === stepId)?.name ?? stepId
+  const index = () => props.def.steps.findIndex((step) => step.id === id())
+  const fold = (field: string) => `step:${id()}:${field}`
+  const update = (patch: Partial<WorkflowStepDef>, field?: string) => props.edit(updateStep(props.def, id(), patch), field && fold(field))
+  const remove = () => {
+    props.edit(removeStep(props.def, id()))
+    props.onSelect(null)
+  }
+  const rename = (next: string) => {
+    props.edit(renameStep(props.def, id(), next))
+    props.onSelect(next)
+  }
+  const isolationField = () => described()?.fields.some((field) => field.id === 'isolation')
+
+  return (
+    <div class="workflow-inspector-body">
+      <div class="workflow-inspector-kind">
+        <span class="workflow-inspector-kind-label">{described()?.label ?? props.step.kind}</span>
+        <span class="workflow-inspector-kind-id">{props.step.kind}</span>
+        <span class="workflow-inspector-kind-actions">
+          <IconButton icon="chevron-up" title="Move step up" disabled={index() <= 0} onClick={() => props.edit(moveStep(props.def, id(), -1))} />
+          <IconButton icon="chevron-down" title="Move step down" disabled={index() >= props.def.steps.length - 1} onClick={() => props.edit(moveStep(props.def, id(), 1))} />
+          <IconButton icon="trash" title="Remove step" onClick={remove} />
+        </span>
+      </div>
+      <Show when={described()} fallback={<p class="workflow-inspector-note">Nothing in this project provides this kind of step, so only its common fields can be edited here.</p>}>
+        {(kind) => <p class="workflow-inspector-note">{kind().description}</p>}
+      </Show>
+      <Field label="Name">
+        <TextInput value={props.step.name} onInput={(event) => update({ name: event.currentTarget.value }, 'name')} />
+      </Field>
+      <CommitText label="Id" mono value={id()} problem={(next) => stepIdProblem(props.def, id(), next)} onCommit={rename} />
+      <div class="g-field">
+        <Label>Waits on</Label>
+        <div class="workflow-inspector-chips" role="group" aria-label="Waits on">
+          <For each={after()} fallback={<span class="workflow-inspector-none">Nothing. It starts with the run.</span>}>
+            {(parent) => (
+              <Chip title={parent} removeLabel={`Stop waiting on ${name(parent)}`} onRemove={() => props.edit(setWaitsOn(props.def, id(), after().filter((each) => each !== parent)))}>
+                {name(parent)}
+              </Chip>
+            )}
+          </For>
+        </div>
+        <Show when={waitCandidates(props.def, id()).length}>
+          <select
+            class="g-input"
+            aria-label="Also wait on"
+            value=""
+            onChange={(event) => {
+              const parent = event.currentTarget.value
+              event.currentTarget.value = ''
+              if (parent) props.edit(setWaitsOn(props.def, id(), [...after(), parent]))
+            }}
+          >
+            <option value="">Also wait on…</option>
+            <For each={waitCandidates(props.def, id())}>{(candidate) => <option value={candidate}>{name(candidate)}</option>}</For>
+          </select>
+        </Show>
+      </div>
+      <For each={described()?.fields ?? []}>
+        {(field) => (
+          <KindField
+            field={field}
+            value={readStepField(props.step, props.step.kind, field.id)}
+            references={references(props.def, id())}
+            onChange={(value) => props.edit(setStepField(props.def, id(), field.id, value), fold(field.id))}
+          />
+        )}
+      </For>
+      <Show when={described()?.runsAgent}>
+        <Field label="Earlier results" hint="Where the outputs of the steps it waits on go.">
+          <select class="g-input" value={props.step.inputs ?? 'append'} onChange={(event) => update({ inputs: event.currentTarget.value === 'append' ? undefined : (event.currentTarget.value as WorkflowStepDef['inputs']) })}>
+            <For each={INPUT_MODES}>{(mode) => <option value={mode.value}>{mode.label}</option>}</For>
+          </select>
+        </Field>
+      </Show>
+      <Show when={described()?.isolates && !isolationField()}>
+        <Field label="Worktree">
+          <select class="g-input" value={props.step.isolation ?? ''} onChange={(event) => update({ isolation: (event.currentTarget.value || undefined) as WorkflowStepDef['isolation'] })}>
+            <option value="">Default</option>
+            <option value="shared">This worktree</option>
+            <option value="worktree">A new worktree</option>
+          </select>
+        </Field>
+      </Show>
+      <Field label="Timeout (minutes)" hint="The step fails once it has run this long. Empty for no limit.">
+        <TextInput type="number" min={0} value={minutes(props.step.timeoutMs)} onInput={(event) => update({ timeoutMs: fromMinutes(event.currentTarget.value) }, 'timeout')} />
+      </Field>
+    </div>
+  )
+}

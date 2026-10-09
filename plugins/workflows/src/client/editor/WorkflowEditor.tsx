@@ -1,10 +1,11 @@
 import { createSignal, For, Show } from 'solid-js'
-import { Alert, Badge, Button, ContextMenu, Dialog, Fold, Icon, IconButton } from '@gouda/ui/kit.tsx'
-import type { LoadedWorkflow, WorkflowSource, WorkflowValue } from '../../contract.ts'
+import { Alert, Badge, Button, ContextMenu, Dialog, Fold, Icon, IconButton, Tabs } from '@gouda/ui/kit.tsx'
+import type { LoadedWorkflow, WorkflowCatalog, WorkflowSource, WorkflowValue } from '../../contract.ts'
 import { LAYER } from '../layers.ts'
 import { StartDialog } from '../StartDialog.tsx'
 import { CodeView } from './CodeView.tsx'
 import type { WorkflowEditor as Editor } from './model.ts'
+import { Outline } from './Outline.tsx'
 import './editor.css'
 
 /** ⌘Z undoes and ⇧⌘Z or ⌘Y redoes, Ctrl in place of ⌘ off the Mac. Null for any other key. */
@@ -15,9 +16,18 @@ function historyKey(event: KeyboardEvent): 'undo' | 'redo' | null {
   return key === 'y' && !event.shiftKey ? 'redo' : null
 }
 
-/** A workflow file open for editing: its name, layer and path, undo, Save, Run… and the file actions, the TOML, and what's wrong with it. */
+type View = 'outline' | 'code'
+
+const VIEWS: { id: View; label: string }[] = [
+  { id: 'outline', label: 'Outline' },
+  { id: 'code', label: 'Code' },
+]
+
+/** A workflow file open for editing: its name, layer and path, undo, Save, Run… and the file actions, its Outline and TOML, and what's wrong with it. */
 export function WorkflowEditor(props: {
   editor: Editor
+  /** The step kinds the service can run, which the Outline adds and edits. */
+  kinds: WorkflowCatalog['kinds']
   onClose(): void
   /** The file was deleted, so the editor should go. */
   onDeleted(): void
@@ -37,6 +47,11 @@ export function WorkflowEditor(props: {
   // Run… with unsaved changes asks whether to save them first.
   const [askingToSave, setAskingToSave] = createSignal(false)
   const [starting, setStarting] = createSignal<LoadedWorkflow | null>(null)
+  // A save waiting on the person to say the file's comments can go.
+  const [losingComments, setLosingComments] = createSignal<(() => void) | null>(null)
+  // Until a view is picked, a workflow that reads opens in the Outline and one that doesn't in the Code view.
+  const [picked, setPicked] = createSignal<View | null>(null)
+  const view = () => picked() ?? (editor.definition() ? 'outline' : 'code')
 
   const run = async (work: () => Promise<void>) => {
     try {
@@ -45,10 +60,21 @@ export function WorkflowEditor(props: {
       props.onError(error)
     }
   }
+  /** Goes ahead once the person has said the file's comments can go, if saving now would lose them. */
+  const keepingComments = (then: () => void) => {
+    if (!editor.dropsComments()) return then()
+    setLosingComments(() => then)
+  }
+  const loseComments = () => {
+    const then = losingComments()
+    setLosingComments(null)
+    editor.allowDroppingComments()
+    then?.()
+  }
   const save = (anyway = false) =>
-    run(async () => {
+    keepingComments(() => void run(async () => {
       setHeld((await editor.save(anyway)) === 'problems')
-    })
+    }))
   const keepMine = () =>
     run(async () => {
       setHeld((await editor.keepMine()) === 'problems')
@@ -77,13 +103,14 @@ export function WorkflowEditor(props: {
   }
   const runnable = () => !editor.busy() && (editor.dirty() || saved() != null)
   const startRun = () => (editor.dirty() ? setAskingToSave(true) : setStarting(saved()))
-  const saveAndRun = () =>
-    run(async () => {
+  const saveAndRun = () => {
+    setAskingToSave(false)
+    keepingComments(() => void run(async () => {
       const outcome = await editor.save()
-      setAskingToSave(false)
       setHeld(outcome === 'problems')
       if (outcome === 'saved') setStarting(saved())
-    })
+    }))
+  }
   const runSaved = () => {
     setAskingToSave(false)
     setStarting(saved())
@@ -155,6 +182,22 @@ export function WorkflowEditor(props: {
           </Alert>
         </div>
       </Show>
+      <Show when={losingComments()}>
+        <div class="workflow-editor-alert">
+          <Alert
+            tone="warn"
+            title="Saving drops the file’s comments"
+            actions={
+              <>
+                <Button onClick={() => setLosingComments(null)}>Cancel</Button>
+                <Button variant="filled" disabled={editor.busy()} onClick={loseComments}>Save without them</Button>
+              </>
+            }
+          >
+            Edits in the Outline write the workflow afresh, which leaves out TOML comments. To keep them, make your edits in the Code view instead.
+          </Alert>
+        </div>
+      </Show>
       <Show when={held()}>
         <div class="workflow-editor-alert">
           <Alert
@@ -171,9 +214,12 @@ export function WorkflowEditor(props: {
           </Alert>
         </div>
       </Show>
+      <Tabs tabs={VIEWS} active={view()} onChange={setPicked} label="Views" />
       <div class="workflow-editor-body">
         <Show when={editor.source()}>
-          <CodeView editor={editor} onError={props.onError} />
+          <Show when={view() === 'code'} fallback={<Outline editor={editor} kinds={props.kinds} onCode={() => setPicked('code')} onError={props.onError} />}>
+            <CodeView editor={editor} onError={props.onError} />
+          </Show>
         </Show>
       </div>
       <div class="workflow-editor-problems">
