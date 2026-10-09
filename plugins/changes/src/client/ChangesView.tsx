@@ -1,9 +1,11 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type JSX } from 'solid-js'
 import type { GitStatus } from '@gouda/protocol/domain.ts'
-import { Button, EmptyState, IconButton, Kbd, Label, Spinner } from '@gouda/ui/kit.tsx'
+import { ConfirmButton, EmptyState, IconButton, Label, Spinner } from '@gouda/ui/kit.tsx'
 import type { ChangedFile, FileStatus } from '../contract/changes.ts'
 import type { ChangesApi } from './api.ts'
 import { BranchBar } from './BranchBar.tsx'
+import { BusyConfirm, isBusy } from './busy.tsx'
+import { CommitBox, type CommitRequest } from './CommitBox.tsx'
 import { DiffLines } from './DiffLines.tsx'
 import { diffLines, sections, splitPath, statusLetter, type Entry, type Side } from './model.ts'
 import { OpenInEditorButton, type OpenInEditor } from './OpenInEditor.tsx'
@@ -26,8 +28,8 @@ export function ChangesView(props: {
   const [files, setFiles] = createSignal<ChangedFile[] | null>(null)
   const [selected, setSelected] = createSignal<Selection | null>(null)
   const [diff, setDiff] = createSignal<string | null>(null)
-  const [message, setMessage] = createSignal('')
   const [busy, setBusy] = createSignal(false)
+  const [held, setHeld] = createSignal<{ message: string; retry(): void } | null>(null)
   const base = () => `/v1/worktrees/${props.worktreeId}/changes`
   const grouped = createMemo(() => sections(files() ?? []))
 
@@ -60,7 +62,7 @@ export function ChangesView(props: {
   createEffect(on(() => props.worktreeId, () => {
     setFiles(null)
     setSelected(null)
-    setMessage('')
+    setHeld(null)
     void load()
   }))
   createEffect(on(selected, () => void loadDiff(), { defer: true }))
@@ -87,15 +89,37 @@ export function ChangesView(props: {
     if (paths.length) void act(() => props.api.post(`${base()}/${side === 'staged' ? 'unstage' : 'stage'}`, { paths }))
   }
 
-  const commitAll = () => grouped().staged.length === 0
-  const canCommit = () => !busy() && message().trim().length > 0 && (files()?.length ?? 0) > 0
-  const commit = () => {
-    if (!canCommit()) return
-    void act(async () => {
-      const { sha } = await props.api.post<{ sha: string }>(`${base()}/commit`, { message: message(), all: commitAll() })
-      setMessage('')
+  // Asks again, naming what's working in the worktree, before sending it with `force`.
+  const discard = (route: 'discard' | 'discard-all', body?: { paths: string[]; from?: string }) => {
+    setHeld(null)
+    const send = (force: boolean) =>
+      act(async () => {
+        try {
+          await props.api.post(`${base()}/${route}`, force ? { ...body, force: true } : body)
+        } catch (error) {
+          if (!isBusy(error)) throw error
+          setHeld({
+            message: error.message,
+            retry: () => {
+              setHeld(null)
+              void send(true)
+            },
+          })
+        }
+      })
+    void send(false)
+  }
+  const discardFile = (file: ChangedFile) => discard('discard', file.from ? { paths: [file.path], from: file.from } : { paths: [file.path] })
+
+  const commit = async (request: CommitRequest) => {
+    setBusy(true)
+    try {
+      const { sha } = await props.api.post<{ sha: string }>(`${base()}/commit`, request)
       props.onCommitted?.(sha)
-    })
+    } finally {
+      setBusy(false)
+      await load()
+    }
   }
 
   return (
@@ -103,82 +127,80 @@ export function ChangesView(props: {
       <Show when={props.git}>
         {(git) => <BranchBar api={props.api} worktreeId={props.worktreeId} git={git()} actions={props.branchActions} onPushed={props.onPushed} onPulled={props.onPulled} />}
       </Show>
+      <Show when={held()}>
+        {(pending) => <BusyConfirm message={pending().message} verb="Discard" onConfirm={() => pending().retry()} onCancel={() => setHeld(null)} />}
+      </Show>
       <div class="changes-body">
         <Show when={files()} fallback={<div class="changes-loading"><Spinner /></div>}>
           {(list) => (
-            <Show when={list().length} fallback={<EmptyState icon="check" title="No changes" body="This worktree matches its last commit." />}>
-              <>
-              <div class="changes-list">
-                <div class="changes-files">
-                  <For each={['staged', 'unstaged'] as const}>
-                    {(side) => (
-                      <Show when={grouped()[side].length}>
-                        <div class="changes-section">
-                          <div class="changes-section-head">
-                            <Label>{side === 'staged' ? 'Staged' : 'Changes'}</Label>
-                            <span class="changes-count">{grouped()[side].length}</span>
-                            <IconButton
-                              icon={side === 'staged' ? 'minus' : 'plus'}
-                              title={side === 'staged' ? 'Unstage all' : 'Stage all'}
-                              size={13}
-                              disabled={busy()}
-                              onClick={() => toggleAll(side)}
-                            />
-                          </div>
-                          <For each={grouped()[side]}>
-                            {(entry) => (
-                              <FileRow
-                                entry={entry}
-                                side={side}
-                                selected={selected()?.path === entry.file.path && selected()?.side === side}
-                                busy={busy()}
-                                onSelect={() => setSelected({ path: entry.file.path, side })}
-                                onToggle={() => void toggle(entry, side)}
+            <>
+              <div class="changes-list" classList={{ 'changes-clean': !list().length }}>
+                <Show when={list().length} fallback={<EmptyState icon="check" title="No changes" body="This worktree matches its last commit." />}>
+                  <div class="changes-files">
+                    <For each={['staged', 'unstaged'] as const}>
+                      {(side) => (
+                        <Show when={grouped()[side].length}>
+                          <div class="changes-section">
+                            <div class="changes-section-head">
+                              <Label>{side === 'staged' ? 'Staged' : 'Changes'}</Label>
+                              <span class="changes-count">{grouped()[side].length}</span>
+                              <IconButton
+                                icon={side === 'staged' ? 'minus' : 'plus'}
+                                title={side === 'staged' ? 'Unstage all' : 'Stage all'}
+                                size={13}
+                                disabled={busy()}
+                                onClick={() => toggleAll(side)}
                               />
-                            )}
-                          </For>
-                        </div>
-                      </Show>
-                    )}
-                  </For>
-                </div>
-                <div class="changes-commit">
-                  <textarea
-                    class="changes-message"
-                    placeholder="Commit message"
-                    rows={3}
-                    value={message()}
-                    onInput={(e) => setMessage(e.currentTarget.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && e.metaKey) {
-                        e.preventDefault()
-                        commit()
-                      }
-                    }}
-                  />
-                  <div class="changes-commit-row">
-                    <span class="changes-hint"><Kbd>⌘⏎</Kbd> {commitAll() ? 'stages everything' : `${grouped().staged.length} staged`}</span>
-                    <Button variant="filled" icon="git-commit" disabled={!canCommit()} onClick={commit}>
-                      {commitAll() ? 'commit all' : 'commit'}
-                    </Button>
+                            </div>
+                            <For each={grouped()[side]}>
+                              {(entry) => (
+                                <FileRow
+                                  entry={entry}
+                                  side={side}
+                                  selected={selected()?.path === entry.file.path && selected()?.side === side}
+                                  busy={busy()}
+                                  onSelect={() => setSelected({ path: entry.file.path, side })}
+                                  onToggle={() => void toggle(entry, side)}
+                                  onDiscard={() => discardFile(entry.file)}
+                                />
+                              )}
+                            </For>
+                          </div>
+                        </Show>
+                      )}
+                    </For>
+                    <div class="changes-discard-all">
+                      <ConfirmButton variant="quiet" icon="undo" confirmLabel="Discard all changes?" disabled={busy()} onConfirm={() => discard('discard-all')}>
+                        Discard all
+                      </ConfirmButton>
+                    </div>
                   </div>
-                </div>
-              </div>
-              <div class="changes-diff">
-                <Show when={selected()} fallback={<EmptyState icon="changes" title="Select a file" body="Pick a file to see its diff." />}>
-                  {(sel) => (
-                    <DiffView
-                      path={sel().path}
-                      side={sel().side}
-                      status={grouped()[sel().side].find((e) => e.file.path === sel().path)?.status}
-                      diff={diff()}
-                      onOpen={props.onOpenInEditor && ((line) => props.onOpenInEditor?.(sel().path, line, sel().side === 'staged' ? 'index' : undefined))}
-                    />
-                  )}
                 </Show>
+                <CommitBox
+                  api={props.api}
+                  worktreeId={props.worktreeId}
+                  staged={grouped().staged.length}
+                  changed={list().length}
+                  disabled={busy()}
+                  onCommit={commit}
+                />
               </div>
-              </>
-            </Show>
+              <Show when={list().length}>
+                <div class="changes-diff">
+                  <Show when={selected()} fallback={<EmptyState icon="changes" title="Select a file" body="Pick a file to see its diff." />}>
+                    {(sel) => (
+                      <DiffView
+                        path={sel().path}
+                        side={sel().side}
+                        status={grouped()[sel().side].find((e) => e.file.path === sel().path)?.status}
+                        diff={diff()}
+                        onOpen={props.onOpenInEditor && ((line) => props.onOpenInEditor?.(sel().path, line, sel().side === 'staged' ? 'index' : undefined))}
+                      />
+                    )}
+                  </Show>
+                </div>
+              </Show>
+            </>
           )}
         </Show>
       </div>
@@ -186,7 +208,7 @@ export function ChangesView(props: {
   )
 }
 
-function FileRow(props: { entry: Entry; side: Side; selected: boolean; busy: boolean; onSelect(): void; onToggle(): void }) {
+function FileRow(props: { entry: Entry; side: Side; selected: boolean; busy: boolean; onSelect(): void; onToggle(): void; onDiscard(): void }) {
   const parts = () => splitPath(props.entry.file.path)
   return (
     <div class="changes-row" classList={{ selected: props.selected }} onClick={props.onSelect} title={props.entry.file.path}>
@@ -201,6 +223,9 @@ function FileRow(props: { entry: Entry; side: Side; selected: boolean; busy: boo
           <Show when={props.entry.file.deletions}><span class="del">−{props.entry.file.deletions}</span></Show>
         </span>
       </Show>
+      <span class="changes-discard" onClick={(e) => e.stopPropagation()}>
+        <ConfirmButton variant="quiet" icon="undo" title="Discard" confirmLabel="Discard?" disabled={props.busy} onConfirm={() => props.onDiscard()} />
+      </span>
       <IconButton
         icon={props.side === 'staged' ? 'minus' : 'plus'}
         title={props.side === 'staged' ? 'Unstage' : 'Stage'}

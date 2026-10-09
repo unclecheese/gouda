@@ -289,7 +289,7 @@ export type StepField = {
   templates?: boolean
 }
 
-export type StepBodyHint = 'command' | 'query' | 'agent' | 'gate' | 'condition' | 'output' | 'children'
+export type StepBodyHint = 'command' | 'query' | 'agent' | 'gate' | 'checks' | 'condition' | 'output' | 'children'
 
 export type StepKindDescription = {
   label: string
@@ -470,6 +470,9 @@ export type WorkflowStepEvent = {
 
 /** What a waiting checks gate emits each time it reads the checks and waits on: how they stand on the head commit, and how long it has waited. */
 export type ChecksWaitProgress = { type: 'checks'; headSha: string | null; running: number; passed: number; failed: number; waitedMs: number }
+
+/** What a checks gate hands on, passing or failing: the head commit it judged, and every check it saw by name, by how it stands. */
+export type ChecksGateOutput = { pass: boolean; headSha: string | null; checks: { passed: string[]; failed: string[]; pending: string[] } }
 
 /**
  * A Claude turn held to the step's and its run's budgets: refused, with the safety rail's words, when a

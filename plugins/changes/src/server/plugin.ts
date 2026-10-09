@@ -6,7 +6,7 @@ import { GitChanges, type GitTimeouts } from './git-changes.ts'
 import { operable, refuseBusy, type WorktreeBusy } from './guards.ts'
 
 export type ChangesPluginOptions = {
-  /** What can be working in a worktree, such as a Claude turn or a workflow run, which pull asks before changing. */
+  /** What can be working in a worktree, such as a Claude turn or a workflow run, which pull and discard ask before changing. */
   busy?: WorktreeBusy[]
   /** Replaces how long git may run, for tests. */
   timeouts?: Partial<GitTimeouts>
@@ -45,8 +45,8 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
       })
       app.post('/v1/worktrees/:id/changes/commit', async (c) => {
         const id = c.req.param('id')
-        const body = (await c.req.json()) as { message?: unknown; all?: unknown }
-        const sha = await failing(git.commit(rootOf(id), String(body.message ?? ''), body.all === true))
+        const body = (await c.req.json()) as { message?: unknown; all?: unknown; amend?: unknown }
+        const sha = await failing(git.commit(rootOf(id), String(body.message ?? ''), body.all === true, body.amend === true))
         refresh(id)
         return c.json({ sha })
       })
@@ -66,6 +66,20 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
         await failing(git.pull(worktree.path))
         return c.json({ status: await changed(worktree) })
       })
+      app.post('/v1/worktrees/:id/changes/discard', async (c) => {
+        const worktree = operable(ctx, c.req.param('id'))
+        const body = (await c.req.json()) as { paths?: unknown; from?: unknown; force?: unknown }
+        refuseBusy(worktree, busy, body.force === true)
+        await failing(git.discard(worktree.path, body.paths as string[], body.from == null ? undefined : String(body.from)))
+        return c.json({ status: await changed(worktree) })
+      })
+      app.post('/v1/worktrees/:id/changes/discard-all', async (c) => {
+        const worktree = operable(ctx, c.req.param('id'))
+        refuseBusy(worktree, busy, await forced(c.req))
+        await failing(git.discardAll(worktree.path))
+        return c.json({ status: await changed(worktree) })
+      })
+      app.get('/v1/worktrees/:id/changes/head', async (c) => c.json(await failing(git.head(operable(ctx, c.req.param('id')).path))))
     },
   }
 }
