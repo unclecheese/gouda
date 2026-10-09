@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { afterEach, expect, test } from 'vitest'
 import type { Worktree } from '@gouda/protocol/domain.ts'
-import type { WorkflowRunDetail, WorkflowStep } from '@gouda/plugin-workflows/contract.ts'
+import type { ChecksWaitProgress, WorkflowRunDetail, WorkflowStep } from '@gouda/plugin-workflows/contract.ts'
 import { workflowsPlugin, type WorkflowsPluginOptions } from '@gouda/plugin-workflows/server/plugin.ts'
 import { waitFor } from '@gouda/server/test/helpers.ts'
 import type { GitHubPlugin, GitHubPluginOptions } from '../src/server/plugin.ts'
@@ -201,6 +201,48 @@ test('a checks-green step waits for running checks without reading them again un
   expect(run.status).toBe('done')
   expect(run.steps[0]!.result).toEqual({ pass: true, headSha: 'abc123', checks: { passed: ['lint', 'test'], failed: [], pending: [] } })
   expect(reads.count).toBe(2)
+})
+
+/** The checks progress the gate has emitted on `events` for `runId`. */
+const checksProgress = (events: Awaited<ReturnType<typeof env.svc.events>>, runId: string) => events.received
+  .filter((m) => m.channel === 'workflows:step-event' && (m.payload as { runId: string }).runId === runId)
+  .map((m) => (m.payload as { event: ChecksWaitProgress }).event)
+
+test('a waiting checks-green step emits how its checks stand after each read, and how long it has waited since it started, across a restart', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'gouda-gate-'))
+  homes.push(dataDir)
+  const options: SetupOptions = { dataDir, workflows: { gatePollMs: 20 } }
+  const { worktree } = await setup([OPEN], options)
+  const events = await env.svc.events()
+  setChecks([checkRun('lint', 'SUCCESS'), checkRun('test', null, 'IN_PROGRESS'), checkRun('e2e', null, 'QUEUED')])
+  const runId = await startPolicy(worktree)
+  const step = await waiting(runId)
+  await waitFor(async () => checksProgress(events, runId).length >= 2 || null)
+  const first = checksProgress(events, runId)
+  expect(first[0]).toEqual({ type: 'checks', headSha: 'abc123', running: 2, passed: 1, failed: 0, waitedMs: expect.any(Number) })
+  expect(first[1]!.waitedMs).toBeGreaterThanOrEqual(first[0]!.waitedMs)
+
+  setChecks([checkRun('lint', 'SUCCESS'), checkRun('test', 'FAILURE'), checkRun('e2e', null, 'IN_PROGRESS')], 'def456')
+  await waitFor(async () => checksProgress(events, runId).find((event) => event.headSha === 'def456'))
+  expect(checksProgress(events, runId).find((event) => event.headSha === 'def456')).toMatchObject({ running: 1, passed: 1, failed: 1 })
+  const stub = env.gh
+  await env.svc.close()
+
+  const since = step.waitingSince! - 10 * 60_000
+  const db = new DatabaseSync(join(dataDir, 'workflows.sqlite'))
+  db.prepare('UPDATE workflow_steps SET waiting_since = ? WHERE id = ?').run(since, step.id)
+  db.close()
+  await boot({ ...options, stub })
+  const resumed = await env.svc.events()
+  await env.svc.post('/v1/github/sync', {})
+  const after = await waitFor(async () => checksProgress(resumed, runId)[0])
+  expect(after).toMatchObject({ headSha: 'def456', running: 1, passed: 1, failed: 1 })
+  expect(after.waitedMs).toBeGreaterThanOrEqual(10 * 60_000)
+  expect(after.waitedMs).toBeLessThan(Date.now() - since + 1)
+
+  setChecks([checkRun('lint', 'SUCCESS'), checkRun('test', 'FAILURE'), checkRun('e2e', 'SUCCESS')], 'def456')
+  const run = await finished(runId)
+  expect(run.steps[0]!.result).toEqual({ pass: false, headSha: 'def456', checks: { passed: ['lint', 'e2e'], failed: ['test'], pending: [] } })
 })
 
 test('a checks-green step that waited fails naming the checks that finished red', async () => {
