@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
+import { same } from '@gouda/core/values.ts'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import type { TestService } from '@gouda/server/testkit'
 import type { WorkflowCheck, WorkflowListing, WorkflowSource } from '../src/contract.ts'
@@ -122,7 +123,7 @@ on = "nothing-happened"
 `)
   const check = (await svc.post(`${sources(worktree, 'repo', 'placed')}/validate`, { text })).body as WorkflowCheck
   const placed = check.placed ?? []
-  const at = (place: object) => placed.filter((problem) => JSON.stringify(problem.at) === JSON.stringify(place)).map((problem) => problem.message)
+  const at = (place: object) => placed.filter((problem) => same(problem.at, place)).map((problem) => problem.message)
   expect(at({ input: 0 })).toEqual(["input 1 has an invalid name '9lives'"])
   expect(at({ step: 'go', field: 'timeoutMs' })).toEqual(["step 'go' timeout_ms must be a positive integer"])
   expect(at({ step: 'then', field: 'after' })).toEqual(["step 'then' waits on unknown step 'gone'"])
