@@ -55,7 +55,12 @@ export type AgentEvent =
   | { type: 'usage'; usage: AgentUsage }
   | { type: 'plan_limit'; limit: Omit<PlanLimit, 'at'> }
   | { type: 'commands'; commands: AgentCommand[] }
-  | { type: 'request'; requestId: string; kind: AgentRequestKind; title: string; detail?: string; options?: AgentPermissionOption[]; questions?: AgentQuestion[]; resolution?: unknown }
+  | {
+    type: 'request'; requestId: string; kind: AgentRequestKind; title: string; detail?: string
+    /** What the tool asked about would post, as plain text to read before answering. */
+    body?: string
+    options?: AgentPermissionOption[]; questions?: AgentQuestion[]; resolution?: unknown
+  }
   | { type: 'request_resolved'; requestId: string; resolution: unknown }
   | { type: 'file_change'; path: string; patch: string; changeId: string; snippet?: boolean }
   | { type: 'session_title'; title: string }

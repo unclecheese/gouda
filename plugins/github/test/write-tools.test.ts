@@ -68,7 +68,8 @@ test('an allowed comment posts to the conversation and lands in the mirror', asy
 
   const { request, call } = await callAskedTool(svc, session.id, 'pr_comment', { body: 'All addressed.' }, 'allow')
 
-  expect(request).toMatchObject({ kind: 'permission', title: 'mcp__gouda__pr_comment' })
+  expect(request).toMatchObject({ kind: 'permission', title: 'Comment on the PR', body: 'All addressed.' })
+  expect(JSON.stringify(request)).not.toContain('mcp__gouda__')
   expect(call).toMatchObject({ status: 'completed', title: 'Commented on the PR', output: 'Commented on pull request #7.' })
   const asked = posts(gh).find((r) => r.path === '/repos/acme/widgets/issues/7/comments')!
   expect(JSON.parse(asked.body)).toEqual({ body: 'All addressed.' })
@@ -79,8 +80,9 @@ test('an allowed reply goes to the thread by its first comment, and its row says
   const { svc, gh, session } = await boot()
   await callTool(svc, session.id, 'pr_review_comments')
 
-  const { call } = await callAskedTool(svc, session.id, 'pr_reply', { threadId: 'T_1', body: 'Renamed.' }, 'allow')
+  const { request, call } = await callAskedTool(svc, session.id, 'pr_reply', { threadId: 'T_1', body: 'Renamed.' }, 'allow')
 
+  expect(request).toMatchObject({ title: 'Reply on src/a.ts:4', body: 'Renamed.' })
   expect(call).toMatchObject({ status: 'completed', title: 'Replied on src/a.ts:4', output: 'Replied on src/a.ts:4 in pull request #7.' })
   expect(posts(gh).at(-1)).toMatchObject({ path: '/repos/acme/widgets/pulls/7/comments/101/replies', body: JSON.stringify({ body: 'Renamed.' }) })
 })
@@ -89,8 +91,10 @@ test('an allowed resolve resolves the thread on GitHub and in the mirror', async
   const { svc, gh, session } = await boot()
   await callTool(svc, session.id, 'pr_review_comments')
 
-  const { call } = await callAskedTool(svc, session.id, 'pr_resolve_thread', { threadId: 'T_1' }, 'allow')
+  const { request, call } = await callAskedTool(svc, session.id, 'pr_resolve_thread', { threadId: 'T_1' }, 'allow')
 
+  expect(request).toMatchObject({ title: 'Resolve a thread on src/a.ts' })
+  expect(request.body).toBeUndefined()
   expect(call).toMatchObject({ status: 'completed', title: 'Resolved a thread on src/a.ts', output: 'Resolved the thread on src/a.ts:4 in pull request #7.' })
   const mutation = JSON.parse(graphqlCalls(gh).at(-1)!.body)
   expect(mutation.query).toContain('resolveReviewThread')
@@ -156,7 +160,7 @@ test('a workflow step whose Claude asks to write to GitHub needs you, and nothin
   events.close()
   const session = await waitFor(async () => ((await env.svc.get('/v1/sessions')).body as Session[])[0])
   expect(await sessionState(env.svc, session.id)).toBe('needs_input')
-  expect((await transcript(env.svc, session.id)).find((e) => e.type === 'request')).toMatchObject({ kind: 'permission', title: 'mcp__gouda__pr_comment' })
+  expect((await transcript(env.svc, session.id)).find((e) => e.type === 'request')).toMatchObject({ kind: 'permission', title: 'Comment on the PR', body: 'Done' })
   expect(((await env.svc.get(`/v1/workflow-runs/${runId}`)).body as WorkflowRunDetail).steps[0]!.status).toBe('running')
   expect(posts(env.gh)).toEqual([])
 })

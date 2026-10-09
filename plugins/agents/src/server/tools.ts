@@ -12,8 +12,14 @@ export type AgentToolCaller = { sessionId: string; worktreeId: string; origin: S
 
 export type AgentToolContext = AgentToolCaller & { signal: AbortSignal }
 
-/** How the call reads in the transcript, such as `read` and `note plan`. */
-export type AgentToolRow = { verb: string; subject: string }
+/**
+ * How the call reads in the transcript, such as `read` and `note plan`. `action` is the verb as the user
+ * is asked it, such as `reply` where the transcript says `replied`; `verb` when absent.
+ */
+export type AgentToolRow = { verb: string; subject: string; action?: string }
+
+/** A permission request for one of Gouda's tools, as the user reads it. */
+export type AgentToolAsk = { title: string; body?: string }
 
 export type AgentTool<Input = any> = {
   name: string
@@ -65,8 +71,38 @@ export class AgentTools {
     const tool = this.get(name)
     const parsed = tool?.input.safeParse(parseInput(call.input))
     const row = tool && parsed?.success ? tool.row(parsed.data) : { verb: 'tool', subject: name.replaceAll('_', ' ') }
-    return { ...call, title: `${row.verb[0]!.toUpperCase()}${row.verb.slice(1)} ${row.subject}`, verb: row.verb, subject: row.subject }
+    return { ...call, title: `${capital(row.verb)} ${row.subject}`, verb: row.verb, subject: row.subject }
   }
+
+  /**
+   * A permission request for one of Gouda's tools, reading like "Reply on src/a.ts:4" rather than the
+   * MCP name, with what it would post. Null for any other tool.
+   */
+  ask(title: string, rawInput: unknown): AgentToolAsk | null {
+    if (!title.startsWith(PREFIX)) return null
+    const name = title.slice(PREFIX.length)
+    const tool = this.get(name)
+    const parsed = tool?.input.safeParse(rawInput ?? {})
+    if (!tool || !parsed?.success) return { title: capital(name.replaceAll('_', ' ')) }
+    const row = tool.row(parsed.data)
+    const body = posted(parsed.data)
+    return { title: `${capital(row.action ?? row.verb)} ${row.subject}`, ...(body ? { body } : {}) }
+  }
+}
+
+const capital = (text: string) => `${text[0]!.toUpperCase()}${text.slice(1)}`
+
+/**
+ * A tool's input as text to read: each plain field as "Name: value", then `body` as written. Ids are
+ * left out, since the title already says what they point at.
+ */
+function posted(input: unknown): string {
+  if (!input || typeof input !== 'object') return ''
+  const { body, ...rest } = input as Record<string, unknown>
+  const fields = Object.entries(rest)
+    .filter(([key, value]) => !key.endsWith('Id') && (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'))
+    .map(([key, value]) => `${capital(key.replace(/[A-Z]/g, (c) => ` ${c.toLowerCase()}`))}: ${value === true ? 'yes' : value === false ? 'no' : value}`)
+  return [fields.join('\n'), typeof body === 'string' ? body : ''].filter(Boolean).join('\n\n')
 }
 
 const parseInput = (input: string | undefined): unknown => {

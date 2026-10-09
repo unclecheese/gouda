@@ -175,7 +175,7 @@ export const pullRequestTools = (github: PullAccess): AgentTool[] => [
     approval: 'ask',
     row: ({ threadId }) => {
       const place = github.threadPlace(threadId)
-      return { verb: 'replied', subject: place?.path ? `on ${at(place)}` : 'on a thread' }
+      return { verb: 'replied', action: 'reply', subject: place?.path ? `on ${at(place)}` : 'on a thread' }
     },
     handler: async ({ threadId, body }, { worktreeId }) => {
       const pull = await reading(() => github.pullDetail(worktreeId))
@@ -195,7 +195,7 @@ export const pullRequestTools = (github: PullAccess): AgentTool[] => [
     approval: 'ask',
     row: ({ threadId }) => {
       const place = github.threadPlace(threadId)
-      return { verb: 'resolved', subject: place?.path ? `a thread on ${place.path}` : 'a thread' }
+      return { verb: 'resolved', action: 'resolve', subject: place?.path ? `a thread on ${place.path}` : 'a thread' }
     },
     handler: async ({ threadId }, { worktreeId }) => {
       const pull = await reading(() => github.pullDetail(worktreeId))
@@ -211,7 +211,7 @@ export const pullRequestTools = (github: PullAccess): AgentTool[] => [
     input: z.object({ body: z.string().trim().min(1).describe('The comment, in GitHub Markdown.') }),
     risk: 'write',
     approval: 'ask',
-    row: () => ({ verb: 'commented', subject: 'on the PR' }),
+    row: () => ({ verb: 'commented', action: 'comment', subject: 'on the PR' }),
     handler: async ({ body }, { worktreeId }) => {
       const pull = await reading(() => github.pullDetail(worktreeId))
       if (!pull) return NO_PULL

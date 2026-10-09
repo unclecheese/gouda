@@ -42,7 +42,7 @@ const post = agentTool({
   input: z.object({ text: z.string() }),
   risk: 'write',
   approval: 'ask',
-  row: ({ text }) => ({ verb: 'posted', subject: text }),
+  row: ({ text }) => ({ verb: 'posted', action: 'post', subject: text }),
   handler: ({ text }) => `posted ${text}`,
 })
 
@@ -125,7 +125,7 @@ test('a tool that asks runs once Claude’s permission request is allowed, and n
   const session = await newSession(svc, worktree)
 
   const allowed = await callAskedTool(svc, session.id, 'post', { text: 'hello' }, 'allow')
-  expect(allowed.request).toMatchObject({ kind: 'permission', options: [{ id: 'allow_always' }, { id: 'allow', kind: 'allow_once' }, { id: 'reject', kind: 'reject_once' }] })
+  expect(allowed.request).toMatchObject({ kind: 'permission', title: 'Post hello', body: 'Text: hello', options: [{ id: 'allow_always' }, { id: 'allow', kind: 'allow_once' }, { id: 'reject', kind: 'reject_once' }] })
   expect(allowed.call).toMatchObject({ status: 'completed', title: 'Posted hello', output: 'posted hello' })
 
   const declined = await callAskedTool(svc, session.id, 'post', { text: 'again' }, 'reject')
