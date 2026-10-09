@@ -166,3 +166,58 @@ test('a commit that leaves the tree clean doesn’t bring its message back', asy
   await waitFor(() => expect((screen.getByPlaceholderText('Commit message') as HTMLTextAreaElement).value).toBe(''))
   expect(localStorage.length).toBe(0)
 })
+
+test('Write with Claude fills an empty box with Claude’s message, to edit before committing', async () => {
+  const { calls, onCommitted } = setup([modified], { [`POST ${base}/message`]: { message: 'Fix the parser\n\nIt crashed.' } })
+  const box = await messageBox()
+  fireEvent.click(button('Write with Claude'))
+  await waitFor(() => expect(box.value).toBe('Fix the parser\n\nIt crashed.'))
+  expect(posts(calls, 'message')).toEqual([undefined])
+  expect(posts(calls, 'commit')).toEqual([])
+  expect(onCommitted).not.toHaveBeenCalled()
+
+  fireEvent.input(box, { target: { value: 'Fix the parser' } })
+  fireEvent.click(button('commit all'))
+  await waitFor(() => expect(posts(calls, 'commit')).toEqual([{ message: 'Fix the parser', all: true, amend: false }]))
+})
+
+test('Write with Claude asks Replace? before overwriting what’s typed', async () => {
+  const { calls } = setup([modified], { [`POST ${base}/message`]: { message: 'From Claude' } })
+  const box = await messageBox()
+  fireEvent.input(box, { target: { value: 'Mine' } })
+  fireEvent.click(button('Write with Claude'))
+  expect(posts(calls, 'message')).toEqual([])
+  expect(box.value).toBe('Mine')
+  fireEvent.click(button('Replace?'))
+  await waitFor(() => expect(box.value).toBe('From Claude'))
+})
+
+test('typing while Claude writes wins', async () => {
+  let answer!: (value: unknown) => void
+  setup([modified], {}, (api) => ({
+    ...api,
+    post: <T,>(path: string, body?: unknown) => (path === `${base}/message` ? new Promise<T>((resolve) => { answer = resolve as (value: unknown) => void }) : api.post<T>(path, body)),
+  }))
+  const box = await messageBox()
+  fireEvent.click(button('Write with Claude'))
+  await waitFor(() => expect(button('Writing…').disabled).toBe(true))
+  fireEvent.input(box, { target: { value: 'Typed meanwhile' } })
+  answer({ message: 'From Claude' })
+  await waitFor(() => expect(button('Write with Claude').disabled).toBe(false))
+  expect(box.value).toBe('Typed meanwhile')
+})
+
+test('a Claude failure shows why and leaves the box alone', async () => {
+  const failure = new ApiError(502, 'claude_failed', 'Claude took too long to answer.')
+  setup([modified], { [`POST ${base}/message`]: failure })
+  const box = await messageBox()
+  fireEvent.click(button('Write with Claude'))
+  expect((await screen.findByRole('alert')).textContent).toBe('Claude took too long to answer.')
+  expect(box.value).toBe('')
+})
+
+test('Write with Claude is off on a clean tree', async () => {
+  setup([])
+  expect(await screen.findByText('No changes')).toBeTruthy()
+  expect(button('Write with Claude').disabled).toBe(true)
+})
