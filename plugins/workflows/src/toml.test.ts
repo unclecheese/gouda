@@ -107,6 +107,7 @@ id = "green"
 name = "green"
 kind = "gate-policy"
 policy = "checks-green"
+wait_minutes = 90
 
 [[steps]]
 id = "fix"
@@ -132,7 +133,7 @@ max_iterations = 4
     expect(parsed.steps[0]).toMatchObject({ inputs: 'none', timeoutMs: 30000, prompt: 'Reproduce it.', schema: { type: 'object' } })
     expect(parsed.steps[1]!.with).toEqual({ command: 'pnpm test', timeoutMs: 120000, allowFailure: true })
     expect(parsed.steps[2]!.branches).toEqual({ yes: 'ship', no: 'stop' })
-    expect(parsed.steps[5]!.policy).toBe('checks-green')
+    expect(parsed.steps[5]).toMatchObject({ policy: 'checks-green', wait: undefined, waitMinutes: 90 })
     expect(parsed.steps[6]!.maxIterations).toBe(4)
   })
 
@@ -407,6 +408,8 @@ after = ["route"]
 id = "green"
 kind = "gate-policy"
 policy = "checks-green"
+wait = false
+wait_minutes = 30
 [[steps]]
 id = "fix"
 kind = "ci-loop"

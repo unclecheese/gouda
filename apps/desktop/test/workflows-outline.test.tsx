@@ -211,7 +211,7 @@ test('every built-in and plugin kind’s fields are editable from what the catal
       const set = (value: unknown) => expected.push({ id, kind: kind.id, field: each.id, value })
       if (each.type === 'boolean') {
         fireEvent.click(inspector().getByRole('checkbox', { name: each.label }))
-        set(true)
+        set(each.default !== true)
       } else if (each.type === 'number') {
         fireEvent.input(inspector().getByRole('spinbutton', { name: each.label }), { target: { value: String(each.min ?? 2) } })
         set(each.min ?? 2)

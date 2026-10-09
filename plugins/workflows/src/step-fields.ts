@@ -134,8 +134,12 @@ export const BUILTIN_STEP_DESCRIPTIONS: Readonly<Record<string, StepKindDescript
     description: 'Ask a policy for a verdict and fail the run when it says no.',
     icon: 'check',
     slotless: true,
-    fields: [{ id: 'policy', label: 'Policy', type: 'select', required: true, hint: 'The policies Gouda offers, from the catalog.' }],
-    output: { description: 'Whether the policy passed, and its detail when it did not.' },
+    fields: [
+      { id: 'policy', label: 'Policy', type: 'select', required: true, hint: 'The policies Gouda offers, from the catalog.' },
+      { id: 'wait', label: 'Wait for running checks', type: 'boolean', default: true, hint: 'On by default. Off checks once, failing on any check still running.' },
+      { id: 'waitMinutes', label: 'Wait limit (minutes)', type: 'number', min: 1, max: 1440, placeholder: '60', hint: 'Defaults to 60.' },
+    ],
+    output: { description: 'Whether the policy passed, the head commit it judged, and the checks it saw by name: passed, failed and still running.' },
   },
   if: {
     label: 'If / otherwise',

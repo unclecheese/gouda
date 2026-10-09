@@ -98,6 +98,7 @@ const MIGRATIONS = [
   // A step run again from scratch retires its dispatches, and its next ones take the next attempt.
   `ALTER TABLE workflow_dispatches ADD COLUMN attempt INTEGER NOT NULL DEFAULT 1;
   ALTER TABLE workflow_dispatches ADD COLUMN retired_at INTEGER;`,
+  `ALTER TABLE workflow_steps ADD COLUMN waiting_since INTEGER;`,
 ]
 
 /** The workflows a root run's tree can start, frozen when it started, by id. */
@@ -134,7 +135,9 @@ export type NewRun = {
 }
 
 export type RunPatch = Partial<Pick<RunRecord, 'status' | 'def' | 'outputs' | 'deadlineAt' | 'error'>>
-export type StepPatch = Partial<Pick<WorkflowStep, 'status' | 'inputs' | 'result' | 'structured' | 'sessionId' | 'iteration' | 'error' | 'worktreeId'>>
+export type StepPatch = Partial<Pick<WorkflowStep, 'status' | 'inputs' | 'result' | 'structured' | 'sessionId' | 'iteration' | 'error' | 'worktreeId'>> & {
+  waitingSince?: number | null
+}
 
 const json = (text: unknown): unknown => (typeof text === 'string' ? JSON.parse(text) : null)
 // A patch leaves out the fields it doesn't set, so a null here clears the column.
@@ -188,6 +191,7 @@ const toStep = (row: Row): WorkflowStep => ({
   error: (row.error as string | null) ?? null,
   usage: toUsage(row),
   ...(row.worktree_id ? { worktreeId: row.worktree_id as string } : {}),
+  ...(row.waiting_since != null ? { waitingSince: row.waiting_since as number } : {}),
   createdAt: row.created_at as number,
   updatedAt: row.updated_at as number,
 })
@@ -209,6 +213,7 @@ const STEP_COLUMNS: Columns<StepPatch> = {
   iteration: ['iteration', (value) => value],
   error: ['error', (value) => value ?? null],
   worktreeId: ['worktree_id', (value) => value ?? null],
+  waitingSince: ['waiting_since', (value) => value ?? null],
 }
 
 /** The workflows plugin's own SQLite file: its runs and their steps, and the ledgers of the dispatches and turns they make. */

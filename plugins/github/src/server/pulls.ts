@@ -1,4 +1,5 @@
 import type { EventBus } from '@gouda/server/events.ts'
+import { HttpError } from '@gouda/server/http.ts'
 import type { PrSynced, PullDetail, PullFiles } from '../contract.ts'
 import type { AccountStore } from './account.ts'
 import type { BlobStore } from './blobs.ts'
@@ -70,7 +71,10 @@ export class PullService {
       await refresh()
       return read()!
     }
-    if (force) await refresh().catch(() => {})
+    // A sign-in GitHub turned down won't mend by itself, so a forced read says so rather than answering from the mirror.
+    if (force) await refresh().catch((error: unknown) => {
+      if (error instanceof HttpError && error.code === 'reauth') throw error
+    })
     else if (now() - fetchedAt! > STALE_AFTER_MS && now() >= this.#backoffUntil) refresh().catch(() => {})
     return read() ?? held
   }

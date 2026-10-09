@@ -373,3 +373,15 @@ test('Check a policy picks from Gouda’s policies', async () => {
   choose('Policy', 'checks-green')
   expect(stepOf(written(), 'gate-policy').policy).toBe('checks-green')
 })
+
+test('Check a policy waits by default, and unticking it writes wait = false while ticking it again leaves it out', async () => {
+  await openTriage()
+  await addStep('Check a policy')
+  const wait = screen.getByRole('checkbox', { name: 'Wait for running checks' })
+  expect(wait).toHaveProperty('checked', true)
+  expect(screen.getByRole('spinbutton', { name: 'Wait limit (minutes)' })).toHaveProperty('placeholder', '60')
+  fireEvent.click(wait)
+  expect(stepOf(written(), 'gate-policy').wait).toBe(false)
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Wait for running checks' }))
+  expect(stepOf(written(), 'gate-policy').wait).toBeUndefined()
+})
