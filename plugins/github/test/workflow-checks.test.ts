@@ -284,7 +284,7 @@ test('a checks-green step stops waiting at once when its run is cancelled', asyn
   expect(Date.now() - started).toBeLessThan(2_000)
 })
 
-test('a checks-green step keeps its wait clock across a restart, and at its limit fails naming the checks still running', async () => {
+test('a checks-green step keeps its wait clock across a restart, at its limit fails naming the checks still running, and waits afresh when retried', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'gouda-gate-'))
   homes.push(dataDir)
   const options: SetupOptions = { dataDir, workflows: { gatePollMs: 20, checksGraceMs: 10_000 } }
@@ -307,4 +307,7 @@ test('a checks-green step keeps its wait clock across a restart, and at its limi
   expect(run.steps.map((s) => [s.status, s.error, s.waitingSince])).toEqual([
     ['failed', "Checks didn't finish within 30 minutes. Still running:\n- test: IN_PROGRESS (https://ci/test)\n- deploy: PENDING", since],
   ])
+
+  expect((await env.svc.post(`/v1/workflow-runs/${runId}/retry`, { stepId: 'ci' })).status).toBe(200)
+  expect((await waiting(runId)).waitingSince).toBeGreaterThan(since + 30 * 60_000)
 })
