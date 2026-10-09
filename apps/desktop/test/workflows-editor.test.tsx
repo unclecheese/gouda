@@ -116,16 +116,20 @@ test('Edit opens the workflow in the Workflows tool with its name, layer and pat
   expect(shownTool()).toBe('Agent')
 })
 
-test('a workflow that can’t be read opens in the code view with its problems', async () => {
+test('a workflow that can’t be read opens in the code view with its problems, and the Outline and Graph send you back to it', async () => {
   const broken = 'format_version = 1\n[[steps]\n'
   await editFromSection('loop', { [`${F}/repo/loop`]: source('repo', 'loop', broken, { definition: null, problems: ['Invalid TOML at line 2'] }) })
   expect(code().text()).toBe(broken)
   expect(document.querySelector('.workflow-editor-name')!.textContent).toBe('loop')
   expect(problems()).toEqual(['Invalid TOML at line 2'])
-  fireEvent.click(tab('Outline'))
-  expect(screen.getByText('This workflow can’t be read')).toBeTruthy()
-  fireEvent.click(button('Open the Code view'))
-  await waitFor(() => expect(code().text()).toBe(broken))
+  for (const view of ['Outline', 'Graph']) {
+    fireEvent.click(tab(view))
+    expect(screen.getByText('This workflow can’t be read')).toBeTruthy()
+    expect(problems()).toEqual(['Invalid TOML at line 2'])
+    fireEvent.click(button('Open the Code view'))
+    await waitFor(() => expect(code().text()).toBe(broken))
+    expect(tab('Code').getAttribute('aria-selected')).toBe('true')
+  }
 })
 
 test('edits are checked as they rest, Apply reads them into the definition, and Revert drops what isn’t applied', async () => {
