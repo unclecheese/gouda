@@ -1,6 +1,24 @@
-import { createSignal, For, Index } from 'solid-js'
+import { createSignal, For, Index, Show } from 'solid-js'
 import { Button, Field, Label, TextInput } from '@gouda/ui/kit.tsx'
 import type { StepKindDescription, WorkflowDef, WorkflowOutput, WorkflowTrigger, WorkflowTriggerOn } from '../../contract.ts'
+import {
+  CADENCE_KEYS,
+  type CadenceKey,
+  durationInWords,
+  EVERY_MAX_MS,
+  EVERY_MIN_MS,
+  EVERY_UNITS,
+  knownTimezone,
+  nextOccurrences,
+  occurrenceInWords,
+  parseDaily,
+  SCHEDULE_KEYS,
+  systemTimezone,
+  triggerCadence,
+  triggerTimezone,
+  WEEKDAY_NAMES,
+  WEEKDAYS,
+} from '../../cadence.ts'
 import { TRIGGER_EVENT_FIELDS, TRIGGER_EVENTS, TRIGGER_LABEL } from '../../triggers.ts'
 import { BindingEditor, bindingOptions, NamedBindings } from './BindingEditor.tsx'
 import { freeName, moved, nameProblem, setList } from './edits.ts'
@@ -83,6 +101,92 @@ function BranchPatterns(props: { value: string[] | undefined; onChange(next: str
   )
 }
 
+/** What changes when a trigger moves to another event: a schedule starts daily at 09:00 with no branches, and anything else has no cadence or zone. */
+function onEvent(event: WorkflowTriggerOn): Partial<WorkflowTrigger> {
+  const cleared = Object.fromEntries(SCHEDULE_KEYS.map((key) => [key, undefined]))
+  return event === 'schedule' ? { on: event, branches: undefined, ...cleared, daily: '09:00' } : { on: event, ...cleared }
+}
+
+/** A duration's count and unit as `every` writes them, or nothing when it isn't written that way. */
+const everyParts = (every: string | undefined) => {
+  const match = /^(\d*)([mhd])$/.exec(every ?? '')
+  return { amount: match?.[1] ?? '', unit: match?.[2] ?? 'h' }
+}
+
+/** A schedule's cadence (every so often, daily at a time, or weekly on a day at a time), its zone, and when it next runs. */
+function SchedulePicker(props: { trigger: WorkflowTrigger; fold: string; onChange(change: Partial<WorkflowTrigger>, fold?: string): void }) {
+  const repeats = (): CadenceKey => CADENCE_KEYS.find((key) => props.trigger[key] !== undefined) ?? 'daily'
+  const weekly = () => /^(\S*) ?(.*)$/.exec(props.trigger.weekly ?? '')!
+  const time = () => {
+    const read = parseDaily(repeats() === 'weekly' ? weekly()[2] : props.trigger.daily)
+    return read ? `${String(read.hour).padStart(2, '0')}:${String(read.minute).padStart(2, '0')}` : ''
+  }
+  const day = () => weekly()[1]!.toLowerCase() || 'mon'
+  const every = () => everyParts(props.trigger.every)
+  const cadence = (change: Partial<Record<CadenceKey, string>>, fold?: string) => props.onChange({ every: undefined, daily: undefined, weekly: undefined, ...change }, fold)
+  const choose = (key: CadenceKey) => {
+    const at = time() || '09:00'
+    cadence(key === 'every' ? { every: '1h' } : key === 'daily' ? { daily: at } : { weekly: `${day()} ${at}` })
+  }
+  const setTime = (at: string) => cadence(repeats() === 'weekly' ? { weekly: `${day()} ${at}` } : { daily: at }, `${props.fold}:time`)
+  const zones = () => {
+    const known = Intl.supportedValuesOf('timeZone')
+    const own = props.trigger.timezone
+    return own && !known.includes(own) ? [own, ...known] : known
+  }
+  const runs = () => {
+    const read = triggerCadence(props.trigger)
+    const zone = triggerTimezone(props.trigger)
+    return read && knownTimezone(zone) ? nextOccurrences(read, Date.now(), zone, 3).map((instant) => occurrenceInWords(instant, zone)) : []
+  }
+  return (
+    <>
+      <div class="g-field">
+        <Label>Cadence</Label>
+        <div class="workflow-binding-row">
+          <select class="g-input workflow-schedule-repeats" aria-label="Repeats" value={repeats()} onChange={(event) => choose(event.currentTarget.value as CadenceKey)}>
+            <option value="every">Every</option>
+            <option value="daily">Daily</option>
+            <option value="weekly">Weekly</option>
+          </select>
+          <Show when={repeats() === 'every'}>
+            <TextInput type="number" aria-label="Every" min={1} value={every().amount} onInput={(event) => cadence({ every: `${event.currentTarget.value}${every().unit}` }, `${props.fold}:every`)} />
+            <select class="g-input" aria-label="Unit" value={every().unit} onChange={(event) => cadence({ every: `${every().amount}${event.currentTarget.value}` })}>
+              <For each={EVERY_UNITS}>{(each) => <option value={each.unit}>{each.noun}s</option>}</For>
+            </select>
+          </Show>
+          <Show when={repeats() === 'weekly'}>
+            <select class="g-input" aria-label="Day" value={day()} onChange={(event) => cadence({ weekly: `${event.currentTarget.value} ${time() || '09:00'}` })}>
+              <For each={WEEKDAYS}>{(each, index) => <option value={each}>{WEEKDAY_NAMES[index()]}</option>}</For>
+            </select>
+          </Show>
+          <Show when={repeats() !== 'every'}>
+            <TextInput type="time" aria-label="Time" value={time()} onInput={(event) => setTime(event.currentTarget.value)} />
+          </Show>
+        </div>
+        <Show when={repeats() === 'every'}>
+          <span class="g-field-hint">From {durationInWords(EVERY_MIN_MS)} to {durationInWords(EVERY_MAX_MS)}.</span>
+        </Show>
+      </div>
+      <Field label="Timezone">
+        <select class="g-input" aria-label="Timezone" value={props.trigger.timezone ?? ''} onChange={(event) => props.onChange({ timezone: event.currentTarget.value || undefined })}>
+          <option value="">System ({systemTimezone()})</option>
+          <For each={zones()}>{(zone) => <option value={zone}>{zone}</option>}</For>
+        </select>
+      </Field>
+      <div class="g-field">
+        <Label>Next three runs</Label>
+        <Show when={runs().length} fallback={<span class="workflow-inspector-none">Shown once the cadence and timezone read.</span>}>
+          <ol class="workflow-schedule-runs" aria-label="Next three runs">
+            <For each={runs()}>{(run) => <li>{run}</li>}</For>
+          </ol>
+        </Show>
+        <span class="g-field-hint">Each run gets a new worktree off the default branch, and only while Gouda is open.</span>
+      </div>
+    </>
+  )
+}
+
 /** What starts the workflow on its own: each trigger's event, the branches it fires on, and the inputs it fills from the event. */
 export function TriggersInspector(props: Props) {
   const problems = useProblems()
@@ -95,6 +199,7 @@ export function TriggersInspector(props: Props) {
       if (!next.id) delete next.id
       if (!next.branches) delete next.branches
       if (!next.with) delete next.with
+      for (const key of SCHEDULE_KEYS) if (next[key] === undefined) delete next[key]
       return next
     }), fold)
   const slots = () =>
@@ -108,11 +213,13 @@ export function TriggersInspector(props: Props) {
             <CardHead title={TRIGGER_LABEL[trigger().on] ?? trigger().on} noun="trigger" index={index} count={triggers().length} onMove={(by) => write(moved(triggers(), index, by))} onRemove={() => write(triggers().filter((_, i) => i !== index))} />
             <FieldProblems messages={problems.item('trigger', index)} />
             <Field label="Event">
-              <select class="g-input" aria-label="Event" value={trigger().on} onChange={(event) => patch(index, { on: event.currentTarget.value as WorkflowTriggerOn })}>
+              <select class="g-input" aria-label="Event" value={trigger().on} onChange={(event) => patch(index, onEvent(event.currentTarget.value as WorkflowTriggerOn))}>
                 <For each={TRIGGER_EVENTS}>{(on) => <option value={on}>{TRIGGER_LABEL[on]}</option>}</For>
               </select>
             </Field>
-            <BranchPatterns value={trigger().branches} onChange={(branches) => patch(index, { branches })} />
+            <Show when={trigger().on === 'schedule'} fallback={<BranchPatterns value={trigger().branches} onChange={(branches) => patch(index, { branches })} />}>
+              <SchedulePicker trigger={trigger()} fold={`trigger:${index}`} onChange={(change, fold) => patch(index, change, fold)} />
+            </Show>
             <Field label="Id" hint="Optional. Keeps its switch with it when the file changes how it fires.">
               <TextInput class="g-input workflow-inspector-mono" value={trigger().id ?? ''} onInput={(event) => patch(index, { id: event.currentTarget.value }, `trigger:${index}:id`)} />
             </Field>

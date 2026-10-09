@@ -1,6 +1,7 @@
 import { createSignal, For, onCleanup, onMount, Show, splitProps, type JSX, type ParentProps } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import type { SessionState } from '@gouda/protocol/domain.ts'
+import { messageOf } from './errors.ts'
 import { Icon, type IconName } from './icons.tsx'
 import './kit.css'
 
@@ -206,6 +207,71 @@ export function TextInput(props: JSX.InputHTMLAttributes<HTMLInputElement>) {
   return <input ref={focus} class="g-input" spellcheck={false} autocomplete="off" {...props} />
 }
 
+/**
+ * A name typed in place, as in a file tree. It takes focus with the name's stem selected. Enter
+ * commits, Escape cancels, and leaving commits unless there's nothing to commit. A commit that rejects
+ * shows why under the box and keeps the text; leaving that same text cancels. `onCancel` hears whether
+ * focus is leaving, so it can leave focus wherever it went.
+ */
+export function InlineInput(props: { label: string; value?: string; placeholder?: string; onCommit(value: string): void | Promise<void>; onCancel(leaving: boolean): void }) {
+  const [error, setError] = createSignal<string | null>(null)
+  let input!: HTMLInputElement
+  let refused: string | null = null
+  // Busy while a commit is out; closed once it lands or is cancelled, so a blur as the box goes doesn't commit again.
+  let state: 'open' | 'busy' | 'closed' = 'open'
+  onMount(() => {
+    const dot = input.value.lastIndexOf('.')
+    input.focus()
+    input.setSelectionRange(0, dot > 0 ? dot : input.value.length)
+  })
+  const cancel = (leaving: boolean) => {
+    state = 'closed'
+    props.onCancel(leaving)
+  }
+  const commit = async (leaving: boolean) => {
+    const value = input.value
+    if (state !== 'open') return
+    if (!value || value === refused) return cancel(leaving)
+    state = 'busy'
+    try {
+      await props.onCommit(value)
+      state = 'closed'
+    } catch (failure) {
+      state = 'open'
+      refused = value
+      setError(messageOf(failure))
+      if (!leaving) input.focus()
+    }
+  }
+  return (
+    <span class="g-inline-input">
+      <input
+        ref={input}
+        class="g-input"
+        aria-label={props.label}
+        aria-invalid={error() ? 'true' : undefined}
+        placeholder={props.placeholder}
+        value={props.value ?? ''}
+        spellcheck={false}
+        autocomplete="off"
+        onInput={() => {
+          refused = null
+          setError(null)
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter' && event.key !== 'Escape') return
+          event.preventDefault()
+          event.stopPropagation()
+          if (event.key === 'Enter') void commit(false)
+          else if (state === 'open') cancel(false)
+        }}
+        onBlur={() => void commit(true)}
+      />
+      <Show when={error()}><span class="g-inline-input-error" role="alert">{error()}</span></Show>
+    </span>
+  )
+}
+
 export function Spinner(props: { size?: number }) {
   return <Icon name="loader" size={props.size ?? 12} class="g-spinner" />
 }
@@ -213,13 +279,28 @@ export function Spinner(props: { size?: number }) {
 /** An item with `confirm` asks twice: selecting it arms it, reading `confirm`, and selecting it again runs it. */
 export type ContextMenuItem = { label: string; icon?: IconName; danger?: boolean; disabled?: boolean; title?: string; confirm?: string; onSelect(): void } | 'separator'
 
+/**
+ * A menu at a point, as from a right click or the menu key. It takes focus on its first item, and the
+ * arrow keys move between items. Closing it gives focus back to what had it, unless focus moved on.
+ */
 export function ContextMenu(props: { x: number; y: number; items: ContextMenuItem[]; onClose(): void }) {
   let ref: HTMLDivElement | undefined
   const [armed, setArmed] = createSignal<string | null>(null)
+  const before = document.activeElement as HTMLElement | null
   const onDown = (event: MouseEvent) => {
     if (ref && !ref.contains(event.target as Node)) props.onClose()
   }
   const onKey = (event: KeyboardEvent) => event.key === 'Escape' && props.onClose()
+  const items = () => [...(ref?.querySelectorAll<HTMLButtonElement>('.g-menu-item:not(:disabled)') ?? [])]
+  const move = (event: KeyboardEvent) => {
+    const all = items()
+    const at = all.indexOf(document.activeElement as HTMLButtonElement)
+    const next = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: all.length - 1 }[event.key]
+    if (next === undefined || !all.length) return
+    event.preventDefault()
+    event.stopPropagation()
+    all[(next + all.length) % all.length]!.focus()
+  }
   onMount(() => {
     window.addEventListener('mousedown', onDown, true)
     window.addEventListener('keydown', onKey)
@@ -228,14 +309,17 @@ export function ContextMenu(props: { x: number; y: number; items: ContextMenuIte
       if (rect.right > window.innerWidth) ref.style.left = `${window.innerWidth - rect.width - 8}px`
       if (rect.bottom > window.innerHeight) ref.style.top = `${window.innerHeight - rect.height - 8}px`
     }
+    items()[0]?.focus()
   })
   onCleanup(() => {
     window.removeEventListener('mousedown', onDown, true)
     window.removeEventListener('keydown', onKey)
+    const focused = document.activeElement
+    if (!focused || focused === document.body || ref?.contains(focused)) before?.focus?.()
   })
   return (
     <Portal>
-      <div ref={ref} class="g-context" style={{ left: `${props.x}px`, top: `${props.y}px` }}>
+      <div ref={ref} class="g-context" style={{ left: `${props.x}px`, top: `${props.y}px` }} onKeyDown={move}>
         <Menu>
           <For each={props.items}>
             {(item) =>

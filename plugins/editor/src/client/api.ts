@@ -1,3 +1,5 @@
+import type { EditorEntryKind } from '../contract/editor.ts'
+
 /** The slice of the renderer's API client the Editor tool needs. */
 export type EditorApi = {
   get<T>(path: string): Promise<T>
@@ -12,5 +14,8 @@ export type EditorApi = {
 /** Asks the Editor to open a file and, given a 1-based `line`, place the cursor there and centre it. */
 export type EditorOpenRequest = { path: string; line?: number }
 
-/** What another tool can ask of a mounted Editor: open a file, or show find in files, searching for `query` when given. */
-export type EditorRequest = { open: EditorOpenRequest } | { find: { query?: string } }
+/**
+ * What another tool can ask of a mounted Editor: open a file, show find in files, searching for `query`
+ * when given, or ask for a new file or folder's name beside the file in front.
+ */
+export type EditorRequest = { open: EditorOpenRequest } | { find: { query?: string } } | { create: EditorEntryKind }
