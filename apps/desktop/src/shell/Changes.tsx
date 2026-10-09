@@ -11,8 +11,10 @@ export function Changes() {
         <ChangesView
           api={app.api}
           worktreeId={worktree().id}
+          git={app.data.git[worktree().id]}
           onError={app.fail}
           onCommitted={() => app.notify('info', 'Committed.')}
+          onPushed={() => app.notify('info', 'Pushed.')}
           onOpenInEditor={(path, line, from) => openInEditor(app, { path, line }, from)}
         />
       )}
