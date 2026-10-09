@@ -108,10 +108,10 @@ export function WorkflowEditor(props: {
     setMenu(menu() ? null : { x: rect.left, y: rect.bottom + 4 })
   }
 
-  /** The file as saved, which is what a run reads, or null when it can't be read. */
+  /** The file as saved, which is what a run reads, or null when it can't be read or isn't written yet. */
   const saved = (): LoadedWorkflow | null => {
     const source = editor.source()
-    return source?.definition ? { ...source.definition, id: source.id, layer: source.layer, file: source.file } : null
+    return editor.written() && source?.definition ? { ...source.definition, id: source.id, layer: source.layer, file: source.file } : null
   }
   const runnable = () => !editor.busy() && (editor.dirty() || saved() != null)
   const startRun = () => (editor.dirty() ? setAskingToSave(true) : setStarting(saved()))
@@ -164,10 +164,10 @@ export function WorkflowEditor(props: {
               y={at().y}
               onClose={() => setMenu(null)}
               items={[
-                { label: LAYER[other].duplicateTo, icon: 'copy', onSelect: () => void duplicate() },
+                { label: LAYER[other].duplicateTo, icon: 'copy', disabled: !editor.written(), onSelect: () => void duplicate() },
                 { label: 'Discard draft', icon: 'undo', disabled: !editor.dirty(), onSelect: () => void discard() },
                 'separator',
-                { label: 'Delete…', icon: 'trash', danger: true, onSelect: () => setDeleting(true) },
+                { label: 'Delete…', icon: 'trash', danger: true, disabled: !editor.written(), onSelect: () => setDeleting(true) },
               ]}
             />
           )}
@@ -227,7 +227,7 @@ export function WorkflowEditor(props: {
           </Alert>
         </div>
       </Show>
-      <ClaudePanel editor={editor} />
+      <ClaudePanel editor={editor} onError={props.onError} />
       <Tabs tabs={VIEWS} active={view()} onChange={setPicked} label="Views" />
       <div class="workflow-editor-body">
         <Show when={editor.source()}>

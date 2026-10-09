@@ -21,18 +21,25 @@ export type ClaudeWriting =
 
 export type ClaudeWriter = {
   current: Accessor<ClaudeWriting | null>
-  /** Asks Claude to write the workflow afresh from a description, or with `revising`, to change the text being edited. */
-  ask(instruction: string, revising: boolean): void
-  /** Takes Claude's workflow, text and definition, as one step of undo. */
-  apply(): void
+  /** Asks Claude to write a new workflow called `name` from a description, or with `revising`, to change the text being edited. */
+  ask(instruction: string, revising: boolean, name?: string): void
+  /** Takes Claude's workflow, text and definition, as one step of undo. A new workflow's file is written then. */
+  apply(): Promise<void>
   /** Puts Claude's last answer in the text, unapplied, to finish by hand. */
   openInCode(): void
   /** Drops the answer, or stops waiting for one. */
   discard(): void
 }
 
-/** Asks Claude about one workflow file, at `path`, and hands what it wrote to the editor through `change`. */
-export function createClaudeWriter(api: Pick<WorkflowsApi, 'post'>, path: string, editor: { text: Accessor<string>; change(next: Partial<Working>): void }): ClaudeWriter {
+/**
+ * Asks Claude about one workflow file, at `path`, and hands what it wrote to the editor through `change`,
+ * then `applied` once an answer is taken.
+ */
+export function createClaudeWriter(
+  api: Pick<WorkflowsApi, 'post'>,
+  path: string,
+  editor: { text: Accessor<string>; change(next: Partial<Working>): void; applied(): Promise<unknown> | undefined },
+): ClaudeWriter {
   const [current, setCurrent] = createSignal<ClaudeWriting | null>(null)
   let asking: AbortController | null = null
 
@@ -48,21 +55,22 @@ export function createClaudeWriter(api: Pick<WorkflowsApi, 'post'>, path: string
 
   return {
     current,
-    ask(instruction, revising) {
+    ask(instruction, revising, name) {
       settle()
       const mine = (asking = new AbortController())
       setCurrent({ state: 'asking', revising })
-      const body: WriteWithClaude = revising ? { instruction, toml: editor.text() } : { instruction }
+      const body: WriteWithClaude = revising ? { instruction, toml: editor.text() } : { instruction, ...(name ? { name } : {}) }
       api.post<WrittenByClaude>(path, body, { signal: mine.signal }).then(
         (answer) => mine === asking && setCurrent({ state: 'answered', revising, written: answer }),
         (error) => mine === asking && setCurrent({ state: 'failed', revising, message: errorText(error) }),
       )
     },
-    apply() {
+    async apply() {
       const answer = written()
       if (!answer?.definition || answer.problems.length) return
       settle()
       editor.change({ text: answer.toml, applied: answer.toml, definition: answer.definition })
+      await editor.applied()
     },
     openInCode() {
       const answer = written()

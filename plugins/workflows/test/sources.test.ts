@@ -186,6 +186,25 @@ test('a new workflow starts from a valid template under a file name made from it
   expect((await svc.post(sources(worktree), { layer: 'elsewhere', name: 'Tidy' })).status).toBe(400)
 })
 
+test('a preview says what a new workflow’s file would be without writing it, and a new workflow can start from text of its own', async () => {
+  const { svc, worktree, home, write } = await boot()
+  write('review', REVIEW)
+
+  const preview = await svc.post(sources(worktree), { layer: 'user', name: 'Tidy up', preview: true })
+  expect(preview.status).toBe(200)
+  expect(preview.body).toMatchObject({ id: 'user:tidy-up', path: fileOf(home, 'tidy-up'), problems: [], definition: { name: 'Tidy up' } })
+  expect(existsSync(fileOf(home, 'tidy-up'))).toBe(false)
+  expect((await svc.post(sources(worktree), { layer: 'repo', name: 'Review', preview: true })).status).toBe(409)
+  expect((await svc.post(sources(worktree), { layer: 'repo', name: '!!!', preview: true })).status).toBe(400)
+
+  const drafted = REVIEW.replace('name = "Review"', 'name = "Tidy up"')
+  const created = await svc.post(sources(worktree), { layer: 'user', name: 'Tidy up', text: drafted })
+  expect(created.status).toBe(201)
+  expect(created.body).toMatchObject({ id: 'user:tidy-up', text: drafted, definition: { name: 'Tidy up' } })
+  expect(readFileSync(fileOf(home, 'tidy-up'), 'utf8')).toBe(drafted)
+  expect((await svc.post(sources(worktree), { layer: 'user', name: 'Other', text: 42 })).status).toBe(400)
+})
+
 test('delete removes the file, and duplicate copies it to the other layer unless one is there', async () => {
   const { svc, worktree, home, write } = await boot()
   write('review', REVIEW)

@@ -197,8 +197,11 @@ export type WorkflowCheck = { definition: WorkflowDef | null; problems: string[]
 /** `PUT …/workflow-files/:layer/:file`: the text to write, or a definition to write as TOML, over the version at `baseHash`. */
 export type SaveWorkflowSource = { baseHash: string; text?: string; definition?: WorkflowDef }
 
-/** `POST /v1/worktrees/:id/workflow-files`: a new workflow from the template, its file name made from `name`. */
-export type CreateWorkflowSource = { layer: WorkflowLayer; name: string }
+/**
+ * `POST /v1/worktrees/:id/workflow-files`: a new workflow, its file name made from `name`, holding `text`
+ * or else the template. With `preview`, the file it would be comes back and nothing is written.
+ */
+export type CreateWorkflowSource = { layer: WorkflowLayer; name: string; text?: string; preview?: boolean }
 
 /** The body of a save refused because the file changed since its base hash. `current` is null when the file is gone. */
 export type WorkflowChanged = { current: WorkflowSource | null }
@@ -215,8 +218,11 @@ export type WorkflowDraft = SaveWorkflowDraft & { updatedAt: number }
 
 export const MAX_CLAUDE_INSTRUCTION = 4000
 
-/** `POST …/workflow-files/:layer/:file/claude`: what Claude should write. With `toml`, it revises that text; without, it writes the file afresh. */
-export type WriteWithClaude = { instruction: string; toml?: string }
+/**
+ * `POST …/workflow-files/:layer/:file/claude`: what Claude should write. With `toml`, it revises that text;
+ * without, it writes a new workflow called `name`, whose file needn't be written yet.
+ */
+export type WriteWithClaude = { instruction: string; toml?: string; name?: string }
 
 /**
  * What Claude wrote, as its last attempt left it: the TOML, the definition read from it (null when it

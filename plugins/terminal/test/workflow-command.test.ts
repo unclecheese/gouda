@@ -54,8 +54,8 @@ test('commands run in order in the worktree, each producing its exit code and ou
   const detail = await run(svc, worktree, id)
   expect(detail.status).toBe('done')
   expect(detail.steps.map((s) => [s.stepId, s.status, s.structured])).toEqual([
-    ['write', 'done', { exitCode: 0, stdout: `${worktree.path}\n`, stderr: '', truncated: false }],
-    ['read', 'done', { exitCode: 0, stdout: 'hello', stderr: 'warn', truncated: false }],
+    ['write', 'done', { exitCode: 0, passed: true, stdout: `${worktree.path}\n`, stderr: '', truncated: false }],
+    ['read', 'done', { exitCode: 0, passed: true, stdout: 'hello', stderr: 'warn', truncated: false }],
   ])
   expect(detail.steps[0]!.inputs).toEqual({ with: { command: 'printf hello > note.txt; pwd' } })
   expect(detail.steps[0]!.result).toEqual({ durationMs: expect.any(Number) })
@@ -72,9 +72,9 @@ test('a command is rendered from the run’s inputs and the steps before it', as
   expect(detail.status).toBe('done')
   expect(detail.steps.map((s) => [s.stepId, (s.inputs as { with: { command: string } }).with.command])).toEqual([
     ['branch', 'printf %s feature/x'],
-    ['echo', `printf %s '{"exitCode":0,"stdout":"feature/x","stderr":"","truncated":false}'; printf ' %s' 3`],
+    ['echo', `printf %s '{"exitCode":0,"passed":true,"stdout":"feature/x","stderr":"","truncated":false}'; printf ' %s' 3`],
   ])
-  expect(detail.steps[1]!.structured).toMatchObject({ stdout: '{"exitCode":0,"stdout":"feature/x","stderr":"","truncated":false} 3' })
+  expect(detail.steps[1]!.structured).toMatchObject({ stdout: '{"exitCode":0,"passed":true,"stdout":"feature/x","stderr":"","truncated":false} 3' })
 })
 
 test('a non-zero exit fails the step and halts the run', async () => {
@@ -88,7 +88,7 @@ test('a non-zero exit fails the step and halts the run', async () => {
   expect(detail.status).toBe('failed')
   expect(detail.error).toBe("Step 'test': The command exited 2: oops")
   expect(detail.steps.map((s) => [s.stepId, s.status])).toEqual([['test', 'failed'], ['after', 'pending']])
-  expect(detail.steps[0]!.structured).toEqual({ exitCode: 2, stdout: '', stderr: 'oops\n', truncated: false })
+  expect(detail.steps[0]!.structured).toEqual({ exitCode: 2, passed: false, stdout: '', stderr: 'oops\n', truncated: false })
 })
 
 test('with allow failure a non-zero exit is an answer, and the run carries on', async () => {
@@ -101,6 +101,48 @@ test('with allow failure a non-zero exit is an answer, and the run carries on', 
   const detail = await run(svc, worktree, id)
   expect(detail.status).toBe('done')
   expect(detail.steps.map((s) => [s.stepId, s.status, (s.structured as { exitCode: number }).exitCode])).toEqual([['lint', 'done', 3], ['after', 'done', 0]])
+})
+
+test('an if step branches on whether a command passed, read from its declared output', async () => {
+  const { svc, worktree } = await boot()
+  mkdirSync(join(worktree.path, '.gouda', 'workflows'), { recursive: true })
+  writeFileSync(join(worktree.path, '.gouda', 'workflows', 'gate.toml'), `format_version = 1
+name = "gate"
+
+[[steps]]
+id = "lint"
+kind = "terminal:command"
+[steps.with]
+command = "exit 3"
+allowFailure = true
+
+[[steps]]
+id = "passed"
+kind = "if"
+condition = { all = [{ left = { step = "lint", pointer = "/passed" }, op = "eq", right = { literal = true } }, { left = { step = "lint", pointer = "/exitCode" }, op = "eq", right = { literal = 0 } }] }
+[steps.branches]
+true = "ship"
+otherwise = "fix"
+
+[[steps]]
+id = "ship"
+kind = "terminal:command"
+after = ["passed"]
+[steps.with]
+command = "echo ship"
+
+[[steps]]
+id = "fix"
+kind = "terminal:command"
+after = ["passed"]
+[steps.with]
+command = "echo fix"
+`)
+
+  const detail = await run(svc, worktree, 'repo:gate')
+  expect(detail.status).toBe('done')
+  expect(detail.steps.find((s) => s.stepId === 'lint')!.structured).toEqual({ exitCode: 3, passed: false, stdout: '', stderr: '', truncated: false })
+  expect(detail.steps.map((s) => [s.stepId, s.status])).toEqual([['lint', 'done'], ['passed', 'done'], ['ship', 'skipped'], ['fix', 'done']])
 })
 
 test('KEY=value lines join the command’s environment', async () => {

@@ -3,7 +3,7 @@ import type { Session, Worktree } from '@gouda/protocol/domain.ts'
 import { answerRequest } from '@gouda/plugin-agents/client/api.ts'
 import { Transcript } from '@gouda/plugin-agents/client/Transcript.tsx'
 import type { Transcripts } from '@gouda/plugin-agents/client/transcripts.ts'
-import type { LoadedWorkflow, WorkflowRef, WorkflowValue } from '@gouda/plugin-workflows/contract.ts'
+import type { LoadedWorkflow, WorkflowRef, WorkflowSource, WorkflowValue } from '@gouda/plugin-workflows/contract.ts'
 import { startRun } from '@gouda/plugin-workflows/client/api.ts'
 import { workflowCommands } from '@gouda/plugin-workflows/client/commands.ts'
 import { NewWorkflowDialog } from '@gouda/plugin-workflows/client/NewWorkflowDialog.tsx'
@@ -47,12 +47,20 @@ export function openWorkflowRun(app: App, worktreeId: string, runId?: string): v
   showWorkflows(app, worktree)
 }
 
-/** Takes you to a worktree's Workflows tool, with the workflow file open to edit. With `description`, Claude drafts it there. */
-export function editWorkflow(app: App, worktreeId: string, ref: WorkflowRef, description?: string): void {
+/** Takes you to a worktree's Workflows tool, with the workflow file open to edit. */
+export function editWorkflow(app: App, worktreeId: string, ref: WorkflowRef): void {
+  showEditor(app, worktreeId, () => app.workflowEditors.open(worktreeId, ref))
+}
+
+/** Takes you to a worktree's Workflows tool, where Claude drafts a new workflow from `description`. Its file is written once the draft is applied or saved. */
+export function draftWorkflow(app: App, worktreeId: string, unwritten: WorkflowSource, description: string): void {
+  showEditor(app, worktreeId, () => app.workflowEditors.draft(worktreeId, unwritten).claude.ask(description, false, unwritten.definition?.name))
+}
+
+function showEditor(app: App, worktreeId: string, open: () => void): void {
   const worktree = worktreeOf(app, worktreeId)
   if (!worktree) return
-  const editor = app.workflowEditors.open(worktreeId, ref)
-  if (description) editor.claude.ask(description, false)
+  open()
   showWorkflows(app, worktree)
 }
 
@@ -61,7 +69,8 @@ const hostNavigation = (app: App): HostNavigation => ({
   openRun: (worktreeId, runId) => openWorkflowRun(app, worktreeId, runId),
   worktreeName: (worktreeId) => worktreeOf(app, worktreeId)?.name,
   openWorktree: (worktreeId) => openWorktree(app, worktreeId),
-  editWorkflow: (worktreeId, ref, description) => editWorkflow(app, worktreeId, ref, description),
+  editWorkflow: (worktreeId, ref) => editWorkflow(app, worktreeId, ref),
+  draftWorkflow: (worktreeId, unwritten, description) => draftWorkflow(app, worktreeId, unwritten, description),
 })
 
 export function Workflows() {
@@ -146,7 +155,7 @@ export function WorkflowsCommands() {
           <NewWorkflowDialog
             api={app.api}
             worktreeId={worktreeId}
-            onCreated={(source, description) => editWorkflow(app, worktreeId, { layer: source.layer, file: source.file }, description)}
+            onCreated={(source, description) => (description ? draftWorkflow(app, worktreeId, source, description) : editWorkflow(app, worktreeId, { layer: source.layer, file: source.file }))}
             onClose={() => setCreating(null)}
           />
         )}

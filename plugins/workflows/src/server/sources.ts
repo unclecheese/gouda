@@ -1,7 +1,7 @@
 // Workflow files as the editor reads and writes them. Every path is a file name inside one of the two
 // layers' folders, and every write goes to a temp file there first, then renames over the file.
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
@@ -88,15 +88,15 @@ export class WorkflowSources {
     return this.#source(worktree, ref, text)
   }
 
-  /** A new file from the template, named from `name`. */
-  create(worktree: Worktree, layer: WorkflowLayer, name: string): WorkflowSource {
+  /** A new file holding `text`, or else the template, named from `name`. A preview writes nothing. */
+  create(worktree: Worktree, layer: WorkflowLayer, name: string, { text, preview = false }: { text?: string; preview?: boolean } = {}): WorkflowSource {
     const file = workflowFileName(name)
     if (!file) throw badRequest('invalid_name', 'Give the workflow a name with a letter or digit in it.')
     const ref = { layer, file }
     if (existsSync(this.#path(worktree, ref))) throw conflict('workflow_exists', `There’s already a workflow file called ${file}.toml there.`)
-    const text = writeWorkflowToml(template(name.trim()))
-    this.#put(worktree, ref, text)
-    return this.#source(worktree, ref, text)
+    const content = text ?? writeWorkflowToml(template(name.trim()))
+    if (!preview) this.#put(worktree, ref, content)
+    return this.#source(worktree, ref, content)
   }
 
   remove(worktree: Worktree, ref: WorkflowRef): void {
@@ -107,14 +107,12 @@ export class WorkflowSources {
 
   /** Copies the file to the same name in the other layer, unless one is there already. */
   duplicate(worktree: Worktree, ref: WorkflowRef): WorkflowSource {
-    const from = this.#path(worktree, ref)
-    if (!existsSync(from)) throw notFound('Workflow file')
+    const text = this.#text(worktree, ref)
+    if (text == null) throw notFound('Workflow file')
     const copy = { layer: otherLayer(ref.layer), file: ref.file }
-    const to = this.#path(worktree, copy)
-    if (existsSync(to)) throw conflict('workflow_exists', `There’s already a workflow file called ${ref.file}.toml there.`)
-    mkdirSync(workflowsDir(this.#base(worktree, copy.layer)), { recursive: true })
-    copyFileSync(from, to)
-    return this.read(worktree, copy)
+    if (existsSync(this.#path(worktree, copy))) throw conflict('workflow_exists', `There’s already a workflow file called ${ref.file}.toml there.`)
+    this.#put(worktree, copy, text)
+    return this.#source(worktree, copy, text)
   }
 
   #base(worktree: Worktree, layer: WorkflowLayer): string {
@@ -138,8 +136,13 @@ export class WorkflowSources {
     const path = this.#path(worktree, ref)
     mkdirSync(workflowsDir(this.#base(worktree, ref.layer)), { recursive: true })
     const temp = `${path}.${process.pid}.${Date.now()}.tmp`
-    writeFileSync(temp, text)
-    renameSync(temp, path)
+    try {
+      writeFileSync(temp, text)
+      renameSync(temp, path)
+    } catch (error) {
+      rmSync(temp, { force: true })
+      throw error
+    }
   }
 
   #write(definition: WorkflowDef): string {

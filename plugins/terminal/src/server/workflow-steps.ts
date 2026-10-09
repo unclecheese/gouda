@@ -37,6 +37,19 @@ const validateCommand: StepValidator = (step, { label }) => {
   return parseEnvLines(config.env).problems.map((problem) => `${label} env: ${problem}`)
 }
 
+/** What a command hands on, so a later step can bind to whether it passed rather than ask an agent. */
+const COMMAND_OUTPUT_SCHEMA = {
+  type: 'object',
+  properties: {
+    exitCode: { type: 'integer' },
+    passed: { type: 'boolean' },
+    stdout: { type: 'string' },
+    stderr: { type: 'string' },
+    truncated: { type: 'boolean' },
+  },
+  required: ['exitCode', 'passed', 'stdout', 'stderr', 'truncated'],
+}
+
 export type CommandStepServices = { worktrees: WorktreeStore; env: NodeJS.ProcessEnv }
 
 /** `terminal:command`: one shell command in the worktree, streamed and captured. `services` is null until the plugin inits. */
@@ -53,7 +66,10 @@ export function commandStep(services: () => CommandStepServices | null): StepKin
         { id: 'allowFailure', label: 'Allow failure', type: 'boolean', hint: 'A non-zero exit becomes an answer the next step can read, not a failed run.' },
         { id: 'env', label: 'Environment', type: 'textarea', hint: 'One KEY=value per line, added to the environment. Never put a secret here: a workflow file is committed.' },
       ],
-      output: { description: 'The exit code, stdout and stderr, and whether the output was cut short.' },
+      output: {
+        description: 'The exit code, whether it passed (exited 0), stdout and stderr, and whether the output was cut short. With allow failure, an if step can branch on passed.',
+        schema: COMMAND_OUTPUT_SCHEMA,
+      },
     },
     validate: validateCommand,
     handler: async (ctx) => {
@@ -79,7 +95,7 @@ export function commandStep(services: () => CommandStepServices | null): StepKin
         onStdout: (text) => ctx.emit({ at: Date.now(), event: { type: 'stdout', text } }),
         onStderr: (text) => ctx.emit({ at: Date.now(), event: { type: 'stderr', text } }),
       })
-      const structured = { exitCode: result.code, stdout: result.stdout, stderr: result.stderr, truncated: result.truncated }
+      const structured = { exitCode: result.code, passed: result.code === 0, stdout: result.stdout, stderr: result.stderr, truncated: result.truncated }
       const data = { result: { durationMs: Date.now() - started }, structured }
       if (result.aborted) return cancelledOutcome
       if (result.timedOut) return { status: 'failed', error: `The command did not finish within ${timeoutMs}ms.`, ...data }
