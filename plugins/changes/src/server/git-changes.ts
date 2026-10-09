@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { exec } from '@gouda/server/exec.ts'
+import { remoteFailure } from '@gouda/server/git.ts'
 import { badRequest, conflict } from '@gouda/server/http.ts'
 import type { ChangedFile, FileStatus } from '../contract/changes.ts'
 
@@ -8,11 +9,38 @@ const UNTRACKED_COUNT_LIMIT = 2 * 1024 * 1024
 
 const CODES: Record<string, FileStatus> = { M: 'modified', T: 'modified', A: 'added', D: 'deleted', R: 'renamed', C: 'added' }
 
+/** Why a git command failed, as a code the routes turn into what the user reads. */
+export type GitFailureCode = 'pull_not_fast_forward' | 'pull_conflict' | 'no_remote' | 'no_upstream' | 'auth' | 'timeout' | 'git_failed'
+
+export class GitFailure extends Error {
+  readonly code: GitFailureCode
+  readonly stderr: string
+  /** The command talked to a remote. */
+  readonly network: boolean
+
+  constructor(code: GitFailureCode, stderr = '', network = false) {
+    super(`git failed: ${code}`)
+    this.code = code
+    this.stderr = stderr
+    this.network = network
+  }
+}
+
+/** How long a git command may run: one that stays in the worktree, and one that talks to a remote. */
+export type GitTimeouts = { localMs: number; networkMs: number }
+
+const TIMEOUTS: GitTimeouts = { localMs: 30_000, networkMs: 120_000 }
+
+/** `ok` is the exit codes that succeed, or null for any. `network` is for a command that talks to a remote, and `slow` for one that may run as long. */
+type GitOptions = { ok?: number[] | null; network?: boolean; slow?: boolean }
+
 export class GitChanges {
   readonly #env: NodeJS.ProcessEnv
+  readonly #timeouts: GitTimeouts
 
-  constructor(env: NodeJS.ProcessEnv) {
+  constructor(env: NodeJS.ProcessEnv, timeouts: Partial<GitTimeouts> = {}) {
     this.#env = { ...env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' }
+    this.#timeouts = { ...TIMEOUTS, ...timeouts }
   }
 
   async list(root: string): Promise<ChangedFile[]> {
@@ -33,7 +61,7 @@ export class GitChanges {
   async diff(root: string, path: string, staged: boolean): Promise<string> {
     const safe = safePath(root, path)
     if (!staged && (await this.#isUntracked(root, safe))) {
-      return (await this.#git(root, ['diff', '--no-index', '--no-color', '--', '/dev/null', safe], [0, 1])).stdout
+      return (await this.#git(root, ['diff', '--no-index', '--no-color', '--', '/dev/null', safe], { ok: [0, 1] })).stdout
     }
     const args = staged ? ['diff', '--cached', '--no-color', '--', safe] : ['diff', '--no-color', '--', safe]
     return (await this.#git(root, args)).stdout
@@ -45,7 +73,7 @@ export class GitChanges {
 
   async unstage(root: string, paths: string[]): Promise<void> {
     const safe = safePaths(root, paths)
-    if (await this.#hasHead(root)) await this.#git(root, ['reset', '-q', 'HEAD', '--', ...safe], [0, 1])
+    if (await this.#hasHead(root)) await this.#git(root, ['reset', '-q', 'HEAD', '--', ...safe], { ok: [0, 1] })
     else await this.#git(root, ['rm', '-q', '--cached', '-r', '--', ...safe])
   }
 
@@ -53,11 +81,28 @@ export class GitChanges {
     const text = message.trim()
     if (!text) throw badRequest('message_required', 'A commit needs a message.')
     if (all) await this.#git(root, ['add', '-A'])
-    const nothingStaged = (await this.#git(root, ['diff', '--cached', '--quiet'], [0, 1])).code === 0
+    const nothingStaged = (await this.#git(root, ['diff', '--cached', '--quiet'], { ok: [0, 1] })).code === 0
     if (nothingStaged) throw conflict('nothing_staged', 'Nothing is staged to commit.')
-    const result = await this.#git(root, ['commit', '-q', '-m', text], null)
+    // Hooks run, and can take as long as a remote does.
+    const result = await this.#git(root, ['commit', '-q', '-m', text], { ok: null, slow: true })
     if (result.code !== 0) throw conflict('commit_failed', (result.stderr || result.stdout).trim() || 'git commit failed.')
     return (await this.#git(root, ['rev-parse', 'HEAD'])).stdout.trim()
+  }
+
+  /** Brings origin's branches up to date. */
+  async fetch(root: string): Promise<void> {
+    if ((await this.#git(root, ['remote', 'get-url', 'origin'], { ok: null })).code !== 0) throw new GitFailure('no_remote')
+    await this.#git(root, ['fetch', '--quiet', 'origin'], { network: true })
+  }
+
+  /** Fetches, then fast-forwards the branch to origin's copy of it, which is where a push sends it, whatever it tracks. */
+  async pull(root: string): Promise<void> {
+    const branch = (await this.#git(root, ['symbolic-ref', '--quiet', '--short', 'HEAD'], { ok: null })).stdout.trim()
+    if (!branch) throw new GitFailure('git_failed', 'HEAD is detached, so there is no branch to pull into.')
+    await this.fetch(root)
+    const theirs = `refs/remotes/origin/${branch}`
+    if ((await this.#git(root, ['rev-parse', '--verify', '--quiet', theirs], { ok: null })).code !== 0) throw new GitFailure('no_upstream')
+    await this.#git(root, ['merge', '--ff-only', '--quiet', theirs])
   }
 
   async #numstat(root: string): Promise<Map<string, { additions: number; deletions: number }>> {
@@ -73,18 +118,27 @@ export class GitChanges {
   }
 
   async #isUntracked(root: string, path: string): Promise<boolean> {
-    return (await this.#git(root, ['ls-files', '--error-unmatch', '--', path], null)).code !== 0
+    return (await this.#git(root, ['ls-files', '--error-unmatch', '--', path], { ok: null })).code !== 0
   }
 
   async #hasHead(root: string): Promise<boolean> {
-    return (await this.#git(root, ['rev-parse', '--verify', '--quiet', 'HEAD'], null)).code === 0
+    return (await this.#git(root, ['rev-parse', '--verify', '--quiet', 'HEAD'], { ok: null })).code === 0
   }
 
-  async #git(root: string, args: string[], okCodes: number[] | null = [0]) {
-    const result = await exec('git', args, { cwd: root, env: this.#env })
-    if (okCodes && !okCodes.includes(result.code)) throw conflict('git_failed', result.stderr.trim() || `git ${args[0]} failed.`)
+  /** Runs git, failing with a `GitFailure` on a timeout or an exit code outside `ok`. */
+  async #git(root: string, args: string[], { ok = [0], network = false, slow = false }: GitOptions = {}) {
+    const timeoutMs = network || slow ? this.#timeouts.networkMs : this.#timeouts.localMs
+    const result = await exec('git', args, { cwd: root, env: this.#env, timeoutMs })
+    if (result.timedOut) throw new GitFailure('timeout', result.stderr, network)
+    if (ok && !ok.includes(result.code)) throw new GitFailure(failureCode(result.stderr, network), result.stderr.trim() || `git ${args[0]} failed.`, network)
     return result
   }
+}
+
+function failureCode(stderr: string, network: boolean): GitFailureCode {
+  if (/Not possible to fast-forward|Diverging branches can't be fast-forwarded/i.test(stderr)) return 'pull_not_fast_forward'
+  if (/would be overwritten by merge|untracked working tree files would be (overwritten|removed)/i.test(stderr)) return 'pull_conflict'
+  return (network && remoteFailure(stderr)) || 'git_failed'
 }
 
 export function parseStatus(out: string): ChangedFile[] {

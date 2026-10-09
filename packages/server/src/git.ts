@@ -25,12 +25,17 @@ export class PushError extends Error {
   }
 }
 
-/** Why a `git push` failed, read from its stderr, when it's a reason the user can act on. */
-function pushFailure(stderr: string): PushFailure | null {
-  if (/! \[(remote )?rejected\]|non-fast-forward|fetch first|Updates were rejected/i.test(stderr)) return 'rejected'
+/** Why a command that talks to a remote couldn't reach it, read from its stderr: there's no such remote, or it refused the credentials. */
+export function remoteFailure(stderr: string): 'no_remote' | 'auth' | null {
   if (/does not appear to be a git repository|No configured push destination|No such remote/i.test(stderr)) return 'no_remote'
   if (/Authentication failed|could not read (Username|Password)|Permission denied|Host key verification failed|returned error: 40[13]/i.test(stderr)) return 'auth'
   return null
+}
+
+/** Why a `git push` failed, read from its stderr, when it's a reason the user can act on. */
+function pushFailure(stderr: string): PushFailure | null {
+  if (/! \[(remote )?rejected\]|non-fast-forward|fetch first|Updates were rejected/i.test(stderr)) return 'rejected'
+  return remoteFailure(stderr)
 }
 
 export class Git {

@@ -1,12 +1,19 @@
 import { execFile, spawn } from 'node:child_process'
 
-export type ExecResult = { stdout: string; stderr: string; code: number }
+export type ExecResult = {
+  stdout: string
+  stderr: string
+  code: number
+  /** The command ran past `timeoutMs` and was stopped. */
+  timedOut: boolean
+}
 
 export function exec(file: string, args: string[], options: { cwd: string; env?: NodeJS.ProcessEnv; timeoutMs?: number }): Promise<ExecResult> {
   return new Promise((resolve) => {
     execFile(file, args, { cwd: options.cwd, env: options.env, timeout: options.timeoutMs ?? 60_000, maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) => {
       const code = error ? (typeof (error as { code?: unknown }).code === 'number' ? (error as { code: number }).code : 1) : 0
-      resolve({ stdout: String(stdout), stderr: String(stderr) || (error && !stderr ? error.message : ''), code })
+      const timedOut = error?.killed === true && typeof (error as { code?: unknown }).code !== 'string'
+      resolve({ stdout: String(stdout), stderr: String(stderr) || (error && !stderr ? error.message : ''), code, timedOut })
     })
   })
 }

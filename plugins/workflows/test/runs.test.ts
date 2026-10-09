@@ -1,10 +1,11 @@
 import { expect, test } from 'vitest'
 import type { Project, Worktree } from '@gouda/protocol/domain.ts'
+import { changesPlugin } from '@gouda/plugin-changes/server/plugin.ts'
 import { addProject, createWorktree } from '@gouda/server/test/helpers.ts'
 import { initRepo } from '@gouda/server/test/repos.ts'
 import type { WorkflowCatalog, WorkflowListing, WorkflowRun, WorkflowRunDetail } from '../src/contract.ts'
 import { workflowsPlugin } from '../src/server/plugin.ts'
-import { boot, flow, scripted, scriptedKind } from './support.ts'
+import { boot, flow, scripted, scriptedKind, stepIs } from './support.ts'
 
 test('a run executes its steps one after another, each seeing the one before', async () => {
   const { worktree, log, write, start, read, settled } = await boot()
@@ -221,4 +222,19 @@ test('a contribution is refused without a plugin prefix, twice, or with an incom
   workflows.register('test:scripted', kind)
   expect(() => workflows.register('test:scripted', kind)).toThrow("Step kind 'test:scripted' is already registered.")
   expect(() => workflows.register('test:bare', { ...kind, describe: { ...kind.describe, label: '' } })).toThrow('describe.label is required')
+})
+
+test('a live run makes its worktree busy, so a pull there asks first', async () => {
+  const { svc, worktree, write, start, until, settled } = await boot({ plugins: (workflows) => [changesPlugin({ busy: [workflows.busy] })] })
+  write('wait', flow('Wait', scripted('wait', 'hang = true')))
+  const runId = await start('repo:wait')
+  await until(runId, stepIs('wait', 'running'))
+
+  const busy = await svc.post(`/v1/worktrees/${worktree.id}/changes/pull`)
+  expect(busy.status).toBe(409)
+  expect(busy.body).toEqual({ error: 'worktree_busy', message: 'A workflow run is working in this worktree.' })
+
+  await svc.post(`/v1/workflow-runs/${runId}/cancel`)
+  await settled(runId)
+  expect((await svc.post(`/v1/worktrees/${worktree.id}/changes/pull`)).body).toMatchObject({ error: 'no_remote' })
 })
