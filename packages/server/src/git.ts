@@ -11,6 +11,34 @@ export class GitError extends Error {
   }
 }
 
+export type PushFailure = 'rejected' | 'no_remote' | 'auth'
+
+const PUSH_MESSAGES: Record<PushFailure, string> = {
+  rejected: "The remote has commits this branch doesn't. Pull them in, then push again.",
+  no_remote: 'This repository has no remote to push to. Add one named origin, then push again.',
+  auth: "Git couldn't sign in to the remote. Check your git credentials, then push again.",
+}
+
+/** A push that failed for a reason the user can act on. Anything else fails as a `GitError`. */
+export class PushError extends Error {
+  readonly reason: PushFailure
+  readonly stderr: string
+
+  constructor(reason: PushFailure, stderr = '') {
+    super(PUSH_MESSAGES[reason])
+    this.reason = reason
+    this.stderr = stderr
+  }
+}
+
+/** Why a `git push` failed, read from its stderr, when it's a reason the user can act on. */
+function pushFailure(stderr: string): PushFailure | null {
+  if (/! \[rejected\]|non-fast-forward|fetch first|Updates were rejected/i.test(stderr)) return 'rejected'
+  if (/does not appear to be a git repository|No configured push destination|No such remote/i.test(stderr)) return 'no_remote'
+  if (/Authentication failed|could not read (Username|Password)|Permission denied|Host key verification failed|returned error: 40[13]/i.test(stderr)) return 'auth'
+  return null
+}
+
 export class Git {
   readonly #env: NodeJS.ProcessEnv
 
@@ -80,6 +108,17 @@ export class Git {
 
   async worktrees(cwd: string): Promise<DiscoveredWorktree[]> {
     return parseWorktreeList((await this.tryRun(cwd, ['worktree', 'list', '--porcelain'])) ?? '')
+  }
+
+  /** Pushes the current branch with the user's own credentials, setting its upstream on origin when it has none. */
+  async push(cwd: string): Promise<void> {
+    const upstream = await this.tryRun(cwd, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'])
+    if (!upstream && !(await this.remoteUrl(cwd))) throw new PushError('no_remote')
+    const args = upstream ? ['push'] : ['push', '--set-upstream', 'origin', 'HEAD']
+    const result = await exec('git', args, { cwd, env: this.#env, timeoutMs: 120_000 })
+    if (result.code === 0) return
+    const reason = pushFailure(result.stderr)
+    throw reason ? new PushError(reason, result.stderr) : new GitError(args, result.stderr)
   }
 
   async status(cwd: string): Promise<GitStatus> {
