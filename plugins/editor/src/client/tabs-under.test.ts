@@ -1,13 +1,13 @@
 import { expect, test } from 'vitest'
-import { closeTabsUnder, isUnder, type OpenTabs } from './tabs.ts'
+import { closeTabsUnder, under, type OpenTabs } from './tabs.ts'
 
 const tabs = (active: string | null, ...paths: string[]): OpenTabs => ({ files: paths.map((path) => ({ path, ephemeral: path.endsWith('.md') })), active })
 
 test('a path is under itself and its folders, not under a sibling sharing a prefix', () => {
-  expect(isUnder('src/a.ts', 'src/a.ts')).toBe(true)
-  expect(isUnder('src/lib/a.ts', 'src')).toBe(true)
-  expect(isUnder('src-old/a.ts', 'src')).toBe(false)
-  expect(isUnder('src', 'src/lib')).toBe(false)
+  expect(under('src/a.ts', 'src/a.ts')).toBe(true)
+  expect(under('src/lib/a.ts', 'src')).toBe(true)
+  expect(under('src-old/a.ts', 'src')).toBe(false)
+  expect(under('src', 'src/lib')).toBe(false)
 })
 
 test('closing tabs under a folder keeps the rest in order, with their preview state', () => {

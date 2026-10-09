@@ -268,6 +268,7 @@ export type DocumentPool = {
   close(key: string): Promise<void>
   /** Drops a document without saving it, and it never saves again. */
   forget(key: string): void
+  keys(): string[]
   /** Saves every dirty document. */
   flushAll(): Promise<void>
 }
@@ -289,6 +290,7 @@ export function createDocumentPool(): DocumentPool {
       documents.get(key)?.forget()
       documents.delete(key)
     },
+    keys: () => [...documents.keys()],
     async flushAll() {
       await Promise.all([...documents.values()].map((document) => document.flush()))
     },
