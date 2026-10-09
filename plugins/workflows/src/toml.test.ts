@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { WorkflowDef } from './contract.ts'
-import { parseWorkflowToml, writeWorkflowToml } from './toml.ts'
+import { hasTomlComments, parseWorkflowToml, writeWorkflowToml } from './toml.ts'
 
 // The writer's contract is a round trip: whatever the parser read out of a file, writing it and
 // reading it again gives the same definition back, and writing that gives the same text.
@@ -492,4 +492,13 @@ flags = [true, false]
     expect(() => writeWorkflowToml({ formatVersion: 1, name: 'n', steps: [{ id: 'a', name: 'a', kind: 'if', condition: { left: { literal: null }, op: 'missing' } }] }))
       .toThrow('TOML can’t hold null')
   })
+})
+
+it('finds a comment only outside strings', () => {
+  expect(hasTomlComments('name = "a"\n# why\n')).toBe(true)
+  expect(hasTomlComments('name = "a" # why\n')).toBe(true)
+  expect(hasTomlComments('name = "#1 \\" # still a string"\nid = \'#\'\n')).toBe(false)
+  expect(hasTomlComments('prompt = """\n# a heading\n"""\nsql = \'\'\'\n# too\n\'\'\'\n')).toBe(false)
+  expect(hasTomlComments('prompt = """\n# a heading\n"""  # but this\n')).toBe(true)
+  expect(hasTomlComments(writeWorkflowToml({ formatVersion: 1, name: '#1', steps: [{ id: 'a', name: 'a', kind: 'agent', prompt: '# Plan\n${inputs.x}' }] }))).toBe(false)
 })

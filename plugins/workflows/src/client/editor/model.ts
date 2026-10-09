@@ -2,7 +2,9 @@ import { batch, createSignal, type Accessor, type Setter } from 'solid-js'
 import { ApiError } from '@gouda/ui/errors.ts'
 import type { SaveWorkflowDraft, WorkflowChanged, WorkflowCheck, WorkflowDef, WorkflowDraft, WorkflowRef, WorkflowSource } from '../../contract.ts'
 import { mergeWorkflow } from '../../merge.ts'
+import { hasTomlComments, writeWorkflowToml } from '../../toml.ts'
 import { errorText, type WorkflowsApi } from '../api.ts'
+import type { Selection } from './draft.ts'
 
 export const refId = (ref: WorkflowRef): string => `${ref.layer}:${ref.file}`
 
@@ -62,6 +64,15 @@ export type WorkflowEditor = {
    * within `FOLD_MS` of it, joins that step instead, so a burst of typing undoes at once.
    */
   change(next: Partial<Working>, fold?: string): void
+  /** A visual edit: the definition, with the text written afresh from it. Throws when TOML can't hold it. */
+  editDefinition(next: WorkflowDef, fold?: string): void
+  /** What the Outline has selected, which the inspector shows. */
+  selection: Accessor<Selection>
+  select(selection: Selection): void
+  /** Whether saving now would lose the file's comments to the Outline's edits, and nobody has yet said that's fine for this file. */
+  dropsComments(): boolean
+  /** Lets this file's saves lose its comments without asking again. */
+  allowDroppingComments(): void
   /** Reads the file, and restores its draft if it has one. */
   load(): Promise<void>
   /** Typing in the TOML. */
@@ -102,6 +113,8 @@ export function createWorkflowEditor(api: WorkflowsApi, worktreeId: string, ref:
   const [draftError, setDraftError] = createSignal<string | null>(null)
   const [gone, setGone] = createSignal(false)
   const [busy, setBusy] = createSignal(false)
+  const [selection, setSelection] = createSignal<Selection>({ kind: 'settings' })
+  let commentsAllowed = false
   let checkTimer: ReturnType<typeof setTimeout> | undefined
   let draftTimer: ReturnType<typeof setTimeout> | undefined
   let checks = 0
@@ -269,6 +282,22 @@ export function createWorkflowEditor(api: WorkflowsApi, worktreeId: string, ref:
     undo: () => travel(past, setPast, setFuture),
     redo: () => travel(future, setFuture, setPast),
     change,
+    editDefinition(next, fold) {
+      const written = writeWorkflowToml(next)
+      change({ definition: next, text: written, applied: written }, fold)
+    },
+    selection,
+    select: setSelection,
+    dropsComments: () => {
+      const file = source()
+      const definition = working().definition
+      if (commentsAllowed || !file || !definition || !hasTomlComments(file.text) || hasTomlComments(text())) return false
+      // Text the Outline wrote. Comments taken out in the Code view were taken out on purpose.
+      return text() === applied() && text() === writeWorkflowToml(definition)
+    },
+    allowDroppingComments() {
+      commentsAllowed = true
+    },
     async load() {
       try {
         const [file, draft] = await Promise.all([api.get<WorkflowSource>(path), api.get<WorkflowDraft | null>(draftPath)])

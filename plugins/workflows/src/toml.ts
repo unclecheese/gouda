@@ -280,6 +280,24 @@ const tomlStep = (step: WorkflowStepDef): Fields => ({
   schema_json: asJson(step.schema),
 })
 
+/** Whether the text has a `#` comment anywhere outside a string, which writing a definition afresh would lose. */
+export function hasTomlComments(text: string): boolean {
+  let at = 0
+  while (at < text.length) {
+    const char = text[at]!
+    if (char === '#') return true
+    if (char !== '"' && char !== "'") {
+      at++
+      continue
+    }
+    const close = text.startsWith(char.repeat(3), at) ? char.repeat(3) : char
+    at += close.length
+    while (at < text.length && !text.startsWith(close, at) && (close.length === 3 || text[at] !== '\n')) at += char === '"' && text[at] === '\\' ? 2 : 1
+    at += close.length
+  }
+  return false
+}
+
 /** The definition as the text of a `.gouda/workflows/*.toml` file, ending in a newline. */
 export function writeWorkflowToml(def: WorkflowDef): string {
   const budget = tomlBudget(def.budget)
