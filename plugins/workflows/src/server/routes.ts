@@ -1,10 +1,13 @@
-import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
+import type { ClaudeGenerator } from '@gouda/server/claude.ts'
+import { badRequest, conflict, HttpError, notFound } from '@gouda/server/http.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
 import type { Worktree } from '@gouda/protocol/domain.ts'
+import { messageOf } from '@gouda/ui/errors.ts'
 import type { CreateWorkflowSource, SaveWorkflowDraft, SaveWorkflowSource, StartWorkflowRun, WorkflowGateAnswer, WorkflowLayer, WorkflowListing } from '../contract.ts'
+import { requestPrompt, systemPrompt, writeInput, writeWithClaude } from './claude.ts'
 import { resolveWorkflowInputs, WorkflowValidationError } from './definition.ts'
 import { draftBody, type DraftStore } from './drafts.ts'
-import { loadWorkflowFiles } from './files.ts'
+import { loadWorkflowFiles, readWorkflowFiles } from './files.ts'
 import { unavailableSteps, validationCatalog, workflowCatalog, type StepKindEntry } from './kinds.ts'
 import { otherLayer, WorkflowSources, workflowRef } from './sources.ts'
 import { workflowTree } from './tree.ts'
@@ -18,9 +21,11 @@ export type WorkflowRoutesOptions = {
   runner: WorkflowRunner
   drafts: DraftStore
   home: string
+  /** Asks Claude to write a workflow. */
+  claude: ClaudeGenerator
 }
 
-export function workflowRoutes(ctx: ServiceContext, { kinds, runner, drafts, home }: WorkflowRoutesOptions): void {
+export function workflowRoutes(ctx: ServiceContext, { kinds, runner, drafts, home, claude }: WorkflowRoutesOptions): void {
   const { app } = ctx
   const listing = (path: string): WorkflowListing => loadWorkflowFiles(path, home, validationCatalog(kinds))
 
@@ -77,6 +82,27 @@ export function workflowRoutes(ctx: ServiceContext, { kinds, runner, drafts, hom
     drafts.remove(worktree.id, ref)
     wrote(worktree, ref.layer)
     return c.body(null, 204)
+  })
+
+  // Claude writes the file afresh, or revises the TOML it's sent. Nothing is written: the editor shows the answer to apply or discard.
+  app.post(`${files}/:layer/:file/claude`, async (c) => {
+    const ref = refOf(c)
+    const worktree = ctx.worktrees.get(c.req.param('id'))
+    const { instruction, toml } = writeInput(await c.req.json().catch(() => ({})))
+    const name = toml == null ? sources.read(worktree, ref).definition?.name : undefined
+    const others = readWorkflowFiles(worktree.path, home, validationCatalog(kinds)).workflows.filter((workflow) => workflow.id !== `${ref.layer}:${ref.file}`)
+    try {
+      return c.json(await writeWithClaude({
+        generate: claude,
+        check: (text) => sources.check(worktree, ref, { text }),
+        system: systemPrompt(workflowCatalog(kinds).kinds, others),
+        prompt: requestPrompt(instruction, toml, name),
+        cwd: worktree.path,
+        signal: c.req.raw.signal,
+      }))
+    } catch (error) {
+      throw new HttpError(502, 'claude_failed', messageOf(error, "Claude couldn't answer."))
+    }
   })
 
   app.get(`${files}/:layer/:file/draft`, (c) => {
