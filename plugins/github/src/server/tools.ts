@@ -5,12 +5,19 @@ import type { Comment, PullDetail, PullFile, PullFiles, Review, Thread } from '.
 import { checksReport, count } from './checks.ts'
 import { plainText } from './context.ts'
 import type { WorktreePull } from './pulls.ts'
+import type { PullWrites } from './writes.ts'
+
+type Place = { path: string | null; line: number | null }
 
 /** The worktree's pull request, read fresh from GitHub (the mirror answers when it can't be reached), or null when it has none. */
 export type PullAccess = {
   pullDetail(worktreeId: string): Promise<WorktreePull<PullDetail> | null>
   /** The files it changes, with their patches. */
   pullFiles(worktreeId: string): Promise<WorktreePull<PullFiles> | null>
+  /** What Gouda posts to pull requests as the user. */
+  writes(): PullWrites
+  /** Where a review thread sits, for its row, or null before Gouda has read it. */
+  threadPlace(threadId: string): Place | null
 }
 
 const NO_PULL = 'No pull request is linked to this worktree.'
@@ -24,15 +31,19 @@ const FAILURES: Record<string, string> = {
   pull_not_found: "GitHub can't find this worktree's pull request.",
 }
 
-/** Reads the worktree's pull request, telling Claude in a sentence when GitHub can't. */
-async function reading<T>(read: () => Promise<T>): Promise<T> {
+const WRITE_FAILURES: Record<string, string> = { ...FAILURES, forbidden: "Gouda's GitHub account can't post to this repository." }
+
+/** Asks GitHub, telling Claude in a sentence when it can't. */
+const asking = (failures: Record<string, string>) => async <T>(ask: () => Promise<T>): Promise<T> => {
   try {
-    return await read()
+    return await ask()
   } catch (error) {
-    if (error instanceof HttpError) throw new ToolError(FAILURES[error.code] ?? error.message)
+    if (error instanceof HttpError) throw new ToolError(failures[error.code] ?? error.message)
     throw error
   }
 }
+const reading = asking(FAILURES)
+const writing = asking(WRITE_FAILURES)
 
 const words = (code: string) => code.toLowerCase().replaceAll('_', ' ')
 const indent = (text: string, by: string) => text.split('\n').map((line, i) => (i === 0 || !line ? line : `${by}${line}`)).join('\n')
@@ -58,8 +69,10 @@ const reviewLine = ({ author, state, body }: Review) => {
   return `- ${author ?? 'ghost'}, ${words(state ?? 'commented')}${text ? `: ${indent(text, '  ')}` : ''}`
 }
 
-const threadLines = ({ path, line, comments }: Thread) =>
-  [`- ${path ?? 'the pull request'}${line != null ? `:${line}` : ''}`, ...comments.map((c) => `  ${c.author ?? 'ghost'}: ${indent(said(c.body), '    ')}`)].join('\n')
+const at = ({ path, line }: Place) => `${path ?? 'the pull request'}${line != null ? `:${line}` : ''}`
+
+const threadLines = (thread: Thread) =>
+  [`- ${at(thread)} (thread ${thread.threadId})`, ...thread.comments.map((c) => `  ${c.author ?? 'ghost'} (comment ${c.id}): ${indent(said(c.body), '    ')}`)].join('\n')
 
 const commentLine = ({ author, body }: Comment) => `- ${author ?? 'ghost'}: ${indent(said(body), '  ')}`
 
@@ -79,6 +92,12 @@ function reviewComments({ number, reviews, threads, comments }: WorktreePull<Pul
     comments.length ? `Conversation:\n${comments.map(commentLine).join('\n')}` : '',
   ]
   return [`Review comments on pull request #${number}.`, ...sections.filter(Boolean)].join('\n\n')
+}
+
+function threadOf({ number, threads }: WorktreePull<PullDetail>, threadId: string): Thread {
+  const thread = threads.find((t) => t.threadId === threadId)
+  if (!thread) throw new ToolError(`Pull request #${number} has no review thread ${threadId}. pr_review_comments lists its threads' ids.`)
+  return thread
 }
 
 const changes = (file: PullFile) => `${file.status ?? 'changed'}, +${file.additions ?? 0} -${file.deletions ?? 0}`
@@ -124,7 +143,7 @@ export const pullRequestTools = (github: PullAccess): AgentTool[] => [
   }),
   agentTool({
     name: 'pr_review_comments',
-    description: "What reviewers said about the current worktree's pull request: submitted reviews, inline comment threads with file and line, and conversation comments. Open threads only unless you ask for resolved ones.",
+    description: "What reviewers said about the current worktree's pull request: submitted reviews, inline comment threads with file, line and ids, and conversation comments. Open threads only unless you ask for resolved ones. pr_reply and pr_resolve_thread take a thread's id.",
     input: z.object({ includeResolved: z.boolean().optional().describe('Include threads a reviewer has marked resolved (default: false).') }),
     risk: 'read',
     row: () => ({ verb: 'read', subject: 'review comments' }),
@@ -143,6 +162,61 @@ export const pullRequestTools = (github: PullAccess): AgentTool[] => [
       const pull = await reading(() => github.pullFiles(worktreeId))
       if (!pull) return NO_PULL
       return path ? filePatch(pull, path) : changedFiles(pull)
+    },
+  }),
+  agentTool({
+    name: 'pr_reply',
+    description: "Replies to a review thread on the current worktree's pull request, posting publicly as the user. Take the thread's id from pr_review_comments. The user is asked first.",
+    input: z.object({
+      threadId: z.string().min(1).describe("The thread's id, from pr_review_comments."),
+      body: z.string().trim().min(1).describe('The reply, in GitHub Markdown.'),
+    }),
+    risk: 'write',
+    approval: 'ask',
+    row: ({ threadId }) => {
+      const place = github.threadPlace(threadId)
+      return { verb: 'replied', subject: place?.path ? `on ${at(place)}` : 'on a thread' }
+    },
+    handler: async ({ threadId, body }, { worktreeId }) => {
+      const pull = await reading(() => github.pullDetail(worktreeId))
+      if (!pull) return NO_PULL
+      const thread = threadOf(pull, threadId)
+      const commentId = thread.comments.find((c) => c.databaseId != null)?.databaseId
+      if (commentId == null) throw new ToolError("GitHub hasn't said which comments this thread holds yet. Try again shortly.")
+      await writing(() => github.writes().reply(pull, commentId, body))
+      return `Replied on ${at(thread)} in pull request #${pull.number}.`
+    },
+  }),
+  agentTool({
+    name: 'pr_resolve_thread',
+    description: "Marks a review thread on the current worktree's pull request resolved, as the user. Take the thread's id from pr_review_comments. The user is asked first.",
+    input: z.object({ threadId: z.string().min(1).describe("The thread's id, from pr_review_comments.") }),
+    risk: 'write',
+    approval: 'ask',
+    row: ({ threadId }) => {
+      const place = github.threadPlace(threadId)
+      return { verb: 'resolved', subject: place?.path ? `a thread on ${place.path}` : 'a thread' }
+    },
+    handler: async ({ threadId }, { worktreeId }) => {
+      const pull = await reading(() => github.pullDetail(worktreeId))
+      if (!pull) return NO_PULL
+      const thread = threadOf(pull, threadId)
+      await writing(() => github.writes().resolve(pull, thread.threadId, true))
+      return `Resolved the thread on ${at(thread)} in pull request #${pull.number}.`
+    },
+  }),
+  agentTool({
+    name: 'pr_comment',
+    description: "Comments on the current worktree's pull request's conversation, posting publicly as the user. For a summary or status, not a reply to a review thread. The user is asked first.",
+    input: z.object({ body: z.string().trim().min(1).describe('The comment, in GitHub Markdown.') }),
+    risk: 'write',
+    approval: 'ask',
+    row: () => ({ verb: 'commented', subject: 'on the PR' }),
+    handler: async ({ body }, { worktreeId }) => {
+      const pull = await reading(() => github.pullDetail(worktreeId))
+      if (!pull) return NO_PULL
+      await writing(() => github.writes().comment(pull, body))
+      return `Commented on pull request #${pull.number}.`
     },
   }),
 ]

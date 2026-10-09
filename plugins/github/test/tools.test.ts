@@ -150,7 +150,7 @@ test('green checks read as green, and no checks is not the same', async () => {
   expect((await callTool(svc, session.id, 'pr_checks')).output).toBe("Pull request #7 has no checks yet. That isn't the same as green.")
 })
 
-test('review comments show reviews, open threads with file and line, and the conversation', async () => {
+test('review comments show reviews, open threads with file, line and ids, and the conversation', async () => {
   const { svc, gh, session } = await setup()
   pull(gh, {
     reviews: [
@@ -176,12 +176,12 @@ test('review comments show reviews, open threads with file and line, and the con
     '- al, approved',
     '',
     'Open threads:',
-    '- src/a.ts:4',
-    '  bo: Rename this.',
-    '  octocat: Which way?',
+    '- src/a.ts:4 (thread T_1)',
+    '  bo (comment TC_1): Rename this.',
+    '  octocat (comment TC_2): Which way?',
     '    Say.',
-    '- src/c.ts',
-    '  al: Outdated?',
+    '- src/c.ts (thread T_3)',
+    '  al (comment TC_4): Outdated?',
     '1 resolved thread is left out; ask with includeResolved to see it.',
     '',
     'Conversation:',
@@ -189,7 +189,7 @@ test('review comments show reviews, open threads with file and line, and the con
   ].join('\n'))
 
   const resolved = await callTool(svc, session.id, 'pr_review_comments', { includeResolved: true })
-  expect(resolved.output).toContain('Resolved threads:\n- src/b.ts:9\n  bo: Typo')
+  expect(resolved.output).toContain('Resolved threads:\n- src/b.ts:9 (thread T_2)\n  bo (comment TC_3): Typo')
   expect(resolved.output).not.toContain('left out')
 })
 

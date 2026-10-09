@@ -4,6 +4,7 @@ import type { ServiceContext } from '@gouda/server/service.ts'
 import type { Label, PullConflicts, RunJob } from '../contract.ts'
 import { failure, ghError, notLoaded } from './errors.ts'
 import { detailResource, type PullService } from './pulls.ts'
+import { mirroredTarget, type PullWrites } from './writes.ts'
 
 type RouteContext = { req: { param(name: string): string | undefined; json(): Promise<unknown>; query(name: string): string | undefined } }
 
@@ -36,14 +37,9 @@ export function conflictNames(stdout: string): string[] {
 }
 
 /** The mirrored pull a write acts on, with the token to act as. */
-export async function writeTarget(pulls: PullService, c: RouteContext) {
-  const { repo, number } = pullOf(c)
-  const ref = pulls.mirror.ref(repo, number)
-  if (!ref) throw notLoaded('node_id_unknown')
-  return { repo, number, ref, token: await pulls.token() }
-}
+export const writeTarget = (pulls: PullService, c: RouteContext) => mirroredTarget(pulls, pullOf(c))
 
-export function pullRoutes(ctx: ServiceContext, pulls: PullService): void {
+export function pullRoutes(ctx: ServiceContext, pulls: PullService, writes: PullWrites): void {
   const { app } = ctx
   const base = '/v1/github/repos/:owner/:repo/pulls/:number'
   const done = <T>(repo: string, number: number, result: T) => {
@@ -147,12 +143,7 @@ export function pullRoutes(ctx: ServiceContext, pulls: PullService): void {
 
   app.post(`${base}/comments`, async (c) => {
     const body = await comment(c)
-    const { repo, number, token } = await writeTarget(pulls, c)
-    const res = await pulls.client.restOk(token, `/repos/${repo}/issues/${number}/comments`, { method: 'POST', body: { body }, accept: 'application/vnd.github.full+json' })
-    const made = (await res.json()) as { node_id: string; user: { login: string } | null; body_html?: string; created_at: string }
-    const added = { id: made.node_id, author: made.user?.login ?? null, body: made.body_html ?? body, createdAt: Date.parse(made.created_at) }
-    pulls.mirror.addComment(repo, number, added)
-    return c.json(done(repo, number, added))
+    return c.json(await writes.comment(pullOf(c), body))
   })
 
   app.post(`${base}/reviews`, async (c) => {
@@ -195,19 +186,14 @@ export function pullRoutes(ctx: ServiceContext, pulls: PullService): void {
     const body = await comment(c)
     const commentId = Number(c.req.param('commentId'))
     if (!Number.isInteger(commentId) || commentId <= 0) throw badRequest('bad_request', 'That is not a review comment.')
-    const { repo, number, token } = await writeTarget(pulls, c)
-    await pulls.client.restOk(token, `/repos/${repo}/pulls/${number}/comments/${commentId}/replies`, { method: 'POST', body: { body } })
-    return c.json(afterWrite(repo, number))
+    await writes.reply(pullOf(c), commentId, body)
+    return c.json({ ok: true })
   })
 
   app.post(`${base}/threads/:threadId/resolve`, async (c) => {
     const resolved = (await bodyOf(c)).resolved === true
-    const threadId = c.req.param('threadId')
-    const { repo, number, token } = await writeTarget(pulls, c)
-    const field = resolved ? 'resolveReviewThread' : 'unresolveReviewThread'
-    await pulls.client.graphql(token, `mutation($id:ID!){ ${field}(input:{threadId:$id}){ thread { id } } }`, { id: threadId })
-    pulls.mirror.setThreadResolved(repo, number, threadId, resolved)
-    return c.json(done(repo, number, { resolved }))
+    await writes.resolve(pullOf(c), c.req.param('threadId'), resolved)
+    return c.json({ resolved })
   })
 
   app.get(`${base}/files`, async (c) => {
