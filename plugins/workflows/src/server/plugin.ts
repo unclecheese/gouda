@@ -1,5 +1,6 @@
 import { homedir } from 'node:os'
 import type { AgentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
+import { claudeGenerator, type ClaudeGenerator } from '@gouda/server/claude.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { StepKindContribution } from '../contract.ts'
 import { DraftStore } from './drafts.ts'
@@ -38,6 +39,8 @@ export type WorkflowsPluginOptions = {
   agents?: Pick<AgentsPlugin, 'executeTurn' | 'stopRunSessions'>
   /** Where each run's handoff note is kept. Without it, runs keep no handoff note. */
   notes?: HandoffNotes
+  /** Asks Claude to write or revise a workflow in the editor. Defaults to the Claude CLI; tests answer from a script. */
+  claude?: ClaudeGenerator
 }
 
 export type WorkflowsPlugin = ServerPlugin & {
@@ -88,7 +91,7 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
         runner.deleteWorktreeRuns(worktree.id)
         drafts.removeWorktree(worktree.id)
       })
-      workflowRoutes(ctx, { kinds, runner, drafts, home })
+      workflowRoutes(ctx, { kinds, runner, drafts, home, claude: options.claude ?? claudeGenerator(ctx.env, () => ctx.settings.get().claudePath) })
       runActionRoutes(ctx, runner)
       triggerRoutes(ctx, { triggers, store: triggerStore })
       // After every plugin listed before this one has started, so a contributed kind's handler is ready to run.

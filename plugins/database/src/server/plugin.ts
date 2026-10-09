@@ -1,6 +1,7 @@
 import type { Context } from 'hono'
 import type { WorkflowsPlugin } from '@gouda/plugin-workflows/server/plugin.ts'
 import type { Worktree } from '@gouda/protocol/domain.ts'
+import { claudeGenerator, type ClaudeGenerator } from '@gouda/server/claude.ts'
 import { badRequest, conflict, HttpError, notFound } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import {
@@ -27,7 +28,7 @@ import { completeSql } from './completions.ts'
 import { connectionUrl, hasConnectionSource } from './connection-url.ts'
 import { cellOf, column, deleteStatement, insertStatement, keyOf, primaryKey, updateStatement, valuesOf, type Statement } from './edits.ts'
 import { DatabaseEngine, errorMessage, type CatalogTable } from './engine.ts'
-import { claudeSqlGenerator, generateInput, stripSqlFences, systemPrompt, type SqlGenerator } from './generate.ts'
+import { generateInput, stripSqlFences, systemPrompt } from './generate.ts'
 import { readSchema } from './schema.ts'
 import { DatabaseStore, patchSettings, saveQueryInput } from './store.ts'
 import { generateStep, queryStep, type DatabaseStepServices } from './workflow-steps.ts'
@@ -54,7 +55,7 @@ const run = <T>(work: () => Promise<T>): Promise<T> => work().catch(toHttpError)
 
 export type DatabasePluginOptions = {
   /** Replaces the Claude call behind Generate SQL, for tests. */
-  generate?: SqlGenerator
+  generate?: ClaudeGenerator
   /** Where `database:query` and `database:generate` are offered as workflow steps. */
   workflows?: Pick<WorkflowsPlugin, 'register'>
 }
@@ -66,7 +67,7 @@ export function databasePlugin(options: DatabasePluginOptions = {}): ServerPlugi
   return {
     id: 'database',
     init(ctx) {
-      const generate = options.generate ?? claudeSqlGenerator(ctx.env, () => ctx.settings.get().claudePath)
+      const generate = options.generate ?? claudeGenerator(ctx.env, () => ctx.settings.get().claudePath)
       const store = new DatabaseStore(ctx.dataDir)
       const engine = new DatabaseEngine({
         onSchemaChange: (worktreeId) => ctx.events.publish('database:schema-changed', { worktreeId } satisfies DatabaseSchemaChanged),
@@ -215,7 +216,7 @@ export function databasePlugin(options: DatabasePluginOptions = {}): ServerPlugi
         const examples = store.savedQueries(worktree.projectId).filter((q) => queryIds.includes(q.id))
         let reply: string
         try {
-          reply = await generate({ system: systemPrompt(schema, settings.schemaNotes, examples), prompt, cwd: worktree.path })
+          reply = (await generate({ system: systemPrompt(schema, settings.schemaNotes, examples), prompt, cwd: worktree.path })).text
         } catch (error) {
           throw new HttpError(502, 'generate_failed', error instanceof Error && error.message ? error.message : "Claude couldn't answer.")
         }

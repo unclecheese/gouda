@@ -185,6 +185,9 @@ importers:
 
   packages/server:
     dependencies:
+      '@anthropic-ai/claude-agent-sdk':
+        specifier: 'catalog:'
+        version: 0.3.197(@anthropic-ai/sdk@0.131.0(zod@4.6.5))(@modelcontextprotocol/sdk@1.32.1(zod@4.6.5))(zod@4.6.5)
       '@gouda/core':
         specifier: workspace:*
         version: link:../core
@@ -307,9 +310,6 @@ importers:
 
   plugins/database:
     dependencies:
-      '@anthropic-ai/claude-agent-sdk':
-        specifier: 'catalog:'
-        version: 0.3.197(@anthropic-ai/sdk@0.131.0(zod@4.6.5))(@modelcontextprotocol/sdk@1.32.1(zod@4.6.5))(zod@4.6.5)
       '@codemirror/autocomplete':
         specifier: 'catalog:'
         version: 6.20.3
@@ -540,6 +540,9 @@ importers:
       '@gouda/plugin-agents':
         specifier: workspace:*
         version: link:../agents
+      '@gouda/plugin-changes':
+        specifier: workspace:*
+        version: link:../changes
       '@gouda/plugin-notes':
         specifier: workspace:*
         version: link:../notes
@@ -552,6 +555,9 @@ importers:
       '@gouda/ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      diff:
+        specifier: ^9.0.0
+        version: 9.0.0
       hono:
         specifier: 'catalog:'
         version: 4.13.13

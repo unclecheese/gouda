@@ -38,11 +38,12 @@ export function openWorkflowRun(app: App, worktreeId: string, runId?: string): v
   app.setUi({ tool: 'workflows', section: null })
 }
 
-/** Takes you to a worktree's Workflows tool, with the workflow file open to edit. */
-export function editWorkflow(app: App, worktreeId: string, ref: WorkflowRef): void {
+/** Takes you to a worktree's Workflows tool, with the workflow file open to edit. With `description`, Claude drafts it there. */
+export function editWorkflow(app: App, worktreeId: string, ref: WorkflowRef, description?: string): void {
   const worktree = worktreeOf(app, worktreeId)
   if (!worktree) return
-  app.workflowEditors.open(worktreeId, ref)
+  const editor = app.workflowEditors.open(worktreeId, ref)
+  if (description) editor.claude.ask(description, false)
   app.setUi('projectId', worktree.projectId)
   app.setUi('worktreeByProject', worktree.projectId, worktree.id)
   app.setUi({ tool: 'workflows', section: null })
@@ -53,7 +54,7 @@ const hostNavigation = (app: App): HostNavigation => ({
   openRun: (worktreeId, runId) => openWorkflowRun(app, worktreeId, runId),
   worktreeName: (worktreeId) => worktreeOf(app, worktreeId)?.name,
   openWorktree: (worktreeId) => openWorktree(app, worktreeId),
-  editWorkflow: (worktreeId, ref) => editWorkflow(app, worktreeId, ref),
+  editWorkflow: (worktreeId, ref, description) => editWorkflow(app, worktreeId, ref, description),
 })
 
 export function Workflows() {
@@ -138,7 +139,7 @@ export function WorkflowsCommands() {
           <NewWorkflowDialog
             api={app.api}
             worktreeId={worktreeId}
-            onCreated={(source) => editWorkflow(app, worktreeId, { layer: source.layer, file: source.file })}
+            onCreated={(source, description) => editWorkflow(app, worktreeId, { layer: source.layer, file: source.file }, description)}
             onClose={() => setCreating(null)}
           />
         )}

@@ -1,8 +1,9 @@
-import { createSignal, For, Show } from 'solid-js'
+import { createEffect, createSignal, For, on, Show } from 'solid-js'
 import { Alert, Badge, Button, ContextMenu, Dialog, Fold, Icon, IconButton, Tabs } from '@gouda/ui/kit.tsx'
 import type { LoadedWorkflow, WorkflowCatalog, WorkflowSource, WorkflowValue } from '../../contract.ts'
 import { LAYER } from '../layers.ts'
 import { StartDialog } from '../StartDialog.tsx'
+import { ClaudePanel, ReviseDialog } from './ClaudePanel.tsx'
 import { CodeView } from './CodeView.tsx'
 import type { WorkflowEditor as Editor } from './model.ts'
 import { Outline } from './Outline.tsx'
@@ -52,6 +53,9 @@ export function WorkflowEditor(props: {
   // Until a view is picked, a workflow that reads opens in the Outline and one that doesn't in the Code view.
   const [picked, setPicked] = createSignal<View | null>(null)
   const view = () => picked() ?? (editor.definition() ? 'outline' : 'code')
+  // Text that isn't applied, such as Claude's answer opened to finish by hand, is the Code view's to show.
+  createEffect(on(editor.unapplied, (unapplied) => unapplied && setPicked('code'), { defer: true }))
+  const [revising, setRevising] = createSignal(false)
 
   const run = async (work: () => Promise<void>) => {
     try {
@@ -139,6 +143,7 @@ export function WorkflowEditor(props: {
         <div class="workflow-editor-actions">
           <IconButton icon="undo" title="Undo" disabled={!editor.canUndo() || editor.busy()} onClick={() => editor.undo()} />
           <IconButton icon="redo" title="Redo" disabled={!editor.canRedo() || editor.busy()} onClick={() => editor.redo()} />
+          <Button disabled={!editor.source() || editor.claude.current()?.state === 'asking'} onClick={() => setRevising(true)}>Revise with Claude…</Button>
           <Button disabled={!runnable()} onClick={startRun}>Run…</Button>
           <Button variant="filled" disabled={!editor.dirty() || editor.conflict() || editor.busy()} onClick={() => void save()}>Save</Button>
           <IconButton icon="ellipsis" title="More actions" disabled={!editor.source()} onClick={openMenu} />
@@ -214,6 +219,7 @@ export function WorkflowEditor(props: {
           </Alert>
         </div>
       </Show>
+      <ClaudePanel editor={editor} />
       <Tabs tabs={VIEWS} active={view()} onChange={setPicked} label="Views" />
       <div class="workflow-editor-body">
         <Show when={editor.source()}>
@@ -263,6 +269,9 @@ export function WorkflowEditor(props: {
         >
           <p class="workflow-editor-confirm">A run reads the file, so it won't see your unsaved changes.</p>
         </Dialog>
+      </Show>
+      <Show when={revising()}>
+        <ReviseDialog onRevise={(instruction) => editor.claude.ask(instruction, true)} onClose={() => setRevising(false)} />
       </Show>
       <Show when={starting()} keyed>
         {(workflow) => <StartDialog workflow={workflow} start={(inputs) => props.start(workflow, inputs)} onClose={() => setStarting(null)} />}

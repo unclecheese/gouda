@@ -105,7 +105,7 @@ export function WorkflowsSection(props: {
   onCleanup(props.api.on('worktrees:changed', () => void loadRecent()))
 
   const open = (run: Pick<WorkflowRun, 'id' | 'worktreeId'>) => props.navigation.openRun?.(run.worktreeId, run.id)
-  const edit = ({ layer, file }: WorkflowRef) => props.worktreeId && props.navigation.editWorkflow?.(props.worktreeId, { layer, file })
+  const edit = ({ layer, file }: WorkflowRef, description?: string) => props.worktreeId && props.navigation.editWorkflow?.(props.worktreeId, { layer, file }, description)
   const editable = () => props.worktreeId != null && props.navigation.editWorkflow != null
 
   // Refusals land in the dialog, which stays open to fix them.
@@ -214,7 +214,7 @@ export function WorkflowsSection(props: {
         {(workflow) => <StartDialog workflow={workflow()} start={(inputs) => start(workflow(), inputs)} onClose={() => setStarting(null)} />}
       </Show>
       <Show when={creating() && props.worktreeId}>
-        {(worktreeId) => <NewWorkflowDialog api={props.api} worktreeId={worktreeId()} onCreated={(source) => edit(source)} onClose={() => setCreating(false)} />}
+        {(worktreeId) => <NewWorkflowDialog api={props.api} worktreeId={worktreeId()} onCreated={(source, description) => edit(source, description)} onClose={() => setCreating(false)} />}
       </Show>
     </div>
   )

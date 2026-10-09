@@ -12,6 +12,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "catalog:",
     "@gouda/core": "workspace:*",
     "@gouda/protocol": "workspace:*",
     "@hono/node-server": "^2.0.11",

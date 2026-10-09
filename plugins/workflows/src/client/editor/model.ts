@@ -5,6 +5,7 @@ import { mergeWorkflow } from '../../merge.ts'
 import { hasTomlComments, writeWorkflowToml } from '../../toml.ts'
 import { errorText, type WorkflowsApi } from '../api.ts'
 import type { Selection } from './draft.ts'
+import { createClaudeWriter, type ClaudeWriter } from './claude.ts'
 
 export const refId = (ref: WorkflowRef): string => `${ref.layer}:${ref.file}`
 
@@ -94,6 +95,8 @@ export type WorkflowEditor = {
   remove(): Promise<void>
   /** Copies the file to the other layer, returning the copy. */
   duplicate(): Promise<WorkflowSource>
+  /** Claude writing or revising the workflow, for the editor to apply. */
+  claude: ClaudeWriter
   dispose(): void
 }
 
@@ -258,6 +261,8 @@ export function createWorkflowEditor(api: WorkflowsApi, worktreeId: string, ref:
       return 'saved'
     })
 
+  const claude = createClaudeWriter(api, `${path}/claude`, { text, change })
+
   return {
     worktreeId,
     ref,
@@ -360,9 +365,11 @@ export function createWorkflowEditor(api: WorkflowsApi, worktreeId: string, ref:
     flush,
     remove: () => busyWith(() => api.del(path)),
     duplicate: () => busyWith(() => api.post<WorkflowSource>(`${path}/duplicate`)),
+    claude,
     dispose() {
       clearTimeout(checkTimer)
       clearTimeout(draftTimer)
+      claude.discard()
     },
   }
 }
