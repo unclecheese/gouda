@@ -118,6 +118,18 @@ test('Escape puts the box away without making anything', async () => {
   expect(posts(fake.calls)).toEqual([])
 })
 
+test('leaving an empty box puts it away and leaves focus where it went', async () => {
+  const fake = await mount()
+  fireEvent.contextMenu(row('src'))
+  pick('New folder…')
+  await waitFor(() => expect(document.activeElement).toBe(nameBox('folder')))
+  const elsewhere = screen.getByRole('button', { name: 'Hide sidebar' })
+  elsewhere.focus()
+  await waitFor(() => expect(screen.queryByRole('textbox', { name: 'New folder name' })).toBeNull())
+  expect(document.activeElement).toBe(elsewhere)
+  expect(posts(fake.calls)).toEqual([])
+})
+
 const menuItems = () => within(screen.getByRole('menu')).getAllByRole('menuitem').map((item) => item.textContent)
 const pick = (label: string) => fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: label }))
 

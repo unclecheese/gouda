@@ -210,9 +210,10 @@ export function TextInput(props: JSX.InputHTMLAttributes<HTMLInputElement>) {
 /**
  * A name typed in place, as in a file tree. It takes focus with the name's stem selected. Enter
  * commits, Escape cancels, and leaving commits unless there's nothing to commit. A commit that rejects
- * shows why under the box and keeps the text; leaving that same text cancels.
+ * shows why under the box and keeps the text; leaving that same text cancels. `onCancel` hears whether
+ * focus is leaving, so it can leave focus wherever it went.
  */
-export function InlineInput(props: { label: string; value?: string; placeholder?: string; onCommit(value: string): void | Promise<void>; onCancel(): void }) {
+export function InlineInput(props: { label: string; value?: string; placeholder?: string; onCommit(value: string): void | Promise<void>; onCancel(leaving: boolean): void }) {
   const [error, setError] = createSignal<string | null>(null)
   let input!: HTMLInputElement
   let refused: string | null = null
@@ -223,14 +224,14 @@ export function InlineInput(props: { label: string; value?: string; placeholder?
     input.focus()
     input.setSelectionRange(0, dot > 0 ? dot : input.value.length)
   })
-  const cancel = () => {
+  const cancel = (leaving: boolean) => {
     state = 'closed'
-    props.onCancel()
+    props.onCancel(leaving)
   }
   const commit = async (leaving: boolean) => {
     const value = input.value
     if (state !== 'open') return
-    if (!value || value === refused) return cancel()
+    if (!value || value === refused) return cancel(leaving)
     state = 'busy'
     try {
       await props.onCommit(value)
@@ -262,7 +263,7 @@ export function InlineInput(props: { label: string; value?: string; placeholder?
           event.preventDefault()
           event.stopPropagation()
           if (event.key === 'Enter') void commit(false)
-          else if (state === 'open') cancel()
+          else if (state === 'open') cancel(false)
         }}
         onBlur={() => void commit(true)}
       />

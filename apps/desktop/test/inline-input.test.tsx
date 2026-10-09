@@ -19,8 +19,8 @@ function mount(props: { value?: string; onCommit?(value: string): void | Promise
           await onCommit(value)
           setOpen(false)
         }}
-        onCancel={() => {
-          onCancel()
+        onCancel={(leaving) => {
+          onCancel(leaving)
           setOpen(false)
         }}
       />
@@ -53,7 +53,7 @@ test('Enter commits what was typed and Escape cancels', async () => {
 
   const second = mount({ value: 'a.ts' })
   fireEvent.keyDown(second.input(), { key: 'Escape' })
-  expect(second.onCancel).toHaveBeenCalledTimes(1)
+  expect(second.onCancel).toHaveBeenCalledWith(false)
   expect(second.onCommit).not.toHaveBeenCalled()
   second.gone()
 })
@@ -68,7 +68,7 @@ test('blur commits a name and cancels when there is none', async () => {
 
   const second = mount()
   fireEvent.blur(second.input())
-  expect(second.onCancel).toHaveBeenCalledTimes(1)
+  expect(second.onCancel).toHaveBeenCalledWith(true)
   expect(second.onCommit).not.toHaveBeenCalled()
 })
 

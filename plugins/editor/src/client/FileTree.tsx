@@ -146,9 +146,9 @@ export function FileTree(props: {
     await open([...ancestors(path), path])
     select(path)
   }
-  const cancelNew = () => {
+  const cancelNew = (leaving: boolean) => {
     setCreating(null)
-    focusSelection()
+    if (!leaving) focusSelection()
   }
 
   /** The menu for a row, or for the root without one. */
