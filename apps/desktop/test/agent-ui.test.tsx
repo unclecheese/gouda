@@ -38,6 +38,18 @@ test('number keys are ignored while typing, or when the card is not live', () =>
   expect(onAnswer).not.toHaveBeenCalled()
 })
 
+test('a request to post shows what would be posted, as written', () => {
+  const asked = { ...permission, title: 'Reply on src/a.ts:4', body: 'Renamed it.\n\n- and the tests' }
+  render(() => <RequestCard request={asked} live onAnswer={vi.fn()} />)
+  expect(screen.getByText('Reply on src/a.ts:4')).toBeTruthy()
+  expect(screen.getByLabelText('To be posted').textContent).toBe('Renamed it.\n\n- and the tests')
+})
+
+test('a request with nothing to post shows no body', () => {
+  render(() => <RequestCard request={permission} live onAnswer={vi.fn()} />)
+  expect(screen.queryByLabelText('To be posted')).toBeNull()
+})
+
 const single = {
   type: 'request' as const,
   requestId: 'q1',

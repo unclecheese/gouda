@@ -1,4 +1,5 @@
 import type { PullRequest } from '@gouda/protocol/domain.ts'
+import { HttpError } from '@gouda/server/http.ts'
 import type { DevicePoll, DeviceStart } from '../contract.ts'
 import { failure, ghError } from './errors.ts'
 
@@ -37,6 +38,16 @@ const toPull = (p: RawPull): RepoPull => ({
   baseBranch: p.base.ref,
   headSha: p.head.sha ?? null,
 })
+
+/** A pull request to open, from `head` into `base`, both branches of the repo itself. */
+export type NewPull = { head: string; base: string; title: string; body: string; draft: boolean }
+
+/** GitHub's own reason for turning a write down, from a 422's `errors`, else its `message`. */
+async function validationMessage(res: Response): Promise<string> {
+  const body = (await res.json().catch(() => ({}))) as { message?: string; errors?: Array<{ message?: string } | string> }
+  const reasons = (body.errors ?? []).flatMap((e) => (typeof e === 'string' ? [e] : e.message ? [e.message] : []))
+  return reasons.join(' ') || body.message || "GitHub didn't accept that."
+}
 
 export class GitHubClient {
   readonly #endpoints: GitHubEndpoints
@@ -89,6 +100,21 @@ export class GitHubClient {
     const query = new URLSearchParams({ state: 'open', head: `${repo.split('/')[0]}:${branch}`, per_page: '2' })
     const res = await this.#api(token, `/repos/${repo}/pulls?${query}`)
     return ((await res.json()) as RawPull[]).map(toPull)
+  }
+
+  /** Opens a pull request. A refusal, such as one already open from `head`, carries GitHub's words. */
+  async createPull(token: string, repo: string, pull: NewPull): Promise<RepoPull> {
+    const res = await this.rest(token, `/repos/${repo}/pulls`, { method: 'POST', body: pull })
+    if (res.status === 422) throw new HttpError(422, 'pull_rejected', await validationMessage(res))
+    const error = ghError(res)
+    if (error) throw error
+    return toPull((await res.json()) as RawPull)
+  }
+
+  /** The repo's branch names, the first 100 GitHub lists. */
+  async branches(token: string, repo: string): Promise<string[]> {
+    const res = await this.restOk(token, `/repos/${repo}/branches?per_page=100`)
+    return ((await res.json()) as Array<{ name: string }>).map((b) => b.name)
   }
 
   /** A REST call whose response the caller reads, failures included. */

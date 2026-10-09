@@ -23,6 +23,8 @@ export type UiState = {
   newWorktreeProjectId: string | null
   /** The worktree the resume-session dialog is open for. */
   resumeWorktreeId: string | null
+  /** The worktree the create-pull-request dialog is open for. */
+  createPullWorktreeId: string | null
 }
 
 const KEY = 'gouda.ui'
@@ -40,12 +42,13 @@ const DEFAULTS: UiState = {
   projectSettingsId: null,
   newWorktreeProjectId: null,
   resumeWorktreeId: null,
+  createPullWorktreeId: null,
 }
 
 function load(): UiState {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<UiState>
-    return { ...DEFAULTS, ...saved, settingsOpen: false, palette: null, projectSettingsId: null, newWorktreeProjectId: null, resumeWorktreeId: null }
+    return { ...DEFAULTS, ...saved, settingsOpen: false, palette: null, projectSettingsId: null, newWorktreeProjectId: null, resumeWorktreeId: null, createPullWorktreeId: null }
   } catch {
     return { ...DEFAULTS }
   }

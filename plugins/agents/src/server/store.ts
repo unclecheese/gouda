@@ -35,6 +35,8 @@ const MIGRATIONS = [
   ALTER TABLE sessions ADD COLUMN cost_usd REAL NOT NULL DEFAULT 0;
   ALTER TABLE sessions ADD COLUMN turns INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE sessions ADD COLUMN cost_seen REAL NOT NULL DEFAULT 0;`,
+  `ALTER TABLE sessions ADD COLUMN context_used INTEGER;
+  ALTER TABLE sessions ADD COLUMN context_size INTEGER;`,
 ]
 
 /** How a session starts: fresh, picked up from a Claude Code session started elsewhere, or for a workflow step. */
@@ -57,6 +59,7 @@ const toSession = (row: Row): Session => ({
       costUsd: row.cost_usd as number, turns: row.turns as number,
     },
   } : {}),
+  ...(row.context_size ? { contextWindow: { used: row.context_used as number, size: row.context_size as number } } : {}),
 })
 
 export class SessionStore {
@@ -145,6 +148,10 @@ export class SessionStore {
         cost_usd = cost_usd + ?, turns = turns + ? WHERE id = ?`,
       usage.inputTokens ?? 0, usage.cacheReadTokens ?? 0, usage.outputTokens ?? 0, usage.costUsd ?? 0, usage.turns ?? 0, id,
     )
+  }
+
+  setContextWindow(id: string, used: number, size: number): void {
+    this.db.run('UPDATE sessions SET context_used = ?, context_size = ? WHERE id = ?', used, size, id)
   }
 
   /** The running cost Claude last reported for the session, which its next report carries on from. */

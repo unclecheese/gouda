@@ -7,7 +7,7 @@ import { Readable, Writable } from 'node:stream'
 import { scrubbedEnv } from '@gouda/server/child-env.ts'
 import type { AgentEvent } from '../contract/events.ts'
 import type { AcpLaunch } from './harness.ts'
-import { acpElicitationResponse, normalizeAcpElicitation, normalizeAcpPermission, normalizeAcpUpdate } from './normalizer.ts'
+import { acpElicitationResponse, normalizeAcpElicitation, normalizeAcpPermission, normalizeAcpUpdate, type AskTool } from './normalizer.ts'
 
 // "The session this row points at is gone": resource-not-found from session/load, or invalid params
 // from an agent that never stored it. Either one falls back to a fresh session.
@@ -31,6 +31,8 @@ export type DriverOptions = {
   mcpServers?: McpServer[]
   /** Tools Claude may use without asking, such as `mcp__gouda__*`. */
   allowedTools?: string[]
+  /** How a permission request for one of Gouda's own tools reads. */
+  askTool?: AskTool
   onEvent(event: AgentEvent): void | Promise<void>
   /** The child went away without being asked to. */
   onClosed(error?: Error): void
@@ -97,7 +99,7 @@ export async function startAcpSession(launch: AcpLaunch, options: DriverOptions)
 
   const client: Client & Record<string, unknown> = {
     async requestPermission(params) {
-      const event = normalizeAcpPermission(randomUUID(), params) as AgentEvent & { type: 'request' }
+      const event = normalizeAcpPermission(randomUUID(), params, options.askTool) as AgentEvent & { type: 'request' }
       return park<RequestPermissionResponse>(event, (resolve) => ({
         resolve: (resolution) => {
           const optionId = typeof (resolution as { optionId?: unknown })?.optionId === 'string' ? (resolution as { optionId: string }).optionId : null

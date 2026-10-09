@@ -63,6 +63,8 @@ export type Session = {
   origin?: SessionOrigin
   /** Absent until a turn has run. */
   usage?: Usage
+  /** How many tokens Claude's context holds, of how many it can, as Claude last reported. */
+  contextWindow?: { used: number; size: number }
 }
 
 export type GitStatus = {

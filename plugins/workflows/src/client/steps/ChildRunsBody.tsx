@@ -1,7 +1,8 @@
 import { For, Show } from 'solid-js'
 import { Button, Fold, StatusDot } from '@gouda/ui/kit.tsx'
+import { UsageLine } from '@gouda/ui/usage.tsx'
 import { childProgress, statusLabel, statusTone, stepChildren } from '../run-display.ts'
-import { OutputList, UsageLine } from '../run-parts.tsx'
+import { OutputList } from '../run-parts.tsx'
 import type { StepBodyProps } from './bodies.ts'
 import { WorktreeLink } from './WorktreeLink.tsx'
 

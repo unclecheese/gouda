@@ -1,3 +1,4 @@
+import type { Usage } from '@gouda/protocol/domain.ts'
 import type { PlanLimit } from './limits.ts'
 // Normalized transcript events, a trimmed copy of acorn's AgentNormalizedEvent
 // (plugins/agents/src/contract/wire.ts @ 4311a678e).
@@ -55,11 +56,17 @@ export type AgentEvent =
   | { type: 'usage'; usage: AgentUsage }
   | { type: 'plan_limit'; limit: Omit<PlanLimit, 'at'> }
   | { type: 'commands'; commands: AgentCommand[] }
-  | { type: 'request'; requestId: string; kind: AgentRequestKind; title: string; detail?: string; options?: AgentPermissionOption[]; questions?: AgentQuestion[]; resolution?: unknown }
+  | {
+    type: 'request'; requestId: string; kind: AgentRequestKind; title: string; detail?: string
+    /** What the tool asked about would post, as plain text to read before answering. */
+    body?: string
+    options?: AgentPermissionOption[]; questions?: AgentQuestion[]; resolution?: unknown
+  }
   | { type: 'request_resolved'; requestId: string; resolution: unknown }
   | { type: 'file_change'; path: string; patch: string; changeId: string; snippet?: boolean }
   | { type: 'session_title'; title: string }
-  | { type: 'turn_completed'; stopReason?: string }
+  /** `usage` is what the turn spent, a cost Claude reports after it ended included. */
+  | { type: 'turn_completed'; stopReason?: string; usage?: Usage }
   | { type: 'error'; code: string; message: string }
   | { type: 'diagnostic'; level: 'info' | 'warning'; message: string }
 

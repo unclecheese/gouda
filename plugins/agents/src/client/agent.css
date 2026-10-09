@@ -1,4 +1,8 @@
 .agent { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.session-usage {
+  margin-left: auto; align-self: center; min-width: 0; padding: 0 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums;
+}
 .transcript { flex: 1; min-height: 0; overflow: auto; padding: 22px 28px 10px; user-select: text; }
 .transcript-inner { max-width: 880px; display: flex; flex-direction: column; gap: 22px; }
 .session-line { font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--faint); }
@@ -57,6 +61,11 @@
 .needs-input-label .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
 .needs-input-title { font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
 .needs-input-detail { font-size: 11.5px; color: var(--faint); }
+.needs-input-body {
+  margin: 0; padding: 8px 10px; border-radius: 6px; max-height: 240px; overflow: auto;
+  font: inherit; font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere;
+  border: 1px solid var(--stroke); background: var(--surface-low); color: var(--ink);
+}
 .answers { display: flex; flex-direction: column; gap: 4px; }
 .answer {
   display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 6px; font-size: 12.5px; text-align: left;
@@ -75,6 +84,7 @@
 
 .error-card { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; line-height: 1.5; color: var(--bad); padding: 10px 12px; border: 1px solid rgba(229, 83, 75, 0.45); border-radius: 8px; background: rgba(229, 83, 75, 0.06); }
 .notice { font-size: 11.5px; color: var(--faint); }
+.turn-usage { font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; }
 
 .status-line { margin-left: 70px; display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
 .status-line .working-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: g-blink 1.2s ease-in-out infinite; }

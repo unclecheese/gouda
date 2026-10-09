@@ -1,5 +1,5 @@
 import { Show } from 'solid-js'
-import { EmptyState } from '@gouda/ui/kit.tsx'
+import { Button, EmptyState } from '@gouda/ui/kit.tsx'
 import { PullRequestView } from '@gouda/plugin-github/client/pr/PullRequestView.tsx'
 import { openExternal } from '../state/dialogs.ts'
 import { useApp } from '../state/app.tsx'
@@ -14,7 +14,21 @@ export function PullRequest() {
     return pr && repo ? { repo, number: pr.number, key: `${repo}#${pr.number}` } : null
   }
   return (
-    <Show when={target()} keyed fallback={<EmptyState icon="pr" title="No pull request for this branch" />}>
+    <Show
+      when={target()}
+      keyed
+      fallback={
+        <EmptyState
+          icon="pr"
+          title="No pull request for this branch"
+          action={
+            <Show when={app.worktree() && app.canCreatePull(app.worktree()!.id)}>
+              <Button icon="pr" onClick={() => app.setUi('createPullWorktreeId', app.worktree()!.id)}>Create pull request…</Button>
+            </Show>
+          }
+        />
+      }
+    >
       {(t) => (
         <PullRequestView
           api={app.api}

@@ -53,3 +53,14 @@
 .gh-row .gh-login + .gh-text {
   flex: 1;
 }
+.gh-branches {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.gh-pull-body {
+  height: auto;
+  padding: 8px 10px;
+  line-height: 1.5;
+  resize: vertical;
+}

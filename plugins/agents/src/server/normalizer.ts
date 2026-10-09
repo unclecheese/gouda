@@ -5,17 +5,21 @@ import type { PlanLimit } from '../contract/limits.ts'
 import type { AgentEvent, AgentPermissionOption, AgentToolCall } from '../contract/events.ts'
 import { formElicitationResponse, normalizeFormElicitation } from './formElicitation.ts'
 import { diffHunks, hunksText } from './patchText.ts'
+import type { AgentToolAsk } from './tools.ts'
 
 const permissionKind = (kind: string): AgentPermissionOption['kind'] =>
   kind === 'allow_once' || kind === 'allow_always' || kind === 'reject_once' || kind === 'reject_always' ? kind : 'other'
 
-export function normalizeAcpPermission(requestId: string, request: RequestPermissionRequest): AgentEvent {
+/** How a permission request for one of Gouda's own tools reads, or null for any other tool. */
+export type AskTool = (title: string, rawInput: unknown) => AgentToolAsk | null
+
+export function normalizeAcpPermission(requestId: string, request: RequestPermissionRequest, askTool?: AskTool): AgentEvent {
+  const asked = request.toolCall.title ? askTool?.(request.toolCall.title, request.toolCall.rawInput) : null
   return {
     type: 'request',
     requestId,
     kind: 'permission',
-    title: request.toolCall.title ?? 'Allow tool?',
-    detail: request.toolCall.kind ?? undefined,
+    ...(asked ?? { title: request.toolCall.title ?? 'Allow tool?', detail: request.toolCall.kind ?? undefined }),
     options: request.options.map((option) => ({ id: option.optionId, label: option.name, kind: permissionKind(option.kind) })),
   }
 }

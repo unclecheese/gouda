@@ -59,6 +59,13 @@ export type PullRequestRef = { number: number; title: string; url: string; base:
 /** `github:pr-linked`, when a worktree that had no pull request gets an open one. */
 export type PrLinked = { worktreeId: string; pr: PullRequestRef }
 
+/** A commit on a worktree's branch that its pull request's base doesn't have. */
+export type CandidateCommit = { sha: string; subject: string; body: string }
+/** What a worktree's branch would open as a pull request into `base`: its commits not on the base, oldest first, and whether it needs pushing first. */
+export type PullCandidate = { head: string | null; base: string; needsPush: boolean; commits: CandidateCommit[] }
+/** A pull request to open from the worktree's branch. `base` defaults to the project's default branch. */
+export type CreatePullInput = { title: string; body?: string; base?: string; draft?: boolean }
+
 /** A check that finished without passing, as a trigger reads it. */
 export type FailedCheck = { name: string; status: string | null; url: string | null }
 /**

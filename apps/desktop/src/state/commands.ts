@@ -109,6 +109,8 @@ export function pluginCommands(app: App): Command<ShellContext>[] {
     ...githubCommands<ShellContext>({
       linked: (ctx) => ctx.app.data.prs[ctx.worktree!.id] != null,
       open: (ctx) => ctx.app.setUi({ tool: 'pr', section: null }),
+      canCreate: (ctx) => ctx.app.canCreatePull(ctx.worktree!.id),
+      create: (ctx) => ctx.app.setUi('createPullWorktreeId', ctx.worktree!.id),
     }),
   ]
 }

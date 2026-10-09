@@ -2,6 +2,7 @@ import { createResource, createSignal, For, Match, Show, Switch } from 'solid-js
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import type { ExternalSession } from '@gouda/plugin-agents/contract/external.ts'
 import { Button, Dialog } from '@gouda/ui/kit.tsx'
+import { formatCost } from '@gouda/ui/usage.tsx'
 import { useApp } from '../state/app.tsx'
 import { resumeSession } from '../state/sessions.ts'
 import { relativeTime } from './time.ts'
@@ -42,7 +43,7 @@ export function ResumeSessionDialog(props: { worktree: Worktree; onClose(): void
                 {(session) => (
                   <button type="button" class="resume-row" disabled={busy() != null} title={session.title} onClick={() => void resume(session)}>
                     <span class="resume-title">{session.title}</span>
-                    <span class="resume-meta">{[relativeTime(session.updatedAt), session.gitBranch].filter(Boolean).join(' · ')}</span>
+                    <span class="resume-meta">{[relativeTime(session.updatedAt), session.gitBranch, session.costUsd != null && formatCost(session.costUsd)].filter(Boolean).join(' · ')}</span>
                   </button>
                 )}
               </For>

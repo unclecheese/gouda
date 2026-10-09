@@ -1,4 +1,4 @@
-import { createSignal, Show } from 'solid-js'
+import { createMemo, createSignal, Show } from 'solid-js'
 import { ContextMenu, ToastStack, type ContextMenuItem } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
 import { addProject as pickProject, removeProject, reorderProjects } from '../state/projects.ts'
@@ -8,6 +8,7 @@ import { ProjectSettingsDialog } from '../views/ProjectSettingsDialog.tsx'
 import { ResumeSessionDialog } from '../views/ResumeSessionDialog.tsx'
 import { ArchiveView } from '../views/ArchiveView.tsx'
 import { ArchiveDialog } from '../views/ArchiveDialog.tsx'
+import { showCreatedPull } from '../state/pulls.ts'
 import { worktreeMenu } from '../state/worktrees.ts'
 import { Agent, createAgentTranscripts } from './Agent.tsx'
 import { Changes } from './Changes.tsx'
@@ -19,6 +20,7 @@ import { Notes } from './Notes.tsx'
 import { PullRequest } from './PullRequest.tsx'
 import { Terminal } from './Terminal.tsx'
 import { Workflows, WorkflowsCommands, WorkflowsTool } from './Workflows.tsx'
+import { CreatePullDialog } from '@gouda/plugin-github/client/CreatePullDialog.tsx'
 import { GitHubSettings } from '@gouda/plugin-github/client/GitHubSettings.tsx'
 import { DockerStatus } from '@gouda/plugin-docker/client/DockerStatus.tsx'
 import { DatabaseSettings } from '@gouda/plugin-database/client/DatabaseSettings.tsx'
@@ -39,6 +41,11 @@ export function Shell() {
   const [menu, setMenu] = createSignal<{ x: number; y: number; items: ContextMenuItem[] } | null>(null)
   const transcripts = createAgentTranscripts()
   const addProject = () => void pickProject(app)
+  const pullTarget = createMemo(() => {
+    const worktree = app.data.worktrees.find((w) => w.id === app.ui.createPullWorktreeId)
+    const project = worktree && app.data.projects.find((p) => p.id === worktree.projectId)
+    return worktree && project?.githubRepo ? { worktreeId: worktree.id, repo: project.githubRepo, defaultBase: project.defaultBranch } : null
+  }, null, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) })
   return (
     <div class="app">
       <TitleBar attentionCount={app.attentionCount()} />
@@ -94,6 +101,16 @@ export function Shell() {
       </Show>
       <Show when={app.data.worktrees.find((w) => w.id === app.ui.resumeWorktreeId)}>
         {(worktree) => <ResumeSessionDialog worktree={worktree()} onClose={() => app.setUi('resumeWorktreeId', null)} />}
+      </Show>
+      <Show when={pullTarget()} keyed>
+        {(target) => (
+          <CreatePullDialog
+            api={app.api}
+            {...target}
+            onClose={() => app.setUi('createPullWorktreeId', null)}
+            onCreated={(pr) => showCreatedPull(app, target.worktreeId, pr)}
+          />
+        )}
       </Show>
       <Show when={app.ui.settingsOpen}>
         <SettingsDialog

@@ -83,6 +83,9 @@ export function RequestCard(props: { request: RequestEvent; live: boolean; onAns
       <Show when={question()?.header || (!question() && props.request.detail)}>
         <div class="needs-input-detail">{question()?.header ?? props.request.detail}</div>
       </Show>
+      <Show when={!question() && props.request.body}>
+        <pre class="needs-input-body" aria-label="To be posted">{props.request.body}</pre>
+      </Show>
       <Show when={choices().length}>
         <div class="answers">
           <For each={choices()}>
