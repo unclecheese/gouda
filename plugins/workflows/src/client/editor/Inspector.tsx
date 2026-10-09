@@ -125,7 +125,11 @@ function KindField(props: { field: StepField; value: unknown; references: string
       case 'boolean':
         return (
           <label class="g-check">
-            <input type="checkbox" checked={props.value === true} onChange={(event) => props.onChange(event.currentTarget.checked || undefined)} />
+            <input
+              type="checkbox"
+              checked={(props.value ?? field.default) === true}
+              onChange={(event) => props.onChange(event.currentTarget.checked === (field.default === true) ? undefined : event.currentTarget.checked)}
+            />
             {field.label}
           </label>
         )
