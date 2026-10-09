@@ -6,10 +6,9 @@ import type { AgentCommand, AgentEvent, AgentEventRecord, AgentToolCall } from '
 import { addUsage, NO_USAGE, type TurnRequest, type TurnResult, type TurnStatus } from '../contract/turns.ts'
 import { startAcpSession, type DriverSession } from './acp-session.ts'
 import type { AcpLaunch } from './harness.ts'
-import type { AskTool } from './normalizer.ts'
 import { HarnessUnavailable } from './harness.ts'
 import type { ToolAccess } from './mcp.ts'
-import type { AgentToolCaller } from './tools.ts'
+import type { AgentToolAsk, AgentToolCaller } from './tools.ts'
 import { continuationPrompt, MAX_CONTINUATIONS, parseStructuredResult, turnText, validResultSchema } from './result-contract.ts'
 import type { NewSession, SessionStore } from './store.ts'
 
@@ -38,7 +37,8 @@ type Live = {
   queue: string[]
   error: boolean
   message: { type: string; messageId: string; seq: number } | null
-  tools: Map<string, number>
+  /** Each tool call's transcript row, with the title and input the agent gave it, so updates that leave them out are labelled too. */
+  tools: Map<string, { seq: number; title: string; input?: string }>
   changes: Map<string, number>
   planSeq: number | null
 }
@@ -57,7 +57,7 @@ export type RuntimeDeps = {
   /** How a tool call reads in the transcript, for calls to Gouda's own tools. */
   labelTool?(tool: AgentToolCall): AgentToolCall
   /** How a permission request reads, for calls to Gouda's own tools. */
-  askTool?: AskTool
+  askTool?(title: string, rawInput: unknown, caller: AgentToolCaller): AgentToolAsk | null
 }
 
 const REFUSED = "Claude declined this request. Rephrase the step's prompt."
@@ -433,7 +433,8 @@ export class AgentRuntime {
       // A workflow's turns carry the worktree's context themselves, so its sessions don't repeat it here.
       const systemPrompt = session.origin ? null : await this.#deps.contextFor(session.worktreeId)
       if (live.stopped) throw new Error(STOPPED)
-      const access = live.toolset ? null : (this.#deps.grantTools?.({ sessionId, worktreeId: session.worktreeId, origin: session.origin ?? null }) ?? null)
+      const caller: AgentToolCaller = { sessionId, worktreeId: session.worktreeId, origin: session.origin ?? null }
+      const access = live.toolset ? null : (this.#deps.grantTools?.(caller) ?? null)
       live.access = access
       let driver: DriverSession
       try {
@@ -445,7 +446,7 @@ export class AgentRuntime {
           tools: live.toolset,
           mcpServers: access?.mcpServers,
           allowedTools: access?.allowedTools,
-          askTool: this.#deps.askTool,
+          askTool: (title, rawInput) => this.#deps.askTool?.(title, rawInput, caller) ?? null,
           replay: session.acpSessionId != null && this.#deps.store.events(sessionId).length === 0,
           onEvent: (event) => this.#onEvent(sessionId, event),
           onClosed: (error) => {
@@ -545,14 +546,16 @@ export class AgentRuntime {
       }
       case 'tool': {
         live.message = null
-        const tool = this.#deps.labelTool?.(event.tool) ?? event.tool
-        const seq = live.tools.get(tool.id)
-        if (seq != null) {
-          const record = this.#deps.store.event(sessionId, seq)!
+        const known = live.tools.get(event.tool.id)
+        const named = { ...event.tool, title: event.tool.title || (known?.title ?? ''), input: event.tool.input ?? known?.input }
+        const tool = this.#deps.labelTool?.(named) ?? named
+        if (known) {
+          const record = this.#deps.store.event(sessionId, known.seq)!
           const previous = (record.event as { tool: AgentToolCall }).tool
           this.#rewrite({ ...record, event: { type: 'tool', tool: { ...previous, ...defined(tool) } } })
+          Object.assign(known, { title: named.title, input: named.input })
         } else {
-          live.tools.set(tool.id, this.#write(sessionId, { type: 'tool', tool }).seq)
+          live.tools.set(tool.id, { seq: this.#write(sessionId, { type: 'tool', tool }).seq, title: named.title, input: named.input })
         }
         return
       }

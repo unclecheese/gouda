@@ -12,7 +12,7 @@ import { GitHubClient, GitHubUnauthorized, type RepoPull } from './client.ts'
 import { BlobStore } from './blobs.ts'
 import { checkStates, settledChecks, type CheckStates } from './checks.ts'
 import { CheckWatch } from './check-watch.ts'
-import { createWorktreePull, pullCandidate } from './create-pull.ts'
+import { createWorktreePull, pullCandidate, type CreatePullDeps } from './create-pull.ts'
 import { pullRequestSection, type ContextPull } from './context.ts'
 import { openGitHubDatabase } from './db.ts'
 import { pullRequestRanges, type PullPatch } from './line-markers.ts'
@@ -62,10 +62,10 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
   let markersFor: ((worktree: Worktree, path: string) => Promise<LineRange[]>) | null = null
   let detailFor: ((worktreeId: string) => Promise<WorktreePull<PullDetail> | null>) | null = null
   let filesFor: ((worktreeId: string) => Promise<WorktreePull<PullFiles> | null>) | null = null
-  let started: { writes: PullWrites; mirror: PrMirror } | null = null
-  const writes = () => {
+  let started: { writes: PullWrites; mirror: PrMirror; creating: CreatePullDeps } | null = null
+  const live = () => {
     if (!started) throw new Error('The github plugin has not started.')
-    return started.writes
+    return started
   }
   const pullDetail = async (worktreeId: string) => (await detailFor?.(worktreeId)) ?? null
   const pullFiles = async (worktreeId: string) => (await filesFor?.(worktreeId)) ?? null
@@ -85,7 +85,17 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
     id: 'github',
     contextSection: pullRequestSection((worktree) => pullFor?.(worktree) ?? null),
     lineMarkers: { kind: 'pull-request', ranges: async (worktree, path) => (await markersFor?.(worktree, path)) ?? [] },
-    agentTools: pullRequestTools({ pullDetail, pullFiles, writes, threadPlace: (threadId) => started?.mirror.threadPlace(threadId) ?? null }),
+    agentTools: pullRequestTools({
+      pullDetail,
+      pullFiles,
+      writes: () => live().writes,
+      createPull: (worktreeId, input) => createWorktreePull(live().creating, worktreeId, input),
+      defaultBase: (worktreeId) => {
+        const { ctx } = live().creating
+        return ctx.projects.get(ctx.worktrees.get(worktreeId).projectId).defaultBranch
+      },
+      threadPlace: (threadId) => started?.mirror.threadPlace(threadId) ?? null,
+    }),
     checkStates: async (worktreeId) => {
       const pull = await pullDetail(worktreeId).catch((error: unknown) => {
         if (error instanceof HttpError && error.code === 'pull_not_found') return null
@@ -105,8 +115,9 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       const accounts = new AccountStore(db, ctx.dataKey)
       const mirror = new PrMirror(db)
       const pulls = new PullService({ client, accounts, mirror, blobs: new BlobStore(join(ctx.dataDir, 'github-blobs')), events: ctx.events, now: options.now ?? Date.now })
-      started = { writes: new PullWrites(pulls), mirror }
       const links = new PrLinks(ctx)
+      const creating: CreatePullDeps = { ctx, client, token: () => pulls.token(), links }
+      started = { writes: new PullWrites(pulls), mirror, creating }
       const linked = (worktree: Worktree) => {
         const link = links.all()[worktree.id]
         const repo = ctx.projects.get(worktree.projectId).githubRepo?.toLowerCase()
@@ -265,7 +276,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       app.get('/v1/worktrees/:id/pull-request/new', async (c) => c.json(await pullCandidate(ctx, c.req.param('id'), c.req.query('base'))))
       app.post('/v1/worktrees/:id/pull-request', async (c) => {
         const input = (await bodyOf(c)) as CreatePullInput
-        return c.json(await createWorktreePull({ ctx, client, token: () => pulls.token(), links }, c.req.param('id'), input))
+        return c.json(await createWorktreePull(creating, c.req.param('id'), input))
       })
       pullRoutes(ctx, pulls, started.writes)
       actionsRoutes(ctx, pulls)
