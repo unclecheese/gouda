@@ -160,10 +160,10 @@ export function FileTree(props: {
     ]
   }
   const showMenu = (row: Row | null, at: { x: number; y: number }) => setMenu({ ...at, items: menuItems(row) })
-  /** Where a menu opened from the keyboard goes: under the row's name. */
-  const below = (path: string) => {
-    const rect = rows.get(path)?.getBoundingClientRect()
-    return rect ? { x: rect.left + 24, y: rect.bottom } : { x: 0, y: 0 }
+  /** Where a menu opened from the keyboard goes: under the row's name, or the tree's corner without a row. */
+  const below = (path: string | null) => {
+    const rect = (path ? rows.get(path) : section)?.getBoundingClientRect()
+    return rect ? { x: rect.left + 24, y: path ? rect.bottom : rect.top + 8 } : { x: 0, y: 0 }
   }
 
   /** Every row showing, top to bottom. */
@@ -187,14 +187,15 @@ export function FileTree(props: {
     const at = shown.findIndex((row) => row.path === selection())
     const row = shown[at]
     const isOpen = !!row?.dir && expanded().has(row.path)
-    if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) showMenu(row ?? null, row ? below(row.path) : { x: 0, y: 0 })
+    if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) showMenu(row ?? null, below(row?.path ?? null))
     else if (event.key === 'ArrowDown') select(shown[at < 0 ? 0 : Math.min(at + 1, shown.length - 1)]?.path)
     else if (event.key === 'ArrowUp') select(shown[Math.max(at - 1, 0)]?.path)
     else if (event.key === 'Home') select(shown[0]?.path)
     else if (event.key === 'End') select(shown.at(-1)?.path)
     else if (event.key === 'ArrowRight' && row?.dir) {
-      if (isOpen) select(shown[at + 1]?.path)
-      else toggle(row.path)
+      const child = shown[at + 1]?.path
+      if (!isOpen) toggle(row.path)
+      else if (child && parentOf(child) === row.path) select(child)
     } else if (event.key === 'ArrowLeft' && row) {
       if (isOpen) toggle(row.path)
       else select(parentOf(row.path))
