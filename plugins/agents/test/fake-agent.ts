@@ -18,6 +18,7 @@
 //   nojson           replies without a json block, and still has none when told to carry on
 //   slowjson <value> replies without a json block, then gives <value> in one when told to carry on
 //   refuse           declines the request
+//   costs <n>        reports the session's running cost <n> times in the turn, a cent and a thousand tokens of context more each time
 //   mcp:<tool> <json> calls <tool> on the session's `gouda` MCP server with <json> as its input, as a real MCP
 //                    client over HTTP with the token it was given, and reports the call as a tool row the way
 //                    Claude's adapter does
@@ -173,6 +174,13 @@ class FakeAgent implements acp.Agent {
           await this.#say(sessionId, value.slice(mid), 'm1')
           break
         }
+        case 'costs':
+          for (let i = 1; i <= Number(value); i++) {
+            const cost = (this.#costs.get(sessionId) ?? 0) + 0.01
+            this.#costs.set(sessionId, cost)
+            await this.#update(sessionId, { sessionUpdate: 'usage_update', used: 1000 * i, size: 200_000, cost: { amount: cost, currency: 'USD' } })
+          }
+          break
         case 'tool':
           await this.#update(sessionId, { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Read README.md', kind: 'read', status: 'pending', rawInput: { path: 'README.md' } })
           await this.#update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: '# hello' } }] })
