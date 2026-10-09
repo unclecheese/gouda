@@ -1,26 +1,38 @@
-import { createEffect, For, on, Show, type Signal } from 'solid-js'
-import { createStore } from 'solid-js/store'
-import { Alert, Button, Icon, Spinner } from '@gouda/ui/kit.tsx'
+import { batch, createEffect, createSignal, For, on, onCleanup, Show, type Signal } from 'solid-js'
+import { createStore, reconcile } from 'solid-js/store'
+import { Alert, Button, ContextMenu, Icon, InlineInput, Spinner, type ContextMenuItem } from '@gouda/ui/kit.tsx'
 import { messageOf } from '@gouda/ui/errors.ts'
-import type { EditorEntry, EditorListing } from '../contract/editor.ts'
+import type { EditorEntry, EditorEntryKind, EditorListing } from '../contract/editor.ts'
 
 type Listing = { entries: EditorEntry[] | null; error: string | null }
 
-/** Lets the Editor ask the tree to read its folders again. */
-export type FileTreeHandle = { refresh(): Promise<void> }
+/** Lets the Editor ask the tree to read its folders again, or to ask for a new file or folder's name in `dir`. */
+export type FileTreeHandle = { refresh(): Promise<void>; create(kind: EditorEntryKind, dir: string): void }
 
 const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name)
-const parentOf = (dir: string) => dir.slice(0, Math.max(0, dir.lastIndexOf('/')))
+export const parentOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')))
 const depth = (dir: string) => (dir ? dir.split('/').length : 0)
 const indent = (depth: number) => ({ 'padding-left': `${10 + depth * 14}px` })
+/** The folders above `path`, outermost first. */
+const ancestors = (path: string) => {
+  const parts = path.split('/').slice(0, -1)
+  return parts.map((_, index) => parts.slice(0, index + 1).join('/'))
+}
 
 /** Asks the tree to open the folders down to `path` and bring it into view. A new request object reveals again. */
 export type RevealRequest = { path: string }
+
+/** A row the tree shows: a file, or a folder when `dir`. */
+type Row = { path: string; dir: boolean }
 
 /**
  * A worktree's files, each folder listed the first time it's opened. A click previews a file and a
  * double click pins it. A folder that fails to list keeps its last good listing and offers Retry.
  * `expanded` holds the open folders, so they outlive the tree.
+ *
+ * One row is selected: the file in front, or the row last clicked or moved to. The arrow keys move
+ * the selection and open or close folders, and Enter opens. Rows and the space under them have a
+ * menu, from a right click, the menu key or Shift+F10.
  */
 export function FileTree(props: {
   list(dir: string): Promise<EditorListing>
@@ -29,12 +41,20 @@ export function FileTree(props: {
   reveal?: RevealRequest | null
   onOpen(path: string): void
   onPin(path: string): void
+  /** Makes the file or folder. A rejection shows under the name being typed. */
+  onCreate(kind: EditorEntryKind, path: string): Promise<void>
   ref?(tree: FileTreeHandle): void
 }) {
   const [listings, setListings] = createStore<Record<string, Listing | undefined>>({})
   const [expanded, setExpanded] = props.expanded
+  const [selection, setSelection] = createSignal<string | null>(null)
+  const [menu, setMenu] = createSignal<{ x: number; y: number; items: ContextMenuItem[] } | null>(null)
+  const [creating, setCreating] = createSignal<{ kind: EditorEntryKind; dir: string } | null>(null)
+  const rows = new Map<string, HTMLButtonElement>()
   const asked = new Map<string, number>()
   let refreshes = 0
+
+  createEffect(on(() => props.selected, (path) => path && setSelection(path)))
 
   const load = async (dir: string) => {
     const ask = (asked.get(dir) ?? 0) + 1
@@ -42,7 +62,13 @@ export function FileTree(props: {
     if (!listings[dir]) setListings(dir, { entries: null, error: null })
     try {
       const { entries } = await props.list(dir)
-      if (asked.get(dir) === ask) setListings(dir, { entries, error: null })
+      // Entries keep their rows by name, so a row with focus keeps it through a refresh.
+      if (asked.get(dir) === ask) {
+        batch(() => {
+          setListings(dir, 'entries', reconcile(entries, { key: 'name' }))
+          setListings(dir, 'error', null)
+        })
+      }
     } catch (error) {
       if (asked.get(dir) === ask) setListings(dir, 'error', messageOf(error))
     }
@@ -52,6 +78,11 @@ export function FileTree(props: {
     if (next.delete(dir)) return setExpanded(next)
     setExpanded(next.add(dir))
     if (!listings[dir]?.entries) void load(dir)
+  }
+  /** Opens each of `dirs`, listing any not listed yet. */
+  const open = async (dirs: string[]) => {
+    setExpanded(new Set([...expanded(), ...dirs]))
+    await Promise.all(dirs.filter((dir) => !listings[dir]?.entries).map(load))
   }
 
   /** Lists every loaded folder again, parents first, forgetting folders that have gone. */
@@ -69,7 +100,13 @@ export function FileTree(props: {
       await load(dir)
     }
   }
-  props.ref?.({ refresh })
+
+  const create = (kind: EditorEntryKind, dir: string) => {
+    setMenu(null)
+    setCreating({ kind, dir })
+    if (dir) void open([...ancestors(dir), dir])
+  }
+  props.ref?.({ refresh, create })
 
   /** Lists the root, then each folder left open whose parent still has it, parents first. */
   const restore = async () => {
@@ -83,18 +120,107 @@ export function FileTree(props: {
 
   let section!: HTMLElement
   const reveal = async (path: string) => {
-    const parts = path.split('/').slice(0, -1)
-    const dirs = parts.map((_, index) => parts.slice(0, index + 1).join('/'))
-    setExpanded(new Set([...expanded(), ...dirs]))
-    await Promise.all(dirs.filter((dir) => !listings[dir]?.entries).map(load))
+    await open(ancestors(path))
     requestAnimationFrame(() => section.querySelector('.editor-tree-row[data-selected]')?.scrollIntoView?.({ block: 'nearest' }))
   }
   createEffect(on(() => props.reveal, (request) => request && void reveal(request.path)))
+
+  const select = (path: string | undefined) => {
+    if (!path) return
+    setSelection(path)
+    rows.get(path)?.focus()
+  }
+  const focusSelection = () => {
+    const path = selection()
+    const row = path ? rows.get(path) : undefined
+    if (row) row.focus()
+    else section.focus()
+  }
+
+  const commitNew = async (kind: EditorEntryKind, dir: string, name: string) => {
+    const path = join(dir, name)
+    await props.onCreate(kind, path)
+    setCreating(null)
+    await refresh()
+    if (kind === 'file') return reveal(path)
+    await open([...ancestors(path), path])
+    select(path)
+  }
+  const cancelNew = () => {
+    setCreating(null)
+    focusSelection()
+  }
+
+  /** The menu for a row, or for the root without one. */
+  const menuItems = (row: Row | null): ContextMenuItem[] => {
+    const dir = !row ? '' : row.dir ? row.path : parentOf(row.path)
+    return [
+      { label: 'New file…', onSelect: () => create('file', dir) },
+      { label: 'New folder…', onSelect: () => create('folder', dir) },
+    ]
+  }
+  const showMenu = (row: Row | null, at: { x: number; y: number }) => setMenu({ ...at, items: menuItems(row) })
+  /** Where a menu opened from the keyboard goes: under the row's name. */
+  const below = (path: string) => {
+    const rect = rows.get(path)?.getBoundingClientRect()
+    return rect ? { x: rect.left + 24, y: rect.bottom } : { x: 0, y: 0 }
+  }
+
+  /** Every row showing, top to bottom. */
+  const visible = (): Row[] => {
+    const shown: Row[] = []
+    const walk = (dir: string) => {
+      for (const entry of listings[dir]?.entries ?? []) {
+        const path = join(dir, entry.name)
+        shown.push({ path, dir: entry.dir })
+        if (entry.dir && expanded().has(path)) walk(path)
+      }
+    }
+    walk('')
+    return shown
+  }
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    // The menu is portalled out of the tree, but its keys still bubble here.
+    if (event.target instanceof HTMLInputElement || !section.contains(event.target as Node)) return
+    const shown = visible()
+    const at = shown.findIndex((row) => row.path === selection())
+    const row = shown[at]
+    const isOpen = !!row?.dir && expanded().has(row.path)
+    if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) showMenu(row ?? null, row ? below(row.path) : { x: 0, y: 0 })
+    else if (event.key === 'ArrowDown') select(shown[at < 0 ? 0 : Math.min(at + 1, shown.length - 1)]?.path)
+    else if (event.key === 'ArrowUp') select(shown[Math.max(at - 1, 0)]?.path)
+    else if (event.key === 'Home') select(shown[0]?.path)
+    else if (event.key === 'End') select(shown.at(-1)?.path)
+    else if (event.key === 'ArrowRight' && row?.dir) {
+      if (isOpen) select(shown[at + 1]?.path)
+      else toggle(row.path)
+    } else if (event.key === 'ArrowLeft' && row) {
+      if (isOpen) toggle(row.path)
+      else select(parentOf(row.path))
+    } else if (event.key === 'Enter' && row) {
+      if (row.dir) toggle(row.path)
+      else props.onOpen(row.path)
+    } else return
+    event.preventDefault()
+  }
 
   const errors = () =>
     Object.entries(listings)
       .flatMap(([dir, listing]) => (listing?.error ? [{ dir, error: listing.error }] : []))
       .sort((a, b) => depth(a.dir) - depth(b.dir) || a.dir.localeCompare(b.dir))
+
+  const NewEntry = (folder: { dir: string; depth: number }) => (
+    <Show when={creating()?.dir === folder.dir && creating()} keyed>
+      {(asking) => (
+        <div class="editor-tree-row editor-tree-new" style={indent(folder.depth)}>
+          <span class="editor-tree-chevron" />
+          <Show when={asking.kind === 'folder'}><Icon name="folder" size={12} class="editor-tree-folder" /></Show>
+          <InlineInput label={`New ${asking.kind} name`} onCommit={(name) => commitNew(asking.kind, asking.dir, name)} onCancel={cancelNew} />
+        </div>
+      )}
+    </Show>
+  )
 
   const Folder = (folder: { dir: string; depth: number }) => (
     <Show
@@ -106,39 +232,68 @@ export function FileTree(props: {
       }
     >
       {(entries) => (
-        <For each={entries()}>
-          {(entry) => {
-            const path = join(folder.dir, entry.name)
-            const open = () => expanded().has(path)
-            return (
-              <>
-                <button
-                  type="button"
-                  class="editor-tree-row"
-                  style={indent(folder.depth)}
-                  data-selected={props.selected === path ? '' : undefined}
-                  aria-expanded={entry.dir ? open() : undefined}
-                  title={path}
-                  onClick={() => (entry.dir ? toggle(path) : props.onOpen(path))}
-                  onDblClick={() => !entry.dir && props.onPin(path)}
-                >
-                  <span class="editor-tree-chevron">
-                    <Show when={entry.dir}><Icon name={open() ? 'chevron-down' : 'chevron-right'} size={11} stroke={2.5} /></Show>
-                  </span>
-                  <Show when={entry.dir}><Icon name="folder" size={12} class="editor-tree-folder" /></Show>
-                  <span class="editor-tree-name">{entry.name}</span>
-                </button>
-                <Show when={entry.dir && open()}><Folder dir={path} depth={folder.depth + 1} /></Show>
-              </>
-            )
-          }}
-        </For>
+        <>
+          <NewEntry dir={folder.dir} depth={folder.depth} />
+          <For each={entries()}>
+            {(entry) => {
+              const path = join(folder.dir, entry.name)
+              const isOpen = () => expanded().has(path)
+              let element!: HTMLButtonElement
+              onCleanup(() => rows.get(path) === element && rows.delete(path))
+              return (
+                <>
+                  <button
+                    ref={(button) => rows.set(path, (element = button))}
+                    type="button"
+                    class="editor-tree-row"
+                    style={indent(folder.depth)}
+                    data-selected={selection() === path ? '' : undefined}
+                    aria-expanded={entry.dir ? isOpen() : undefined}
+                    title={path}
+                    onFocus={() => setSelection(path)}
+                    onClick={() => {
+                      setSelection(path)
+                      if (entry.dir) toggle(path)
+                      else props.onOpen(path)
+                    }}
+                    onDblClick={() => !entry.dir && props.onPin(path)}
+                    onContextMenu={(event) => {
+                      event.preventDefault()
+                      event.stopPropagation()
+                      setSelection(path)
+                      // A menu key press reports no point, so the menu goes under the row.
+                      showMenu({ path, dir: entry.dir }, event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : below(path))
+                    }}
+                  >
+                    <span class="editor-tree-chevron">
+                      <Show when={entry.dir}><Icon name={isOpen() ? 'chevron-down' : 'chevron-right'} size={11} stroke={2.5} /></Show>
+                    </span>
+                    <Show when={entry.dir}><Icon name="folder" size={12} class="editor-tree-folder" /></Show>
+                    <span class="editor-tree-name">{entry.name}</span>
+                  </button>
+                  <Show when={entry.dir && isOpen()}><Folder dir={path} depth={folder.depth + 1} /></Show>
+                </>
+              )
+            }}
+          </For>
+        </>
       )}
     </Show>
   )
 
   return (
-    <section class="editor-tree" aria-label="Files" ref={section}>
+    <section
+      class="editor-tree"
+      aria-label="Files"
+      ref={section}
+      tabIndex={-1}
+      onKeyDown={onKeyDown}
+      onContextMenu={(event) => {
+        if (event.target instanceof HTMLInputElement || !section.contains(event.target as Node)) return
+        event.preventDefault()
+        showMenu(null, { x: event.clientX, y: event.clientY })
+      }}
+    >
       <For each={errors()}>
         {(failed) => (
           <div class="editor-tree-error">
@@ -149,6 +304,7 @@ export function FileTree(props: {
         )}
       </For>
       <Folder dir="" depth={0} />
+      <Show when={menu()}>{(shown) => <ContextMenu x={shown().x} y={shown().y} items={shown().items} onClose={() => setMenu(null)} />}</Show>
     </section>
   )
 }

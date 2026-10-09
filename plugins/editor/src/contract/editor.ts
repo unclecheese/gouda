@@ -30,6 +30,9 @@ export type LocalFile = {
 /** The body of `PUT …/editor/file`. */
 export type EditorWrite = { path: string; content: string }
 
+/** What `POST …/editor/file` and `POST …/editor/folder` make. */
+export type EditorEntryKind = 'file' | 'folder'
+
 /** The body of `POST …/editor/file` and `POST …/editor/folder`, which make what's missing on the way to `path`. */
 export type EditorCreate = { path: string }
 
