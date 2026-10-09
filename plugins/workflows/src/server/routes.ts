@@ -1,9 +1,11 @@
 import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
-import type { StartWorkflowRun, WorkflowGateAnswer, WorkflowListing } from '../contract.ts'
+import type { Worktree } from '@gouda/protocol/domain.ts'
+import type { CreateWorkflowSource, SaveWorkflowSource, StartWorkflowRun, WorkflowGateAnswer, WorkflowLayer, WorkflowListing } from '../contract.ts'
 import { resolveWorkflowInputs, WorkflowValidationError } from './definition.ts'
 import { loadWorkflowFiles } from './files.ts'
 import { unavailableSteps, validationCatalog, workflowCatalog, type StepKindEntry } from './kinds.ts'
+import { otherLayer, WorkflowSources, workflowRef } from './sources.ts'
 import { workflowTree } from './tree.ts'
 import type { WorkflowRunner } from './runs/runner.ts'
 
@@ -21,6 +23,65 @@ export function workflowRoutes(ctx: ServiceContext, { kinds, runner, home }: Wor
   const listing = (path: string): WorkflowListing => loadWorkflowFiles(path, home, validationCatalog(kinds))
 
   app.get('/v1/workflows/catalog', (c) => c.json(workflowCatalog(kinds)))
+
+  const sources = new WorkflowSources(home, validationCatalog(kinds))
+  const files = '/v1/worktrees/:id/workflow-files'
+  const refOf = (c: { req: { param(name: string): string | undefined } }) => workflowRef(c.req.param('layer'), c.req.param('file'))
+  const writable = (id: string, layer: WorkflowLayer): Worktree => {
+    const worktree = ctx.worktrees.get(id)
+    if (layer === 'repo' && (worktree.archivedAt != null || worktree.provisioning)) throw conflict('worktree_unavailable', 'That worktree is archived or still being created.')
+    return worktree
+  }
+  // A file written to the checkout shows in Changes straight away, even when the counts read the same.
+  const wrote = (worktree: Worktree, layer: WorkflowLayer) => {
+    if (layer === 'repo') void ctx.gitStatus.refresh(worktree, { force: true })
+  }
+
+  app.post(files, async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as Partial<CreateWorkflowSource>
+    if (typeof body.name !== 'string') throw badRequest('invalid_body', 'Give the new workflow a name.')
+    const { layer } = workflowRef(body.layer, 'new')
+    const worktree = writable(c.req.param('id'), layer)
+    const source = sources.create(worktree, layer, body.name)
+    wrote(worktree, layer)
+    return c.json(source, 201)
+  })
+
+  app.get(`${files}/:layer/:file`, (c) => {
+    const ref = refOf(c)
+    return c.json(sources.read(ctx.worktrees.get(c.req.param('id')), ref))
+  })
+
+  app.post(`${files}/:layer/:file/validate`, async (c) => {
+    const ref = refOf(c)
+    const body = (await c.req.json().catch(() => ({}))) as { text?: unknown; definition?: unknown }
+    return c.json(sources.check(ctx.worktrees.get(c.req.param('id')), ref, body))
+  })
+
+  app.put(`${files}/:layer/:file`, async (c) => {
+    const ref = refOf(c)
+    const body = (await c.req.json().catch(() => ({}))) as Partial<SaveWorkflowSource>
+    const worktree = writable(c.req.param('id'), ref.layer)
+    const source = sources.save(worktree, ref, body)
+    wrote(worktree, ref.layer)
+    return c.json(source)
+  })
+
+  app.delete(`${files}/:layer/:file`, (c) => {
+    const ref = refOf(c)
+    const worktree = writable(c.req.param('id'), ref.layer)
+    sources.remove(worktree, ref)
+    wrote(worktree, ref.layer)
+    return c.body(null, 204)
+  })
+
+  app.post(`${files}/:layer/:file/duplicate`, (c) => {
+    const ref = refOf(c)
+    const worktree = writable(c.req.param('id'), otherLayer(ref.layer))
+    const source = sources.duplicate(worktree, ref)
+    wrote(worktree, source.layer)
+    return c.json(source, 201)
+  })
 
   app.get('/v1/worktrees/:id/workflows', (c) => c.json(listing(ctx.worktrees.get(c.req.param('id')).path)))
 

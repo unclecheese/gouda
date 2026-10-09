@@ -158,6 +158,34 @@ export type WorkflowFileError = { id: string; layer: WorkflowLayer; file: string
 /** `GET /v1/worktrees/:id/workflows`. */
 export type WorkflowListing = { workflows: LoadedWorkflow[]; errors: WorkflowFileError[] }
 
+/**
+ * `GET /v1/worktrees/:id/workflow-files/:layer/:file`: a workflow file as the editor opens it. `hash`
+ * is the version a save is made against. A file that can't be read has no definition, and its
+ * problems say why, as the catalogue would.
+ */
+export type WorkflowSource = {
+  id: string
+  layer: WorkflowLayer
+  file: string
+  path: string
+  text: string
+  hash: string
+  definition: WorkflowDef | null
+  problems: string[]
+}
+
+/** `POST …/workflow-files/:layer/:file/validate`: unsaved text or a definition, checked as the catalogue checks a file, and written as TOML when it parses. */
+export type WorkflowCheck = { definition: WorkflowDef | null; problems: string[]; toml: string | null }
+
+/** `PUT …/workflow-files/:layer/:file`: the text to write, or a definition to write as TOML, over the version at `baseHash`. */
+export type SaveWorkflowSource = { baseHash: string; text?: string; definition?: WorkflowDef }
+
+/** `POST /v1/worktrees/:id/workflow-files`: a new workflow from the template, its file name made from `name`. */
+export type CreateWorkflowSource = { layer: WorkflowLayer; name: string }
+
+/** The body of a save refused because the file changed since its base hash. `current` is null when the file is gone. */
+export type WorkflowChanged = { current: WorkflowSource | null }
+
 export type StepValidationContext = {
   label: string
   index: number
