@@ -15,7 +15,7 @@ import type {
 import { orderSteps } from '../graph-order.ts'
 import { isWorkflowStepEvent } from '../step-events.ts'
 import { BUILTIN_STEP_DESCRIPTIONS } from '../step-fields.ts'
-import { errorText, type WorkflowsApi } from './api.ts'
+import { errorText, startRun, type WorkflowsApi } from './api.ts'
 import type { WorkflowEditors } from './editor/model.ts'
 import { WorkflowEditor } from './editor/WorkflowEditor.tsx'
 import { pressable } from './pressable.ts'
@@ -58,6 +58,12 @@ export function WorkflowsTool(props: WorkflowsToolProps) {
           onClose={() => props.editors!.close(props.worktreeId)}
           onDeleted={() => props.editors!.forget(editor)}
           onDuplicated={(copy) => props.editors!.open(props.worktreeId, { layer: copy.layer, file: copy.file })}
+          start={async (workflow, inputs) => {
+            const run = await startRun(props.api, props.worktreeId, workflow, inputs)
+            props.editors!.close(props.worktreeId)
+            if (props.navigation?.openRun) props.navigation.openRun(props.worktreeId, run.id)
+            else rememberRun(props.worktreeId, run.id)
+          }}
           onError={props.onError}
         />
       )}
