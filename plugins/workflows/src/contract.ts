@@ -106,6 +106,10 @@ export type WorkflowStepDef = {
   // expects the prompt to place `${steps.x.output}` itself, 'none' sends the prompt alone.
   inputs?: 'append' | 'template' | 'none'
   policy?: string
+  /** `gate-policy` steps: whether checks still running are waited on. Defaults to true; false checks once. */
+  wait?: boolean
+  /** `gate-policy` steps: how long checks are waited on before the step fails. Defaults to 60. */
+  waitMinutes?: number
   maxIterations?: number
   branches?: Record<string, string>
   /** `workflow` and `for-each` steps: the workflow to run, by id or by file name, the repo's first. */
@@ -262,6 +266,8 @@ export type StepField = {
   placeholder?: string
   /** A select whose choices are fixed. The host checks the value against them before `validate` runs. */
   options?: StepFieldOption[]
+  /** What a missing value means, where it isn't empty. */
+  default?: WorkflowValue
   /** Numbers only. Checked by the host before `validate` runs. */
   min?: number
   max?: number
