@@ -1,6 +1,11 @@
 // Where a binding sits decides what it may read. Shared by the validator, which holds bindings to it,
 // and the editor, which offers nothing else.
-import type { BindingSource, StepKindDescription, WorkflowStepDef } from './contract.ts'
+import type { BindingSource, StepKindDescription, WorkflowBinding, WorkflowStepDef } from './contract.ts'
+
+export const BINDING_SOURCES: readonly BindingSource[] = ['literal', 'input', 'step', 'item', 'event']
+
+/** The source a well-formed binding reads. */
+export const bindingSource = (binding: WorkflowBinding): BindingSource => BINDING_SOURCES.find((source) => Object.hasOwn(binding, source))!
 
 export const BINDING_PLACES = {
   /** A step's own bindings: an If's comparisons and the inputs a Run a workflow step gives its child. */

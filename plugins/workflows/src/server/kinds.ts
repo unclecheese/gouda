@@ -1,6 +1,6 @@
 import { BINDING_PLACES } from '../binding-places.ts'
 import type { StepFieldType, StepHandler, StepKindContribution, StepKindDescription, StepValidator, WorkflowCatalog, WorkflowDef, WorkflowStepDef } from '../contract.ts'
-import { BUILTIN_STEP_DESCRIPTIONS } from '../step-fields.ts'
+import { BUILTIN_STEP_DESCRIPTIONS, POLICY_OPTIONS } from '../step-fields.ts'
 import { parsePointer } from './bindings.ts'
 import { conditionProblems } from './conditions.ts'
 import { stepKindPluginId, unknownStepKind, type WorkflowValidationCatalog } from './definition.ts'
@@ -9,7 +9,7 @@ import type { WorkflowGraph } from './store.ts'
 
 export const BUILTIN_STEP_KINDS = ['agent', 'decide', 'if', 'gate-human', 'gate-policy', 'ci-loop', 'workflow', 'for-each'] as const
 export type BuiltinStepKind = (typeof BUILTIN_STEP_KINDS)[number]
-export const BUILTIN_POLICIES = ['checks-green'] as const
+export const BUILTIN_POLICIES = POLICY_OPTIONS.map((option) => option.value)
 
 export const BUILTIN_STEP_VALIDATORS: Partial<Record<BuiltinStepKind, StepValidator>> = {
   'gate-policy': (step, { label, policies }) => {

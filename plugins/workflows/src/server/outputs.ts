@@ -1,24 +1,14 @@
 // `[[outputs]]`: the values a run promises its caller, checked when it has nothing left to do.
-import { z } from 'zod'
 import { BINDING_PLACES } from '../binding-places.ts'
 import type { JsonValue, WorkflowDef, WorkflowOutput, WorkflowStep, WorkflowStepStatus } from '../contract.ts'
+import { schemaOf } from '../json-schema.ts'
 import { FINISHED_STEP } from '../statuses.ts'
 import { bindingProblems, MISSING, readBinding, stepValues, type BindingScope } from './bindings.ts'
-
-type JsonSchema = Parameters<typeof z.fromJSONSchema>[0]
 
 const OUTPUT_NAME_RE = /^[A-Za-z][A-Za-z0-9_]*$/
 
 // A step stopped at a limit after its turn kept what the turn put out, which a run cut short reports.
 const PARTIAL_STEP: ReadonlySet<WorkflowStepStatus> = new Set([...FINISHED_STEP, 'safety-rail'])
-
-function schemaOf(schema: object): z.ZodType | null {
-  try {
-    return z.fromJSONSchema(schema as JsonSchema)
-  } catch {
-    return null
-  }
-}
 
 /** What is wrong with a definition's outputs. Each reads a step, any step, with structured output. */
 export function outputProblems(outputs: readonly WorkflowOutput[], scope: Omit<BindingScope, 'precedes' | 'sources'>): string[] {
