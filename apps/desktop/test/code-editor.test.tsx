@@ -181,6 +181,22 @@ test('a known file type gets its grammar, and a pool close saves then forgets', 
   expect(pool.get('a.ts')).toBeUndefined()
 })
 
+test('a pool forget drops a dirty document without saving it, then or later', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  const { pool, saves, current, unmount } = setup()
+  const doc = current()
+  codeEditor().type('gone ', 0)
+  pool.forget('a.ts')
+  expect(pool.get('a.ts')).toBeUndefined()
+  vi.advanceTimersByTime(AUTOSAVE_MS * 2)
+  codeEditor().blur()
+  unmount()
+  await doc.flush()
+  await doc.save()
+  expect(saves).toEqual([])
+  expect(pool.open('a.ts', { text: 'fresh\n', save: async () => {} }).text()).toBe('fresh\n')
+})
+
 test('a text replaced past the grammar cap drops its grammar, and gets it back once it fits', async () => {
   const { current } = setup()
   await waitFor(() => expect(codeEditor().language()).toBe('typescript'))
