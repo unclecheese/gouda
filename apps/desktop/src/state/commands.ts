@@ -7,7 +7,7 @@ import type { Command } from '@gouda/ui/palette/commands.ts'
 import { SECTIONS } from '../shell/SectionsRail.tsx'
 import { shownTool, TOOLS } from '../shell/ToolsRail.tsx'
 import type { App, ShellContext } from './app.tsx'
-import { createInEditor, findInFiles, openInEditor } from './editor.ts'
+import { createInEditor, findInFiles, openInEditor, renameInEditor } from './editor.ts'
 import { canStartSession, endSession, startSession } from './sessions.ts'
 import { archiveWorktree } from './worktrees.ts'
 import type { ToolId } from './ui.ts'
@@ -100,6 +100,7 @@ export function pluginCommands(app: App): Command<ShellContext>[] {
       open: (ctx, path) => openInEditor(ctx.app, { path }),
       find: (ctx, query) => findInFiles(ctx.app, query),
       create: (ctx, kind) => createInEditor(ctx.app, kind),
+      rename: (ctx) => renameInEditor(ctx.app),
     }),
     ...agentCommands<ShellContext>({
       api: app.api,
