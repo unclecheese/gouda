@@ -5,6 +5,7 @@ import type { LoadedWorkflow, StepKindDescription, WorkflowCatalog, WorkflowDef 
 import { BUILTIN_STEP_DESCRIPTIONS } from '../../step-fields.ts'
 import { addStep, waitsOn } from './draft.ts'
 import { OutputsInspector, TriggersInspector } from './ContractInspectors.tsx'
+import { GraphView } from './GraphView.tsx'
 import { InputsInspector, SettingsInspector, StepInspector, type Edit } from './Inspector.tsx'
 import { refId, type WorkflowEditor } from './model.ts'
 
@@ -64,13 +65,15 @@ function AddStepMenu(props: { at: { x: number; y: number }; groups: { title: str
 
 /**
  * The workflow as a list: its settings, its inputs and its steps in order, with an inspector for
- * whichever is selected. Every change goes through the editor model as one undo step.
+ * whichever is selected. Every change goes through the editor model as one undo step. With `graph`,
+ * the steps show as the Graph view instead of the list, beside the same inspector and selection.
  */
 export function Outline(props: {
   editor: WorkflowEditor
   kinds: WorkflowCatalog['kinds']
   /** The workflows the worktree can run, which steps that run another pick from. */
   workflows?: readonly LoadedWorkflow[]
+  graph?: boolean
   onCode(): void
   onError(error: unknown): void
 }) {
@@ -93,10 +96,11 @@ export function Outline(props: {
       props.onError(error)
     }
   }
-  const openMenu = (event: MouseEvent) => {
-    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  const openMenuBelow = (anchor: Element) => {
+    const rect = anchor.getBoundingClientRect()
     setMenu(menu() ? null : { x: rect.left, y: rect.bottom + 4 })
   }
+  const openMenu = (event: MouseEvent) => openMenuBelow(event.currentTarget as HTMLElement)
   const add = (def: WorkflowDef, kind: Kind) => {
     setMenu(null)
     const added = addStep(def, kind.id, kind.describe.label, selectedStepId() ?? undefined)
@@ -134,8 +138,18 @@ export function Outline(props: {
               </Alert>
             </div>
           </Show>
-          <fieldset class="workflow-outline-panes" disabled={editor.unapplied()}>
-            <nav class="workflow-outline-list" aria-label="Outline">
+          <fieldset class="workflow-outline-panes" classList={{ 'workflow-outline-graph': props.graph }} disabled={editor.unapplied()}>
+            <Show when={props.graph}>
+              <GraphView
+                def={def()}
+                selected={selectedStepId()}
+                describe={describe}
+                disabled={editor.unapplied()}
+                onSelect={(id) => editor.select(id ? { kind: 'step', id } : { kind: 'settings' })}
+                onAdd={openMenuBelow}
+              />
+            </Show>
+            <nav class="workflow-outline-list" aria-label="Outline" hidden={props.graph}>
               <div role="listbox" aria-label="Workflow parts">
                 <button type="button" role="option" class="workflow-outline-row" aria-selected={shown() === 'settings'} onClick={() => editor.select({ kind: 'settings' })}>
                   <span class="workflow-outline-row-name">Settings</span>

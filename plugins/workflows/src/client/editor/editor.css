@@ -66,6 +66,29 @@
 .workflow-inspector-card-head { display: flex; align-items: center; gap: 2px; }
 .workflow-inspector-card-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--ink); }
 
+.workflow-outline-graph .workflow-inspector { flex: none; width: 380px; border-left: 1px solid var(--stroke-soft); }
+.workflow-graph { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.workflow-graph-bar { flex: none; display: flex; align-items: center; gap: 4px; padding: 6px 12px; }
+.workflow-graph-bar .g-button { height: 22px; padding: 0 8px; font-size: 11px; }
+.workflow-graph-canvas { flex: 1; min-height: 0; overflow: auto; }
+.workflow-graph-svg { display: block; margin: 0 auto; font-family: inherit; }
+.workflow-graph-empty { margin: 0; padding: 16px; font-size: 12px; color: var(--faint); }
+.workflow-graph-wire { fill: none; stroke: var(--stroke); stroke-width: 1.25; }
+.workflow-graph-wire-near { stroke: var(--accent); stroke-width: 1.5; }
+.workflow-graph-label rect { fill: var(--surface); stroke: var(--stroke-soft); }
+.workflow-graph-label text { fill: var(--muted); font-size: 10.5px; }
+.workflow-graph-node { cursor: pointer; outline: none; }
+.workflow-graph-node rect { fill: var(--surface-low); stroke: var(--stroke-soft); }
+.workflow-graph-node:hover rect { fill: var(--surface-high); }
+.workflow-graph-node[aria-selected='true'] rect { fill: var(--accent-soft); stroke: var(--accent); }
+.workflow-graph-node:focus-visible rect { stroke: var(--accent); stroke-width: 2; }
+.workflow-graph-name { fill: var(--ink-strong); font-size: 12px; }
+.workflow-graph-kind { fill: var(--faint); font-size: 10.5px; }
+.workflow-graph-add { cursor: pointer; outline: none; }
+.workflow-graph-add circle { fill: var(--accent); }
+.workflow-graph-add:hover circle, .workflow-graph-add:focus-visible circle { fill: var(--accent-hover); }
+.workflow-graph-add path { stroke: var(--on-accent); stroke-width: 1.75; stroke-linecap: round; }
+
 .workflow-binding { display: flex; flex-direction: column; gap: 6px; }
 .workflow-binding-row { display: flex; align-items: flex-start; gap: 6px; }
 .workflow-binding-row > * { flex: 1; min-width: 0; }
