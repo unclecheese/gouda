@@ -1,8 +1,9 @@
 import { createSignal, Show } from 'solid-js'
 import { Alert, Button, Dialog, Field, Label, TextInput } from '@gouda/ui/kit.tsx'
-import { MAX_CLAUDE_INSTRUCTION, type CreateWorkflowSource, type WorkflowLayer, type WorkflowSource } from '../contract.ts'
+import type { CreateWorkflowSource, WorkflowLayer, WorkflowSource } from '../contract.ts'
 import type { WorkflowsApi } from './api.ts'
 import { dialogSubmit } from './dialog-submit.ts'
+import { instructionTooLong, sendOnCommandEnter } from './editor/claude.ts'
 
 const PLACES: Array<{ layer: WorkflowLayer; label: string; hint: string }> = [
   { layer: 'repo', label: 'This repo', hint: 'In .gouda/workflows, shared with everyone through git.' },
@@ -25,7 +26,7 @@ export function NewWorkflowDialog(props: {
   const [description, setDescription] = createSignal('')
   const { busy, error, submit } = dialogSubmit(() => props.onClose())
   const drafting = () => description().trim() !== ''
-  const ready = () => !busy() && name().trim() !== '' && description().trim().length <= MAX_CLAUDE_INSTRUCTION
+  const ready = () => !busy() && name().trim() !== '' && !instructionTooLong(description())
 
   const create = async () => {
     if (!ready()) return
@@ -81,11 +82,7 @@ export function NewWorkflowDialog(props: {
             placeholder="Read the PR, run the tests, and ask me before fixing anything."
             value={description()}
             onInput={(e) => setDescription(e.currentTarget.value)}
-            onKeyDown={(e) => {
-              if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey)) return
-              e.preventDefault()
-              void create()
-            }}
+            onKeyDown={sendOnCommandEnter(() => void create())}
           />
         </Field>
       </div>

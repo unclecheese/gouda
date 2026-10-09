@@ -1,7 +1,17 @@
 import { createSignal, type Accessor } from 'solid-js'
-import type { WriteWithClaude, WrittenByClaude } from '../../contract.ts'
+import { MAX_CLAUDE_INSTRUCTION, type WriteWithClaude, type WrittenByClaude } from '../../contract.ts'
 import { errorText, type WorkflowsApi } from '../api.ts'
 import type { Working } from './model.ts'
+
+/** Whether an instruction for Claude is past what the service takes. */
+export const instructionTooLong = (instruction: string): boolean => instruction.trim().length > MAX_CLAUDE_INSTRUCTION
+
+/** A key handler that sends on ⌘⏎, or Ctrl+⏎ off the Mac, as the instruction boxes do. */
+export const sendOnCommandEnter = (send: () => void) => (event: KeyboardEvent) => {
+  if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return
+  event.preventDefault()
+  send()
+}
 
 /** Claude at work on the open workflow: asked and waiting, answered, or unable to answer. `revising` is false for a workflow written afresh. */
 export type ClaudeWriting =

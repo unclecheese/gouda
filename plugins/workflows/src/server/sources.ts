@@ -6,8 +6,9 @@ import { join } from 'node:path'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
-import type { LoadedWorkflow, SaveWorkflowSource, WorkflowCheck, WorkflowDef, WorkflowLayer, WorkflowRef, WorkflowSource } from '../contract.ts'
-import { validateWorkflow, type WorkflowValidationCatalog } from './definition.ts'
+import { isTable } from '@gouda/core/values.ts'
+import { refId, type LoadedWorkflow, type SaveWorkflowSource, type WorkflowCheck, type WorkflowDef, type WorkflowLayer, type WorkflowRef, type WorkflowProblem, type WorkflowSource } from '../contract.ts'
+import { workflowProblems, type WorkflowValidationCatalog } from './definition.ts'
 import { readWorkflowFiles, workflowsDir } from './files.ts'
 import { parseWorkflowToml, writeWorkflowToml } from '../toml.ts'
 import { workflowTree } from './tree.ts'
@@ -40,8 +41,6 @@ export function workflowRef(layer: string | undefined, file: string | undefined)
   return { layer: layer as WorkflowLayer, file }
 }
 
-const isTable = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
-
 /** The repo layer is the worktree's checkout, and the user layer the home folder. */
 export class WorkflowSources {
   readonly #home: string
@@ -61,8 +60,8 @@ export class WorkflowSources {
   /** Unsaved text, or a definition, checked as if it were the file. */
   check(worktree: Worktree, ref: WorkflowRef, body: { text?: unknown; definition?: unknown }): WorkflowCheck {
     if (typeof body.text === 'string') {
-      const { definition, problems } = this.#parse(worktree, ref, body.text)
-      return { definition, problems, toml: definition && writeWorkflowToml(definition) }
+      const parsed = this.#parse(worktree, ref, body.text)
+      return { ...parsed, toml: parsed.definition && writeWorkflowToml(parsed.definition) }
     }
     if (!isTable(body.definition)) throw badRequest('invalid_body', 'Send the TOML text or a definition to check.')
     let toml: string
@@ -152,21 +151,24 @@ export class WorkflowSources {
   }
 
   #source(worktree: Worktree, ref: WorkflowRef, text: string): WorkflowSource {
-    return { id: `${ref.layer}:${ref.file}`, ...ref, path: this.#path(worktree, ref), text, hash: sourceHash(text), ...this.#parse(worktree, ref, text) }
+    return { id: refId(ref), ...ref, path: this.#path(worktree, ref), text, hash: sourceHash(text), ...this.#parse(worktree, ref, text) }
   }
 
-  /** The text as a definition and what's wrong with it, as the catalogue would list the file. */
-  #parse(worktree: Worktree, ref: WorkflowRef, text: string): { definition: WorkflowDef | null; problems: string[] } {
+  /** The text as a definition and what's wrong with it, as the catalogue would list the file, with those problems it can place. */
+  #parse(worktree: Worktree, ref: WorkflowRef, text: string): Pick<WorkflowCheck, 'definition' | 'problems' | 'placed'> {
     let definition: WorkflowDef
     try {
       definition = parseWorkflowToml(text, ref.file)
     } catch (error) {
       return { definition: null, problems: [messageOf(error, 'unreadable workflow file')] }
     }
-    const problems = validateWorkflow(definition, this.#catalog)
-    if (problems.length) return { definition, problems }
+    const found = workflowProblems(definition, this.#catalog)
+    if (found.length) {
+      const placed = found.filter((problem): problem is Required<WorkflowProblem> => problem.at != null)
+      return { definition, problems: found.map((problem) => problem.message), ...(placed.length ? { placed } : {}) }
+    }
     // Its tree is checked against the other files as they are on disk, with this one in place of its own file.
-    const id = `${ref.layer}:${ref.file}`
+    const id = refId(ref)
     const listing = readWorkflowFiles(worktree.path, this.#home, this.#catalog)
     const loaded: LoadedWorkflow = { ...definition, id, ...ref }
     const others = { workflows: [...listing.workflows.filter((workflow) => workflow.id !== id), loaded], errors: listing.errors.filter((error) => error.id !== id) }

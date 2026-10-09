@@ -1,9 +1,10 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test } from 'vitest'
-import type { StepField, WorkflowCatalog, WorkflowCheck, WorkflowDef, WorkflowSource } from '@gouda/plugin-workflows/contract.ts'
+import type { SaveWorkflowDraft, StepField, WorkflowCatalog, WorkflowCheck, WorkflowDef, WorkflowSource } from '@gouda/plugin-workflows/contract.ts'
 import { forgetRuns } from '@gouda/plugin-workflows/client/view-state.ts'
 import { BUILTIN_STEP_DESCRIPTIONS, readStepField } from '@gouda/plugin-workflows/step-fields.ts'
-import { parseWorkflowToml } from '@gouda/plugin-workflows/toml.ts'
+import { parseWorkflowToml, writeWorkflowToml } from '@gouda/plugin-workflows/toml.ts'
+import { ApiError } from '@gouda/ui/errors.ts'
 import { codeEditor } from '@gouda/ui/code-editor/testing.ts'
 import { mountShell } from './editor-support.tsx'
 
@@ -306,6 +307,70 @@ test('the first save of Outline edits to a file with comments warns they’ll go
   expect(screen.queryByText('Saving drops the file’s comments')).toBeNull()
 })
 
+test('Keep mine warns that merging drops the file’s comments before it saves', async () => {
+  const theirs = SHIP.replace('[[inputs]]', '# What to ship.\n[[inputs]]').replace('name = "Build"', 'name = "Build it"')
+  const mine = writeWorkflowToml({ ...parseWorkflowToml(SHIP, 'ship'), name: 'Ship it now' })
+  const draft = { baseHash: 'hash of an older file', base: parseWorkflowToml(SHIP, 'ship'), definition: parseWorkflowToml(mine, 'ship'), text: mine, applied: mine, updatedAt: 1 }
+  const validate = (body: { text?: string; definition?: WorkflowDef }) => (body.definition ? { definition: body.definition, problems: [], toml: writeWorkflowToml(body.definition) } : check({ text: body.text! }))
+  const fake = await openShip(theirs, { [`${F}/repo/ship/draft`]: draft, [`POST ${F}/repo/ship/validate`]: validate })
+  const puts = () => fake.calls.filter((call) => call.method === 'PUT' && call.path === `${F}/repo/ship`)
+  expect(await screen.findByText('The file changed on disk')).toBeTruthy()
+
+  fireEvent.click(button('Keep mine'))
+  expect(await screen.findByText('Saving drops the file’s comments')).toBeTruthy()
+  expect(puts()).toEqual([])
+  fireEvent.click(await screen.findByRole('button', { name: 'Save without them' }))
+  await waitFor(() => expect(puts()).toHaveLength(1))
+  expect(parseWorkflowToml((puts()[0]!.body as { text: string }).text, 'ship')).toMatchObject({ name: 'Ship it now', steps: expect.arrayContaining([expect.objectContaining({ name: 'Build it' })]) })
+})
+
+test('saying the comments can go is kept with the draft, so the file doesn’t ask again when it opens', async () => {
+  const commented = SHIP.replace('[[inputs]]', '# What to ship.\n[[inputs]]')
+  const changed = new ApiError(409, 'workflow_changed', 'Changed.', { current: source(SHIP) })
+  const fake = await openShip(commented, { [`PUT ${F}/repo/ship`]: changed })
+  fireEvent.input(field('Name'), { target: { value: 'Ship it now' } })
+  fireEvent.click(button('Save'))
+  fireEvent.click(await screen.findByRole('button', { name: 'Save without them' }))
+  const drafts = () => fake.calls.filter((call) => call.method === 'PUT' && call.path === `${F}/repo/ship/draft`).map((call) => call.body as SaveWorkflowDraft)
+  await waitFor(() => expect(drafts().at(-1)).toMatchObject({ commentsAllowed: true, baseHash: `hash of ${commented}` }))
+  const kept = drafts().at(-1)!
+  cleanup()
+
+  const again = await openShip(commented, { [`${F}/repo/ship/draft`]: { ...kept, updatedAt: 1 } })
+  await waitFor(() => expect(field('Name').value).toBe('Ship it now'))
+  fireEvent.click(button('Save'))
+  await waitFor(() => expect(again.calls.filter((call) => call.method === 'PUT' && call.path === `${F}/repo/ship`)).toHaveLength(1))
+  expect(screen.queryByText('Saving drops the file’s comments')).toBeNull()
+})
+
+test('problems with a place show on their field and mark their row, and the rest stay in the Problems fold', async () => {
+  const problems = ["step 'test' needs command", "step 'build' waits on unknown step 'gone'", "input 'issue' default must be a string", 'max_concurrency must be an integer from 1 to 4']
+  const placed = [
+    { message: problems[0]!, at: { step: 'test', field: 'command' } },
+    { message: problems[1]!, at: { step: 'build', field: 'after' } },
+    { message: problems[2]!, at: { input: 0 } },
+    { message: 'a step that is gone', at: { step: 'gone' } },
+  ]
+  await openShip(SHIP, { [`${F}/repo/ship`]: { ...source(SHIP), problems: [...problems, 'a step that is gone'], placed } })
+  const folded = () => [...document.querySelectorAll('.workflow-editor-problem-list li')].map((item) => item.textContent)
+  const marked = (row: HTMLElement) => row.querySelector('.workflow-outline-row-problem')?.getAttribute('title') ?? null
+
+  await waitFor(() => expect(folded()).toEqual(['max_concurrency must be an integer from 1 to 4', 'a step that is gone']))
+  expect(marked(steps().getByRole('option', { name: /^Test/ }))).toBe(problems[0])
+  expect(marked(steps().getByRole('option', { name: /^Plan/ }))).toBeNull()
+  expect(marked(screen.getByRole('option', { name: /^Inputs/ }))).toBe(problems[2])
+
+  pick('Test')
+  expect(inspector().getByRole('textbox', { name: 'Command' }).closest('.g-field')!.querySelector('.g-field-error')!.textContent).toBe(problems[0])
+  pick('Build')
+  expect(inspector().getByRole('group', { name: 'Waits on' }).closest('.g-field')!.querySelector('.g-field-error')!.textContent).toBe(problems[1])
+  fireEvent.click(screen.getByRole('option', { name: /^Inputs/ }))
+  expect(within(inspector().getByRole('list', { name: 'Problems here' })).getByText(problems[2]!)).toBeTruthy()
+
+  fireEvent.click(tab('Code'))
+  expect(folded()).toEqual([...problems, 'a step that is gone'])
+})
+
 test('the Outline waits for TOML the Code view hasn’t applied', async () => {
   await openShip()
   fireEvent.click(tab('Code'))
@@ -313,7 +378,7 @@ test('the Outline waits for TOML the Code view hasn’t applied', async () => {
   await waitFor(() => codeEditor(document, 'Workflow TOML').setText(edited))
   fireEvent.click(tab('Outline'))
   expect(screen.getByText('The Code view has changes that aren’t applied')).toBeTruthy()
-  expect((document.querySelector('.workflow-outline-panes') as HTMLFieldSetElement).disabled).toBe(true)
+  expect((document.querySelector('.workflow-panes') as HTMLFieldSetElement).disabled).toBe(true)
   fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Apply' }))
   await waitFor(() => expect(screen.queryByText('The Code view has changes that aren’t applied')).toBeNull())
   expect(field('Name').value).toBe('Ship it soon')

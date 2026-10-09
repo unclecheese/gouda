@@ -142,7 +142,9 @@ test('a step clicked in the Graph is the one the inspector edits and the Outline
   fireEvent.input(inspector().getByRole('textbox', { name: 'Name' }), { target: { value: 'Compile' } })
   expect(selectedNodes()).toEqual(['Compile'])
 
+  expect(screen.queryByRole('navigation', { name: 'Outline' })).toBeNull()
   fireEvent.click(tab('Outline'))
+  expect(screen.queryByRole('listbox', { name: 'Workflow graph' })).toBeNull()
   expect(outlineRow('Compile').getAttribute('aria-selected')).toBe('true')
   fireEvent.click(outlineRow('Lint'))
   fireEvent.click(tab('Graph'))

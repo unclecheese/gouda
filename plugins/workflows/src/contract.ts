@@ -152,6 +152,9 @@ export type WorkflowLayer = 'repo' | 'user'
 /** A workflow file: which layer's folder it's in, and its name there without `.toml`. */
 export type WorkflowRef = { layer: WorkflowLayer; file: string }
 
+/** A workflow file's id, `<layer>:<file>`, as the merged list and a loaded workflow name it. */
+export const refId = (ref: WorkflowRef): string => `${ref.layer}:${ref.file}`
+
 /** A definition as the merged list holds it. `id` is `<layer>:<file>`. */
 export type LoadedWorkflow = WorkflowDef & { id: string; layer: WorkflowLayer; file: string }
 
@@ -160,6 +163,15 @@ export type WorkflowFileError = { id: string; layer: WorkflowLayer; file: string
 
 /** `GET /v1/worktrees/:id/workflows`. */
 export type WorkflowListing = { workflows: LoadedWorkflow[]; errors: WorkflowFileError[] }
+
+/**
+ * Where in a definition a problem is: a step, or one of its fields by the id the inspector edits it
+ * under, or an input, output or trigger by its place in its list.
+ */
+export type ProblemPlace = { step: string; field?: string } | { input: number } | { output: number } | { trigger: number }
+
+/** A problem, with where it is when the checks can say. */
+export type WorkflowProblem = { message: string; at?: ProblemPlace }
 
 /**
  * `GET /v1/worktrees/:id/workflow-files/:layer/:file`: a workflow file as the editor opens it. `hash`
@@ -175,10 +187,12 @@ export type WorkflowSource = {
   hash: string
   definition: WorkflowDef | null
   problems: string[]
+  /** Those of `problems` the checks can place in the definition. */
+  placed?: Required<WorkflowProblem>[]
 }
 
 /** `POST …/workflow-files/:layer/:file/validate`: unsaved text or a definition, checked as the catalogue checks a file, and written as TOML when it parses. */
-export type WorkflowCheck = { definition: WorkflowDef | null; problems: string[]; toml: string | null }
+export type WorkflowCheck = { definition: WorkflowDef | null; problems: string[]; placed?: Required<WorkflowProblem>[]; toml: string | null }
 
 /** `PUT …/workflow-files/:layer/:file`: the text to write, or a definition to write as TOML, over the version at `baseHash`. */
 export type SaveWorkflowSource = { baseHash: string; text?: string; definition?: WorkflowDef }
@@ -192,8 +206,9 @@ export type WorkflowChanged = { current: WorkflowSource | null }
 /**
  * `PUT …/workflow-files/:layer/:file/draft`: unsaved edits to a workflow file. `baseHash` and `base` are
  * the file the edits began from, `text` is the TOML being edited, and `definition` was read from `applied`.
+ * `commentsAllowed` says the person has agreed saving them may drop the file's comments.
  */
-export type SaveWorkflowDraft = { baseHash: string; base: WorkflowDef | null; definition: WorkflowDef | null; text: string; applied: string }
+export type SaveWorkflowDraft = { baseHash: string; base: WorkflowDef | null; definition: WorkflowDef | null; text: string; applied: string; commentsAllowed?: boolean }
 
 /** `GET …/workflow-files/:layer/:file/draft`, null when there's none. A repo file's draft is its worktree's; a personal file's is every worktree's. */
 export type WorkflowDraft = SaveWorkflowDraft & { updatedAt: number }

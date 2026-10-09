@@ -13,6 +13,7 @@
   "dependencies": {
     "@codemirror/state": "catalog:",
     "@codemirror/view": "catalog:",
+    "@gouda/core": "workspace:*",
     "@gouda/plugin-agents": "workspace:*",
     "@gouda/plugin-changes": "workspace:*",
     "@gouda/plugin-notes": "workspace:*",

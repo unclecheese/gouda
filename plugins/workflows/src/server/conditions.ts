@@ -1,6 +1,7 @@
 // `if` conditions: comparisons over bindings, grouped by all and any. Pure, so the validator and the
 // handler agree on what a condition means.
 import { messageOf } from '@gouda/ui/errors.ts'
+import { isTable } from '@gouda/core/values.ts'
 import { CONDITION_LIMITS, CONDITION_OPERATORS, PRESENCE_OPERATORS } from '../condition-operators.ts'
 import type { ConditionCheck, ConditionOperand, ConditionOperator, JsonValue, WorkflowBinding, WorkflowCondition } from '../contract.ts'
 import { MISSING, readBinding, type BindingContext, type BindingRead } from './bindings.ts'
@@ -71,8 +72,6 @@ export function evaluateCondition(condition: WorkflowCondition, context: Binding
   }
   return { matched: visit(condition), checks }
 }
-
-const isTable = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 
 /**
  * What is wrong with a condition as a definition holds it. `binding` checks each side, given the label

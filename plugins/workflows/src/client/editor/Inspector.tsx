@@ -6,13 +6,15 @@ import { POLICY_OPTIONS, readStepField } from '../../step-fields.ts'
 import { bindingOptions, syncedText } from './BindingEditor.tsx'
 import { ConditionBuilder } from './ConditionBuilder.tsx'
 import {
-  inputNameProblem,
+  freeName,
+  moved,
   moveStep,
+  nameProblem,
   references,
   removeStep,
   renameInput,
   renameStep,
-  setInputs,
+  setList,
   setSettings,
   setStepField,
   setWaitsOn,
@@ -20,7 +22,8 @@ import {
   updateStep,
   waitCandidates,
   waitsOn,
-} from './draft.ts'
+} from './edits.ts'
+import { joined, useProblems } from './problems.ts'
 import { BudgetFields, ChildFields, ChildWorkflowField, DecideBranches, IfBranches } from './StepPickers.tsx'
 
 /** A change to the definition, one undo step, folded with the last one of the same `fold`. */
@@ -110,7 +113,7 @@ export function JsonText(props: { label: string; value: unknown; schema?: boolea
 }
 
 /** One field a kind describes, drawn by its type. */
-function KindField(props: { field: StepField; value: unknown; references: string[]; onChange(value: unknown): void }) {
+function KindField(props: { field: StepField; value: unknown; references: string[]; error?: string | null; onChange(value: unknown): void }) {
   const field = props.field
   const text = () => (props.value == null ? '' : String(props.value))
   const templated = field.templates ?? field.type === 'prompt'
@@ -142,19 +145,47 @@ function KindField(props: { field: StepField; value: unknown; references: string
     }
     return <TextInput aria-label={field.label} placeholder={field.placeholder} value={text()} onInput={(event) => props.onChange(event.currentTarget.value)} />
   }
+  const below = () => (
+    <Show when={props.error} fallback={<Show when={field.hint}><span class="g-field-hint">{field.hint}</span></Show>}>
+      <span class="g-field-error">{props.error}</span>
+    </Show>
+  )
   return (
-    <Show when={field.type !== 'boolean'} fallback={<div class="g-field">{control()}<Show when={field.hint}><span class="g-field-hint">{field.hint}</span></Show></div>}>
+    <Show when={field.type !== 'boolean'} fallback={<div class="g-field">{control()}{below()}</div>}>
       <div class="g-field">
         <Label>{field.required ? `${field.label} *` : field.label}</Label>
         {control()}
-        <Show when={field.hint}><span class="g-field-hint">{field.hint}</span></Show>
+        {below()}
       </div>
     </Show>
   )
 }
 
+/** What's wrong with the item or step being edited, beside the fields it's about. */
+export function FieldProblems(props: { messages: readonly string[] }) {
+  return (
+    <Show when={props.messages.length}>
+      <ul class="workflow-inspector-problems" aria-label="Problems here">
+        <For each={props.messages}>{(message) => <li>{message}</li>}</For>
+      </ul>
+    </Show>
+  )
+}
+
+/** The card head every listed item has: its title, Move up and down, and Remove. */
+export function CardHead(props: { title: string; noun: string; index: number; count: number; onMove(by: -1 | 1): void; onRemove(): void }) {
+  return (
+    <div class="workflow-inspector-card-head">
+      <span class="workflow-inspector-card-title">{props.title}</span>
+      <IconButton icon="chevron-up" title={`Move ${props.noun} up`} disabled={props.index === 0} onClick={() => props.onMove(-1)} />
+      <IconButton icon="chevron-down" title={`Move ${props.noun} down`} disabled={props.index === props.count - 1} onClick={() => props.onMove(1)} />
+      <IconButton icon="trash" title={`Remove ${props.noun}`} onClick={() => props.onRemove()} />
+    </div>
+  )
+}
+
 /** A name or id that's only taken once it's finished, so a half-typed one never renames anything. */
-export function CommitText(props: { label: string; value: string; problem(next: string): string | null; onCommit(next: string): void; mono?: boolean }) {
+export function CommitText(props: { label: string; value: string; problem(next: string): string | null; onCommit(next: string): void; mono?: boolean; error?: string | null }) {
   const [error, setError] = createSignal<string | null>(null)
   const commit = (input: HTMLInputElement) => {
     const next = input.value.trim()
@@ -163,7 +194,7 @@ export function CommitText(props: { label: string; value: string; problem(next: 
     if (!problem && next !== props.value) props.onCommit(next)
   }
   return (
-    <Field label={props.label} error={error()}>
+    <Field label={props.label} error={error() ?? props.error}>
       <TextInput
         class={props.mono ? 'g-input workflow-inspector-mono' : 'g-input'}
         value={props.value}
@@ -233,21 +264,12 @@ function typedDefault(input: WorkflowInput, raw: string): WorkflowValue | undefi
 
 /** The inputs a run asks for, each with its name, type, choices, default and whether it's required. */
 export function InputsInspector(props: { def: WorkflowDef; edit: Edit }) {
+  const problems = useProblems()
   const inputs = () => props.def.inputs ?? []
-  const write = (next: WorkflowInput[], fold?: string) => props.edit(setInputs(props.def, next), fold)
+  const write = (next: WorkflowInput[], fold?: string) => props.edit(setList(props.def, 'inputs', next), fold)
   const patch = (index: number, change: Partial<WorkflowInput>, fold?: string) =>
     write(inputs().map((input, i) => (i === index ? trimmed({ ...input, ...change }) : input)), fold)
-  const add = () => {
-    const taken = new Set(inputs().map((input) => input.name))
-    let name = 'input'
-    for (let n = 2; taken.has(name); n++) name = `input_${n}`
-    write([...inputs(), { name }])
-  }
-  const move = (index: number, by: -1 | 1) => {
-    const next = [...inputs()]
-    next.splice(index + by, 0, ...next.splice(index, 1))
-    write(next)
-  }
+  const add = () => write([...inputs(), { name: freeName(inputs().map((input) => input.name), 'input') }])
   const setType = (index: number, input: WorkflowInput, type: InputType) =>
     patch(index, { schema: type === 'string' && !input.schema ? undefined : { type }, default: undefined })
   const setChoices = (index: number, input: WorkflowInput, raw: string) => {
@@ -267,17 +289,13 @@ export function InputsInspector(props: { def: WorkflowDef; edit: Edit }) {
           const label = () => input().label ?? input().name
           return (
             <section class="workflow-inspector-card" aria-label={`Input ${input().name}`}>
-              <div class="workflow-inspector-card-head">
-                <span class="workflow-inspector-card-title">{label()}</span>
-                <IconButton icon="chevron-up" title="Move input up" disabled={index === 0} onClick={() => move(index, -1)} />
-                <IconButton icon="chevron-down" title="Move input down" disabled={index === inputs().length - 1} onClick={() => move(index, 1)} />
-                <IconButton icon="trash" title="Remove input" onClick={() => write(inputs().filter((_, i) => i !== index))} />
-              </div>
+              <CardHead title={label()} noun="input" index={index} count={inputs().length} onMove={(by) => write(moved(inputs(), index, by))} onRemove={() => write(inputs().filter((_, i) => i !== index))} />
+              <FieldProblems messages={problems.item('input', index)} />
               <CommitText
                 label="Name"
                 mono
                 value={input().name}
-                problem={(next) => inputNameProblem(props.def, input().name, next)}
+                problem={(next) => nameProblem(props.def, 'inputs', input().name, next)}
                 onCommit={(next) => props.edit(renameInput(props.def, input().name, next))}
               />
               <Field label="Label">
@@ -354,6 +372,8 @@ export function StepInspector(props: {
   onSelect(id: string | null): void
 }) {
   const id = () => props.step.id
+  const problems = useProblems()
+  const at = (field: string) => joined(problems.step(id(), field))
   const described = () => props.describe(props.step.kind)
   const after = () => waitsOn(props.def, id())
   const name = (stepId: string) => props.def.steps.find((step) => step.id === stepId)?.name ?? stepId
@@ -388,10 +408,11 @@ export function StepInspector(props: {
       <Show when={described()} fallback={<p class="workflow-inspector-note">Nothing in this project provides this kind of step, so only its common fields can be edited here.</p>}>
         {(kind) => <p class="workflow-inspector-note">{kind().description}</p>}
       </Show>
-      <Field label="Name">
+      <FieldProblems messages={[...problems.step(id(), 'kind'), ...problems.step(id())]} />
+      <Field label="Name" error={at('name')}>
         <TextInput value={props.step.name} onInput={(event) => update({ name: event.currentTarget.value }, 'name')} />
       </Field>
-      <CommitText label="Id" mono value={id()} problem={(next) => stepIdProblem(props.def, id(), next)} onCommit={rename} />
+      <CommitText label="Id" mono value={id()} problem={(next) => stepIdProblem(props.def, id(), next)} error={at('id')} onCommit={rename} />
       <div class="g-field">
         <Label>Waits on</Label>
         <div class="workflow-inspector-chips" role="group" aria-label="Waits on">
@@ -418,6 +439,7 @@ export function StepInspector(props: {
             <For each={waitCandidates(props.def, id())}>{(candidate) => <option value={candidate}>{name(candidate)}</option>}</For>
           </select>
         </Show>
+        <Show when={at('after')}>{(message) => <span class="g-field-error">{message()}</span>}</Show>
       </div>
       <For each={described()?.fields ?? []}>
         {(field) => (
@@ -428,6 +450,7 @@ export function StepInspector(props: {
                 field={withOptions(field)}
                 value={readStepField(props.step, props.step.kind, field.id)}
                 references={references(props.def, id())}
+                error={at(field.id)}
                 onChange={(value) => props.edit(setStepField(props.def, id(), field.id, value), fold(field.id))}
               />
             }
@@ -451,14 +474,14 @@ export function StepInspector(props: {
       <Show when={props.step.kind === 'decide'}><DecideBranches def={props.def} step={props.step} describe={props.describe} update={update} /></Show>
       <Show when={CHILD_KINDS.has(props.step.kind)}><ChildFields def={props.def} step={props.step} describe={props.describe} update={update} workflows={props.workflows} /></Show>
       <Show when={described()?.runsAgent}>
-        <Field label="Earlier results" hint="Where the outputs of the steps it waits on go.">
+        <Field label="Earlier results" hint="Where the outputs of the steps it waits on go." error={at('inputs')}>
           <select class="g-input" value={props.step.inputs ?? 'append'} onChange={(event) => update({ inputs: event.currentTarget.value === 'append' ? undefined : (event.currentTarget.value as WorkflowStepDef['inputs']) })}>
             <For each={INPUT_MODES}>{(mode) => <option value={mode.value}>{mode.label}</option>}</For>
           </select>
         </Field>
       </Show>
       <Show when={described()?.isolates && !isolationField()}>
-        <Field label="Worktree">
+        <Field label="Worktree" error={at('isolation')}>
           <select class="g-input" value={props.step.isolation ?? ''} onChange={(event) => update({ isolation: (event.currentTarget.value || undefined) as WorkflowStepDef['isolation'] })}>
             <option value="">Default</option>
             <option value="shared">This worktree</option>
@@ -466,7 +489,7 @@ export function StepInspector(props: {
           </select>
         </Field>
       </Show>
-      <Field label="Timeout (minutes)" hint="The step fails once it has run this long. Empty for no limit.">
+      <Field label="Timeout (minutes)" hint="The step fails once it has run this long. Empty for no limit." error={at('timeoutMs')}>
         <TextInput type="number" min={0} value={minutes(props.step.timeoutMs)} onInput={(event) => update({ timeoutMs: fromMinutes(event.currentTarget.value) }, 'timeout')} />
       </Field>
       <Show when={described()?.runsAgent}>
@@ -474,6 +497,7 @@ export function StepInspector(props: {
           budget={props.step.budget}
           hint="What this step’s Claude turns may spend on each attempt, beside the workflow’s budget. Empty for no limit."
           fold={fold('budget')}
+          error={at('budget')}
           onChange={(budget, each) => props.edit(updateStep(props.def, id(), { budget }), each)}
         />
       </Show>
