@@ -71,15 +71,28 @@ export type WorkflowBudget = {
 }
 
 /** What starts a workflow on its own, as a `[[triggers]]` table names it. */
-export type WorkflowTriggerOn = 'checks-failed' | 'pr-opened' | 'worktree-created'
+export type WorkflowTriggerOn = 'checks-failed' | 'pr-opened' | 'worktree-created' | 'schedule'
 
 /**
  * `[[triggers]]`: starts the workflow when `on` happens in a worktree whose branch matches one of
  * `branches`, or any branch when there are none. `with` fills the inputs and may read the event.
  * Nothing fires until the trigger is switched on for the project. `id` names it, so its switch and
  * what it fired for stay with it wherever the file moves it; without one, it is known by what it does.
+ *
+ * A `schedule` names no branches and exactly one cadence: `every` a duration such as `"30m"`, `daily`
+ * a time such as `"09:00"`, or `weekly` a day and time such as `"mon 09:00"`, in `timezone`, an IANA
+ * name, or the system's without one.
  */
-export type WorkflowTrigger = { id?: string; on: WorkflowTriggerOn; branches?: string[]; with?: Record<string, WorkflowBinding> }
+export type WorkflowTrigger = {
+  id?: string
+  on: WorkflowTriggerOn
+  branches?: string[]
+  every?: string
+  daily?: string
+  weekly?: string
+  timezone?: string
+  with?: Record<string, WorkflowBinding>
+}
 
 // `${inputs.<name>}` reaches it from a prompt and from any string inside `with`.
 export type WorkflowInput = {
