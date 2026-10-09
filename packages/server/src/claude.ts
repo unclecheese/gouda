@@ -19,6 +19,7 @@ const ANSWER_TIMEOUT_MS = 120_000
  */
 export function claudeGenerator(env: NodeJS.ProcessEnv, claudePath: () => string | null): ClaudeGenerator {
   return async ({ system, prompt, cwd, signal }) => {
+    if (signal?.aborted) throw new Error('Cancelled.')
     const configured = claudePath()
     const executable = findOnPath(configured || 'claude', env)
     if (configured && !executable) throw new Error(`The Claude CLI at ${configured} wasn't found. Check the path in Settings.`)

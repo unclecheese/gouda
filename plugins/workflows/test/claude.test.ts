@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { expect, test } from 'vitest'
 import type { ClaudeRequest } from '@gouda/server/claude.ts'
 import { MAX_CLAUDE_INSTRUCTION, type WorkflowCheck, type WorkflowSource, type WrittenByClaude } from '../src/contract.ts'
-import { EXAMPLE_WORKFLOW } from '../src/server/claude.ts'
+import { EXAMPLE_WORKFLOW, writeWithClaude } from '../src/server/claude.ts'
 import { boot as bootService, flow } from './support.ts'
 
 const USAGE = { inputTokens: 12_000, cacheReadTokens: 3000, outputTokens: 800, costUsd: 0.05, turns: 1 }
@@ -163,4 +163,24 @@ test('the example the format reference shows Claude is a workflow that checks ou
   const check = (await svc.post(`/v1/worktrees/${worktree.id}/workflow-files/repo/example/validate`, { text: EXAMPLE_WORKFLOW })).body as WorkflowCheck
   expect(check.problems).toEqual([])
   expect(check.definition?.steps.map((step) => step.kind)).toEqual(['agent', 'if', 'agent', 'agent', 'gate-human'])
+})
+
+test('cancelling between attempts asks Claude nothing more', async () => {
+  const cancel = new AbortController()
+  const requests: ClaudeRequest[] = []
+  const written = writeWithClaude({
+    generate: async (request) => {
+      requests.push(request)
+      cancel.abort()
+      return { text: 'No.', usage: USAGE }
+    },
+    check: () => ({ definition: null, problems: [] }),
+    system: '',
+    prompt: 'Read each new PR.',
+    cwd: '/',
+    signal: cancel.signal,
+  })
+
+  await expect(written).rejects.toThrow('Cancelled.')
+  expect(requests).toHaveLength(1)
 })

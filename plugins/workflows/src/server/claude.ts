@@ -199,6 +199,7 @@ export async function writeWithClaude({ generate, check, system, prompt, cwd, si
   let usage = NO_USAGE
   let question = prompt
   for (let attempts = 1; ; attempts++) {
+    if (signal?.aborted) throw new Error('Cancelled.')
     const reply = await generate({ system, prompt: question, cwd, signal })
     usage = addUsage(usage, reply.usage)
     const blocks = fencedBlocks(reply.text)
