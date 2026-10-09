@@ -4,6 +4,7 @@ import { exec } from '@gouda/server/exec.ts'
 import { remoteFailure } from '@gouda/server/git.ts'
 import { badRequest, conflict } from '@gouda/server/http.ts'
 import type { ChangedFile, FileStatus } from '../contract/changes.ts'
+import { splitPatch, type CommitFile } from './commit-message.ts'
 
 const UNTRACKED_COUNT_LIMIT = 2 * 1024 * 1024
 
@@ -128,12 +129,27 @@ export class GitChanges {
 
   /** Fetches, then fast-forwards the branch to origin's copy of it, which is where a push sends it, whatever it tracks. */
   async pull(root: string): Promise<void> {
-    const branch = (await this.#git(root, ['symbolic-ref', '--quiet', '--short', 'HEAD'], { ok: null })).stdout.trim()
+    const branch = await this.branch(root)
     if (!branch) throw new GitFailure('git_failed', 'HEAD is detached, so there is no branch to pull into.')
     await this.fetch(root)
     const theirs = `refs/remotes/origin/${branch}`
     if ((await this.#git(root, ['rev-parse', '--verify', '--quiet', theirs], { ok: null })).code !== 0) throw new GitFailure('no_upstream')
     await this.#git(root, ['merge', '--ff-only', '--quiet', theirs])
+  }
+
+  /** The checked-out branch, or null when HEAD is detached. */
+  async branch(root: string): Promise<string | null> {
+    return (await this.#git(root, ['symbolic-ref', '--quiet', '--short', 'HEAD'], { ok: null })).stdout.trim() || null
+  }
+
+  /** Each file's patch, keyed by its path: what's staged, or the working tree's changes. A rename's old path is diffed with it, so it reads as a rename. */
+  async patches(root: string, files: readonly CommitFile[], staged: boolean): Promise<Map<string, string>> {
+    const tracked = files.filter((file) => !file.untracked).flatMap((file) => (file.from == null ? [file.path] : [file.path, file.from]))
+    const patches = tracked.length
+      ? splitPatch((await this.#git(root, ['-c', 'core.quotePath=false', 'diff', ...(staged ? ['--cached'] : []), '-M', '--no-color', '--', ...literal(safePaths(root, tracked))])).stdout)
+      : new Map<string, string>()
+    for (const file of files) if (file.untracked) patches.set(file.path, await this.diff(root, file.path, false))
+    return patches
   }
 
   async #numstat(root: string): Promise<Map<string, { additions: number; deletions: number }>> {
