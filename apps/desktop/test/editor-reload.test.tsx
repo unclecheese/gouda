@@ -74,6 +74,24 @@ test('a clean file in a background tab reloads on focus too', async () => {
   expect(dirtyDot()).toBeNull()
 })
 
+test('a clean file reloads when the worktree’s git status changes, and a dirty one is left alone', async () => {
+  const fake = await mountEditor(files())
+  await openFile('README.md')
+  fake.routes[read('README.md')] = { text: '# Pulled\n' }
+  fake.emit('git:status', { worktreeId: 'other' })
+  await settle()
+  expect(codeEditor().text()).toBe('# Alpha\n')
+  fake.emit('git:status', { worktreeId: 'w1' })
+  await waitFor(() => expect(codeEditor().text()).toBe('# Pulled\n'))
+  expect(dirtyDot()).toBeNull()
+
+  codeEditor().type('mine ', 0)
+  fake.routes[read('README.md')] = { text: '# Pulled again\n' }
+  fake.emit('git:status', { worktreeId: 'w1' })
+  await settle()
+  expect(codeEditor().text()).toBe('mine # Pulled\n')
+})
+
 test('a file that fails to read on focus goes read-only, and editable again once a read succeeds', async () => {
   const fake = await mountEditor(files())
   await openFile('README.md')
