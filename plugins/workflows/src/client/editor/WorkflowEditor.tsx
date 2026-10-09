@@ -17,14 +17,15 @@ function historyKey(event: KeyboardEvent): 'undo' | 'redo' | null {
   return key === 'y' && !event.shiftKey ? 'redo' : null
 }
 
-type View = 'outline' | 'code'
+type View = 'outline' | 'graph' | 'code'
 
 const VIEWS: { id: View; label: string }[] = [
   { id: 'outline', label: 'Outline' },
+  { id: 'graph', label: 'Graph' },
   { id: 'code', label: 'Code' },
 ]
 
-/** A workflow file open for editing: its name, layer and path, undo, Save, Run… and the file actions, its Outline and TOML, and what's wrong with it. */
+/** A workflow file open for editing: its name, layer and path, undo, Save, Run… and the file actions, its Outline, Graph and TOML, and what's wrong with it. */
 export function WorkflowEditor(props: {
   editor: Editor
   /** The step kinds the service can run, which the Outline adds and edits. */
@@ -223,7 +224,7 @@ export function WorkflowEditor(props: {
       <Tabs tabs={VIEWS} active={view()} onChange={setPicked} label="Views" />
       <div class="workflow-editor-body">
         <Show when={editor.source()}>
-          <Show when={view() === 'code'} fallback={<Outline editor={editor} kinds={props.kinds} onCode={() => setPicked('code')} onError={props.onError} />}>
+          <Show when={view() === 'code'} fallback={<Outline editor={editor} kinds={props.kinds} graph={view() === 'graph'} onCode={() => setPicked('code')} onError={props.onError} />}>
             <CodeView editor={editor} onError={props.onError} />
           </Show>
         </Show>
