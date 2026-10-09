@@ -124,7 +124,7 @@ export function TriggersInspector(props: Props) {
           <section class="workflow-inspector-card" aria-label={`Trigger ${index + 1}`}>
             <CardHead title={TRIGGER_LABEL[trigger().on] ?? trigger().on} noun="trigger" index={index} count={triggers().length} onMove={(by) => write(moved(triggers(), index, by))} onRemove={() => write(triggers().filter((_, i) => i !== index))} />
             <Field label="Event">
-              <select class="g-input" value={trigger().on} onChange={(event) => patch(index, { on: event.currentTarget.value as WorkflowTriggerOn })}>
+              <select class="g-input" aria-label="Event" value={trigger().on} onChange={(event) => patch(index, { on: event.currentTarget.value as WorkflowTriggerOn })}>
                 <For each={TRIGGER_EVENTS}>{(on) => <option value={on}>{TRIGGER_LABEL[on]}</option>}</For>
               </select>
             </Field>
