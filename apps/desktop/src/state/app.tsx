@@ -8,6 +8,7 @@ import { createPeeks } from '@gouda/plugin-agents/client/peek.ts'
 import type { DatabaseAvailability } from '@gouda/plugin-database/contract.ts'
 import type { DockerWorktreeSummary } from '@gouda/plugin-docker/contract.ts'
 import type { WorkflowNotice, WorkflowRunChanged } from '@gouda/plugin-workflows/contract.ts'
+import { createWorkflowEditors } from '@gouda/plugin-workflows/client/editor/model.ts'
 import type { Toast } from '@gouda/ui/kit.tsx'
 import { createCommandRegistry, type CommandContext, type CommandRegistry } from '@gouda/ui/palette/commands.ts'
 import type { ApiClient } from '../api/client.ts'
@@ -98,6 +99,7 @@ function createApp(api: ApiClient) {
   api.get<string[]>('/v1/workflow-runs/worktrees').then((ids) => setRunWorktrees(new Set([...runWorktrees(), ...ids])), () => {})
   /** Whether the worktree has workflow runs, which is when its Workflows tool shows. */
   const workflowRuns = (worktreeId: string | undefined) => (worktreeId ? runWorktrees().has(worktreeId) : false)
+  const workflowEditors = createWorkflowEditors(api)
   const unsubscribers = [
     api.on('projects:changed', () => void loadProjects().catch(fail)),
     api.on('worktrees:changed', () => void loadWorktrees().catch(fail)),
@@ -148,6 +150,7 @@ function createApp(api: ApiClient) {
     database,
     workflowRuns,
     noteWorkflowRun,
+    workflowEditors,
     editorRequests,
     commands,
     sessionsFor,

@@ -74,7 +74,7 @@ test('typing fuzzy-matches titles and keywords, best first', async () => {
   type('notes')
   expect(titles()).toEqual(['Open notes'])
   type('flows')
-  expect(titles()).toEqual(['Show Workflows', 'Start workflow…'])
+  expect(titles()).toEqual(['Show Workflows', 'Start workflow…', 'New workflow…', 'Edit workflow…'])
   type('preferences')
   expect(titles()).toEqual(['Open settings'])
   type('zzzz')

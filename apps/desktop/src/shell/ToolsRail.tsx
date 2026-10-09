@@ -14,7 +14,13 @@ export const TOOLS: Tool[] = [
   { id: 'context', icon: 'context', label: 'Context', ready: true },
   { id: 'editor', icon: 'editor', label: 'Editor', ready: true },
   { id: 'database', icon: 'database', label: 'Database', ready: true, hidden: (app) => !app.database(app.worktree()?.id) },
-  { id: 'workflows', icon: 'workflows', label: 'Workflows', ready: true, hidden: (app) => !app.workflowRuns(app.worktree()?.id) },
+  {
+    id: 'workflows',
+    icon: 'workflows',
+    label: 'Workflows',
+    ready: true,
+    hidden: (app) => !app.workflowRuns(app.worktree()?.id) && !app.workflowEditors.shown(app.worktree()?.id ?? ''),
+  },
   { id: 'api', icon: 'api', label: 'API', ready: false },
   { id: 'terminal', icon: 'terminal', label: 'Terminal', ready: true },
 ]

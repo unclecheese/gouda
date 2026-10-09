@@ -2,7 +2,7 @@ import type { ApiClient, EventHandler, RequestOptions } from '../src/api/client.
 
 /**
  * An in-memory ApiClient: GETs read from `routes`, everything else is recorded. A route holding an Error throws it,
- * and a POST route holding a function answers with what it returns for the body and options.
+ * and a POST or PUT route holding a function answers with what it returns for the body (and, for a POST, the options).
  * A `blob` route holds a Blob, or a promise of one to hold the response open.
  */
 export function fakeApi(given: Record<string, unknown>) {
@@ -37,8 +37,10 @@ export function fakeApi(given: Record<string, unknown>) {
     },
     async put<T>(path: string, body: unknown) {
       calls.push({ method: 'PUT', path, body })
-      if (routes[`PUT ${path}`] instanceof Error) throw routes[`PUT ${path}`]
-      return (routes[`PUT ${path}`] ?? null) as T
+      const route = routes[`PUT ${path}`]
+      if (route instanceof Error) throw route
+      if (typeof route === 'function') return (await route(body)) as T
+      return (route ?? null) as T
     },
     async patch<T>(path: string, body: unknown) {
       calls.push({ method: 'PATCH', path, body })

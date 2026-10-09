@@ -6,14 +6,11 @@ import { join } from 'node:path'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
-import type { LoadedWorkflow, SaveWorkflowSource, WorkflowCheck, WorkflowDef, WorkflowLayer, WorkflowSource } from '../contract.ts'
+import type { LoadedWorkflow, SaveWorkflowSource, WorkflowCheck, WorkflowDef, WorkflowLayer, WorkflowRef, WorkflowSource } from '../contract.ts'
 import { validateWorkflow, type WorkflowValidationCatalog } from './definition.ts'
 import { readWorkflowFiles, workflowsDir } from './files.ts'
 import { parseWorkflowToml, writeWorkflowToml } from './toml.ts'
 import { workflowTree } from './tree.ts'
-
-/** A workflow file: which layer's folder it's in, and its name there without `.toml`. */
-export type WorkflowRef = { layer: WorkflowLayer; file: string }
 
 const LAYERS: ReadonlySet<string> = new Set<WorkflowLayer>(['repo', 'user'])
 

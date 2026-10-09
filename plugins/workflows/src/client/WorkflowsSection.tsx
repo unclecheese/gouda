@@ -1,19 +1,16 @@
 import { createEffect, createSignal, For, on, onCleanup, Show } from 'solid-js'
 import { Alert, Badge, Button, Icon, IconButton, StatusDot } from '@gouda/ui/kit.tsx'
-import type { LoadedWorkflow, WorkflowLayer, WorkflowListing, WorkflowRun, WorkflowTriggers, WorkflowTriggersChanged, WorkflowTriggerState, WorkflowValue } from '../contract.ts'
+import type { LoadedWorkflow, WorkflowListing, WorkflowRef, WorkflowRun, WorkflowTriggers, WorkflowTriggersChanged, WorkflowTriggerState, WorkflowValue } from '../contract.ts'
 import { errorText, startRun, type WorkflowsApi } from './api.ts'
+import { LAYER } from './layers.ts'
 import { pressable } from './pressable.ts'
 import { ago, statusLabel, statusTone } from './run-display.ts'
 import { TriggerCause } from './run-parts.tsx'
+import { NewWorkflowDialog } from './NewWorkflowDialog.tsx'
 import { StartDialog } from './StartDialog.tsx'
 import type { HostNavigation } from './steps/bodies.ts'
 import { TriggerRows } from './TriggerRows.tsx'
 import './workflows.css'
-
-const LAYER: Record<WorkflowLayer, { label: string; title: string }> = {
-  repo: { label: 'repo', title: 'Saved in the repository' },
-  user: { label: 'personal', title: 'Saved on this computer' },
-}
 
 const RECENT_RUNS = 10
 
@@ -32,6 +29,7 @@ export function WorkflowsSection(props: {
   const [loading, setLoading] = createSignal(false)
   const [error, setError] = createSignal('')
   const [starting, setStarting] = createSignal<LoadedWorkflow | null>(null)
+  const [creating, setCreating] = createSignal(false)
   const [recent, setRecent] = createSignal<WorkflowRun[] | null>(null)
   const [recentFailed, setRecentFailed] = createSignal(false)
   const [triggers, setTriggers] = createSignal<WorkflowTriggers | null>(null)
@@ -107,6 +105,8 @@ export function WorkflowsSection(props: {
   onCleanup(props.api.on('worktrees:changed', () => void loadRecent()))
 
   const open = (run: Pick<WorkflowRun, 'id' | 'worktreeId'>) => props.navigation.openRun?.(run.worktreeId, run.id)
+  const edit = ({ layer, file }: WorkflowRef) => props.worktreeId && props.navigation.editWorkflow?.(props.worktreeId, { layer, file })
+  const editable = () => props.worktreeId != null && props.navigation.editWorkflow != null
 
   // Refusals land in the dialog, which stays open to fix them.
   const start = async (workflow: LoadedWorkflow, inputs: Record<string, WorkflowValue>) => {
@@ -125,6 +125,9 @@ export function WorkflowsSection(props: {
         <span class="main-title">Workflows</span>
         <Show when={listing()}><span class="workflows-count">{count()}</span></Show>
         <div class="main-header-right">
+          <Show when={editable()}>
+            <Button variant="quiet" icon="plus" onClick={() => setCreating(true)}>New workflow…</Button>
+          </Show>
           <IconButton icon="refresh" title="Refresh" disabled={!props.worktreeId || loading()} onClick={() => void refresh()} />
         </div>
       </div>
@@ -155,6 +158,9 @@ export function WorkflowsSection(props: {
                       <span class="workflows-row-meta">
                         {stepCount(workflow)} · <span title={LAYER[workflow.layer].title}>{LAYER[workflow.layer].label}</span>
                       </span>
+                      <Show when={editable()}>
+                        <Button variant="quiet" icon="square-pen" onClick={() => edit(workflow)}>Edit</Button>
+                      </Show>
                       <Button variant="quiet" icon="play" disabled={starting() != null} onClick={() => setStarting(workflow)}>Run…</Button>
                     </li>
                     <TriggerRows triggers={triggersOf(workflow.id)} disabled={switching()} onSwitch={switchTrigger} />
@@ -172,6 +178,9 @@ export function WorkflowsSection(props: {
                     <span class="workflows-row-meta">
                       <Badge tone="warn">Can't read</Badge>
                       <span title={LAYER[error.layer].title}>{LAYER[error.layer].label}</span>
+                      <Show when={editable()}>
+                        <Button variant="quiet" icon="square-pen" onClick={() => edit(error)}>Edit</Button>
+                      </Show>
                     </span>
                   </li>
                 )}
@@ -203,6 +212,9 @@ export function WorkflowsSection(props: {
       </div>
       <Show when={starting()}>
         {(workflow) => <StartDialog workflow={workflow()} start={(inputs) => start(workflow(), inputs)} onClose={() => setStarting(null)} />}
+      </Show>
+      <Show when={creating() && props.worktreeId}>
+        {(worktreeId) => <NewWorkflowDialog api={props.api} worktreeId={worktreeId()} onCreated={(source) => edit(source)} onClose={() => setCreating(false)} />}
       </Show>
     </div>
   )

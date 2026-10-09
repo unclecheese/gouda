@@ -149,6 +149,9 @@ export type WorkflowDef = {
 /** Where a definition was found: the worktree's checkout, or the home folder. */
 export type WorkflowLayer = 'repo' | 'user'
 
+/** A workflow file: which layer's folder it's in, and its name there without `.toml`. */
+export type WorkflowRef = { layer: WorkflowLayer; file: string }
+
 /** A definition as the merged list holds it. `id` is `<layer>:<file>`. */
 export type LoadedWorkflow = WorkflowDef & { id: string; layer: WorkflowLayer; file: string }
 
