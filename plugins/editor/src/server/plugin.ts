@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, realpath, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, relative } from 'node:path'
+import { basename, dirname, join, relative } from 'node:path'
 import { badRequest, conflict, HttpError, notFound } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { Terminals } from '@gouda/plugin-terminal/server/terminals.ts'
-import type { EditorCreate, EditorCreated, EditorEntry, EditorFile, EditorFiles, EditorListing, EditorSaved, EditorWrite, LocalFile } from '../contract/editor.ts'
+import type { EditorCreate, EditorCreated, EditorEntry, EditorFile, EditorFiles, EditorListing, EditorRename, EditorSaved, EditorWrite, LocalFile } from '../contract/editor.ts'
 import type { WorkingLine } from '../contract/markers.ts'
 import type { SearchQuery, SearchResult } from '../contract/search.ts'
 import { resolveInRoot } from './confine.ts'
@@ -58,6 +58,15 @@ const entryPath = (path: unknown): string => {
   return path
 }
 
+/** A rename's new name: one name, so nothing moves to another folder. */
+const newName = (name: unknown): string => {
+  if (typeof name !== 'string' || !name) throw invalidName('Give it a name.')
+  if (name.includes('/')) throw invalidName("A name can't hold a slash.")
+  return entryPath(name)
+}
+
+const parentOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')))
+
 const errnoOf = (error: unknown) => (error as NodeJS.ErrnoException).code
 
 /** A folder on the way to `path` can't be made. */
@@ -98,9 +107,12 @@ export function editorPlugin(options: EditorPluginOptions = {}): ServerPlugin {
         if (!abs) throw outside()
         return { worktree, abs }
       }
-      const writable = (id: string, path: unknown) => {
+      const changeable = (id: string) => {
         const worktree = ctx.worktrees.get(id)
         if (worktree.archivedAt != null || worktree.provisioning) throw conflict('worktree_unavailable', 'That worktree is archived or still being created.')
+      }
+      const writable = (id: string, path: unknown) => {
+        changeable(id)
         return confine(id, entryPath(path))
       }
 
@@ -209,6 +221,28 @@ export function editorPlugin(options: EditorPluginOptions = {}): ServerPlugin {
       app.post('/v1/worktrees/:id/editor/folder', async (c) => {
         const body = (await c.req.json().catch(() => null)) as Partial<EditorCreate> | null
         return c.json(await create(c.req.param('id'), body?.path, (abs, path) => mkdir(abs).catch(taken(path))), 201)
+      })
+
+      // The folder is confined rather than the entry, so a symlink is renamed itself wherever it points.
+      app.post('/v1/worktrees/:id/editor/rename', async (c) => {
+        const id = c.req.param('id')
+        const body = (await c.req.json().catch(() => null)) as Partial<EditorRename> | null
+        const path = entryPath(body?.path)
+        const name = newName(body?.name)
+        changeable(id)
+        const parent = parentOf(path)
+        const { worktree, abs: dir } = confine(id, parent)
+        const from = join(dir, basename(path))
+        const to = join(dir, name)
+        const source = await lstat(from).catch((error) => {
+          throw missing(error) ? notFound('File or folder') : error
+        })
+        // The same entry under another case, on a disk that ignores case, is no clobber.
+        const target = await lstat(to).catch(() => null)
+        if (target && (target.ino !== source.ino || target.dev !== source.dev)) throw new HttpError(409, 'exists', `${name} already exists.`)
+        await rename(from, to)
+        void ctx.gitStatus.refresh(worktree, { force: true })
+        return c.json({ path: parent ? `${parent}/${name}` : name } satisfies EditorCreated)
       })
 
       app.post('/v1/worktrees/:id/editor/search', async (c) => {
