@@ -1,11 +1,11 @@
 import { createSignal, Show } from 'solid-js'
 import { Dynamic } from 'solid-js/web'
 import { Alert, Button, EmptyState, StatusDot } from '@gouda/ui/kit.tsx'
+import { UsageLine } from '@gouda/ui/usage.tsx'
 import type { StepKindDescription, WorkflowRunDetail, WorkflowStep, WorkflowStepStatus } from '../contract.ts'
 import type { WorkflowsApi } from './api.ts'
 import { RetryPromptDialog } from './RetryPromptDialog.tsx'
 import { isRetryable, shownStatus, statusLabel, statusTone, stepElapsed } from './run-display.ts'
-import { UsageLine } from './run-parts.tsx'
 import { stepBody, type HostNavigation, type StepSessions } from './steps/bodies.ts'
 import { WorktreeLink } from './steps/WorktreeLink.tsx'
 
@@ -66,7 +66,7 @@ export function StepDetail(props: StepDetailProps) {
               <Button variant="filled" disabled={props.busy} onClick={() => props.onRetry(step().stepId)}>Retry</Button>
             </Show>
           </div>
-          <UsageLine class="workflows-step-usage" usage={spent(step())} budget={budget(step())} />
+          <UsageLine class="workflows-step-usage" usage={spent(step())} limits={budget(step())} />
           <Show when={step().worktreeId}>
             {(worktreeId) => (
               <div class="workflows-step-worktree">

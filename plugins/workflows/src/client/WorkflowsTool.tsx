@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from 'solid-js'
 import { ApiError } from '@gouda/ui/errors.ts'
 import { Alert, Button, ConfirmButton, EmptyState, StatusDot } from '@gouda/ui/kit.tsx'
+import { UsageLine } from '@gouda/ui/usage.tsx'
 import type {
   StepKindDescription,
   WorkflowCatalog,
@@ -17,7 +18,7 @@ import { BUILTIN_STEP_DESCRIPTIONS } from '../step-fields.ts'
 import { errorText, type WorkflowsApi } from './api.ts'
 import { pressable } from './pressable.ts'
 import { ago, childProgress, isLiveRun, isLiveStep, isRetryable, neverRan, runElapsed, shownStatus, statusLabel, statusTone, stepChildren, stepElapsed } from './run-display.ts'
-import { OutputList, TriggerCause, UsageLine } from './run-parts.tsx'
+import { OutputList, TriggerCause } from './run-parts.tsx'
 import { StepDetail } from './StepDetail.tsx'
 import type { HostNavigation, StepSessions } from './steps/bodies.ts'
 import { rememberedRun, rememberRun } from './view-state.ts'
@@ -293,7 +294,7 @@ export function WorkflowsTool(props: WorkflowsToolProps) {
               <StatusDot tone={statusTone(run().status)} />
               <span>{statusLabel(run().status)}</span>
               <TriggerCause trigger={run().trigger} />
-              <UsageLine class="workflows-footer-usage" usage={runUsage(run())} budget={selectedDetail(run())?.def.budget} />
+              <UsageLine class="workflows-footer-usage" usage={runUsage(run())} limits={selectedDetail(run())?.def.budget} />
               <span class="workflows-footer-elapsed">{runElapsed(run(), now())}</span>
               <Show when={isLiveRun(run())}>
                 <ConfirmButton variant="quiet" confirmLabel="Cancel run?" disabled={busy()} onConfirm={() => void act('cancel')}>Cancel run</ConfirmButton>
