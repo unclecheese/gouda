@@ -74,8 +74,12 @@ export type GitStatus = {
   untracked: number
   ahead: number
   behind: number
+  /** origin's copy of the branch, which `ahead` and `behind` count against. Null until the branch is pushed. */
   upstream: string | null
 }
+
+/** Whether origin is missing any of the branch: it was never pushed, or has commits since. */
+export const needsPush = (status: GitStatus): boolean => status.upstream == null || status.ahead > 0
 
 export type PullRequestState = 'open' | 'draft' | 'merged' | 'closed'
 

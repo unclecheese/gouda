@@ -1,8 +1,8 @@
-import type { GitStatus, PullRequest } from '@gouda/protocol/domain.ts'
+import { needsPush, type PullRequest } from '@gouda/protocol/domain.ts'
 import type { Git } from '@gouda/server/git.ts'
 import { badRequest, conflict } from '@gouda/server/http.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
-import { pushWorktree } from '@gouda/plugin-changes/server/push.ts'
+import { pushWorktree } from '@gouda/server/push.ts'
 import type { CandidateCommit, CreatePullInput, PullCandidate } from '../contract.ts'
 import type { GitHubClient } from './client.ts'
 import { publicPull, type PrLinks } from './pr-sync.ts'
@@ -21,8 +21,6 @@ async function commitsNotOn(git: Git, cwd: string, base: string): Promise<Candid
   }
   return []
 }
-
-const needsPush = (status: GitStatus) => status.upstream == null || status.ahead > 0
 
 /** What the worktree's branch would open as a pull request into `base`, the project's default branch unless named. */
 export async function pullCandidate(ctx: ServiceContext, worktreeId: string, base?: string): Promise<PullCandidate> {
