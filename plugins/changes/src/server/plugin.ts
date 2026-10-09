@@ -1,3 +1,5 @@
+import { GitError, PushError } from '@gouda/server/git.ts'
+import { conflict } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import { GitChanges } from './git-changes.ts'
 
@@ -34,6 +36,17 @@ export function changesPlugin(): ServerPlugin {
         const sha = await git.commit(rootOf(id), String(body.message ?? ''), body.all === true)
         refresh(id)
         return c.json({ sha })
+      })
+      app.post('/v1/worktrees/:id/changes/push', async (c) => {
+        const worktree = ctx.worktrees.get(c.req.param('id'))
+        try {
+          await ctx.git.push(worktree.path)
+        } catch (error) {
+          if (error instanceof PushError) throw conflict(`push_${error.reason}`, error.message)
+          if (error instanceof GitError) throw conflict('push_failed', error.stderr.trim() || error.message)
+          throw error
+        }
+        return c.json({ status: await ctx.gitStatus.status(worktree.id) })
       })
     },
   }
