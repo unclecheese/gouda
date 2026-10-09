@@ -4,8 +4,8 @@ import { afterEach, expect, vi } from 'vitest'
 
 const misses: string[] = []
 
-vi.mock('../src/server/toml.ts', async (importOriginal) => {
-  const toml = await importOriginal<typeof import('../src/server/toml.ts')>()
+vi.mock('../src/toml.ts', async (importOriginal) => {
+  const toml = await importOriginal<typeof import('../src/toml.ts')>()
   return {
     ...toml,
     parseWorkflowToml(text: string, file: string) {

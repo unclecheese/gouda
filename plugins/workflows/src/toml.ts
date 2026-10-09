@@ -3,8 +3,8 @@
 // parser's mirror, and what keeps the two honest is a round trip: parse, write, parse again, and the
 // two definitions must match.
 import { parse } from 'smol-toml'
-import { BUDGET_LIMITS } from '../budget.ts'
-import type { WorkflowBinding, WorkflowBudget, WorkflowCondition, WorkflowDef, WorkflowInput, WorkflowOutput, WorkflowStepDef, WorkflowTrigger } from '../contract.ts'
+import { BUDGET_LIMITS } from './budget.ts'
+import type { WorkflowBinding, WorkflowBudget, WorkflowCondition, WorkflowDef, WorkflowInput, WorkflowOutput, WorkflowStepDef, WorkflowTrigger } from './contract.ts'
 
 const str = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() ? value.trim() : undefined)
 

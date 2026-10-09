@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { messageOf } from '@gouda/ui/errors.ts'
 import type { LoadedWorkflow, WorkflowFileError, WorkflowLayer, WorkflowListing } from '../contract.ts'
 import { validateWorkflow, type WorkflowValidationCatalog } from './definition.ts'
-import { parseWorkflowToml } from './toml.ts'
+import { parseWorkflowToml } from '../toml.ts'
 import { checkWorkflowTrees } from './tree.ts'
 
 /** Where a layer keeps its files, under the worktree's checkout or the home folder. */

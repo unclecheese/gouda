@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { WorkflowDef } from '../contract.ts'
+import type { WorkflowDef } from './contract.ts'
 import { parseWorkflowToml, writeWorkflowToml } from './toml.ts'
 
 // The writer's contract is a round trip: whatever the parser read out of a file, writing it and
