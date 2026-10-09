@@ -134,6 +134,7 @@ export const BUILTIN_STEP_DESCRIPTIONS: Readonly<Record<string, StepKindDescript
     description: 'Ask a policy for a verdict and fail the run when it says no.',
     icon: 'check',
     slotless: true,
+    body: 'checks',
     fields: [
       { id: 'policy', label: 'Policy', type: 'select', required: true, hint: 'The policies Gouda offers, from the catalog.' },
       { id: 'wait', label: 'Wait for running checks', type: 'boolean', default: true, hint: 'On by default. Off checks once, failing on any check still running.' },
