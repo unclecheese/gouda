@@ -1,12 +1,22 @@
 // Unsaved editor text is kept in local storage, so a crash or reload doesn't lose it. It comes back
 // when the file is next opened, and nothing writes it to disk by itself.
 import type { CodeDocument } from '@gouda/ui/code-editor/document.ts'
-import { readStored, writeStored } from './storage.ts'
+import { readStored, storedKeys, writeStored } from './storage.ts'
+import { under } from './tabs.ts'
 
 const KEY_PREFIX = 'gouda.editor.recovery.'
 const RECOVERY_MS = 250
 
 const keyOf = (worktreeId: string, path: string) => KEY_PREFIX + JSON.stringify([worktreeId, path])
+/** The file a key is for, when it's one of this worktree's. */
+const fileOf = (key: string, worktreeId: string): string | null => {
+  try {
+    const [id, path] = JSON.parse(key.slice(KEY_PREFIX.length)) as unknown[]
+    return id === worktreeId && typeof path === 'string' ? path : null
+  } catch {
+    return null
+  }
+}
 const pending = new Map<string, { timer: ReturnType<typeof setTimeout>; write(): void }>()
 
 /** The unsaved text kept for a file, if any. */
@@ -34,6 +44,14 @@ export function dropRecovery(worktreeId: string, path: string): void {
   if (entry) clearTimeout(entry.timer)
   pending.delete(key)
   writeStored(key, null)
+}
+
+/** Forgets the unsaved text kept for `path` and everything inside it, whether or not it's open. */
+export function dropRecoveryUnder(worktreeId: string, path: string): void {
+  for (const key of new Set([...pending.keys(), ...storedKeys(KEY_PREFIX)])) {
+    const file = fileOf(key, worktreeId)
+    if (file !== null && under(file, path)) dropRecovery(worktreeId, file)
+  }
 }
 
 /** Writes any text still waiting to be kept, e.g. as the window unloads. */

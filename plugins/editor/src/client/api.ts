@@ -16,6 +16,7 @@ export type EditorOpenRequest = { path: string; line?: number }
 
 /**
  * What another tool can ask of a mounted Editor: open a file, show find in files, searching for `query`
- * when given, or ask for a new file or folder's name beside the file in front.
+ * when given, ask for a new file or folder's name beside the file in front, or ask to move the file in
+ * front to the Trash.
  */
-export type EditorRequest = { open: EditorOpenRequest } | { find: { query?: string } } | { create: EditorEntryKind }
+export type EditorRequest = { open: EditorOpenRequest } | { find: { query?: string } } | { create: EditorEntryKind } | { delete: true }
