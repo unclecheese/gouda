@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import type { Worktree } from '@gouda/protocol/domain.ts'
+import { needsPush, type Worktree } from '@gouda/protocol/domain.ts'
 import type { ContextSection } from '@gouda/plugin-agents/server/context.ts'
 import type { LineRange } from '@gouda/plugin-editor/contract/markers.ts'
 import type { LineMarkerProvider } from '@gouda/plugin-editor/server/plugin.ts'
@@ -12,7 +12,7 @@ import { GitHubClient, GitHubUnauthorized, type RepoPull } from './client.ts'
 import { BlobStore } from './blobs.ts'
 import { checkStates, settledChecks, type CheckStates } from './checks.ts'
 import { CheckWatch } from './check-watch.ts'
-import { createWorktreePull, pullCandidate, type CreatePullDeps } from './create-pull.ts'
+import { createWorktreePull, pullBase, pullCandidate, type CreatePullDeps } from './create-pull.ts'
 import { pullRequestSection, type ContextPull } from './context.ts'
 import { openGitHubDatabase } from './db.ts'
 import { pullRequestRanges, type PullPatch } from './line-markers.ts'
@@ -57,18 +57,25 @@ export type GitHubPlugin = ServerPlugin & {
   onChecksPoll(listener: () => void): () => void
 }
 
+/** What the plugin reads and writes with while it runs. Reads answer as if nothing is linked before it starts and once it stops. */
+type Started = {
+  writes: PullWrites
+  mirror: PrMirror
+  creating: CreatePullDeps
+  pullFor(worktree: Worktree): ContextPull | null
+  markersFor(worktree: Worktree, path: string): Promise<LineRange[]>
+  detailFor(worktreeId: string): Promise<WorktreePull<PullDetail> | null>
+  filesFor(worktreeId: string): Promise<WorktreePull<PullFiles> | null>
+}
+
 export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
-  let pullFor: ((worktree: Worktree) => ContextPull | null) | null = null
-  let markersFor: ((worktree: Worktree, path: string) => Promise<LineRange[]>) | null = null
-  let detailFor: ((worktreeId: string) => Promise<WorktreePull<PullDetail> | null>) | null = null
-  let filesFor: ((worktreeId: string) => Promise<WorktreePull<PullFiles> | null>) | null = null
-  let started: { writes: PullWrites; mirror: PrMirror; creating: CreatePullDeps } | null = null
+  let started: Started | null = null
   const live = () => {
     if (!started) throw new Error('The github plugin has not started.')
     return started
   }
-  const pullDetail = async (worktreeId: string) => (await detailFor?.(worktreeId)) ?? null
-  const pullFiles = async (worktreeId: string) => (await filesFor?.(worktreeId)) ?? null
+  const pullDetail = async (worktreeId: string) => (await started?.detailFor(worktreeId)) ?? null
+  const pullFiles = async (worktreeId: string) => (await started?.filesFor(worktreeId)) ?? null
   const checkWatch = new CheckWatch({
     intervalMs: options.checksWatchMs ?? CHECKS_WATCH_MS,
     read: async (worktreeId): Promise<ChecksSettled | null> => {
@@ -83,16 +90,18 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
   })
   return {
     id: 'github',
-    contextSection: pullRequestSection((worktree) => pullFor?.(worktree) ?? null),
-    lineMarkers: { kind: 'pull-request', ranges: async (worktree, path) => (await markersFor?.(worktree, path)) ?? [] },
+    contextSection: pullRequestSection((worktree) => started?.pullFor(worktree) ?? null),
+    lineMarkers: { kind: 'pull-request', ranges: async (worktree, path) => (await started?.markersFor(worktree, path)) ?? [] },
     agentTools: pullRequestTools({
       pullDetail,
       pullFiles,
       writes: () => live().writes,
       createPull: (worktreeId, input) => createWorktreePull(live().creating, worktreeId, input),
-      defaultBase: (worktreeId) => {
+      defaultBase: (worktreeId) => pullBase(live().creating.ctx, worktreeId),
+      head: (worktreeId) => {
         const { ctx } = live().creating
-        return ctx.projects.get(ctx.worktrees.get(worktreeId).projectId).defaultBranch
+        const status = ctx.gitStatus.latest(worktreeId)
+        return { branch: status?.branch ?? ctx.worktrees.get(worktreeId).branch, needsPush: !status || needsPush(status) }
       },
       threadPlace: (threadId) => started?.mirror.threadPlace(threadId) ?? null,
     }),
@@ -117,13 +126,12 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       const pulls = new PullService({ client, accounts, mirror, blobs: new BlobStore(join(ctx.dataDir, 'github-blobs')), events: ctx.events, now: options.now ?? Date.now })
       const links = new PrLinks(ctx)
       const creating: CreatePullDeps = { ctx, client, token: () => pulls.token(), links }
-      started = { writes: new PullWrites(pulls), mirror, creating }
       const linked = (worktree: Worktree) => {
         const link = links.all()[worktree.id]
         const repo = ctx.projects.get(worktree.projectId).githubRepo?.toLowerCase()
         return link && repo ? { link, repo } : null
       }
-      pullFor = (worktree) => {
+      const pullFor = (worktree: Worktree): ContextPull | null => {
         const found = linked(worktree)
         if (!found) return null
         const { link, repo } = found
@@ -144,7 +152,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         const [detail, files] = await Promise.all([pulls.detail(repo, link.number), pulls.files(repo, link.number)])
         return { headSha: detail.pull?.headSha ?? null, patch: files.files.find((file) => file.path === path)?.patch ?? null }
       }
-      markersFor = async (worktree, path) => pullRequestRanges(ctx.git, worktree, path, await patchFor(worktree, path))
+      const markersFor = async (worktree: Worktree, path: string) => pullRequestRanges(ctx.git, worktree, path, await patchFor(worktree, path))
       const linkedTo = (worktreeId: string) => {
         try {
           return linked(ctx.worktrees.get(worktreeId))
@@ -152,19 +160,21 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
           return null
         }
       }
-      detailFor = async (worktreeId) => {
+      const detailFor = async (worktreeId: string): Promise<WorktreePull<PullDetail> | null> => {
         const found = linkedTo(worktreeId)
         if (!found) return null
         const { link, repo } = found
         // A policy or Claude is only as good as its read, so GitHub is asked again; the mirror answers when it can't be reached.
         return { ...(await pulls.detail(repo, link.number, { force: true })), repo, number: link.number, url: link.url }
       }
-      filesFor = async (worktreeId) => {
+      const filesFor = async (worktreeId: string): Promise<WorktreePull<PullFiles> | null> => {
         const found = linkedTo(worktreeId)
         if (!found) return null
         const { link, repo } = found
         return { ...(await pulls.files(repo, link.number, { force: true })), repo, number: link.number, url: link.url }
       }
+      const writes = new PullWrites(pulls)
+      started = { writes, mirror, creating, pullFor, markersFor, detailFor, filesFor }
       const announce = () => ctx.events.publish('github:account', accounts.account())
 
       const disconnect = () => {
@@ -242,10 +252,6 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         if (relink) clearTimeout(relink)
         offWorktrees()
         await Promise.all([syncing, ...discovering, pulls.drain()])
-        pullFor = null
-        markersFor = null
-        detailFor = null
-        filesFor = null
         started = null
         db.close()
       })
@@ -278,7 +284,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         const input = (await bodyOf(c)) as CreatePullInput
         return c.json(await createWorktreePull(creating, c.req.param('id'), input))
       })
-      pullRoutes(ctx, pulls, started.writes)
+      pullRoutes(ctx, pulls, writes)
       actionsRoutes(ctx, pulls)
       repoRoutes(ctx, pulls)
     },

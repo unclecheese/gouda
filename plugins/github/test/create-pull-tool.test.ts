@@ -66,22 +66,27 @@ test('an allowed pull request is pushed, opened and linked, and the card showed 
 
   const { request, call } = await callAskedTool(svc, session.id, 'github_pull_create', { title: 'Add widgets', body: 'Adds them.', draft: true }, 'allow')
 
-  expect(request).toMatchObject({ kind: 'permission', title: 'Open a pull request', body: 'Title: Add widgets\nBase: main\nDraft: yes\n\nAdds them.' })
+  expect(request).toMatchObject({
+    kind: 'permission',
+    title: 'Open a pull request',
+    body: `Title: Add widgets\nHead: ${worktree.branch}\nBase: main\nDraft: yes\nPush: ${worktree.branch} to origin first\n\nAdds them.`,
+  })
   expect(git(origin, 'rev-parse', worktree.branch)).toBe(git(worktree.path, 'rev-parse', 'HEAD'))
   expect(JSON.parse(created(gh)[0]!.body)).toEqual({ head: worktree.branch, base: 'main', title: 'Add widgets', body: 'Adds them.', draft: true })
   const pr = await linkedPull(svc, worktree)
   expect(pr).toMatchObject({ title: 'Add widgets', state: 'draft', headBranch: worktree.branch })
   expect(call).toMatchObject({ status: 'completed', title: `Opened PR #${pr!.number}` })
-  expect(call.output).toContain(`Opened pull request #${pr!.number}`)
-  expect(call.output).toContain(pr!.url)
+  expect(JSON.parse(call.output!)).toMatchObject({ number: pr!.number, url: pr!.url, title: 'Add widgets' })
 })
 
-test('the card names the base and draft as given', async () => {
-  const { svc, session } = await setup()
+test('the card names the base and draft as given, and leaves out the push when origin has the branch', async () => {
+  const { svc, worktree, session } = await setup()
+  git(worktree.path, 'push', '-q', '--set-upstream', 'origin', 'HEAD')
+  await svc.get(`/v1/worktrees/${worktree.id}/status`)
 
   const { request } = await callAskedTool(svc, session.id, 'github_pull_create', { title: 'Add widgets', base: 'release' }, 'reject')
 
-  expect(request).toMatchObject({ title: 'Open a pull request', body: 'Title: Add widgets\nBase: release\nDraft: no' })
+  expect(request).toMatchObject({ title: 'Open a pull request', body: `Title: Add widgets\nHead: ${worktree.branch}\nBase: release\nDraft: no` })
 })
 
 test('a pull request the user turns down is neither pushed nor opened', async () => {
@@ -95,7 +100,7 @@ test('a pull request the user turns down is neither pushed nor opened', async ()
   expect(await linkedPull(svc, worktree)).toBeUndefined()
 })
 
-test("GitHub's reason for turning it down is told to Claude", async () => {
+test("GitHub's reason for turning it down is told to Claude, and the pull request already open links", async () => {
   const { svc, gh, worktree, session } = await setup()
   gh.state.pulls.set('acme/widgets', [{ number: 7, title: 'Made elsewhere', state: 'open', head: worktree.branch! }])
 
@@ -103,6 +108,7 @@ test("GitHub's reason for turning it down is told to Claude", async () => {
 
   expect(call).toMatchObject({ status: 'failed', title: 'Opened a pull request', output: `A pull request already exists for acme:${worktree.branch}.` })
   expect(gh.state.pulls.get('acme/widgets')!.map((p) => p.number)).toEqual([7])
+  expect(await linkedPull(svc, worktree)).toMatchObject({ number: 7 })
 })
 
 test('a worktree that already has a pull request says so', async () => {

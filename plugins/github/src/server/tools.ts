@@ -21,6 +21,8 @@ export type PullAccess = {
   createPull(worktreeId: string, input: CreatePullInput): Promise<PullRequest>
   /** The branch a pull request from the worktree goes into unless another is named. */
   defaultBase(worktreeId: string): string
+  /** The worktree's branch as last read, and whether origin is missing any of it, so it would be pushed first. */
+  head(worktreeId: string): { branch: string | null; needsPush: boolean }
   /** Where a review thread sits, for its row, or null before Gouda has read it. */
   threadPlace(threadId: string): Place | null
 }
@@ -123,6 +125,19 @@ function filePatch({ number, files }: WorktreePull<PullFiles>, path: string): st
   return `${path}: ${changes(file)}\n\n${file.patch ?? 'GitHub has no patch for this file. It may be binary or too large.'}`
 }
 
+/** What github_pull_create tells Claude it opened. */
+type Opened = Pick<PullRequest, 'number' | 'url' | 'title' | 'state'>
+
+/** The number of the pull request github_pull_create opened, from what it told Claude. */
+function openedNumber(output: string | undefined): number | null {
+  try {
+    const opened = JSON.parse(output ?? '') as Partial<Opened>
+    return typeof opened.number === 'number' ? opened.number : null
+  } catch {
+    return null
+  }
+}
+
 export const pullRequestTools = (github: PullAccess): AgentTool[] => [
   agentTool({
     name: 'pr_overview',
@@ -180,14 +195,18 @@ export const pullRequestTools = (github: PullAccess): AgentTool[] => [
     }),
     risk: 'write',
     approval: 'ask',
-    asked: ({ title, base, draft, body }, { worktreeId }) => ({ title, base: base ?? github.defaultBase(worktreeId), draft: draft ?? false, body }),
-    row: (_input, output) => {
-      const number = output ? /^Opened pull request #(\d+)/.exec(output)?.[1] : undefined
-      return { verb: 'opened', action: 'open', subject: number ? `PR #${number}` : 'a pull request' }
+    asked: ({ title, base, draft, body }, { worktreeId }) => {
+      const head = github.head(worktreeId)
+      const push = head.branch && head.needsPush ? { push: `${head.branch} to origin first` } : {}
+      return { title, head: head.branch ?? 'detached HEAD', base: base ?? github.defaultBase(worktreeId), draft: draft ?? false, ...push, body }
     },
-    handler: async (input, { worktreeId }) => {
+    row: (_input, output) => {
+      const number = openedNumber(output)
+      return { verb: 'opened', action: 'open', subject: number != null ? `PR #${number}` : 'a pull request' }
+    },
+    handler: async (input, { worktreeId }): Promise<Opened> => {
       const pr = await writing(() => github.createPull(worktreeId, input))
-      return `Opened pull request #${pr.number}: ${pr.url}`
+      return { number: pr.number, url: pr.url, title: pr.title, state: pr.state }
     },
   }),
   agentTool({

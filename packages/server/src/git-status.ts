@@ -38,6 +38,11 @@ export class GitStatusObserver {
     return (await this.refresh(this.#worktrees.get(worktreeId))) ?? this.#statuses.get(worktreeId)!
   }
 
+  /** The status last read, without reading again, or null before the first read. */
+  latest(worktreeId: string): GitStatus | null {
+    return this.#statuses.get(worktreeId) ?? null
+  }
+
   async all(): Promise<Record<string, GitStatus>> {
     const live = this.#live()
     await Promise.all(live.filter((w) => !this.#statuses.has(w.id)).map((w) => this.refresh(w)))
