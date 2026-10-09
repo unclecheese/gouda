@@ -189,6 +189,15 @@ export type CreateWorkflowSource = { layer: WorkflowLayer; name: string }
 /** The body of a save refused because the file changed since its base hash. `current` is null when the file is gone. */
 export type WorkflowChanged = { current: WorkflowSource | null }
 
+/**
+ * `PUT …/workflow-files/:layer/:file/draft`: unsaved edits to a workflow file. `baseHash` and `base` are
+ * the file the edits began from, `text` is the TOML being edited, and `definition` was read from `applied`.
+ */
+export type SaveWorkflowDraft = { baseHash: string; base: WorkflowDef | null; definition: WorkflowDef | null; text: string; applied: string }
+
+/** `GET …/workflow-files/:layer/:file/draft`, null when there's none. A repo file's draft is its worktree's; a personal file's is every worktree's. */
+export type WorkflowDraft = SaveWorkflowDraft & { updatedAt: number }
+
 export type StepValidationContext = {
   label: string
   index: number

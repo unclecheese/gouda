@@ -1,6 +1,7 @@
-import { batch, createSignal, type Accessor } from 'solid-js'
+import { batch, createSignal, type Accessor, type Setter } from 'solid-js'
 import { ApiError } from '@gouda/ui/errors.ts'
-import type { WorkflowChanged, WorkflowCheck, WorkflowDef, WorkflowRef, WorkflowSource } from '../../contract.ts'
+import type { SaveWorkflowDraft, WorkflowChanged, WorkflowCheck, WorkflowDef, WorkflowDraft, WorkflowRef, WorkflowSource } from '../../contract.ts'
+import { mergeWorkflow } from '../../merge.ts'
 import { errorText, type WorkflowsApi } from '../api.ts'
 
 export const refId = (ref: WorkflowRef): string => `${ref.layer}:${ref.file}`
@@ -8,13 +9,28 @@ export const refId = (ref: WorkflowRef): string => `${ref.layer}:${ref.file}`
 /** How long the text has to rest before it's checked. */
 export const CHECK_MS = 400
 
+/** How long edits have to rest before they're kept as a draft. */
+export const DRAFT_MS = 750
+
+/** How many steps Undo goes back. */
+export const UNDO_DEPTH = 60
+
+/** How close together edits of the same kind, such as typing, have to come to undo as one. */
+export const FOLD_MS = 600
+
 /** What a save came to: written, held back because the workflow has problems, or refused because the file changed. */
 export type SaveOutcome = 'saved' | 'problems' | 'changed'
+
+/** What the editor holds: the TOML being edited, the text last applied, and the definition read from that. */
+export type Working = { text: string; applied: string; definition: WorkflowDef | null }
+
+/** The version of the file the edits began from. */
+type Base = { hash: string; definition: WorkflowDef | null }
 
 export type WorkflowEditor = {
   worktreeId: string
   ref: WorkflowRef
-  /** The file as last read or saved. */
+  /** The file as last read or saved, or as a refused save found it. */
   source: Accessor<WorkflowSource | null>
   /** The definition the editor holds: the file's, then whatever text was last applied. */
   definition: Accessor<WorkflowDef | null>
@@ -26,14 +42,29 @@ export type WorkflowEditor = {
   problems: Accessor<string[]>
   /** Why the file couldn't be loaded. */
   loadError: Accessor<string | null>
-  /** Set when a save was refused because the file changed: what it holds now, or null when it's gone. */
-  changed: Accessor<WorkflowChanged | null>
+  /** Why the draft couldn't be kept, until it next is. */
+  draftError: Accessor<string | null>
+  /** Whether the file changed on disk since the edits began, so Keep mine or Keep theirs has to settle it. */
+  conflict(): boolean
+  /** Whether a save found the file gone. */
+  gone: Accessor<boolean>
   busy: Accessor<boolean>
   /** Whether the text or the definition differs from the file. */
   dirty(): boolean
   /** Whether the text has edits that aren't applied. */
   unapplied(): boolean
+  canUndo(): boolean
+  canRedo(): boolean
+  undo(): void
+  redo(): void
+  /**
+   * Every edit goes through here, and is one step of undo. One with the same `fold` as the edit before,
+   * within `FOLD_MS` of it, joins that step instead, so a burst of typing undoes at once.
+   */
+  change(next: Partial<Working>, fold?: string): void
+  /** Reads the file, and restores its draft if it has one. */
   load(): Promise<void>
+  /** Typing in the TOML. */
   edit(text: string): void
   /** Reads the text into the definition. False, keeping the text, when it doesn't parse. */
   apply(): Promise<boolean>
@@ -43,49 +74,133 @@ export type WorkflowEditor = {
   revert(): void
   /** Writes the text. A workflow with problems is held back unless `anyway`. */
   save(anyway?: boolean): Promise<SaveOutcome>
-  /** After a refused save: takes the file as it is now, dropping the edits. */
-  takeFile(): void
-  /** After a refused save: writes the edits over the file as it is now. */
-  overwrite(): Promise<SaveOutcome>
+  /** Takes the file as it is now and drops the draft: Discard draft, and Keep theirs when the file changed. */
+  discard(): Promise<void>
+  /** After the file changed: folds the edits onto it by step, mine winning a step both changed, then saves. */
+  keepMine(): Promise<SaveOutcome>
+  /** Keeps the draft now rather than once the edits rest. */
+  flush(): Promise<void>
   remove(): Promise<void>
   /** Copies the file to the other layer, returning the copy. */
   duplicate(): Promise<WorkflowSource>
   dispose(): void
 }
 
-/** One workflow file open for editing: one definition, the text it's edited as, and what the file on disk holds. */
+const fromSource = (source: WorkflowSource): Working => ({ text: source.text, applied: source.text, definition: source.definition })
+
+/** One workflow file open for editing: what's being edited, its undo history and draft, and what the file on disk holds. */
 export function createWorkflowEditor(api: WorkflowsApi, worktreeId: string, ref: WorkflowRef): WorkflowEditor {
   const path = `/v1/worktrees/${encodeURIComponent(worktreeId)}/workflow-files/${ref.layer}/${encodeURIComponent(ref.file)}`
+  const draftPath = `${path}/draft`
   const [source, setSource] = createSignal<WorkflowSource | null>(null)
-  const [definition, setDefinition] = createSignal<WorkflowDef | null>(null)
-  const [applied, setApplied] = createSignal('')
-  const [text, setText] = createSignal('')
+  const [base, setBase] = createSignal<Base | null>(null)
+  const [working, setWorking] = createSignal<Working>({ text: '', applied: '', definition: null })
+  const [past, setPast] = createSignal<Working[]>([])
+  const [future, setFuture] = createSignal<Working[]>([])
   const [problems, setProblems] = createSignal<string[]>([])
   const [loadError, setLoadError] = createSignal<string | null>(null)
-  const [changed, setChanged] = createSignal<WorkflowChanged | null>(null)
+  const [draftError, setDraftError] = createSignal<string | null>(null)
+  const [gone, setGone] = createSignal(false)
   const [busy, setBusy] = createSignal(false)
-  let timer: ReturnType<typeof setTimeout> | undefined
+  let checkTimer: ReturnType<typeof setTimeout> | undefined
+  let draftTimer: ReturnType<typeof setTimeout> | undefined
   let checks = 0
+  let folding: { key: string; at: number } | null = null
+  // Whether the service holds a draft of this file, so one that's no longer needed gets deleted.
+  let stored = false
+  // Draft writes go one at a time, in order.
+  let keeping: Promise<void> = Promise.resolve()
 
-  const show = (next: WorkflowSource) =>
-    batch(() => {
-      setSource(next)
-      setDefinition(next.definition)
-      setApplied(next.text)
-      setText(next.text)
-      setProblems(next.problems)
-      setChanged(null)
-    })
+  const text = () => working().text
+  const applied = () => working().applied
+  const dirty = () => {
+    const file = source()
+    return file != null && (text() !== file.text || applied() !== file.text)
+  }
 
   /** Checks the text as it is now. The problems shown follow the latest check to answer. */
   const checkNow = async (): Promise<{ text: string; check: WorkflowCheck }> => {
-    clearTimeout(timer)
+    clearTimeout(checkTimer)
     const mine = ++checks
     const subject = text()
     const check = await api.post<WorkflowCheck>(`${path}/validate`, { text: subject })
     if (mine === checks) setProblems(check.problems)
     return { text: subject, check }
   }
+
+  const keepDraft = async () => {
+    const from = base()
+    if (!from) return
+    try {
+      if (dirty()) {
+        const draft: SaveWorkflowDraft = { baseHash: from.hash, base: from.definition, ...working() }
+        await api.put<WorkflowDraft>(draftPath, draft)
+        stored = true
+      } else if (stored) {
+        stored = false
+        await api.del(draftPath)
+      }
+      setDraftError(null)
+    } catch (error) {
+      setDraftError(errorText(error))
+    }
+  }
+  const flush = () => {
+    clearTimeout(draftTimer)
+    keeping = keeping.then(keepDraft)
+    return keeping
+  }
+
+  /** After the working copy or its base moves: the text is checked, and the draft kept, once each has rested. */
+  const moved = (textChanged: boolean) => {
+    if (textChanged) {
+      clearTimeout(checkTimer)
+      checkTimer = setTimeout(() => void checkNow().catch(() => {}), CHECK_MS)
+    }
+    clearTimeout(draftTimer)
+    draftTimer = setTimeout(() => void flush(), DRAFT_MS)
+  }
+
+  const change = (next: Partial<Working>, fold?: string) => {
+    const current = working()
+    const after = { ...current, ...next }
+    if (after.text === current.text && after.applied === current.applied && after.definition === current.definition) return
+    const now = Date.now()
+    const folds = fold != null && folding?.key === fold && now - folding.at < FOLD_MS
+    batch(() => {
+      if (!folds) setPast([...past(), current].slice(-UNDO_DEPTH))
+      setFuture([])
+      setWorking(after)
+    })
+    folding = fold == null ? null : { key: fold, at: now }
+    moved(after.text !== current.text)
+  }
+
+  /** Undo or redo: steps to the last entry of `from`, leaving the present on the end of `to`. */
+  const travel = (from: Accessor<Working[]>, setFrom: Setter<Working[]>, setTo: Setter<Working[]>) => {
+    const target = from().at(-1)
+    if (!target) return
+    const current = working()
+    batch(() => {
+      setFrom(from().slice(0, -1))
+      setTo((list) => [...list, current])
+      setWorking(target)
+    })
+    folding = null
+    moved(target.text !== current.text)
+  }
+
+  /** The file as read, with nothing edited and no history. */
+  const show = (file: WorkflowSource) =>
+    batch(() => {
+      setSource(file)
+      setBase({ hash: file.hash, definition: file.definition })
+      setWorking(fromSource(file))
+      setPast([])
+      setFuture([])
+      setProblems(file.problems)
+      setGone(false)
+    })
 
   const busyWith = async <T>(work: () => Promise<T>): Promise<T> => {
     setBusy(true)
@@ -96,37 +211,37 @@ export function createWorkflowEditor(api: WorkflowsApi, worktreeId: string, ref:
     }
   }
 
-  const edit = (next: string) => {
-    if (next === text()) return
-    setText(next)
-    clearTimeout(timer)
-    timer = setTimeout(() => void checkNow().catch(() => {}), CHECK_MS)
-  }
-
   const save = (anyway = false) =>
     busyWith(async (): Promise<SaveOutcome> => {
-      const base = source()
-      if (!base) throw new Error('The workflow hasn’t loaded yet.')
+      const from = base()
+      if (!from) throw new Error('The workflow hasn’t loaded yet.')
       const { text: subject, check } = await checkNow()
       if (check.problems.length && !anyway) return 'problems'
+      // A draft written while the file is, after the service drops the old one, would outlive the save.
+      clearTimeout(draftTimer)
+      await keeping
       let saved: WorkflowSource
       try {
-        saved = await api.put<WorkflowSource>(path, { baseHash: base.hash, text: subject })
+        saved = await api.put<WorkflowSource>(path, { baseHash: from.hash, text: subject })
       } catch (error) {
+        void flush()
         if (error instanceof ApiError && error.code === 'workflow_changed') {
-          setChanged({ current: (error.details as WorkflowChanged).current ?? null })
+          const current = (error.details as WorkflowChanged).current ?? null
+          if (current) setSource(current)
+          else setGone(true)
           return 'changed'
         }
         throw error
       }
+      // The service drops the draft with the write.
+      stored = false
       batch(() => {
         setSource(saved)
-        setChanged(null)
-        if (saved.definition) {
-          setDefinition(saved.definition)
-          setApplied(subject)
-        }
+        setBase({ hash: saved.hash, definition: saved.definition })
+        setGone(false)
+        if (saved.definition) setWorking({ ...working(), definition: saved.definition, applied: subject })
       })
+      if (dirty()) moved(false)
       return 'saved'
     })
 
@@ -134,64 +249,98 @@ export function createWorkflowEditor(api: WorkflowsApi, worktreeId: string, ref:
     worktreeId,
     ref,
     source,
-    definition,
+    definition: () => working().definition,
     text,
     applied,
     problems,
     loadError,
-    changed,
+    draftError,
+    conflict: () => {
+      const file = source()
+      const from = base()
+      return file != null && from != null && file.hash !== from.hash
+    },
+    gone,
     busy,
-    dirty: () => source() != null && (text() !== source()!.text || applied() !== source()!.text),
+    dirty,
     unapplied: () => text() !== applied(),
+    canUndo: () => past().length > 0,
+    canRedo: () => future().length > 0,
+    undo: () => travel(past, setPast, setFuture),
+    redo: () => travel(future, setFuture, setPast),
+    change,
     async load() {
       try {
-        show(await api.get<WorkflowSource>(path))
+        const [file, draft] = await Promise.all([api.get<WorkflowSource>(path), api.get<WorkflowDraft | null>(draftPath)])
+        show(file)
         setLoadError(null)
+        if (!draft) return
+        stored = true
+        if (draft.text === file.text && draft.applied === file.text) return void flush()
+        batch(() => {
+          setWorking({ text: draft.text, applied: draft.applied, definition: draft.definition })
+          setBase({ hash: draft.baseHash, definition: draft.base })
+        })
+        void checkNow().catch(() => {})
       } catch (error) {
         setLoadError(errorText(error))
       }
     },
-    edit,
+    edit: (next) => change({ text: next }, 'text'),
     apply: () =>
       busyWith(async () => {
         const { text: subject, check } = await checkNow()
         if (!check.definition) return false
-        batch(() => {
-          setDefinition(check.definition)
-          setApplied(subject)
-        })
+        change({ definition: check.definition, applied: subject })
         return true
       }),
     format: () =>
       busyWith(async () => {
         const { check } = await checkNow()
         if (check.toml == null) return false
-        edit(check.toml)
+        change({ text: check.toml })
         return true
       }),
-    revert: () => edit(applied()),
+    revert: () => change({ text: applied() }),
     save,
-    takeFile() {
-      const current = changed()?.current
-      if (current) show(current)
+    async discard() {
+      const file = source()
+      if (!file) return
+      batch(() => {
+        change(fromSource(file))
+        setBase({ hash: file.hash, definition: file.definition })
+        setProblems(file.problems)
+        setGone(false)
+      })
+      await flush()
     },
-    async overwrite() {
-      const current = changed()?.current
-      if (!current) throw new Error('The file is gone, so there’s nothing to save over.')
-      setSource(current)
-      return save(true)
+    async keepMine() {
+      const theirs = source()
+      const from = base()
+      if (!theirs || !from) throw new Error('The workflow hasn’t loaded yet.')
+      const mine = (await checkNow()).check.definition ?? working().definition
+      if (from.definition && mine && theirs.definition) {
+        const merged = mergeWorkflow(from.definition, mine, theirs.definition)
+        const written = await api.post<WorkflowCheck>(`${path}/validate`, { definition: merged })
+        if (written.toml != null) change({ text: written.toml, applied: written.toml, definition: written.definition ?? merged })
+      }
+      setBase({ hash: theirs.hash, definition: theirs.definition })
+      moved(false)
+      return save()
     },
+    flush,
     remove: () => busyWith(() => api.del(path)),
     duplicate: () => busyWith(() => api.post<WorkflowSource>(`${path}/duplicate`)),
     dispose() {
-      clearTimeout(timer)
+      clearTimeout(checkTimer)
+      clearTimeout(draftTimer)
     },
   }
 }
 
 /**
- * The workflow each worktree's editor shows. An editor that's closed keeps its edits until the
- * workflow is opened again; one that's untouched reads the file afresh.
+ * The workflow each worktree's editor shows. An editor that's closed keeps its edits, and its draft,
+ * until the workflow is opened again; one that's untouched reads the file afresh.
  */
 export function createWorkflowEditors(api: WorkflowsApi) {
   const editors = new Map<string, WorkflowEditor>()
@@ -207,8 +356,9 @@ export function createWorkflowEditors(api: WorkflowsApi) {
       setShown({ ...shown(), [worktreeId]: editor })
       return editor
     },
-    /** Puts the worktree's tool back on its runs. */
+    /** Puts the worktree's tool back on its runs, keeping the draft of the workflow it showed. */
     close(worktreeId: string): void {
+      void shown()[worktreeId]?.flush()
       setShown({ ...shown(), [worktreeId]: undefined })
     },
     /** Closes the editor and drops its edits, as when its file is deleted. */

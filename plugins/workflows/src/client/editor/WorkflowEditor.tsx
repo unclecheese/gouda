@@ -1,12 +1,21 @@
 import { createSignal, For, Show } from 'solid-js'
-import { Alert, Button, ContextMenu, Dialog, Fold, Icon, IconButton } from '@gouda/ui/kit.tsx'
-import type { WorkflowSource } from '../../contract.ts'
+import { Alert, Badge, Button, ContextMenu, Dialog, Fold, Icon, IconButton } from '@gouda/ui/kit.tsx'
+import type { LoadedWorkflow, WorkflowSource, WorkflowValue } from '../../contract.ts'
 import { LAYER } from '../layers.ts'
+import { StartDialog } from '../StartDialog.tsx'
 import { CodeView } from './CodeView.tsx'
 import type { WorkflowEditor as Editor } from './model.ts'
 import './editor.css'
 
-/** A workflow file open for editing: its name, layer and path, Save and the file actions, the TOML, and what's wrong with it. */
+/** ⌘Z undoes and ⇧⌘Z or ⌘Y redoes, Ctrl in place of ⌘ off the Mac. Null for any other key. */
+function historyKey(event: KeyboardEvent): 'undo' | 'redo' | null {
+  if (!(event.metaKey || event.ctrlKey) || event.altKey) return null
+  const key = event.key.toLowerCase()
+  if (key === 'z') return event.shiftKey ? 'redo' : 'undo'
+  return key === 'y' && !event.shiftKey ? 'redo' : null
+}
+
+/** A workflow file open for editing: its name, layer and path, undo, Save, Run… and the file actions, the TOML, and what's wrong with it. */
 export function WorkflowEditor(props: {
   editor: Editor
   onClose(): void
@@ -14,6 +23,8 @@ export function WorkflowEditor(props: {
   onDeleted(): void
   /** The file was copied to the other layer, and the copy should open. */
   onDuplicated(copy: WorkflowSource): void
+  /** Starts a run of the file as saved. A refusal is the start dialog's to show, so it throws. */
+  start(workflow: LoadedWorkflow, inputs: Record<string, WorkflowValue>): Promise<void>
   onError(error: unknown): void
 }) {
   const editor = props.editor
@@ -23,6 +34,9 @@ export function WorkflowEditor(props: {
   const [held, setHeld] = createSignal(false)
   const [menu, setMenu] = createSignal<{ x: number; y: number } | null>(null)
   const [deleting, setDeleting] = createSignal(false)
+  // Run… with unsaved changes asks whether to save them first.
+  const [askingToSave, setAskingToSave] = createSignal(false)
+  const [starting, setStarting] = createSignal<LoadedWorkflow | null>(null)
 
   const run = async (work: () => Promise<void>) => {
     try {
@@ -35,9 +49,14 @@ export function WorkflowEditor(props: {
     run(async () => {
       setHeld((await editor.save(anyway)) === 'problems')
     })
-  const overwrite = () =>
+  const keepMine = () =>
     run(async () => {
-      await editor.overwrite()
+      setHeld((await editor.keepMine()) === 'problems')
+    })
+  const discard = () =>
+    run(async () => {
+      setHeld(false)
+      await editor.discard()
     })
   const duplicate = () => run(async () => props.onDuplicated(await editor.duplicate()))
   const remove = () =>
@@ -51,15 +70,50 @@ export function WorkflowEditor(props: {
     setMenu(menu() ? null : { x: rect.left, y: rect.bottom + 4 })
   }
 
+  /** The file as saved, which is what a run reads, or null when it can't be read. */
+  const saved = (): LoadedWorkflow | null => {
+    const source = editor.source()
+    return source?.definition ? { ...source.definition, id: source.id, layer: source.layer, file: source.file } : null
+  }
+  const runnable = () => !editor.busy() && (editor.dirty() || saved() != null)
+  const startRun = () => (editor.dirty() ? setAskingToSave(true) : setStarting(saved()))
+  const saveAndRun = () =>
+    run(async () => {
+      const outcome = await editor.save()
+      setAskingToSave(false)
+      setHeld(outcome === 'problems')
+      if (outcome === 'saved') setStarting(saved())
+    })
+  const runSaved = () => {
+    setAskingToSave(false)
+    setStarting(saved())
+  }
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    const action = historyKey(event)
+    if (!action || event.defaultPrevented || (event.target as HTMLElement).closest('[role="dialog"]')) return
+    event.preventDefault()
+    if (action === 'undo') editor.undo()
+    else editor.redo()
+  }
+
   return (
-    <div class="workflow-editor">
+    <div class="workflow-editor" onKeyDown={onKeyDown}>
       <div class="workflow-editor-head">
         <Icon name="workflows" size={13} class="workflow-editor-icon" />
         <span class="workflow-editor-name">{editor.definition()?.name ?? editor.ref.file}</span>
         <span class="workflow-editor-layer" title={LAYER[layer].title}>{LAYER[layer].label}</span>
         <Show when={editor.source()}>{(source) => <span class="workflow-editor-path" title={source().path}>{source().path}</span>}</Show>
+        <Show when={editor.dirty()}>
+          <Badge tone={editor.draftError() ? 'warn' : 'neutral'} title={editor.draftError() ? `The draft couldn’t be kept: ${editor.draftError()}` : 'Kept as a draft until you save or discard it.'}>
+            Unsaved changes
+          </Badge>
+        </Show>
         <div class="workflow-editor-actions">
-          <Button variant="filled" disabled={!editor.dirty() || editor.busy()} onClick={() => void save()}>Save</Button>
+          <IconButton icon="undo" title="Undo" disabled={!editor.canUndo() || editor.busy()} onClick={() => editor.undo()} />
+          <IconButton icon="redo" title="Redo" disabled={!editor.canRedo() || editor.busy()} onClick={() => editor.redo()} />
+          <Button disabled={!runnable()} onClick={startRun}>Run…</Button>
+          <Button variant="filled" disabled={!editor.dirty() || editor.conflict() || editor.busy()} onClick={() => void save()}>Save</Button>
           <IconButton icon="ellipsis" title="More actions" disabled={!editor.source()} onClick={openMenu} />
           <IconButton icon="x" title="Close editor" onClick={() => props.onClose()} />
         </div>
@@ -71,6 +125,7 @@ export function WorkflowEditor(props: {
               onClose={() => setMenu(null)}
               items={[
                 { label: LAYER[other].duplicateTo, icon: 'copy', onSelect: () => void duplicate() },
+                { label: 'Discard draft', icon: 'undo', disabled: !editor.dirty(), onSelect: () => void discard() },
                 'separator',
                 { label: 'Delete…', icon: 'trash', danger: true, onSelect: () => setDeleting(true) },
               ]}
@@ -79,28 +134,26 @@ export function WorkflowEditor(props: {
         </Show>
       </div>
       <Show when={editor.loadError()}>{(message) => <div class="workflow-editor-alert"><Alert>{message()}</Alert></div>}</Show>
-      <Show when={editor.changed()}>
-        {(changed) => (
-          <div class="workflow-editor-alert">
-            <Show
-              when={changed().current}
-              fallback={<Alert tone="warn" title="The file is gone">It was deleted or moved since you opened it. Copy anything you need before closing the editor.</Alert>}
-            >
-              <Alert
-                tone="warn"
-                title="The file changed on disk"
-                actions={
-                  <>
-                    <Button disabled={editor.busy()} onClick={() => editor.takeFile()}>Use the file</Button>
-                    <Button variant="filled" disabled={editor.busy()} onClick={() => void overwrite()}>Save mine over it</Button>
-                  </>
-                }
-              >
-                It changed since you opened it, so your save didn't go through.
-              </Alert>
-            </Show>
-          </div>
-        )}
+      <Show when={editor.gone()}>
+        <div class="workflow-editor-alert">
+          <Alert tone="warn" title="The file is gone">It was deleted or moved since you opened it. Copy anything you need before closing the editor.</Alert>
+        </div>
+      </Show>
+      <Show when={editor.conflict()}>
+        <div class="workflow-editor-alert">
+          <Alert
+            tone="warn"
+            title="The file changed on disk"
+            actions={
+              <>
+                <Button disabled={editor.busy()} onClick={() => void discard()}>Keep theirs</Button>
+                <Button variant="filled" disabled={editor.busy()} onClick={() => void keepMine()}>Keep mine</Button>
+              </>
+            }
+          >
+            It changed since your edits began. Keep theirs drops your draft. Keep mine adds your edits to it step by step and saves, keeping yours where you both changed a step.
+          </Alert>
+        </div>
       </Show>
       <Show when={held()}>
         <div class="workflow-editor-alert">
@@ -148,6 +201,25 @@ export function WorkflowEditor(props: {
             {layer === 'repo' ? 'The file is removed from this worktree. The deletion shows in Changes.' : 'The file is removed from this computer.'}
           </p>
         </Dialog>
+      </Show>
+      <Show when={askingToSave()}>
+        <Dialog
+          title="Save before running?"
+          onClose={() => setAskingToSave(false)}
+          width={420}
+          footer={
+            <>
+              <Button onClick={() => setAskingToSave(false)}>Cancel</Button>
+              <Button disabled={saved() == null || editor.busy()} onClick={runSaved}>Run the saved version</Button>
+              <Button variant="filled" disabled={editor.conflict() || editor.busy()} onClick={() => void saveAndRun()}>Save and run</Button>
+            </>
+          }
+        >
+          <p class="workflow-editor-confirm">A run reads the file, so it won't see your unsaved changes.</p>
+        </Dialog>
+      </Show>
+      <Show when={starting()} keyed>
+        {(workflow) => <StartDialog workflow={workflow} start={(inputs) => props.start(workflow, inputs)} onClose={() => setStarting(null)} />}
       </Show>
     </div>
   )

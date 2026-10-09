@@ -1,3 +1,5 @@
+import { Prec } from '@codemirror/state'
+import { EditorView, keymap } from '@codemirror/view'
 import { createEffect, createSignal, on, Show } from 'solid-js'
 import { CodeEditor } from '@gouda/ui/code-editor/CodeEditor.tsx'
 import { CodeDocument } from '@gouda/ui/code-editor/document.ts'
@@ -23,6 +25,23 @@ export function CodeView(props: { editor: WorkflowEditor; onError(error: unknown
     shown = text
     document.replace(text, { saved: true })
   }, { defer: true }))
+  // Undo and redo are the editor model's, which every edit goes through, rather than CodeMirror's own.
+  const history = Prec.highest([
+    keymap.of([
+      { key: 'Mod-z', preventDefault: true, run: () => (editor.undo(), true) },
+      { key: 'Mod-Shift-z', preventDefault: true, run: () => (editor.redo(), true) },
+      { key: 'Mod-y', preventDefault: true, run: () => (editor.redo(), true) },
+    ]),
+    EditorView.domEventHandlers({
+      beforeinput(event) {
+        if (event.inputType !== 'historyUndo' && event.inputType !== 'historyRedo') return false
+        event.preventDefault()
+        if (event.inputType === 'historyUndo') editor.undo()
+        else editor.redo()
+        return true
+      },
+    }),
+  ])
   const [note, setNote] = createSignal<string | null>(null)
   createEffect(on(editor.text, () => setNote(null), { defer: true }))
 
@@ -42,7 +61,7 @@ export function CodeView(props: { editor: WorkflowEditor; onError(error: unknown
         <Button variant="quiet" disabled={!editor.unapplied() || editor.busy()} onClick={editor.revert}>Revert</Button>
         <Show when={note()}>{(text) => <span class="workflow-code-note" role="status">{text()}</span>}</Show>
       </div>
-      <CodeEditor document={document} label="Workflow TOML" onChange={typed} />
+      <CodeEditor document={document} label="Workflow TOML" extensions={history} onChange={typed} />
     </div>
   )
 }

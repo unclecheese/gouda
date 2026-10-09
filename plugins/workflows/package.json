@@ -11,6 +11,8 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@codemirror/state": "catalog:",
+    "@codemirror/view": "catalog:",
     "@gouda/plugin-agents": "workspace:*",
     "@gouda/plugin-notes": "workspace:*",
     "@gouda/protocol": "workspace:*",
