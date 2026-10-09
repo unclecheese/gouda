@@ -2,20 +2,21 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'vitest'
 import type { Project, Worktree } from '@gouda/protocol/domain.ts'
+import type { ClaudeRequest } from '@gouda/server/claude.ts'
 import type { TestService } from '@gouda/server/testkit'
 import { MAX_GENERATE_PROMPT, type DatabaseSavedQuery } from '../src/contract.ts'
-import type { SqlGenerator, SqlRequest } from '../src/server/generate.ts'
 import { startPostgres, type TestPostgres } from './postgres.ts'
 import { bootWithDatabase, primaryWorktree } from './support.ts'
 
+const USAGE = { inputTokens: 900, cacheReadTokens: 0, outputTokens: 40, costUsd: 0.01, turns: 1 }
 const PREAMBLE = 'You write PostgreSQL for a database whose schema is given below. Return ONLY a single valid PostgreSQL query.'
 
 let pg: TestPostgres
 let svc: TestService
 let project: Project
 let worktree: Worktree
-let requests: SqlRequest[]
-let reply: SqlGenerator
+let requests: ClaudeRequest[]
+let reply: (request: ClaudeRequest) => Promise<string>
 beforeAll(async () => {
   pg = await startPostgres()
 })
@@ -25,9 +26,9 @@ beforeEach(async () => {
   requests = []
   reply = async () => 'SELECT 1;'
   svc = await bootWithDatabase({ DATABASE_URL: pg.url }, undefined, {
-    generate: (request) => {
+    generate: async (request) => {
       requests.push(request)
-      return reply(request)
+      return { text: await reply(request), usage: USAGE }
     },
   })
   ;({ project, worktree } = await primaryWorktree(svc))
