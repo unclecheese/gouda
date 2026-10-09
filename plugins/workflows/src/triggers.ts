@@ -6,6 +6,7 @@ export const TRIGGER_LABEL: Record<WorkflowTriggerOn, string> = {
   'checks-failed': 'When checks fail',
   'pr-opened': 'When a PR opens',
   'worktree-created': 'When a worktree is created',
+  schedule: 'On a schedule',
 }
 
 export const TRIGGER_EVENTS = Object.keys(TRIGGER_LABEL) as WorkflowTriggerOn[]
@@ -27,5 +28,9 @@ export const TRIGGER_EVENT_FIELDS: Record<WorkflowTriggerOn, { pointer: string; 
     { pointer: '/worktree/name', label: 'The worktree’s name' },
     { pointer: '/worktree/branch', label: 'Its branch' },
     { pointer: '/worktree/base', label: 'The branch it came from' },
+  ],
+  schedule: [
+    { pointer: '/schedule/dueAt', label: 'The time it was due, as an ISO instant' },
+    { pointer: '/schedule/catchUp', label: 'Whether it’s catching up on a time missed while Gouda was closed' },
   ],
 }

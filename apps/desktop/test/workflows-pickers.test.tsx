@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@solidjs/testing-library'
-import { afterEach, beforeEach, expect, test } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { LoadedWorkflow, WorkflowCheck, WorkflowCondition, WorkflowDef, WorkflowSource } from '@gouda/plugin-workflows/contract.ts'
 import { forgetRuns } from '@gouda/plugin-workflows/client/view-state.ts'
 import { CONDITION_OPERATORS, PRESENCE_OPERATORS } from '@gouda/plugin-workflows/condition-operators.ts'
@@ -364,6 +364,54 @@ test('outputs, triggers and budgets are edited in the Outline and saved to the f
   expect(stepOf(saved, 'plan').budget).toEqual({ maxOutputTokens: 2000 })
   expect(saved.outputs).toEqual([{ name: 'summary', schema: { type: 'string' }, from: { step: 'plan', pointer: '/summary' }, required: false }])
   expect(saved.triggers).toEqual([{ id: 'red', on: 'checks-failed', branches: ['main', 'release/*'], with: { branch: { event: '/pr/head' } } }])
+})
+
+test('a schedule trigger picks its cadence and zone instead of branches, and shows when it next runs', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(Date.parse('2026-10-10T00:00:00Z'))
+  try {
+    const fake = await openTriage()
+    part('Triggers')
+    fireEvent.click(button('Add trigger'))
+    const card = () => within(inspector().getByRole('region', { name: 'Trigger 1' }))
+    let trigger = card()
+    const runs = () => within(trigger.getByRole('list', { name: 'Next three runs' })).getAllByRole('listitem').map((item) => item.textContent)
+    commit(/^Branches/, 'main', trigger)
+    choose('Event', 'schedule', trigger)
+    expect(trigger.queryByRole('textbox', { name: /^Branches/ })).toBeNull()
+    expect(select('Repeats', trigger).value).toBe('daily')
+    expect(choices('Timezone', trigger)[0]).toBe(`System (${Intl.DateTimeFormat().resolvedOptions().timeZone})`)
+    choose('Timezone', 'Pacific/Auckland', trigger)
+    expect(runs()).toEqual(['Sun 11 Oct, 09:00', 'Mon 12 Oct, 09:00', 'Tue 13 Oct, 09:00'])
+
+    fireEvent.input(trigger.getByLabelText('Time'), { target: { value: '07:30' } })
+    choose('Repeats', 'weekly', trigger)
+    choose('Day', 'fri', trigger)
+    expect(runs()).toEqual(['Fri 16 Oct, 07:30', 'Fri 23 Oct, 07:30', 'Fri 30 Oct, 07:30'])
+    expect(written().triggers).toEqual([{ on: 'schedule', weekly: 'fri 07:30', timezone: 'Pacific/Auckland' }])
+    trigger = card()
+
+    choose('Repeats', 'every', trigger)
+    fireEvent.input(trigger.getByRole('spinbutton', { name: 'Every' }), { target: { value: '5' } })
+    choose('Unit', 'm', trigger)
+    expect(trigger.queryByRole('list', { name: 'Next three runs' })).toBeNull()
+    expect(trigger.getByText('Shown once the cadence and timezone read.')).toBeTruthy()
+    expect(trigger.getByText('From 15 minutes to 7 days.')).toBeTruthy()
+    fireEvent.input(trigger.getByRole('spinbutton', { name: 'Every' }), { target: { value: '30' } })
+    expect(runs()).toEqual(['Sat 10 Oct, 13:30', 'Sat 10 Oct, 14:00', 'Sat 10 Oct, 14:30'])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(fake.calls.some((call) => call.method === 'PUT' && call.path === `${F}/repo/triage`)).toBe(true))
+    const put = fake.calls.find((call) => call.method === 'PUT' && call.path === `${F}/repo/triage`)!
+    expect(parseWorkflowToml((put.body as { text: string }).text, 'triage').triggers).toEqual([{ on: 'schedule', every: '30m', timezone: 'Pacific/Auckland' }])
+
+    choose('Event', 'pr-opened', trigger)
+    expect(trigger.getByRole('textbox', { name: /^Branches/ })).toBeTruthy()
+    expect(trigger.queryByRole('combobox', { name: 'Timezone' })).toBeNull()
+    expect(written().triggers).toEqual([{ on: 'pr-opened' }])
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 test('Check a policy picks from Gouda’s policies', async () => {

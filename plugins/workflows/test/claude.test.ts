@@ -72,6 +72,8 @@ test('Claude drafts a new workflow under the name it’s given before its file i
   expect(request!.system).toContain('- pr-opened: /pr/number, /pr/title, /pr/url, /pr/base, /pr/head, /pr/headSha')
   expect(request!.system).toContain('- checks-failed: /pr/number, /pr/title, /pr/url, /pr/base, /pr/head, /pr/headSha, /failing')
   expect(request!.system).toContain('- worktree-created: /worktree/name, /worktree/branch, /worktree/base')
+  expect(request!.system).toContain('- schedule: /schedule/dueAt, /schedule/catchUp')
+  expect(request!.system).toContain('exactly one of every (a duration such as "30m" or "2h", from 15 minutes to 7 days), daily (a time such as "09:00"), weekly (a day and time such as "mon 09:00")')
   expect(request!.system).toContain('op is one of eq, ne, lt, lte, gt, gte, contains, in, missing, present. missing and present take no right.')
   expect(request!.system).toContain('policy to one of "checks-green" (The pull request has checks, and every one of them passed.)')
   expect(request!.system).toContain('may set isolation = "worktree" to do so.')
