@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type JSX } from 'solid-js'
 import type { GitStatus } from '@gouda/protocol/domain.ts'
 import { Button, EmptyState, IconButton, Kbd, Label, Spinner } from '@gouda/ui/kit.tsx'
 import type { ChangedFile, FileStatus } from '../contract/changes.ts'
@@ -15,6 +15,8 @@ export function ChangesView(props: {
   api: ChangesApi
   worktreeId: string
   git?: GitStatus
+  /** Further actions on the branch bar, beside Push. */
+  branchActions?: JSX.Element
   onError(error: unknown): void
   onCommitted?(sha: string): void
   onPushed?(): void
@@ -98,7 +100,7 @@ export function ChangesView(props: {
   return (
     <div class="changes">
       <Show when={props.git}>
-        {(git) => <BranchBar api={props.api} worktreeId={props.worktreeId} git={git()} onPushed={props.onPushed} />}
+        {(git) => <BranchBar api={props.api} worktreeId={props.worktreeId} git={git()} actions={props.branchActions} onPushed={props.onPushed} />}
       </Show>
       <div class="changes-body">
         <Show when={files()} fallback={<div class="changes-loading"><Spinner /></div>}>

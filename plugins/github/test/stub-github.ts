@@ -95,6 +95,19 @@ export const stubDetail = (number: number, extra: Partial<StubDetail> = {}): Stu
   ...extra,
 })
 
+/** A pull as GitHub's REST API returns it. */
+const rawPull = (repo: string, p: StubPull) => ({
+  number: p.number,
+  title: p.title,
+  state: p.state,
+  draft: p.draft ?? false,
+  merged_at: p.merged_at ?? null,
+  html_url: `https://github.com/${repo}/pull/${p.number}`,
+  updated_at: p.updated_at ?? new Date().toISOString(),
+  head: { ref: p.head, sha: p.sha ?? 'abc123', repo: { full_name: p.headRepo ?? repo } },
+  base: { ref: p.base ?? 'main', repo: { full_name: repo } },
+})
+
 /** `skip` lets that many matching requests through first. */
 type Failure = { path: string | RegExp; status: number; headers?: Record<string, string>; body?: unknown; skip?: number }
 
@@ -106,6 +119,8 @@ export async function stubGitHub() {
     tokenResponses: [] as Array<Record<string, unknown>>,
     validToken: 'gho_test',
     pulls: new Map<string, StubPull[]>(),
+    /** Branch names by repo, for the base picker. */
+    branches: new Map<string, string[]>(),
     failingRepos: new Set<string>(),
     /** Pull detail by `owner/repo#number`. */
     details: new Map<string, StubDetail>(),
@@ -238,18 +253,22 @@ export async function stubGitHub() {
       const wantHead = url.searchParams.get('head')
       const list = (state.pulls.get(repo) ?? []).filter((p) =>
         (wantState === 'all' || p.state === wantState) && (!wantHead || wantHead === `${(p.headRepo ?? repo).split('/')[0]}:${p.head}`))
-      return send(res, 200, list.map((p) => ({
-        number: p.number,
-        title: p.title,
-        state: p.state,
-        draft: p.draft ?? false,
-        merged_at: p.merged_at ?? null,
-        html_url: `https://github.com/${repo}/pull/${p.number}`,
-        updated_at: p.updated_at ?? new Date().toISOString(),
-        head: { ref: p.head, sha: p.sha ?? 'abc123', repo: { full_name: p.headRepo ?? repo } },
-        base: { ref: p.base ?? 'main', repo: { full_name: repo } },
-      })))
+      return send(res, 200, list.map((p) => rawPull(repo, p)))
     }
+    if (rest === '/pulls' && method === 'POST') {
+      const { head, base: into, title, draft } = json() as { head: string; base: string; title: string; draft?: boolean }
+      const list = state.pulls.get(repo) ?? []
+      if (list.some((p) => p.state === 'open' && p.head === head && !p.headRepo)) {
+        const message = `A pull request already exists for ${repo.split('/')[0]}:${head}.`
+        return send(res, 422, { message: 'Validation Failed', errors: [{ resource: 'PullRequest', code: 'custom', message }] })
+      }
+      const number = Math.max(0, ...list.map((p) => p.number)) + 1
+      const pull: StubPull = { number, title, state: 'open', draft: draft ?? false, head, base: into, updated_at: '2026-10-09T00:00:00Z' }
+      state.pulls.set(repo, [...list, pull])
+      state.details.set(`${repo}#${number}`, stubDetail(number, { title, isDraft: pull.draft, headRefName: head, baseRefName: into }))
+      return send(res, 201, rawPull(repo, pull))
+    }
+    if (rest === '/branches') return send(res, 200, (state.branches.get(repo) ?? ['main']).map((name) => ({ name, commit: { sha: 'abc123' }, protected: false })))
     if ((m = /^\/pulls\/(\d+)\/merge$/.exec(rest)) && method === 'PUT') {
       const detail = detailOf(m[1]!)
       if (detail) detail.state = 'MERGED'

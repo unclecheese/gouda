@@ -13,6 +13,7 @@ import { createCommandRegistry, type CommandContext, type CommandRegistry } from
 import type { ApiClient } from '../api/client.ts'
 import { playNeedsInputChime } from './chime.ts'
 import { createEditorRequests } from './editor.ts'
+import { createPullReadiness } from './pulls.ts'
 import { createUiStore } from './ui.ts'
 
 export type AppData = {
@@ -133,6 +134,7 @@ function createApp(api: ApiClient) {
   unsubscribers.push(() => window.removeEventListener('focus', onFocus))
   onCleanup(() => unsubscribers.forEach((off) => off()))
   const editorRequests = createEditorRequests()
+  const canCreatePull = createPullReadiness(api, { worktree, project, data })
   const commands: CommandRegistry<ShellContext> = createCommandRegistry<ShellContext>()
 
   return {
@@ -149,6 +151,7 @@ function createApp(api: ApiClient) {
     workflowRuns,
     noteWorkflowRun,
     editorRequests,
+    canCreatePull,
     commands,
     sessionsFor,
     session,
