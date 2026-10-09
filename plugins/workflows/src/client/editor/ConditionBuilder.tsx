@@ -2,7 +2,8 @@ import { createMemo, For, Index, Match, Show, Switch } from 'solid-js'
 import { Button, IconButton } from '@gouda/ui/kit.tsx'
 import { CONDITION_LIMITS, CONDITION_OPERATOR_LABEL, CONDITION_OPERATORS, PRESENCE_OPERATORS } from '../../condition-operators.ts'
 import type { ConditionOperator, WorkflowBinding, WorkflowCondition } from '../../contract.ts'
-import { BindingEditor, freshBinding, suggestedBinding, type BindingOptions } from './BindingEditor.tsx'
+import type { ValueType } from '../../json-schema.ts'
+import { BindingEditor, bindingType, freshBinding, suggestedBinding, type BindingOptions } from './BindingEditor.tsx'
 
 type Comparison = Extract<WorkflowCondition, { op: ConditionOperator }>
 type Group = { all: WorkflowCondition[] } | { any: WorkflowCondition[] }
@@ -10,6 +11,13 @@ type Group = { all: WorkflowCondition[] } | { any: WorkflowCondition[] }
 const isGroup = (node: WorkflowCondition): node is Group => 'all' in node || 'any' in node
 const members = (group: Group) => ('all' in group ? group.all : group.any)
 const regroup = (mode: 'all' | 'any', list: WorkflowCondition[]): Group => (mode === 'all' ? { all: list } : { any: list })
+
+/** The type one side of a comparison takes, from the other side's type and the operator: a list for `in`, else what it's compared with. */
+function sideType(op: ConditionOperator, other: ValueType | undefined, side: 'left' | 'right'): ValueType | undefined {
+  if (op === 'in') return side === 'right' ? 'array' : undefined
+  if (op === 'contains') return side === 'right' && other === 'string' ? 'string' : undefined
+  return other
+}
 
 const freshComparison = (options: BindingOptions): Comparison => ({ left: suggestedBinding(options), op: 'eq', right: freshBinding('literal', options) })
 
@@ -44,12 +52,12 @@ function ComparisonRow(props: NodeProps & { node: Comparison }) {
         </Show>
         <IconButton icon="trash" title={`Remove ${name().toLowerCase()}`} onClick={() => props.onRemove()} />
       </div>
-      <BindingEditor label={`${name()} left`} binding={props.node.left} options={props.options} fold={fold('left')} onChange={(left, each) => props.onChange({ ...props.node, left }, each)} />
+      <BindingEditor label={`${name()} left`} binding={props.node.left} options={props.options} type={sideType(props.node.op, bindingType(props.node.right, props.options), 'left')} fold={fold('left')} onChange={(left, each) => props.onChange({ ...props.node, left }, each)} />
       <select class="g-input" aria-label={`${name()} operator`} value={props.node.op} onChange={(event) => setOp(event.currentTarget.value as ConditionOperator)}>
         <For each={CONDITION_OPERATORS}>{(op) => <option value={op}>{CONDITION_OPERATOR_LABEL[op]}</option>}</For>
       </select>
       <Show when={props.node.right}>
-        <BindingEditor label={`${name()} right`} binding={right()!} options={props.options} fold={fold('right')} onChange={(next, each) => props.onChange({ ...props.node, right: next }, each)} />
+        <BindingEditor label={`${name()} right`} binding={right()!} options={props.options} type={sideType(props.node.op, bindingType(props.node.left, props.options), 'right')} fold={fold('right')} onChange={(next, each) => props.onChange({ ...props.node, right: next }, each)} />
       </Show>
     </div>
   )

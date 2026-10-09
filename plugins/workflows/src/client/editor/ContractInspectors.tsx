@@ -98,7 +98,7 @@ export function TriggersInspector(props: Props) {
       return next
     }), fold)
   const slots = () =>
-    (props.def.inputs ?? []).map((input) => ({ name: input.name, required: input.required === true && input.default == null, hint: input.description }))
+    (props.def.inputs ?? []).map((input) => ({ name: input.name, required: input.required === true && input.default == null, hint: input.description, type: input.schema?.type ?? 'string' }))
   return (
     <div class="workflow-inspector-body">
       <p class="workflow-inspector-note">What starts a run on its own. Nothing fires until the trigger is switched on for the project in the Workflows section.</p>

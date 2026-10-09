@@ -247,6 +247,35 @@ test('branch pickers only offer steps that wait on the branching step', async ()
   expect(stepOf(written(), 'beside').branches).toBeUndefined()
 })
 
+test('a value is edited as the type of what it fills, and as text or JSON when nothing says', async () => {
+  const typed = TRIAGE
+    .replace(`schema_json = '{"type":"object"}'`, `schema_json = '{"type":"object","properties":{"ok":{"type":"boolean"},"tries":{"type":"integer"},"tags":{"type":"array"}}}'`)
+    .replace(/^condition = .*$/m, 'condition = { all = [{ left = { step = "plan", pointer = "/ok" }, op = "eq", right = { literal = true } }, { left = { step = "plan", pointer = "/tries" }, op = "gt", right = { literal = 1 } }, { left = { step = "plan", pointer = "/tags" }, op = "eq", right = { literal = ["a"] } }, { left = { step = "plan", pointer = "/other" }, op = "eq", right = { literal = "1" } }] }')
+  await openTriage(typed)
+  pick('Check')
+  const ok = inspector().getByRole('checkbox', { name: 'Comparison 1 right value' }) as HTMLInputElement
+  expect(ok.checked).toBe(true)
+  fireEvent.click(ok)
+  fireEvent.input(inspector().getByRole('spinbutton', { name: 'Comparison 2 right value' }), { target: { value: '3' } })
+  type('Comparison 3 right value', '["a", "b"]')
+  expect(select('Comparison 4 right value format').value).toBe('text')
+  type('Comparison 4 right value', '2')
+  const values = () => ((stepOf(written(), 'check').condition as { all: { right: { literal: unknown } }[] }).all).map((each) => each.right.literal)
+  expect(values()).toEqual([false, 3, ['a', 'b'], '2'])
+
+  choose('Comparison 4 right value format', 'json')
+  expect(values()[3]).toBe(2)
+  type('Comparison 4 right value', '{"n": 1}')
+  expect(values()[3]).toEqual({ n: 1 })
+
+  part('Triggers')
+  fireEvent.click(button('Add trigger'))
+  fireEvent.click(button('Fill branch'))
+  choose('branch reads', 'literal')
+  type('branch value', '1')
+  expect(written().triggers![0]!.with).toEqual({ branch: { literal: '1' } })
+})
+
 test('a step that runs another workflow picks it from the worktree’s others and binds the inputs it declares', async () => {
   await openTriage()
   pick('Plan')

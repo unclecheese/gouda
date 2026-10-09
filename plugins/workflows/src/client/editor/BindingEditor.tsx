@@ -1,8 +1,9 @@
-import { createEffect, createSignal, createUniqueId, For, Match, on, Show, Switch, type Accessor } from 'solid-js'
-import { same } from '@gouda/core/values.ts'
+import { createEffect, createSignal, createUniqueId, For, Match, on, Show, Switch, untrack, type Accessor } from 'solid-js'
+import { isTable, same } from '@gouda/core/values.ts'
 import { Button, IconButton, Label, TextInput } from '@gouda/ui/kit.tsx'
 import { BINDING_PLACES, BINDING_SOURCES, type BindingPlace } from '../../binding-places.ts'
 import type { BindingSource, JsonValue, StepKindDescription, WorkflowBinding, WorkflowDef } from '../../contract.ts'
+import { typeAt, type ValueType } from '../../json-schema.ts'
 import { bindableSteps, INPUT_NAME_RE } from './edits.ts'
 
 /** What a binding may read where it sits: the sources its place allows, and what there is of each. */
@@ -12,6 +13,10 @@ export type BindingOptions = {
   steps: readonly { id: string; name: string }[]
   /** What the trigger's event holds, offered as pointers into it. */
   event?: readonly { pointer: string; label: string }[]
+  /** Each input's type. */
+  inputTypes?: Readonly<Record<string, ValueType>>
+  /** The output schema of each step it may read, where the step has one. */
+  schemas?: Readonly<Record<string, object | undefined>>
 }
 
 /**
@@ -26,13 +31,30 @@ export function bindingOptions(
   event?: BindingOptions['event'],
 ): BindingOptions {
   const sources = BINDING_PLACES[place]
-  const name = (id: string) => def.steps.find((step) => step.id === id)?.name || id
+  const stepOf = (id: string) => def.steps.find((step) => step.id === id)
+  const steps = bindableSteps(def, describe, place === 'output' ? undefined : holder)
   return {
     sources,
     inputs: (def.inputs ?? []).map((input) => input.name),
-    steps: bindableSteps(def, describe, place === 'output' ? undefined : holder).map((id) => ({ id, name: name(id) })),
+    steps: steps.map((id) => ({ id, name: stepOf(id)?.name || id })),
     event,
+    inputTypes: Object.fromEntries((def.inputs ?? []).map((input) => [input.name, input.schema?.type ?? 'string'])),
+    schemas: Object.fromEntries(steps.map((id) => {
+      const step = stepOf(id)
+      return [id, step?.schema ?? (step && describe(step.kind)?.output.schema)]
+    })),
   }
+}
+
+/** The type of what a binding reads, where its source says: text once it's converted, an input's type, or the schema at a step's pointer. */
+export function bindingType(binding: WorkflowBinding | undefined, options: BindingOptions): ValueType | undefined {
+  if (!binding) return undefined
+  if (binding.as) return 'string'
+  const raw = binding as Raw
+  const pointer = typeof raw.pointer === 'string' ? raw.pointer : ''
+  if (typeof raw.input === 'string') return pointer ? undefined : options.inputTypes?.[raw.input]
+  if (typeof raw.step === 'string') return typeAt(options.schemas?.[raw.step], pointer)
+  return undefined
 }
 
 const SOURCE_LABEL: Record<BindingSource, string> = {
@@ -49,26 +71,6 @@ const CONVERSIONS: { value: string; label: string }[] = [
   { value: 'json-text', label: 'As JSON text' },
 ]
 
-/** A value as typed: JSON where it reads as JSON, else the text itself. */
-export function readValue(text: string): JsonValue {
-  try {
-    return JSON.parse(text) as JsonValue
-  } catch {
-    return text
-  }
-}
-
-/** A value as it's shown to edit: text as itself, unless it would read back as something else. */
-export function showValue(value: JsonValue): string {
-  if (typeof value !== 'string') return JSON.stringify(value)
-  try {
-    JSON.parse(value)
-    return JSON.stringify(value)
-  } catch {
-    return value
-  }
-}
-
 /**
  * Text that edits a value, kept as typed while it reads as the value, and shown afresh when the value
  * moves on its own, as on undo.
@@ -79,13 +81,30 @@ export function syncedText<T>(value: Accessor<T>, show: (value: T) => string, re
   return [text, setText] as const
 }
 
-/** A literal, fallback or anything else JSON can hold, typed as JSON or as plain text. Empty is no value when `optional`. */
-export function ValueText(props: { label: string; value: JsonValue | undefined; optional?: boolean; placeholder?: string; onChange(value: JsonValue | undefined): void }) {
-  const read = (text: string) => (props.optional && text === '' ? undefined : readValue(text))
-  const [text, setText] = syncedText(() => props.value, (value) => (value === undefined ? '' : showValue(value)), read)
+const numberOf = (text: string): number | undefined => (text.trim() === '' || !Number.isFinite(Number(text)) ? undefined : Number(text))
+
+/** JSON as typed, when it parses to the kind asked for. */
+function readJson(text: string, kind: 'object' | 'array' | 'json'): { value: JsonValue } | { problem: string } {
+  let value: JsonValue
+  try {
+    value = JSON.parse(text) as JsonValue
+  } catch {
+    return { problem: 'This isn’t valid JSON yet, so the binding keeps the last that was.' }
+  }
+  if (kind === 'array' && !Array.isArray(value)) return { problem: 'This takes a JSON list, such as ["a", "b"].' }
+  if (kind === 'object' && !isTable(value)) return { problem: 'This takes a JSON table, such as { "a": 1 }.' }
+  return { value }
+}
+
+type LiteralProps = { label: string; value: JsonValue | undefined; optional?: boolean; placeholder?: string; onChange(value: JsonValue | undefined): void }
+
+/** A value as text, written as the text itself. Anything else already there shows as JSON until it's edited. */
+function TextLiteral(props: LiteralProps) {
+  const show = (value: JsonValue | undefined) => (value === undefined ? '' : typeof value === 'string' ? value : JSON.stringify(value))
+  const read = (text: string) => (props.optional && text === '' ? undefined : text)
+  const [text, setText] = syncedText(() => props.value, show, read)
   return (
     <TextInput
-      class="g-input workflow-inspector-mono"
       aria-label={props.label}
       placeholder={props.placeholder}
       value={text()}
@@ -94,6 +113,116 @@ export function ValueText(props: { label: string; value: JsonValue | undefined; 
         props.onChange(read(event.currentTarget.value))
       }}
     />
+  )
+}
+
+/** A number. What isn't one yet stays on screen and out of the binding. */
+function NumberLiteral(props: LiteralProps) {
+  const [text, setText] = syncedText(() => props.value, (value) => (value == null ? '' : String(value)), numberOf)
+  return (
+    <TextInput
+      type="number"
+      aria-label={props.label}
+      placeholder={props.placeholder}
+      value={text()}
+      onInput={(event) => {
+        const next = event.currentTarget.value
+        setText(next)
+        const value = numberOf(next)
+        if (value !== undefined || (props.optional && next === '')) props.onChange(value)
+      }}
+    />
+  )
+}
+
+/** True or false: a toggle, or with `optional`, a choice that can also be no value. */
+function BooleanLiteral(props: LiteralProps) {
+  return (
+    <Show
+      when={props.optional}
+      fallback={
+        <label class="g-check workflow-binding-check">
+          <input type="checkbox" aria-label={props.label} checked={props.value === true} onChange={(event) => props.onChange(event.currentTarget.checked)} />
+          {props.value === true ? 'True' : 'False'}
+        </label>
+      }
+    >
+      <select class="g-input" aria-label={props.label} value={typeof props.value === 'boolean' ? String(props.value) : ''} onChange={(event) => props.onChange(event.currentTarget.value === '' ? undefined : event.currentTarget.value === 'true')}>
+        <option value="">{props.placeholder ?? 'None'}</option>
+        <option value="true">True</option>
+        <option value="false">False</option>
+      </select>
+    </Show>
+  )
+}
+
+/** JSON, for a table, a list or a value of no known type. What doesn't parse to that stays on screen and out of the binding. */
+function JsonLiteral(props: LiteralProps & { kind: 'object' | 'array' | 'json' }) {
+  const read = (text: string) => {
+    if (props.optional && text === '') return undefined
+    const result = readJson(text, props.kind)
+    return 'value' in result ? result.value : undefined
+  }
+  const [text, setText] = syncedText(() => props.value, (value) => (value === undefined ? '' : JSON.stringify(value)), read)
+  const problem = () => {
+    if (props.optional && text() === '') return null
+    const result = readJson(text(), props.kind)
+    return 'problem' in result ? result.problem : null
+  }
+  return (
+    <div class="workflow-binding-json">
+      <TextInput
+        class="g-input workflow-inspector-mono"
+        aria-label={props.label}
+        placeholder={props.placeholder}
+        value={text()}
+        onInput={(event) => {
+          setText(event.currentTarget.value)
+          const value = read(event.currentTarget.value)
+          if (value !== undefined || (props.optional && event.currentTarget.value === '')) props.onChange(value)
+        }}
+      />
+      <Show when={problem()}>{(message) => <span class="g-field-error">{message()}</span>}</Show>
+    </div>
+  )
+}
+
+const FORMATS: { value: 'text' | 'json'; label: string }[] = [
+  { value: 'text', label: 'Text' },
+  { value: 'json', label: 'JSON' },
+]
+
+/**
+ * A value a binding gives: a literal, or a fallback for when what it reads is missing. It's edited as
+ * `type` says: text, a number, a toggle, or JSON for a table or a list. With no type to go on, it's text
+ * or JSON as picked, so `1` is never taken for a number by accident. Empty is no value when `optional`.
+ */
+export function LiteralInput(props: LiteralProps & { type?: ValueType }) {
+  const [format, setFormat] = createSignal<'text' | 'json'>(untrack(() => (props.value === undefined || typeof props.value === 'string' ? 'text' : 'json')))
+  /** Switching between text and JSON reads what's there the other way, where it can. */
+  const reformat = (next: 'text' | 'json') => {
+    setFormat(next)
+    const value = props.value
+    if (next === 'json' && typeof value === 'string') {
+      const parsed = readJson(value, 'json')
+      if ('value' in parsed) props.onChange(parsed.value)
+    } else if (next === 'text' && value !== undefined && typeof value !== 'string') props.onChange(JSON.stringify(value))
+  }
+  return (
+    <Switch>
+      <Match when={props.type === 'string'}><TextLiteral {...props} /></Match>
+      <Match when={props.type === 'number'}><NumberLiteral {...props} /></Match>
+      <Match when={props.type === 'boolean'}><BooleanLiteral {...props} /></Match>
+      <Match when={props.type === 'object' || props.type === 'array'}><JsonLiteral {...props} kind={props.type as 'object' | 'array'} /></Match>
+      <Match when={!props.type}>
+        <select class="g-input workflow-binding-format" aria-label={`${props.label} format`} value={format()} onChange={(event) => reformat(event.currentTarget.value as 'text' | 'json')}>
+          <For each={FORMATS}>{(each) => <option value={each.value}>{each.label}</option>}</For>
+        </select>
+        <Show when={format() === 'json'} fallback={<TextLiteral {...props} />}>
+          <JsonLiteral {...props} kind="json" />
+        </Show>
+      </Match>
+    </Switch>
   )
 }
 
@@ -142,7 +271,15 @@ function NamePick(props: { label: string; value: string; choices: readonly { id:
  * A binding: where it reads, the pointer into that, the value to take when there's nothing there, and
  * whether to turn what it read into text. It only offers what `options` allows.
  */
-export function BindingEditor(props: { label: string; binding: WorkflowBinding; options: BindingOptions; fold: string; onChange(next: WorkflowBinding, fold?: string): void }) {
+export function BindingEditor(props: {
+  label: string
+  binding: WorkflowBinding
+  options: BindingOptions
+  /** The type the value it gives should be, when the place it fills says: a value or a fallback is edited as one. */
+  type?: ValueType
+  fold: string
+  onChange(next: WorkflowBinding, fold?: string): void
+}) {
   const raw = () => props.binding as Raw
   const source = () => BINDING_SOURCES.find((each) => Object.hasOwn(raw(), each))
   const offered = () => {
@@ -184,7 +321,7 @@ export function BindingEditor(props: { label: string; binding: WorkflowBinding; 
         </select>
         <Switch>
           <Match when={source() === 'literal'}>
-            <ValueText label={`${props.label} value`} value={raw().literal as JsonValue} placeholder="Text, or JSON" onChange={(value) => set({ literal: value }, 'literal')} />
+            <LiteralInput label={`${props.label} value`} type={props.type} value={raw().literal as JsonValue} onChange={(value) => set({ literal: value ?? '' }, 'literal')} />
           </Match>
           <Match when={source() === 'input'}>
             <NamePick
@@ -213,7 +350,7 @@ export function BindingEditor(props: { label: string; binding: WorkflowBinding; 
       </Switch>
       <Show when={source() && source() !== 'literal'}>
         <div class="workflow-binding-row">
-          <ValueText label={`${props.label} fallback`} value={props.binding.fallback} optional placeholder="When it’s missing: nothing" onChange={(value) => set({ fallback: value }, 'fallback')} />
+          <LiteralInput label={`${props.label} fallback`} type={props.type} value={props.binding.fallback} optional placeholder="When it’s missing: nothing" onChange={(value) => set({ fallback: value }, 'fallback')} />
           <select class="g-input workflow-binding-as" aria-label={`${props.label} conversion`} value={props.binding.as ?? ''} onChange={(event) => set({ as: event.currentTarget.value || undefined }, 'as')}>
             <For each={CONVERSIONS}>{(conversion) => <option value={conversion.value}>{conversion.label}</option>}</For>
           </select>
@@ -224,7 +361,7 @@ export function BindingEditor(props: { label: string; binding: WorkflowBinding; 
 }
 
 /** A name a binding fills, as a workflow's inputs declare it. */
-export type BindingSlot = { name: string; required?: boolean; hint?: string }
+export type BindingSlot = { name: string; required?: boolean; hint?: string; type?: ValueType }
 
 /**
  * Bindings by name: one for each slot, which may be left unfilled, then any the slots don't name, which
@@ -287,7 +424,7 @@ export function NamedBindings(props: {
                   when={binding()}
                   fallback={<span class="workflow-inspector-none">{slot(name)?.required ? 'It needs a value.' : (props.unfilled ?? 'Not filled.')}</span>}
                 >
-                  {(each) => <BindingEditor label={name} binding={each()} options={props.options} fold={`${props.fold}:${name}`} onChange={(next, fold) => bind(name, next, fold)} />}
+                  {(each) => <BindingEditor label={name} binding={each()} options={props.options} type={slot(name)?.type} fold={`${props.fold}:${name}`} onChange={(next, fold) => bind(name, next, fold)} />}
                 </Show>
               </div>
             )

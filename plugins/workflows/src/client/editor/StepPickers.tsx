@@ -132,6 +132,7 @@ export function ChildFields(props: StepProps & { workflows: readonly LoadedWorkf
       name: input.name,
       required: input.required === true && input.default == null,
       hint: [input.description, input.default != null ? `Defaults to ${String(input.default)}.` : ''].filter(Boolean).join(' ') || undefined,
+      type: input.schema?.type ?? 'string',
     }))
   return (
     <>

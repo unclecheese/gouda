@@ -97,6 +97,9 @@
 .workflow-binding-row > * { flex: 1; min-width: 0; }
 .workflow-binding-row > .g-icon-button, .workflow-binding-row > .g-button { flex: none; }
 .workflow-binding-row > .workflow-binding-source, .workflow-binding-row > .workflow-binding-as { flex: none; width: 150px; }
+.workflow-binding-row > .workflow-binding-format { flex: none; width: 76px; }
+.workflow-binding-json { display: flex; flex-direction: column; gap: 4px; }
+.workflow-binding-check { align-self: center; }
 .workflow-bindings { display: flex; flex-direction: column; gap: 10px; }
 .workflow-bindings-row { display: flex; flex-direction: column; gap: 6px; padding-left: 10px; border-left: 2px solid var(--stroke-soft); }
 .workflow-bindings-head { display: flex; align-items: center; gap: 8px; min-height: 22px; }
