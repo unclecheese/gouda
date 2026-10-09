@@ -8,7 +8,7 @@ import type { WorkflowEditor as Editor } from './model.ts'
 import './editor.css'
 
 /** ⌘Z undoes and ⇧⌘Z or ⌘Y redoes, Ctrl in place of ⌘ off the Mac. Null for any other key. */
-export function historyKey(event: KeyboardEvent): 'undo' | 'redo' | null {
+function historyKey(event: KeyboardEvent): 'undo' | 'redo' | null {
   if (!(event.metaKey || event.ctrlKey) || event.altKey) return null
   const key = event.key.toLowerCase()
   if (key === 'z') return event.shiftKey ? 'redo' : 'undo'
