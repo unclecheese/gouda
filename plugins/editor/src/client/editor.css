@@ -16,6 +16,9 @@
   transition: background var(--ease), color var(--ease);
 }
 .editor-tree-row:hover { background: var(--surface-low); color: var(--ink); }
+.editor-tree-row:focus-visible { outline-offset: -1px; }
+.editor-tree-new { height: auto; min-height: 24px; padding-top: 2px; padding-bottom: 2px; }
+.editor-tree-new:hover { background: none; }
 .editor-tree-row[data-selected] { background: var(--surface-high); color: var(--ink-strong); box-shadow: inset 0 0 0 1px var(--stroke); }
 .editor-tree-chevron { width: 11px; display: inline-flex; flex-shrink: 0; color: var(--faint); }
 .editor-tree-folder { flex-shrink: 0; color: var(--muted); }
