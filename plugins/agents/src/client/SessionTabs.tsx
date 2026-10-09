@@ -1,6 +1,7 @@
 import { createSignal, For, Show } from 'solid-js'
 import type { Session } from '@gouda/protocol/domain.ts'
 import { Icon } from '@gouda/ui/kit.tsx'
+import { UsageLine } from '@gouda/ui/usage.tsx'
 
 export function SessionTabs(props: {
   sessions: Session[]
@@ -13,6 +14,7 @@ export function SessionTabs(props: {
   onOpenOrigin?(session: Session): void
 }) {
   const [editing, setEditing] = createSignal<string | null>(null)
+  const active = () => props.sessions.find((session) => session.id === props.activeId)
 
   const finish = (session: Session, value: string | null) => {
     if (editing() !== session.id) return
@@ -65,6 +67,7 @@ export function SessionTabs(props: {
       <button type="button" class="tab-add" title="New session (⌘T)" onClick={() => props.onNew()}>
         <Icon name="plus" size={14} stroke={2.2} />
       </button>
+      <UsageLine class="session-usage" usage={active()?.usage} context={active()?.contextWindow} />
     </div>
   )
 }

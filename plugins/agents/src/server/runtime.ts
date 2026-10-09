@@ -22,6 +22,8 @@ type Live = {
   spent: Usage
   /** Told what the session's last turn turns out to have spent once it has ended. */
   late: ((usage: Partial<Usage>) => void) | null
+  /** The row that ended the session's last turn, which carries what that turn spent. */
+  completed: number | null
   /** The built-in tools the next driver starts the session with. A restriction also withholds Gouda's tools. */
   toolset?: string[]
   /** The running driver's way to Gouda's tools, revoked when it stops. */
@@ -61,6 +63,8 @@ const NO_RESULT = 'Claude ended its turn without a fenced `json` block matching 
 const BAD_SCHEMA = "The schema isn't one Claude's reply can be checked against."
 const CLAIMED = 'Another caller is already waiting on a turn in that session.'
 const STOPPED = 'The session stopped before Claude started.'
+/** How often, at most, a session is republished for what it spends alone. */
+const USAGE_INTERVAL_MS = 1000
 
 const ended = (sessionId: string, status: TurnStatus, fields: Partial<Omit<TurnResult, 'status' | 'sessionId'>> = {}): TurnResult =>
   ({ status, text: '', structured: null, sessionId, usage: NO_USAGE, ...fields })
@@ -75,6 +79,8 @@ export class AgentRuntime {
   readonly #live = new Map<string, Live>()
   /** Whoever is waiting on a session's turn through `executeTurn`, told about each row it writes. */
   readonly #observers = new Map<string, (record: AgentEventRecord) => void>()
+  /** Sessions republished for what they spent within the last interval, and whether they've spent more since. */
+  readonly #usageShown = new Map<string, { changed: boolean; timer: NodeJS.Timeout }>()
 
   constructor(deps: RuntimeDeps) {
     this.#deps = deps
@@ -223,6 +229,7 @@ export class AgentRuntime {
     live.message = null
     live.spent = NO_USAGE
     live.late = late ?? null
+    live.completed = null
     this.#write(sessionId, { type: 'user_message', text })
     this.#recompute(sessionId)
     live.ending = this.#runTurn(sessionId, text)
@@ -300,6 +307,8 @@ export class AgentRuntime {
   }
 
   async shutdown(): Promise<void> {
+    for (const { timer } of this.#usageShown.values()) clearTimeout(timer)
+    this.#usageShown.clear()
     await Promise.all([...this.#live.keys()].map((id) => this.#stop(id)))
   }
 
@@ -322,7 +331,7 @@ export class AgentRuntime {
   #liveFor(sessionId: string): Live {
     let live = this.#live.get(sessionId)
     if (!live) {
-      live = { driver: null, access: null, stopped: false, starting: null, turn: false, ending: null, spent: NO_USAGE, late: null, cancelled: false, pending: new Map(), queue: [], error: false, message: null, tools: new Map(), changes: new Map(), planSeq: null }
+      live = { driver: null, access: null, stopped: false, starting: null, turn: false, ending: null, spent: NO_USAGE, late: null, completed: null, cancelled: false, pending: new Map(), queue: [], error: false, message: null, tools: new Map(), changes: new Map(), planSeq: null }
       this.#live.set(sessionId, live)
     }
     return live
@@ -339,7 +348,7 @@ export class AgentRuntime {
       this.#spend(sessionId, live, { turns: 1 })
       const { stopReason, tokens } = await driver.sendTurn(text)
       if (tokens) this.#spend(sessionId, live, tokens)
-      this.#write(sessionId, { type: 'turn_completed', stopReason })
+      live.completed = this.#write(sessionId, { type: 'turn_completed', stopReason, usage: live.spent }).seq
     } catch (error) {
       if (!live.error) this.#fail(sessionId, error)
     } finally {
@@ -359,7 +368,37 @@ export class AgentRuntime {
   #spend(sessionId: string, live: Live, usage: Partial<Usage>): void {
     this.#deps.store.spend(sessionId, usage)
     if (live.turn) live.spent = addUsage(live.spent, usage)
-    else live.late?.(usage)
+    else {
+      live.late?.(usage)
+      this.#spendLate(sessionId, live, usage)
+    }
+    this.#usageChanged(sessionId)
+  }
+
+  /** Adds what Claude reports after a turn has ended to the row that ended it. */
+  #spendLate(sessionId: string, live: Live, usage: Partial<Usage>): void {
+    const record = live.completed == null ? undefined : this.#deps.store.event(sessionId, live.completed)
+    if (record?.event.type !== 'turn_completed') return
+    this.#rewrite({ ...record, event: { ...record.event, usage: addUsage(record.event.usage ?? NO_USAGE, usage) } })
+  }
+
+  /** Republishes the session as what it spends changes: straight away, then at most once an interval while it keeps changing. */
+  #usageChanged(sessionId: string): void {
+    const shown = this.#usageShown.get(sessionId)
+    if (shown) {
+      shown.changed = true
+      return
+    }
+    const session = this.#deps.store.get(sessionId)
+    if (!session) return
+    this.#publishSession(session)
+    const timer = setTimeout(() => {
+      const changed = this.#usageShown.get(sessionId)?.changed
+      this.#usageShown.delete(sessionId)
+      if (changed) this.#usageChanged(sessionId)
+    }, USAGE_INTERVAL_MS)
+    timer.unref()
+    this.#usageShown.set(sessionId, { changed: false, timer })
   }
 
   /**
@@ -473,8 +512,9 @@ export class AgentRuntime {
         return
       }
       case 'usage':
+        if (event.usage.contextSize) this.#deps.store.setContextWindow(sessionId, event.usage.contextUsed ?? 0, event.usage.contextSize)
         if (event.usage.cost?.currency === 'USD') this.#spendCost(sessionId, live, event.usage.cost.amount)
-        this.#deps.events.publish('agents:usage', { sessionId, usage: event.usage })
+        this.#usageChanged(sessionId)
         return
       case 'commands':
         this.#deps.store.setCommands(sessionId, event.commands)
@@ -574,7 +614,10 @@ export class AgentRuntime {
     if (session && session.state !== state) this.#publishSession(this.#deps.store.update(sessionId, { state }))
   }
 
+  /** Publishes the session as it is now, which is as current as a pending usage republish would be. */
   #publishSession(session: Session): void {
+    const shown = this.#usageShown.get(session.id)
+    if (shown) shown.changed = false
     this.#deps.events.publish('agents:session', session)
   }
 }

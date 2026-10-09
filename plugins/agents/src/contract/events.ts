@@ -1,3 +1,4 @@
+import type { Usage } from '@gouda/protocol/domain.ts'
 import type { PlanLimit } from './limits.ts'
 // Normalized transcript events, a trimmed copy of acorn's AgentNormalizedEvent
 // (plugins/agents/src/contract/wire.ts @ 4311a678e).
@@ -59,7 +60,8 @@ export type AgentEvent =
   | { type: 'request_resolved'; requestId: string; resolution: unknown }
   | { type: 'file_change'; path: string; patch: string; changeId: string; snippet?: boolean }
   | { type: 'session_title'; title: string }
-  | { type: 'turn_completed'; stopReason?: string }
+  /** `usage` is what the turn spent, a cost Claude reports after it ended included. */
+  | { type: 'turn_completed'; stopReason?: string; usage?: Usage }
   | { type: 'error'; code: string; message: string }
   | { type: 'diagnostic'; level: 'info' | 'warning'; message: string }
 

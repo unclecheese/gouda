@@ -35,7 +35,7 @@ test('a turn runs in a new session tagged with its origin, and resolves with the
   expect(await sessions()).toEqual([expect.objectContaining({ id: result.sessionId, worktreeId: worktree.id, title: 'Plan · Ship it', origin })])
   expect(promptsReceived(agentState).map((p) => p.text)).toEqual(['echo the plan is ready'])
   expect(seen.map((r) => r.event)).toContainEqual({ type: 'user_message', text: 'echo the plan is ready' })
-  expect(seen.at(-1)!.event).toEqual({ type: 'turn_completed', stopReason: 'end_turn' })
+  expect(seen.at(-1)!.event).toMatchObject({ type: 'turn_completed', stopReason: 'end_turn' })
 })
 
 test('a session a person starts has no origin', async () => {

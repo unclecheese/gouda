@@ -82,7 +82,11 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
       app.all(MCP_PATH, (c) => mcp.handle(c.req.raw))
       app.get('/v1/worktrees/:id/claude-sessions', async (c) => {
         const { open, sessions } = await resumable(c.req.param('id'))
-        return c.json(sessions.filter((s) => !open.has(s.id)))
+        const spent = new Map<string, number>()
+        for (const { acpSessionId, usage } of runtime.list()) {
+          if (acpSessionId && usage) spent.set(acpSessionId, (spent.get(acpSessionId) ?? 0) + usage.costUsd)
+        }
+        return c.json(sessions.filter((s) => !open.has(s.id)).map((s) => (spent.has(s.id) ? { ...s, costUsd: spent.get(s.id) } : s)))
       })
       app.get('/v1/worktrees/:id/context', async (c) => c.json(await contextOf(c.req.param('id'), c.req.query('include'))))
       app.put('/v1/worktrees/:id/context/selection', async (c) => {

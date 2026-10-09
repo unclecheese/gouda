@@ -62,6 +62,16 @@ test('the worktree menu resumes a Claude Code session into a new tab', async () 
   expect(screen.getByRole('tab', { name: /Header fix/ }).getAttribute('aria-selected')).toBe('true')
 })
 
+test('each Claude Code session says what it cost while Gouda ran it', async () => {
+  mount([
+    { id: 'ext-new', title: 'Header fix', updatedAt: Date.now() - 5 * 60_000, gitBranch: 'feature/header', costUsd: 1.24 },
+    { id: 'ext-old', title: 'Older work', updatedAt: Date.now() - 3 * 86_400_000 },
+  ])
+  await openResume()
+  const dialog = await screen.findByRole('dialog', { name: 'Resume session' })
+  expect([...dialog.querySelectorAll('.resume-meta')].map((e) => e.textContent)).toEqual(['5m · feature/header · $1.24', '3d'])
+})
+
 test('a worktree with no Claude Code sessions says so', async () => {
   mount([])
   await openResume()
