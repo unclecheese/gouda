@@ -13,7 +13,7 @@ afterEach(cleanup)
 
 const base = '/v1/worktrees/w1/changes'
 
-const clean: GitStatus = { branch: 'feature', dirty: false, modified: 0, untracked: 0, ahead: 0, behind: 0, upstream: 'origin/feature' }
+const clean: GitStatus = { branch: 'feature', dirty: false, modified: 0, untracked: 0, ahead: 0, behind: 0, upstream: 'origin/feature', operation: null, conflicted: 0 }
 
 function setup(files: unknown[], git?: Partial<GitStatus>, routes: Record<string, unknown> = {}) {
   const fake = fakeApi({
@@ -109,7 +109,7 @@ test('the menu offers fetch, pull and push, with what each runs, and can pull', 
   await waitFor(() => expect(button('Pull').disabled).toBe(false))
   const menu = await openMenu()
   const items = [...menu.querySelectorAll('[role=menuitem]')] as HTMLButtonElement[]
-  expect(items.map((item) => [item.textContent, item.title, item.disabled])).toEqual([
+  expect(items.filter((item) => ['Fetch', 'Pull', 'Push'].includes(item.textContent!)).map((item) => [item.textContent, item.title, item.disabled])).toEqual([
     ['Fetch', 'git fetch origin', false],
     ['Pull', 'git fetch origin && git merge --ff-only origin/feature', false],
     ['Push', 'origin has every commit on this branch.', true],

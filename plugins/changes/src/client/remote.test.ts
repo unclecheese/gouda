@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 import type { GitStatus } from '@gouda/protocol/domain.ts'
 import { primaryRemote, remoteActions } from './remote.ts'
 
-const git = (status: Partial<GitStatus>): GitStatus => ({ branch: 'feature', dirty: false, modified: 0, untracked: 0, ahead: 0, behind: 0, upstream: 'origin/feature', ...status })
+const git = (status: Partial<GitStatus>): GitStatus => ({ branch: 'feature', dirty: false, modified: 0, untracked: 0, ahead: 0, behind: 0, upstream: 'origin/feature', operation: null, conflicted: 0, ...status })
 
 test('the main action is the obvious next step, with behind beating ahead', () => {
   expect(primaryRemote(git({ upstream: null, ahead: 0 }))).toBe('publish')
@@ -25,4 +25,26 @@ test('pull needs origin to have the branch, and push needs something to send', (
   expect(remoteActions(git({})).push.blocked).toMatch(/every commit/)
   expect(remoteActions(git({ ahead: 1 })).push.blocked).toBeNull()
   expect(remoteActions(git({})).pull.blocked).toBeNull()
+})
+
+test('rebasing names the git it runs against origin’s copy of the branch, or of the default branch', () => {
+  const actions = remoteActions(git({}), 'trunk')
+  expect(actions['pull-rebase'].command).toBe('git fetch origin && git rebase origin/feature')
+  expect(actions.rebase).toMatchObject({ label: 'Rebase on trunk', command: 'git fetch origin && git rebase origin/trunk' })
+  expect(actions['force-push']).toMatchObject({ command: 'git push --force-with-lease --set-upstream origin HEAD:feature', confirm: 'Force push?' })
+})
+
+test('a rebase needs a tree with nothing uncommitted, and a force push needs something to replace', () => {
+  expect(remoteActions(git({ modified: 1 }))['pull-rebase'].blocked).toMatch(/Commit or discard/)
+  expect(remoteActions(git({ modified: 1 })).rebase.blocked).toMatch(/Commit or discard/)
+  expect(remoteActions(git({ untracked: 1 })).rebase.blocked).toBeNull()
+  expect(remoteActions(git({}))['force-push'].blocked).toMatch(/already matches/)
+  expect(remoteActions(git({ upstream: null }))['force-push'].blocked).toMatch(/no copy/)
+  expect(remoteActions(git({ ahead: 1, behind: 1 }))['force-push'].blocked).toBeNull()
+})
+
+test('while a rebase or merge is in progress, every remote action says why it can’t run', () => {
+  const actions = remoteActions(git({ operation: 'rebase', behind: 2 }))
+  expect(primaryRemote(git({ operation: 'merge', upstream: null }))).toBe('fetch')
+  for (const action of Object.values(actions)) expect(action.blocked).toBe('A rebase is in progress. Continue or abort it first.')
 })

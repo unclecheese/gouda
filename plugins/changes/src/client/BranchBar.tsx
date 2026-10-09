@@ -18,18 +18,30 @@ function syncLabel(git: GitStatus): string {
  * a main button for the obvious next step and a menu of the rest. It fetches on opening a worktree that hasn't
  * fetched for a minute, and every few minutes while it's showing.
  */
-export function BranchBar(props: { api: ChangesApi; worktreeId: string; git: GitStatus; actions?: JSX.Element; onPushed?(): void; onPulled?(): void }) {
+export function BranchBar(props: {
+  api: ChangesApi
+  worktreeId: string
+  git: GitStatus
+  /** The branch Rebase on <default> rebases onto. */
+  defaultBranch?: string
+  actions?: JSX.Element
+  onPushed?(): void
+  onPulled?(): void
+  onRebased?(): void
+}) {
   const fetched = fetchedOf(props.api)
   const [running, setRunning] = createSignal<RemoteActionId | null>(null)
   const [error, setError] = createSignal<string | null>(null)
   const [fetchFailed, setFetchFailed] = createSignal<string | null>(null)
   const [held, setHeld] = createSignal<{ action: RemoteAction; message: string } | null>(null)
   const [menu, setMenu] = createSignal<{ x: number; y: number } | null>(null)
-  const actions = createMemo(() => remoteActions(props.git))
+  const actions = createMemo(() => remoteActions(props.git, props.defaultBranch))
   const main = () => actions()[primaryRemote(props.git)]
 
-  const post = (worktreeId: string, action: RemoteAction, force: boolean) =>
-    props.api.post(`/v1/worktrees/${worktreeId}/changes/${action.route}`, force ? { force: true } : undefined)
+  const post = (worktreeId: string, action: RemoteAction, force: boolean) => {
+    const body = force ? { ...action.body, force: true } : action.body
+    return props.api.post<{ status?: GitStatus } | null>(`/v1/worktrees/${worktreeId}/changes/${action.route}`, body)
+  }
 
   const noteFetch = (worktreeId: string, failed: string | null) => {
     fetched.set(worktreeId, { at: Date.now(), failed })
@@ -43,10 +55,13 @@ export function BranchBar(props: { api: ChangesApi; worktreeId: string; git: Git
     setError(null)
     setHeld(null)
     try {
-      await post(worktreeId, action, force)
+      const res = await post(worktreeId, action, force)
       if (action.route === 'push') props.onPushed?.()
       else noteFetch(worktreeId, null)
+      // A rebase that stopped at a conflict waits in the operation banner rather than reading as done.
+      if (res?.status?.operation) return
       if (action.route === 'pull') props.onPulled?.()
+      if (action.route === 'rebase') props.onRebased?.()
     } catch (e) {
       if (isBusy(e)) setHeld({ action, message: e.message })
       else setError(messageOf(e))
@@ -122,8 +137,17 @@ export function BranchBar(props: { api: ChangesApi; worktreeId: string; git: Git
             y={at().y}
             onClose={() => setMenu(null)}
             items={REMOTE_MENU.map((id) => {
+              if (id === 'separator') return id
               const action = actions()[id]
-              return { label: action.label, icon: action.icon, title: action.blocked ?? action.command, disabled: action.blocked != null, onSelect: () => void run(action) }
+              return {
+                label: action.label,
+                icon: action.icon,
+                title: action.blocked ?? action.command,
+                disabled: action.blocked != null,
+                confirm: action.confirm,
+                danger: action.confirm != null,
+                onSelect: () => void run(action),
+              }
             })}
           />
         )}

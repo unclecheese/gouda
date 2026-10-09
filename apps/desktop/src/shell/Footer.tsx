@@ -31,6 +31,13 @@ export function Footer() {
             <Show when={git()}>
               {(g) => <span title={g().upstream ?? 'No upstream'}>↑{g().ahead} ↓{g().behind}</span>}
             </Show>
+            <Show when={git()?.operation}>
+              {(operation) => (
+                <span class="footer-operation" title={`${git()?.conflicted ?? 0} conflicted`}>
+                  <Icon name="alert" size={12} />{operation() === 'rebase' ? 'Rebase' : 'Merge'} in progress
+                </span>
+              )}
+            </Show>
             <Show when={app.docker(w().id)}>
               {(d) => (
                 <span class="docker-footer" data-idle={d().running ? undefined : ''}>
