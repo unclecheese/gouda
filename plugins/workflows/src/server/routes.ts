@@ -3,7 +3,7 @@ import { badRequest, conflict, HttpError, notFound } from '@gouda/server/http.ts
 import type { ServiceContext } from '@gouda/server/service.ts'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
-import { refId, type CreateWorkflowSource, type SaveWorkflowDraft, type SaveWorkflowSource, type StartWorkflowRun, type WorkflowGateAnswer, type WorkflowLayer, type WorkflowListing } from '../contract.ts'
+import { type CreateWorkflowSource, type SaveWorkflowDraft, type SaveWorkflowSource, type StartWorkflowRun, type WorkflowGateAnswer, type WorkflowLayer, type WorkflowListing } from '../contract.ts'
 import { requestPrompt, systemPrompt, writeInput, writeWithClaude } from './claude.ts'
 import { resolveWorkflowInputs, WorkflowValidationError } from './definition.ts'
 import { draftBody, type DraftStore } from './drafts.ts'
