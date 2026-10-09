@@ -6,7 +6,7 @@ import { GitChanges, type GitTimeouts } from './git-changes.ts'
 import { operable, refuseBusy, type WorktreeBusy } from './guards.ts'
 
 export type ChangesPluginOptions = {
-  /** What can be working in a worktree, such as a Claude turn or a workflow run, which pull asks before changing. */
+  /** What can be working in a worktree, such as a Claude turn or a workflow run, which pull and rebase ask before changing. */
   busy?: WorktreeBusy[]
   /** Replaces how long git may run, for tests. */
   timeouts?: Partial<GitTimeouts>
@@ -22,7 +22,8 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
       const rootOf = (id: string) => ctx.worktrees.get(id).path
       const refresh = (id: string) => void ctx.gitStatus.refresh(ctx.worktrees.get(id))
       const pathsOf = async (req: { json(): Promise<unknown> }) => ((await req.json()) as { paths?: unknown }).paths as string[]
-      const forced = async (req: { json(): Promise<unknown> }) => ((await req.json().catch(() => null)) as { force?: unknown } | null)?.force === true
+      const flags = async (req: { json(): Promise<unknown> }) => ((await req.json().catch(() => null)) ?? {}) as { force?: unknown; rebase?: unknown }
+      const forced = async (req: { json(): Promise<unknown> }) => (await flags(req)).force === true
       // Published even when the counts read the same, so the editor reloads files the operation rewrote.
       const changed = async (worktree: Worktree) => (await ctx.gitStatus.refresh(worktree, { force: true })) ?? (await ctx.gitStatus.status(worktree.id))
 
@@ -52,7 +53,7 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
       })
       app.post('/v1/worktrees/:id/changes/push', async (c) => {
         const worktree = ctx.worktrees.get(c.req.param('id'))
-        await pushWorktree(ctx, worktree)
+        await pushWorktree(ctx, worktree, { force: await forced(c.req) })
         return c.json({ status: await ctx.gitStatus.status(worktree.id) })
       })
       app.post('/v1/worktrees/:id/changes/fetch', async (c) => {
@@ -62,8 +63,25 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
       })
       app.post('/v1/worktrees/:id/changes/pull', async (c) => {
         const worktree = operable(ctx, c.req.param('id'))
+        const body = await flags(c.req)
+        refuseBusy(worktree, busy, body.force === true)
+        await failing(git.pull(worktree.path, body.rebase === true))
+        return c.json({ status: await changed(worktree) })
+      })
+      app.post('/v1/worktrees/:id/changes/rebase', async (c) => {
+        const worktree = operable(ctx, c.req.param('id'))
         refuseBusy(worktree, busy, await forced(c.req))
-        await failing(git.pull(worktree.path))
+        await failing(git.rebaseOn(worktree.path, ctx.projects.get(worktree.projectId).defaultBranch))
+        return c.json({ status: await changed(worktree) })
+      })
+      app.post('/v1/worktrees/:id/changes/continue', async (c) => {
+        const worktree = operable(ctx, c.req.param('id'))
+        await failing(git.continue(worktree.path))
+        return c.json({ status: await changed(worktree) })
+      })
+      app.post('/v1/worktrees/:id/changes/abort', async (c) => {
+        const worktree = operable(ctx, c.req.param('id'))
+        await failing(git.abort(worktree.path))
         return c.json({ status: await changed(worktree) })
       })
     },
