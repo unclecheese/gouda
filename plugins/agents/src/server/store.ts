@@ -145,7 +145,7 @@ export class SessionStore {
   spend(id: string, usage: Partial<Usage>): void {
     this.db.run(
       `UPDATE sessions SET input_tokens = input_tokens + ?, cache_read_tokens = cache_read_tokens + ?, output_tokens = output_tokens + ?,
-        cost_usd = cost_usd + ?, turns = turns + ? WHERE id = ?`,
+        cost_usd = ROUND(cost_usd + ?, 6), turns = turns + ? WHERE id = ?`,
       usage.inputTokens ?? 0, usage.cacheReadTokens ?? 0, usage.outputTokens ?? 0, usage.costUsd ?? 0, usage.turns ?? 0, id,
     )
   }

@@ -6,7 +6,7 @@ import { ANCESTORS, DESCENDANTS, toUsage } from './sql.ts'
 /** Where a turn's spend lands: the run at the top of its tree, its run, and its step by definition id. */
 export type TurnOwner = { rootRunId: string; runId: string; stepId: string }
 
-const ADD = 'input_tokens = input_tokens + ?, cache_read_tokens = cache_read_tokens + ?, output_tokens = output_tokens + ?, cost_usd = cost_usd + ?, turns = turns + ?'
+const ADD = 'input_tokens = input_tokens + ?, cache_read_tokens = cache_read_tokens + ?, output_tokens = output_tokens + ?, cost_usd = ROUND(cost_usd + ?, 6), turns = turns + ?'
 
 const SUMS = `SELECT COALESCE(SUM(input_tokens), 0) AS input_tokens, COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens,
     COALESCE(SUM(output_tokens), 0) AS output_tokens, COALESCE(SUM(cost_usd), 0) AS cost_usd,

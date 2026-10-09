@@ -1,5 +1,5 @@
 // One Claude turn run on another plugin's behalf and awaited, the way a workflow step asks an agent.
-import type { SessionOrigin, Usage } from '@gouda/protocol/domain.ts'
+import { roundCost, type SessionOrigin, type Usage } from '@gouda/protocol/domain.ts'
 import type { AgentEventRecord } from './events.ts'
 
 /** Something the turn should read alongside its prompt, such as an earlier step's output. */
@@ -63,6 +63,6 @@ export const addUsage = (a: Usage, b: Partial<Usage>): Usage => ({
   inputTokens: a.inputTokens + (b.inputTokens ?? 0),
   cacheReadTokens: a.cacheReadTokens + (b.cacheReadTokens ?? 0),
   outputTokens: a.outputTokens + (b.outputTokens ?? 0),
-  costUsd: a.costUsd + (b.costUsd ?? 0),
+  costUsd: roundCost(a.costUsd + (b.costUsd ?? 0)),
   turns: a.turns + (b.turns ?? 0),
 })

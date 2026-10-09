@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { Session, SessionState, Usage } from '@gouda/protocol/domain.ts'
+import { roundCost, type Session, type SessionState, type Usage } from '@gouda/protocol/domain.ts'
 import type { EventBus } from '@gouda/server/events.ts'
 import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
 import type { PlanLimit } from '../contract/limits.ts'
@@ -448,7 +448,7 @@ export class AgentRuntime {
   #spendCost(sessionId: string, live: Live, total: number): void {
     const seen = this.#deps.store.costSeen(sessionId)
     this.#deps.store.setCostSeen(sessionId, total)
-    this.#spend(sessionId, live, { costUsd: total >= seen ? total - seen : total })
+    this.#spend(sessionId, live, { costUsd: roundCost(total >= seen ? total - seen : total) })
   }
 
   #deliver(sessionId: string, text: string): void {

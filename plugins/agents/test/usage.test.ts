@@ -53,6 +53,17 @@ test('usage that changes many times in a turn is republished about once a second
   stream.close()
 })
 
+test('what a session and its turns spent is kept to a millionth of a dollar, so sums of costs read as written', async () => {
+  ;({ svc } = await bootWithAgents())
+  const session = await newSession(svc, await primaryWorktree(svc))
+
+  await turn(svc, session.id, 'costs 30')
+
+  expect((await turnRows(session.id))[0]?.usage?.costUsd).toBe(0.3)
+  const sessions = (await svc.get('/v1/sessions')).body as Session[]
+  expect(sessions.find((s) => s.id === session.id)?.usage?.costUsd).toBe(0.3)
+})
+
 test('each completed turn says what it spent, a cost that lands after it included', async () => {
   ;({ svc } = await bootWithAgents({ agentEnv: { ...SPEND, FAKE_AGENT_LATE_COST: '0.1' } }))
   const session = await newSession(svc, await primaryWorktree(svc))

@@ -49,6 +49,9 @@ export type SessionOrigin = { kind: 'workflow'; runId: string; stepId: string }
 /** What Claude turns spent. Input counts tokens Claude read afresh or wrote to its cache; cache reads, re-sent each turn and cheap, count apart. */
 export type Usage = { inputTokens: number; cacheReadTokens: number; outputTokens: number; costUsd: number; turns: number }
 
+/** A cost to the millionth of a dollar, so that adding up what turns spent doesn't drift into float noise. */
+export const roundCost = (usd: number): number => Math.round(usd * 1e6) / 1e6
+
 export type Session = {
   id: string
   worktreeId: string
