@@ -30,7 +30,10 @@ export type AgentTool<Input = any> = {
   risk: 'read' | 'write'
   /** Whether Claude may call it unasked (`auto`, the default), or must ask the user each time (`ask`). */
   approval?: 'auto' | 'ask'
-  row(input: Input): AgentToolRow
+  /** The call's row, from its input and, once it has finished, what it told Claude. */
+  row(input: Input, output?: string): AgentToolRow
+  /** What the user is asked to allow: the input with whatever the handler would fill in for what Claude left out. */
+  asked?(input: Input, caller: AgentToolCaller): Input
   /** Returns text, or a value Claude reads as JSON. Throws a `ToolError` to tell Claude what went wrong. */
   handler(input: Input, context: AgentToolContext): unknown
 }
@@ -70,7 +73,7 @@ export class AgentTools {
     const name = call.title.slice(PREFIX.length)
     const tool = this.get(name)
     const parsed = tool?.input.safeParse(parseInput(call.input))
-    const row = tool && parsed?.success ? tool.row(parsed.data) : { verb: 'tool', subject: name.replaceAll('_', ' ') }
+    const row = tool && parsed?.success ? tool.row(parsed.data, call.output) : { verb: 'tool', subject: name.replaceAll('_', ' ') }
     return { ...call, title: `${capital(row.verb)} ${row.subject}`, verb: row.verb, subject: row.subject }
   }
 
@@ -78,14 +81,15 @@ export class AgentTools {
    * A permission request for one of Gouda's tools, reading like "Reply on src/a.ts:4" rather than the
    * MCP name, with what it would post. Null for any other tool.
    */
-  ask(title: string, rawInput: unknown): AgentToolAsk | null {
+  ask(title: string, rawInput: unknown, caller: AgentToolCaller): AgentToolAsk | null {
     if (!title.startsWith(PREFIX)) return null
     const name = title.slice(PREFIX.length)
     const tool = this.get(name)
     const parsed = tool?.input.safeParse(rawInput ?? {})
     if (!tool || !parsed?.success) return { title: capital(name.replaceAll('_', ' ')) }
-    const row = tool.row(parsed.data)
-    const body = posted(parsed.data)
+    const input = tool.asked?.(parsed.data, caller) ?? parsed.data
+    const row = tool.row(input)
+    const body = posted(input)
     return { title: `${capital(row.action ?? row.verb)} ${row.subject}`, ...(body ? { body } : {}) }
   }
 }

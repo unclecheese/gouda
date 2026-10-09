@@ -61,7 +61,7 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
         launch: options.launch ?? (() => claudeLaunch(ctx.env, ctx.settings.get().claudePath)),
         grantTools: (caller) => mcp.grant(caller),
         labelTool: (call) => tools.label(call),
-        askTool: (title, rawInput) => tools.ask(title, rawInput),
+        askTool: (title, rawInput, caller) => tools.ask(title, rawInput, caller),
       })
       started = runtime
       ctx.onArchive((worktree) => runtime.stopWorktree(worktree.id))
