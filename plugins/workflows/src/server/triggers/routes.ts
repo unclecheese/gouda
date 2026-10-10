@@ -1,13 +1,17 @@
 import { badRequest, notFound } from '@gouda/server/http.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
-import type { PauseWorkflowTriggers, SetWorkflowTrigger } from '../../contract.ts'
+import type { PauseWorkflowTriggers, RunScheduleNow, RunScheduleNowResult, SetWorkflowTrigger } from '../../contract.ts'
+import type { Scheduler } from './scheduler.ts'
 import type { TriggerService } from './service.ts'
 import type { TriggerStore } from './store.ts'
 
-export type TriggerRoutesOptions = { triggers: TriggerService; store: TriggerStore }
+export type TriggerRoutesOptions = { triggers: TriggerService; store: TriggerStore; scheduler: Scheduler }
 
-/** The trigger switches. They live on the worktree's project, and are read through the worktree whose workflows they belong to. */
-export function triggerRoutes(ctx: ServiceContext, { triggers, store }: TriggerRoutesOptions): void {
+/**
+ * The trigger switches, and each schedule's history and Run now. They live on the worktree's project,
+ * and are read through the worktree whose workflows they belong to.
+ */
+export function triggerRoutes(ctx: ServiceContext, { triggers, store, scheduler }: TriggerRoutesOptions): void {
   const { app } = ctx
 
   app.get('/v1/worktrees/:id/workflow-triggers', (c) => c.json(triggers.triggers(ctx.worktrees.get(c.req.param('id')))))
@@ -32,5 +36,21 @@ export function triggerRoutes(ctx: ServiceContext, { triggers, store }: TriggerR
     store.setPaused(worktree.projectId, body.paused)
     triggers.changed(worktree.projectId)
     return c.json(triggers.triggers(worktree))
+  })
+
+  app.get('/v1/worktrees/:id/workflow-triggers/history', (c) => {
+    const worktree = ctx.worktrees.get(c.req.param('id'))
+    const workflowId = c.req.query('workflowId')
+    const triggerId = c.req.query('triggerId')
+    if (!workflowId || !triggerId) throw badRequest('invalid_query', 'Say which schedule.')
+    return c.json(scheduler.history({ projectId: worktree.projectId, workflowId, triggerId }))
+  })
+
+  app.post('/v1/worktrees/:id/workflow-triggers/run-now', async (c) => {
+    const worktree = ctx.worktrees.get(c.req.param('id'))
+    const body = (await c.req.json().catch(() => ({}))) as Partial<RunScheduleNow>
+    if (typeof body.workflowId !== 'string' || typeof body.triggerId !== 'string') throw badRequest('invalid_body', 'Say which schedule.')
+    const subject = scheduler.runNow({ projectId: worktree.projectId, workflowId: body.workflowId, triggerId: body.triggerId }, { ignoreLive: body.ignoreLive === true })
+    return c.json({ subject } satisfies RunScheduleNowResult, 202)
   })
 }

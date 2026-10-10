@@ -30,6 +30,21 @@
 .workflows-trigger .g-check { font-size: 11.5px; color: var(--ink-2); }
 .workflows-trigger-branches { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: 10.5px; color: var(--faint); }
 .workflows-trigger-problem { flex: none; margin-left: auto; }
+.workflows-trigger-schedule { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workflows-trigger-actions { flex: none; margin-left: auto; }
+.workflows-trigger-problem + .workflows-trigger-actions { margin-left: 0; }
+.workflows-trigger .g-button { height: 22px; padding: 0 6px; font-size: 11px; }
+.workflows-history { padding: 0 12px 0 35px; }
+.workflows-history .g-fold { border-top: none; }
+.workflows-history .g-fold-head { height: 22px; padding: 0; }
+.workflows-history .g-fold-body { padding: 0 0 6px 17px; gap: 0; }
+.workflows-history .workflows-empty { padding: 2px 0; }
+.workflows-slots { margin: 0; padding: 0; list-style: none; }
+.workflows-slot { display: flex; align-items: center; gap: 8px; min-height: 22px; font-size: 11px; color: var(--muted); min-width: 0; }
+.workflows-slot-when { flex: none; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.workflows-slot-outcome { flex: none; }
+.workflows-slot-reason { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); }
+.workflows-slot .g-button { height: 20px; padding: 0 6px; font-size: 11px; margin-left: auto; }
 .workflows-cause { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
 
 .workflows-tool { flex: 1; min-height: 0; display: flex; }

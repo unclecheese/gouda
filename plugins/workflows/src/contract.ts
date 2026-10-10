@@ -440,6 +440,8 @@ export type WorkflowTriggerState = {
   enabled: boolean
   /** Why the workflow can't run here, when it can't. The trigger is skipped until it can. */
   problem: string | null
+  /** Where a schedule stands. Only a schedule has it. */
+  schedule?: WorkflowScheduleState
 }
 /**
  * What a schedule's slot came to: claimed while its worktree is made, then started, skipped while the
@@ -448,13 +450,30 @@ export type WorkflowTriggerState = {
 export type ScheduleOutcome = 'claimed' | 'started' | 'skipped' | 'couldnt-run'
 /** One slot of a schedule: the instant it was due as an ISO string, or `manual:<id>` for one a person ran. */
 export type ScheduleSlot = { subject: string; outcome: ScheduleOutcome; runId: string | null; reason: string | null; at: number }
+/** A schedule trigger's cadence in words, the zone it runs in, when it next runs, and its last slot. */
+export type WorkflowScheduleState = {
+  cadence: string
+  timezone: string
+  /** Null while it's switched off or its project is paused, and until the scheduler has counted from when it went on. */
+  nextDueAt: number | null
+  last: ScheduleSlot | null
+}
+/** `GET /v1/worktrees/:id/workflow-triggers/history`: a schedule's slots, newest first, each with the worktree its run is in while that run is kept. */
+export type WorkflowScheduleHistory = { slots: (ScheduleSlot & { worktreeId: string | null })[] }
+/**
+ * `POST /v1/worktrees/:id/workflow-triggers/run-now`: runs a schedule of the worktree's project now. It's
+ * refused with `schedule_running` while the schedule's last run is still going, unless `ignoreLive`.
+ */
+export type RunScheduleNow = { workflowId: string; triggerId: string; ignoreLive?: boolean }
+/** What `run-now` answers: the slot it claimed, whose outcome the schedule's history shows. */
+export type RunScheduleNowResult = { subject: string }
 /** `GET /v1/worktrees/:id/workflow-triggers`: the worktree's project's switches, for the workflows the worktree can run. */
 export type WorkflowTriggers = { paused: boolean; triggers: WorkflowTriggerState[] }
 /** `POST /v1/worktrees/:id/workflow-triggers`: switches one trigger on or off for the worktree's project. */
 export type SetWorkflowTrigger = { workflowId: string; triggerId: string; enabled: boolean }
 /** `POST /v1/worktrees/:id/workflow-triggers/pause`: stops, or lets back, every trigger in the worktree's project. */
 export type PauseWorkflowTriggers = { paused: boolean }
-/** `workflows:triggers-changed`, when a project's trigger switches change. */
+/** `workflows:triggers-changed`, when a project's trigger switches change, or one of its schedules' slots settles. */
 export type WorkflowTriggersChanged = { projectId: string }
 
 /** `POST /v1/workflow-runs/:id/gate`. */

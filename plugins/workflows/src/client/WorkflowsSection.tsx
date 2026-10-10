@@ -1,6 +1,9 @@
 import { createEffect, createSignal, For, on, onCleanup, Show } from 'solid-js'
-import { Alert, Badge, Button, Icon, IconButton, StatusDot } from '@gouda/ui/kit.tsx'
-import type { LoadedWorkflow, WorkflowListing, WorkflowRef, WorkflowRun, WorkflowTriggers, WorkflowTriggersChanged, WorkflowTriggerState, WorkflowValue } from '../contract.ts'
+import { ApiError } from '@gouda/ui/errors.ts'
+import { Alert, Badge, Button, Dialog, Icon, IconButton, StatusDot } from '@gouda/ui/kit.tsx'
+import type {
+  LoadedWorkflow, RunScheduleNow, WorkflowListing, WorkflowRef, WorkflowRun, WorkflowScheduleHistory, WorkflowTriggers, WorkflowTriggersChanged, WorkflowTriggerState, WorkflowValue,
+} from '../contract.ts'
 import { errorText, startRun, type WorkflowsApi } from './api.ts'
 import { LAYER } from './layers.ts'
 import { pressable } from './pressable.ts'
@@ -9,7 +12,7 @@ import { TriggerCause } from './run-parts.tsx'
 import { NewWorkflowDialog } from './NewWorkflowDialog.tsx'
 import { StartDialog } from './StartDialog.tsx'
 import type { HostNavigation } from './steps/bodies.ts'
-import { TriggerRows } from './TriggerRows.tsx'
+import { TriggerRows, type ScheduleActions } from './TriggerRows.tsx'
 import './workflows.css'
 
 const RECENT_RUNS = 10
@@ -34,6 +37,7 @@ export function WorkflowsSection(props: {
   const [recentFailed, setRecentFailed] = createSignal(false)
   const [triggers, setTriggers] = createSignal<WorkflowTriggers | null>(null)
   const [switching, setSwitching] = createSignal(false)
+  const [confirming, setConfirming] = createSignal<WorkflowTriggerState | null>(null)
   let generation = 0
   let triggersGeneration = 0
 
@@ -90,6 +94,33 @@ export function WorkflowsSection(props: {
   const switchTrigger = (trigger: WorkflowTriggerState, enabled: boolean) =>
     void switchTriggers('workflow-triggers', { workflowId: trigger.workflowId, triggerId: trigger.triggerId, enabled })
   const triggersOf = (workflowId: string) => triggers()?.triggers.filter((trigger) => trigger.workflowId === workflowId) ?? []
+  const hasSchedules = () => triggers()?.triggers.some((trigger) => trigger.on === 'schedule') ?? false
+
+  /** Runs a schedule now. While its last run is still going, that's asked about first. */
+  const runNow = async (trigger: WorkflowTriggerState, ignoreLive = false) => {
+    const id = props.worktreeId
+    if (!id) return
+    const body: RunScheduleNow = { workflowId: trigger.workflowId, triggerId: trigger.triggerId, ...(ignoreLive ? { ignoreLive } : {}) }
+    try {
+      await props.api.post(`/v1/worktrees/${encodeURIComponent(id)}/workflow-triggers/run-now`, body)
+    } catch (e) {
+      if (!ignoreLive && e instanceof ApiError && e.code === 'schedule_running') setConfirming(trigger)
+      else setError(errorText(e))
+    }
+  }
+  const schedules: ScheduleActions = {
+    runNow: (trigger) => void runNow(trigger),
+    history: (trigger) => {
+      const query = new URLSearchParams({ workflowId: trigger.workflowId, triggerId: trigger.triggerId })
+      return props.api.get<WorkflowScheduleHistory>(`/v1/worktrees/${encodeURIComponent(props.worktreeId ?? '')}/workflow-triggers/history?${query}`)
+    },
+    openRun: (worktreeId, runId) => open({ worktreeId, id: runId }),
+  }
+  const confirmedRunNow = (trigger: WorkflowTriggerState) => {
+    setConfirming(null)
+    void runNow(trigger, true)
+  }
+  const workflowName = (workflowId: string) => workflows().find((workflow) => workflow.id === workflowId)?.name ?? workflowId
 
   const loadRecent = () =>
     props.api.get<WorkflowRun[]>(`/v1/workflow-runs?limit=${RECENT_RUNS}`).then(
@@ -144,6 +175,9 @@ export function WorkflowsSection(props: {
           Pause triggers
         </label>
       </Show>
+      <Show when={hasSchedules()}>
+        <p class="workflows-help">Schedules run only while Gouda is open, and catch up once when it opens.</p>
+      </Show>
       <div class="workflows-scroll">
         <Show when={props.worktreeId} fallback={<p class="workflows-empty">Choose a project to see its workflows.</p>}>
           <Show when={error()}>{(message) => <div class="workflows-alert"><Alert>{message()}</Alert></div>}</Show>
@@ -163,7 +197,7 @@ export function WorkflowsSection(props: {
                       </Show>
                       <Button variant="quiet" icon="play" disabled={starting() != null} onClick={() => setStarting(workflow)}>Run…</Button>
                     </li>
-                    <TriggerRows triggers={triggersOf(workflow.id)} disabled={switching()} onSwitch={switchTrigger} />
+                    <TriggerRows triggers={triggersOf(workflow.id)} disabled={switching()} onSwitch={switchTrigger} schedules={schedules} />
                   </>
                 )}
               </For>
@@ -212,6 +246,22 @@ export function WorkflowsSection(props: {
       </div>
       <Show when={starting()}>
         {(workflow) => <StartDialog workflow={workflow()} start={(inputs) => start(workflow(), inputs)} onClose={() => setStarting(null)} />}
+      </Show>
+      <Show when={confirming()}>
+        {(trigger) => (
+          <Dialog
+            title={`Run ${workflowName(trigger().workflowId)} now?`}
+            onClose={() => setConfirming(null)}
+            footer={
+              <>
+                <Button onClick={() => setConfirming(null)}>Cancel</Button>
+                <Button variant="filled" onClick={() => confirmedRunNow(trigger())}>Run anyway</Button>
+              </>
+            }
+          >
+            <p>Its last scheduled run is still going. Run it again anyway?</p>
+          </Dialog>
+        )}
       </Show>
       <Show when={creating() && props.worktreeId}>
         {(worktreeId) => <NewWorkflowDialog api={props.api} worktreeId={worktreeId()} onCreated={(source, description) => (description ? props.navigation.draftWorkflow?.(worktreeId(), source, description) : edit(source))} onClose={() => setCreating(false)} />}

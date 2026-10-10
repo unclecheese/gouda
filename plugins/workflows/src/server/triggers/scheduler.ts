@@ -1,11 +1,12 @@
 // Runs schedule triggers while the service is up. Each tick compares the clock with when each switched-on
 // schedule is next due, so a slot missed while Gouda was closed or asleep is caught up on the next tick.
+import { randomUUID } from 'node:crypto'
 import type { Project, Worktree, WorktreeOrigin } from '@gouda/protocol/domain.ts'
-import { HttpError } from '@gouda/server/http.ts'
+import { conflict, HttpError, notFound } from '@gouda/server/http.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
 import { cadenceInWords, dueSlot, nextOccurrence, stampInZone, triggerCadence, triggerTimezone, type Cadence } from '../../cadence.ts'
-import type { LoadedWorkflow, WorkflowListing, WorkflowTrigger } from '../../contract.ts'
+import type { LoadedWorkflow, WorkflowListing, WorkflowRunChanged, WorkflowScheduleHistory, WorkflowScheduleState, WorkflowTrigger, WorkflowTriggersChanged } from '../../contract.ts'
 import { resolveWorkflowInputs } from '../definition.ts'
 import type { WorkflowRunner } from '../runs/runner.ts'
 import type { WorkflowGraph } from '../store.ts'
@@ -34,6 +35,11 @@ export type SchedulerOptions = {
   tickMs?: number
 }
 
+/** How the scheduler reads a schedule, so it knows when the cadence or zone it counted from changes. */
+const reading = (cadence: Cadence, timezone: string): string => JSON.stringify({ cadence, timezone })
+
+const flightOf = (key: ScheduleKey): string => `${key.projectId}#${triggerKey(key.workflowId, key.triggerId)}`
+
 const slug = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
 
 /**
@@ -56,7 +62,8 @@ export class Scheduler {
 
   /**
    * Ticks once the runner has reconciled, and looks straight away when a project's switches change, so a
-   * schedule counts from when it was switched on. Returns the way to stop.
+   * schedule counts from when it was switched on. Tidies up after each scheduled run that finishes done.
+   * Returns the way to stop.
    */
   start(): () => void {
     const { ctx, store, runner } = this.#options
@@ -68,8 +75,12 @@ export class Scheduler {
       this.#sweep()
     })
     const timer = setInterval(() => this.#sweep(), this.#options.tickMs ?? TICK_MS)
-    const off = ctx.events.subscribe((channel) => {
+    const off = ctx.events.subscribe((channel, payload) => {
       if (channel === 'workflows:triggers-changed') this.#sweep()
+      const changed = payload as WorkflowRunChanged
+      if (channel === 'workflows:run-changed' && changed.status === 'done' && changed.runId === changed.rootRunId) {
+        this.#tidy(changed.runId).catch((error: unknown) => console.error(error))
+      }
     })
     return () => {
       stopped = true
@@ -106,7 +117,7 @@ export class Scheduler {
     const cadence = triggerCadence(trigger)
     if (!cadence) return
     const timezone = triggerTimezone(trigger)
-    const read = JSON.stringify({ cadence, timezone })
+    const read = reading(cadence, timezone)
     const now = this.#now()
     const state = store.schedule(key)
     if (!state || state.cadence !== read) {
@@ -132,14 +143,51 @@ export class Scheduler {
    * workflows, or the slot was claimed before.
    */
   dispatch(key: ScheduleKey, slot: DueSlot, options: { ignoreLive?: boolean } = {}): Promise<boolean> {
-    const { ctx, store, listing } = this.#options
+    const found = this.#find(key)
+    if (!found || !this.#options.store.claimSlot(key, slot.subject, this.#now())) return Promise.resolve(false)
+    const { project, loaded, workflow, trigger, cadence } = found
+    return this.#run(project, loaded, workflow, trigger, cadence, key, slot, options.ignoreLive).then(() => true)
+  }
+
+  /**
+   * Runs a schedule now, in a slot of its own, the way a due one runs. Refused while the schedule's last
+   * run is still going, unless `ignoreLive`. Returns the slot's subject without waiting for its run to start.
+   */
+  runNow(key: ScheduleKey, { ignoreLive = false }: { ignoreLive?: boolean } = {}): string {
+    if (!this.#find(key)) throw notFound('Schedule')
+    if (!ignoreLive && this.#running(key)) throw conflict('schedule_running', 'The last scheduled run is still going.')
+    const slot = { subject: `manual:${randomUUID()}`, dueAt: this.#now(), catchUp: false }
+    this.dispatch(key, slot, { ignoreLive }).catch((error: unknown) => console.error(error))
+    return slot.subject
+  }
+
+  /** The schedule's slots the ledger keeps, newest first, each with the worktree its run is in while that run is kept. */
+  history(key: ScheduleKey): WorkflowScheduleHistory {
+    if (!this.#find(key)) throw notFound('Schedule')
+    const { store, runner } = this.#options
+    return { slots: store.slots(key).map((slot) => ({ ...slot, worktreeId: (slot.runId && runner.state.run(slot.runId)?.worktreeId) || null })) }
+  }
+
+  /** Where a schedule trigger stands, for the triggers listing. `on` says whether it's switched on in a project that isn't paused. */
+  standing(key: ScheduleKey, trigger: WorkflowTrigger, on: boolean): WorkflowScheduleState | undefined {
+    const cadence = triggerCadence(trigger)
+    if (!cadence) return undefined
+    const { store } = this.#options
+    const timezone = triggerTimezone(trigger)
+    const state = store.schedule(key)
+    const counted = on && state?.cadence === reading(cadence, timezone)
+    return { cadence: cadenceInWords(cadence), timezone, nextDueAt: counted ? state.nextDueAt : null, last: store.slots(key)[0] ?? null }
+  }
+
+  /** The schedule in its project's workflows, with the listing it's in and its cadence. */
+  #find(key: ScheduleKey) {
+    const { ctx, listing } = this.#options
     const project = ctx.projects.get(key.projectId)
     const loaded = listing(project.repoPath)
     const workflow = loaded.workflows.find((each) => each.id === key.workflowId)
     const trigger = workflow?.triggers?.find((each) => each.on === 'schedule' && triggerId(each) === key.triggerId)
     const cadence = trigger && triggerCadence(trigger)
-    if (!workflow || !trigger || !cadence || !store.claimSlot(key, slot.subject, this.#now())) return Promise.resolve(false)
-    return this.#run(project, loaded, workflow, trigger, cadence, key, slot, options.ignoreLive).then(() => true)
+    return workflow && trigger && cadence ? { project, loaded, workflow, trigger, cadence } : null
   }
 
   /** Runs a claimed slot in a new worktree, or records why it didn't, telling the project's primary worktree. */
@@ -148,15 +196,16 @@ export class Scheduler {
     key: ScheduleKey, slot: DueSlot, ignoreLive = false,
   ): Promise<void> {
     const { ctx, store, runner, unavailable } = this.#options
-    const flight = `${key.projectId}#${triggerKey(key.workflowId, key.triggerId)}`
+    const flight = flightOf(key)
     const skip = (outcome: 'skipped' | 'couldnt-run', reason: string) => {
       store.settleSlot(key, slot.subject, outcome, null, reason)
+      this.#changed(key.projectId)
       const primary = ctx.worktrees.list(project.id).find((worktree) => worktree.isPrimary)
       if (primary) runner.state.notify({ worktreeId: primary.id, workflowId: workflow.id, kind: 'trigger-skipped', message: `${workflow.name} wasn’t started: ${reason}` })
     }
     try {
       await runner.reconciled
-      if (!ignoreLive && (this.#dispatching.has(flight) || this.#live(key))) return skip('skipped', 'the last scheduled run is still going.')
+      if (!ignoreLive && this.#running(key)) return skip('skipped', 'the last scheduled run is still going.')
       const { graph } = workflowTree(workflow, loaded)
       const problems = unavailable(workflow, graph)
       if (problems.length) return skip('couldnt-run', problems.join(' '))
@@ -175,6 +224,7 @@ export class Scheduler {
         const cause = cadenceInWords(cadence)
         const runId = runner.start(made.id, workflow, inputs, { graph, trigger: { triggerId: key.triggerId, on: 'schedule', cause, event } })
         store.settleSlot(key, slot.subject, 'started', runId, null)
+        this.#changed(key.projectId)
         runner.state.notify({ worktreeId: made.id, runId, kind: 'triggered', message: `${workflow.name} started: ${cause}` })
       } finally {
         this.#dispatching.delete(flight)
@@ -182,6 +232,34 @@ export class Scheduler {
     } catch (error) {
       skip('couldnt-run', messageOf(error, 'something went wrong starting it.'))
     }
+  }
+
+  /** Says a schedule's slot settled, so its row shows how it went and when it's next due. */
+  #changed(projectId: string): void {
+    this.#options.ctx.events.publish('workflows:triggers-changed', { projectId } satisfies WorkflowTriggersChanged)
+  }
+
+  /** Whether the schedule's slot is making its worktree, or a run it started is still going. */
+  #running(key: ScheduleKey): boolean {
+    return this.#dispatching.has(flightOf(key)) || this.#live(key)
+  }
+
+  /**
+   * Archives the worktree a scheduled run finished done in when it has nothing to show: no changes, and
+   * no commits ahead of the base it was cut from. Archiving refuses a tree that turns out dirty, so it's kept.
+   */
+  async #tidy(runId: string): Promise<void> {
+    const { ctx, runner } = this.#options
+    const run = runner.state.run(runId)
+    if (run?.trigger?.on !== 'schedule') return
+    const worktree = ctx.worktrees.get(run.worktreeId)
+    const origin = worktree.origin
+    if (origin?.kind !== 'schedule' || worktree.archivedAt != null) return
+    if (runner.state.liveRuns().some((each) => each.worktreeId === worktree.id)) return
+    if ((await ctx.git.status(worktree.path)).dirty) return
+    const ahead = await ctx.git.tryRun(worktree.path, ['rev-list', '--count', `${origin.base}..HEAD`])
+    if (ahead?.trim() !== '0') return
+    await ctx.worktreeOps.archive(worktree.id)
   }
 
   /** Whether a run this schedule started in its project, or a run below one, is still going. */

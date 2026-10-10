@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import type { Project, Worktree } from '@gouda/protocol/domain.ts'
-import type { LoadedWorkflow, WorkflowInput, WorkflowListing, WorkflowRun, WorkflowRunDetail, WorkflowTriggers, WorkflowTriggerState } from '@gouda/plugin-workflows/contract.ts'
+import type { LoadedWorkflow, WorkflowInput, WorkflowListing, WorkflowRun, WorkflowRunDetail, WorkflowScheduleHistory, WorkflowTriggers, WorkflowTriggerState } from '@gouda/plugin-workflows/contract.ts'
+import { ApiError } from '@gouda/ui/errors.ts'
 import { forgetRuns } from '@gouda/plugin-workflows/client/view-state.ts'
 import { StaticServiceProvider } from '../src/api/service.tsx'
 import { AppProvider } from '../src/state/app.tsx'
@@ -354,4 +355,107 @@ test('a triggered run in Recent runs says what started it', async () => {
   await openWorkflows()
   const row = await waitFor(() => document.querySelector<HTMLElement>('[aria-label="Recent runs"] .workflows-row')!)
   expect(row.querySelector('.workflows-row-meta')!.textContent).toBe('PR #8 openedmainDone2m ago')
+})
+
+/** Tuesday 13 October 2026, 09:00 in Auckland. */
+const TUESDAY_9AM = Date.UTC(2026, 9, 12, 20, 0)
+const nightly = (extra: Partial<WorkflowTriggerState> = {}): WorkflowTriggerState => triggered('user:nightly', '~nightly', {
+  on: 'schedule',
+  enabled: true,
+  schedule: { cadence: 'Every day at 09:00', timezone: 'Pacific/Auckland', nextDueAt: TUESDAY_9AM, last: { subject: '2026-10-11T20:00:00.000Z', outcome: 'started', runId: 'r1', reason: null, at: 0 } },
+  ...extra,
+})
+const scheduleRoutes = (state: WorkflowTriggerState = nightly()) => ({
+  '/v1/worktrees/w1/workflows': { workflows: [workflow('nightly', 'Nightly', 'user')], errors: [] } satisfies WorkflowListing,
+  '/v1/worktrees/w1/workflow-triggers': { paused: false, triggers: [state] } satisfies WorkflowTriggers,
+})
+const scheduleRow = () => document.querySelector<HTMLElement>('.workflows-trigger')!
+
+test('a schedule’s row says its cadence and zone, when it next runs and how its last slot went, and the section says when schedules run', async () => {
+  const fake = mount(scheduleRoutes())
+  await openWorkflows()
+  const toggle = await screen.findByRole<HTMLInputElement>('switch', { name: 'Every day at 09:00 (Pacific/Auckland)' })
+  expect(toggle.checked).toBe(true)
+  expect(scheduleRow().querySelector('.workflows-trigger-schedule')!.textContent).toBe(' · next Tue 09:00 · last: started')
+  expect(screen.getByText('Schedules run only while Gouda is open, and catch up once when it opens.')).toBeTruthy()
+
+  fake.routes['/v1/worktrees/w1/workflow-triggers'] = { paused: false, triggers: [nightly({ enabled: false, schedule: { ...nightly().schedule!, nextDueAt: null, last: null } })] } satisfies WorkflowTriggers
+  fake.emit('workflows:triggers-changed', { projectId: 'p1' })
+  await waitFor(() => expect(screen.getByRole<HTMLInputElement>('switch', { name: 'Every day at 09:00 (Pacific/Auckland)' }).checked).toBe(false))
+  expect(scheduleRow().querySelector('.workflows-trigger-schedule')).toBeNull()
+})
+
+test('without a schedule the section doesn’t say when schedules run', async () => {
+  mount({ ...scheduleRoutes(triggered('user:nightly', 'review')) })
+  await openWorkflows()
+  await screen.findByRole('switch', { name: 'When a PR opens' })
+  expect(screen.queryByText('Schedules run only while Gouda is open, and catch up once when it opens.')).toBeNull()
+})
+
+test('a schedule’s History lists its recent slots, and a started one opens its run', async () => {
+  const started = run('r1', 'Nightly', { workflowId: 'user:nightly' })
+  const history: WorkflowScheduleHistory = {
+    slots: [
+      { subject: 'manual:6d1f', outcome: 'started', runId: 'r2', reason: null, at: TUESDAY_9AM - 3_600_000, worktreeId: null },
+      { subject: '2026-10-12T20:00:00.000Z', outcome: 'skipped', runId: null, reason: 'the last scheduled run is still going.', at: TUESDAY_9AM, worktreeId: null },
+      { subject: '2026-10-11T20:00:00.000Z', outcome: 'started', runId: 'r1', reason: null, at: TUESDAY_9AM - 86_400_000, worktreeId: 'w1' },
+    ],
+  }
+  const historyPath = '/v1/worktrees/w1/workflow-triggers/history?workflowId=user%3Anightly&triggerId=%7Enightly'
+  const fake = mount({
+    ...scheduleRoutes(),
+    [historyPath]: history,
+    '/v1/worktrees/w1/workflow-runs': [started],
+    '/v1/workflow-runs/r1': detail(started),
+  })
+  await openWorkflows()
+  const fold = await screen.findByRole('region', { name: 'History' })
+  expect(fake.calls.some((call) => call.path === historyPath)).toBe(false)
+
+  fireEvent.click(within(fold).getByRole('button', { name: 'History' }))
+  const slots = await waitFor(() => {
+    const found = [...fold.querySelectorAll<HTMLElement>('.workflows-slot')]
+    expect(found).toHaveLength(3)
+    return found
+  })
+  expect(slots.map((slot) => slot.querySelector('.workflows-slot-when')!.textContent)).toEqual(['Run now · Tue 13 Oct, 08:00', 'Tue 13 Oct, 09:00', 'Mon 12 Oct, 09:00'])
+  expect(slots.map((slot) => slot.querySelector('.workflows-slot-outcome')!.textContent)).toEqual(['started', 'skipped', 'started'])
+  expect(within(slots[1]!).getByText('the last scheduled run is still going.')).toBeTruthy()
+  expect(within(slots[0]!).queryByText('Open run')).toBeNull()
+
+  fireEvent.click(within(slots[2]!).getByText('Open run'))
+  await waitFor(() => expect(document.querySelector('.tool[title="Workflows"]')?.hasAttribute('data-active')).toBe(true))
+  const selected = await waitFor(() => document.querySelector<HTMLElement>('[aria-label="Workflow runs"] [data-selected]')!)
+  expect(selected.textContent).toContain('Nightly')
+})
+
+test('Run now runs the schedule, and asks first when its last run is still going', async () => {
+  const runNow = '/v1/worktrees/w1/workflow-triggers/run-now'
+  const bodies: unknown[] = []
+  const fake = mount({
+    ...scheduleRoutes(),
+    [`POST ${runNow}`]: (body: { ignoreLive?: boolean }) => {
+      bodies.push(body)
+      if (!body.ignoreLive) throw new ApiError(409, 'schedule_running', 'The last scheduled run is still going.')
+      return { subject: 'manual:1' }
+    },
+  })
+  await openWorkflows()
+  await screen.findByRole('switch', { name: 'Every day at 09:00 (Pacific/Auckland)' })
+  fireEvent.click(within(scheduleRow()).getByText('Run now'))
+  const dialog = await screen.findByRole('dialog', { name: 'Run Nightly now?' })
+  expect(within(dialog).getByText('Its last scheduled run is still going. Run it again anyway?')).toBeTruthy()
+
+  fireEvent.click(within(dialog).getByText('Cancel'))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(bodies).toEqual([{ workflowId: 'user:nightly', triggerId: '~nightly' }])
+
+  fireEvent.click(within(scheduleRow()).getByText('Run now'))
+  fireEvent.click(within(await screen.findByRole('dialog', { name: 'Run Nightly now?' })).getByText('Run anyway'))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(bodies.at(-1)).toEqual({ workflowId: 'user:nightly', triggerId: '~nightly', ignoreLive: true })
+
+  fake.routes[`POST ${runNow}`] = new ApiError(404, 'not_found', 'Schedule not found.')
+  fireEvent.click(within(scheduleRow()).getByText('Run now'))
+  expect(await screen.findByText('Schedule not found.')).toBeTruthy()
 })
