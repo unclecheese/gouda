@@ -3,10 +3,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import type { Worktree } from '@gouda/protocol/domain.ts'
+import type { ExecResult } from '@gouda/server/exec.ts'
 import { addProject, createWorktree } from '@gouda/server/test/helpers.ts'
 import { git, initRepo } from '@gouda/server/test/repos.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
 import { editorPlugin } from '../src/server/plugin.ts'
+import { macTrash } from '../src/server/trash.ts'
 
 let svc: TestService
 afterEach(async () => svc?.close())
@@ -107,4 +109,43 @@ test('a delete republishes git status, even when the counts stay the same', asyn
   await svc.del(entry('empty'))
   expect((await events.next((m) => m.channel === 'git:status')).payload).toMatchObject({ worktreeId: worktree.id })
   events.close()
+})
+
+const ok: ExecResult = { code: 0, stdout: '', stderr: '', timedOut: false }
+
+function macSetup(hasTrashCommand: boolean) {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'gouda-trash-')))
+  writeFileSync(join(dir, 'a.ts'), '')
+  symlinkSync(join(dir, 'a.ts'), join(dir, 'link'))
+  const runs: Array<{ file: string; args: string[] }> = []
+  const trash = macTrash(async (file, args) => {
+    runs.push({ file, args })
+    return ok
+  }, () => hasTrashCommand)
+  return { dir, runs, trash }
+}
+
+test('the trash command moves a file or a symlink when macOS has it', async () => {
+  const { dir, runs, trash } = macSetup(true)
+  await trash(join(dir, 'a.ts'))
+  await trash(join(dir, 'link'))
+  expect(runs).toEqual([
+    { file: '/usr/bin/trash', args: ['-s', join(dir, 'a.ts')] },
+    { file: '/usr/bin/trash', args: ['-s', join(dir, 'link')] },
+  ])
+})
+
+test('without the trash command Finder moves a file, but a symlink is refused since Finder may follow it', async () => {
+  const { dir, runs, trash } = macSetup(false)
+  await trash(join(dir, 'a.ts'))
+  expect(runs).toHaveLength(1)
+  expect(runs[0]).toMatchObject({ file: 'osascript', args: expect.arrayContaining([join(dir, 'a.ts')]) })
+  await expect(trash(join(dir, 'link'))).rejects.toThrow(/symlink/)
+  expect(runs).toHaveLength(1)
+})
+
+test('a failure says why, from Cocoa when it gives a reason', async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'gouda-trash-')))
+  const trash = macTrash(async () => ({ ...ok, code: 1, stderr: 'Error Domain=NSCocoaErrorDomain Code=513 "You don’t have permission."' }), () => true)
+  await expect(trash(join(dir, 'x'))).rejects.toThrow('You don’t have permission.')
 })
