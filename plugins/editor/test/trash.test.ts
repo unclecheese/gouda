@@ -66,12 +66,29 @@ test('the worktree, .git, bad names, traversal and a way out through a symlink a
   for (const path of ['', '.git', '.git/config', 'src/.git']) {
     expect(await svc.del(entry(path))).toMatchObject({ status: 403, body: { error: 'protected_path' } })
   }
-  for (const path of ['.', '..', 'src/../src', 'src//a.ts', 'src/', '/etc/passwd']) {
+  for (const path of ['.', '..', 'src/../src', 'src//a.ts', 'src/']) {
     expect(await svc.del(entry(path))).toMatchObject({ status: 400, body: { error: 'invalid_name' } })
   }
   expect(await svc.del(entry('escape/secret'))).toMatchObject({ status: 403, body: { error: 'path_outside' } })
   expect(trashed).toEqual([])
   expect(existsSync(join(repo, '.git'))).toBe(true)
+})
+
+test('a .git reached through a symlink is protected, while the symlink itself can go', async () => {
+  const { repo, entry, trashed } = await setup()
+  symlinkSync('.git', join(repo, 'g'))
+  expect(await svc.del(entry('g/config'))).toMatchObject({ status: 403, body: { error: 'protected_path' } })
+  expect(await svc.del(entry('.GIT/config'))).toMatchObject({ status: 403, body: { error: 'protected_path' } })
+  expect(trashed).toEqual([])
+  expect((await svc.del(entry('g'))).status).toBe(204)
+  expect(trashed).toEqual([join(repo, 'g')])
+})
+
+test('an absolute path is path_outside and a missing one says so', async () => {
+  const { worktree, entry, trashed } = await setup()
+  expect(await svc.del(entry('/etc/passwd'))).toMatchObject({ status: 403, body: { error: 'path_outside', message: 'Paths are relative to the worktree.' } })
+  expect(await svc.del(`/v1/worktrees/${worktree.id}/editor/entry`)).toMatchObject({ status: 400, body: { error: 'invalid_name', message: 'No path given.' } })
+  expect(trashed).toEqual([])
 })
 
 test('an archived worktree is refused', async () => {

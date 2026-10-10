@@ -5,14 +5,17 @@ import { afterEach, expect, test } from 'vitest'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import { addProject, createWorktree } from '@gouda/server/test/helpers.ts'
 import { git, initRepo } from '@gouda/server/test/repos.ts'
+import type { WorktreeStore } from '@gouda/server/worktrees.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
 import { editorPlugin } from '../src/server/plugin.ts'
 
 let svc: TestService
 afterEach(async () => svc?.close())
 
+let worktrees: WorktreeStore
+
 async function setup() {
-  svc = await bootService({ plugins: [editorPlugin()] })
+  svc = await bootService({ plugins: [editorPlugin(), { id: 'store', init: (ctx) => void (worktrees = ctx.worktrees) }] })
   const repo = await initRepo()
   mkdirSync(join(repo, 'src'))
   writeFileSync(join(repo, 'src', 'a.ts'), 'export const a = 1\n')
@@ -59,10 +62,39 @@ test('the worktree itself and anything at or inside .git are protected', async (
   expect(existsSync(join(repo, '.git', 'hooks', 'pre-commit'))).toBe(false)
 })
 
+test('a .git reached through a symlink is protected', async () => {
+  const { repo, base } = await setup()
+  symlinkSync('.git', join(repo, 'g'))
+  for (const route of ['file', 'folder']) {
+    expect(await svc.post(`${base}/${route}`, { path: 'g/hooks/pre-commit' })).toMatchObject({ status: 403, body: { error: 'protected_path' } })
+    expect(await svc.post(`${base}/${route}`, { path: 'g/new' })).toMatchObject({ status: 403, body: { error: 'protected_path' } })
+  }
+  expect(existsSync(join(repo, '.git', 'hooks', 'pre-commit'))).toBe(false)
+  expect(existsSync(join(repo, '.git', 'new'))).toBe(false)
+})
+
+test('a file in the way of a folder is named', async () => {
+  const { base } = await setup()
+  for (const route of ['file', 'folder']) {
+    expect(await svc.post(`${base}/${route}`, { path: 'src/a.ts/deep/codes.ts' })).toMatchObject({
+      status: 409,
+      body: { error: 'exists', message: "There's a file where a folder is needed: src/a.ts" },
+    })
+  }
+})
+
+test('an absolute path is path_outside and a missing one says so', async () => {
+  const { base } = await setup()
+  for (const route of ['file', 'folder']) {
+    expect(await svc.post(`${base}/${route}`, { path: '/etc/passwd' })).toMatchObject({ status: 403, body: { error: 'path_outside', message: 'Paths are relative to the worktree.' } })
+    expect(await svc.post(`${base}/${route}`, {})).toMatchObject({ status: 400, body: { error: 'invalid_name', message: 'No path given.' } })
+  }
+})
+
 test('empty names, . and .., and NUL are invalid_name', async () => {
   const { repo, base } = await setup()
   for (const route of ['file', 'folder']) {
-    for (const path of ['.', '..', 'src/./b.ts', 'src/../b.ts', 'src//b.ts', 'docs/', 'a\0b', '/etc/passwd', undefined]) {
+    for (const path of ['.', '..', 'src/./b.ts', 'src/../b.ts', 'src//b.ts', 'docs/', 'a\0b', undefined]) {
       expect(await svc.post(`${base}/${route}`, { path })).toMatchObject({ status: 400, body: { error: 'invalid_name' } })
     }
   }
@@ -88,6 +120,19 @@ test('an archived worktree is refused', async () => {
   }
   expect((await svc.post(`${base}/file`, { path: 'new.ts' })).status).toBe(201)
   expect(existsSync(join(repo, 'new.ts'))).toBe(true)
+})
+
+test('a worktree still being created refuses every change to its files', async () => {
+  const { repo, worktree, base } = await setup()
+  worktrees.update(worktree.id, { provisioning: { status: 'running', log: '' } })
+  for (const res of [
+    await svc.post(`${base}/file`, { path: 'new.ts' }),
+    await svc.post(`${base}/folder`, { path: 'docs' }),
+    await svc.post(`${base}/rename`, { path: 'src/a.ts', name: 'z.ts' }),
+    await svc.del(`${base}/entry?path=src%2Fa.ts`),
+  ]) expect(res).toMatchObject({ status: 409, body: { error: 'worktree_unavailable' } })
+  expect(existsSync(join(repo, 'new.ts'))).toBe(false)
+  expect(existsSync(join(repo, 'src', 'a.ts'))).toBe(true)
 })
 
 test('a new file or folder republishes git status, even when the counts stay the same', async () => {

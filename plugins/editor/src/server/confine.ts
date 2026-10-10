@@ -1,5 +1,5 @@
 import { lstatSync, realpathSync } from 'node:fs'
-import { dirname, isAbsolute, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 const within = (path: string, root: string) => path === root || path.startsWith(root + sep)
 
@@ -30,4 +30,23 @@ export function resolveInRoot(root: string, relPath: string): string | null {
   } catch {
     return null
   }
+}
+
+/** Where `abs` really is: its nearest existing ancestor with symlinks resolved, then the rest of the path. */
+const realLocation = (abs: string): string => {
+  const rest: string[] = []
+  for (let probe = abs; ; probe = dirname(probe)) {
+    try {
+      return join(realpathSync(probe), ...rest.reverse())
+    } catch {
+      if (dirname(probe) === probe) return abs
+      rest.push(basename(probe))
+    }
+  }
+}
+
+/** Whether `abs`, once symlinks are resolved, is `root`'s `.git` or inside it, in any case. */
+export function insideGit(root: string, abs: string): boolean {
+  const [first] = relative(realpathSync(root), realLocation(abs)).split(sep)
+  return first?.toLowerCase() === '.git'
 }

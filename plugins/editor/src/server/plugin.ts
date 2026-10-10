@@ -1,15 +1,15 @@
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { lstat, mkdir, readdir, readFile, realpath, rename, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, open, readdir, readFile, realpath, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, dirname, join, relative } from 'node:path'
+import { basename, isAbsolute, join, relative } from 'node:path'
 import { badRequest, conflict, HttpError, notFound } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { Terminals } from '@gouda/plugin-terminal/server/terminals.ts'
 import type { EditorCreate, EditorCreated, EditorEntry, EditorFile, EditorFiles, EditorListing, EditorRename, EditorSaved, EditorWrite, LocalFile } from '../contract/editor.ts'
 import type { WorkingLine } from '../contract/markers.ts'
 import type { SearchQuery, SearchResult } from '../contract/search.ts'
-import { resolveInRoot } from './confine.ts'
+import { insideGit, resolveInRoot } from './confine.ts'
 import { previewType, readImage } from './image.ts'
 import { readLocalFile } from './local-file.ts'
 import { lineMarkers, uncommittedMarkers, workingLine, type LineMarkerProvider } from './markers.ts'
@@ -26,6 +26,7 @@ const HIDDEN = new Set(['.git', 'node_modules'])
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 const outside = () => new HttpError(403, 'path_outside', 'That path is outside the worktree.')
+const absolute = () => new HttpError(403, 'path_outside', 'Paths are relative to the worktree.')
 const notTextToSave = () => new HttpError(422, 'unsupported_text', 'This file is not UTF-8 text.')
 const notTextToOpen = () => new HttpError(422, 'unsupported_text', "This file is binary or not UTF-8 text, so the Editor won't open it.")
 
@@ -47,16 +48,18 @@ const missing = (error: unknown) => {
 
 const invalidName = (message: string) => new HttpError(400, 'invalid_name', message)
 const protectedPath = (message: string) => new HttpError(403, 'protected_path', message)
+const inGit = () => protectedPath("Gouda won't change anything in .git.")
 
 /** What a route that makes, renames or deletes may touch: a path of real names, short of the worktree itself and `.git`. */
 const entryPath = (path: unknown): string => {
   if (path === '') throw protectedPath("Gouda won't change the worktree's own folder.")
-  if (typeof path !== 'string') throw invalidName('Give it a name.')
+  if (typeof path !== 'string') throw invalidName('No path given.')
+  if (isAbsolute(path)) throw absolute()
   const names = path.split('/')
   if (names.includes('')) throw invalidName("A name can't be empty.")
   if (names.some((name) => name === '.' || name === '..')) throw invalidName("A name can't be . or ..")
   if (path.includes('\0')) throw invalidName("A name can't hold a NUL character.")
-  if (names.some((name) => name.toLowerCase() === '.git')) throw protectedPath("Gouda won't change anything in .git.")
+  if (names.some((name) => name.toLowerCase() === '.git')) throw inGit()
   return path
 }
 
@@ -71,17 +74,29 @@ const parentOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/
 
 const errnoOf = (error: unknown) => (error as NodeJS.ErrnoException).code
 
+/** The first thing on the way to `path`, under `root`, that isn't a folder. */
+const fileInTheWay = async (root: string, path: string) => {
+  const names = path.split('/')
+  for (let end = 1; end < names.length; end++) {
+    const at = names.slice(0, end).join('/')
+    const stats = await lstat(join(root, at)).catch(() => null)
+    if (!stats) return null
+    if (!stats.isDirectory()) return at
+  }
+  return null
+}
+
 /** A folder on the way to `path` can't be made. */
-const blocked = (path: string) => (error: unknown) => {
+const blocked = (root: string, path: string) => async (error: unknown) => {
   const code = errnoOf(error)
-  if (code === 'EEXIST' || code === 'ENOTDIR') throw new HttpError(409, 'exists', `There's a file where ${path} needs a folder.`)
-  throw error
+  if (code !== 'EEXIST' && code !== 'ENOTDIR') throw error
+  throw new HttpError(409, 'exists', `There's a file where a folder is needed: ${(await fileInTheWay(root, path)) ?? path}`)
 }
 
 /** `path` itself can't be made. */
-const taken = (path: string) => (error: unknown) => {
+const taken = (root: string, path: string) => (error: unknown) => {
   if (errnoOf(error) === 'EEXIST') throw new HttpError(409, 'exists', `${path} already exists.`)
-  return blocked(path)(error)
+  return blocked(root, path)(error)
 }
 
 const SEARCH_STATUS = { invalid_query: 400, cancelled: 409, timeout: 504, search_failed: 500 } as const
@@ -107,6 +122,7 @@ export function editorPlugin(options: EditorPluginOptions = {}): ServerPlugin {
       const confine = (id: string, path: string | undefined) => {
         const worktree = ctx.worktrees.get(id)
         if (!existsSync(worktree.path)) throw new HttpError(404, 'worktree_missing', "Can't find this worktree's files.")
+        if (path && isAbsolute(path)) throw absolute()
         const abs = resolveInRoot(worktree.path, path ?? '')
         if (!abs) throw outside()
         return { worktree, abs }
@@ -115,9 +131,17 @@ export function editorPlugin(options: EditorPluginOptions = {}): ServerPlugin {
         const worktree = ctx.worktrees.get(id)
         if (worktree.archivedAt != null || worktree.provisioning) throw conflict('worktree_unavailable', 'That worktree is archived or still being created.')
       }
-      const writable = (id: string, path: unknown) => {
+      /**
+       * An entry a route makes, renames or deletes. Its folder is confined rather than the entry, so a
+       * symlink is changed itself wherever it leads, and a folder that's really `.git` is refused.
+       */
+      const entryAt = (id: string, wanted: unknown) => {
         changeable(id)
-        return confine(id, entryPath(path))
+        const path = entryPath(wanted)
+        const parent = parentOf(path)
+        const { worktree, abs: dir } = confine(id, parent)
+        if (insideGit(worktree.path, dir)) throw inGit()
+        return { worktree, path, parent, dir, abs: join(dir, basename(path)) }
       }
       const trash = options.trash ?? systemTrash
 
@@ -201,40 +225,42 @@ export function editorPlugin(options: EditorPluginOptions = {}): ServerPlugin {
           throw badRequest('invalid_write', 'A write needs a path and its content.')
         }
         const { worktree, abs } = confine(c.req.param('id'), body.path)
+        if (insideGit(worktree.path, abs)) throw inGit()
         if (body.content.includes('\0') || !body.content.isWellFormed()) throw notTextToSave()
-        await writeFile(abs, body.content, 'utf8').catch((error) => {
+        // Opened for update so a write never creates the file: a save that lands after a delete or rename leaves it gone.
+        const file = await open(abs, 'r+').catch((error) => {
           throw missing(error) ? notFound('File') : error
         })
+        try {
+          await file.truncate(0)
+          await file.writeFile(body.content, 'utf8')
+        } finally {
+          await file.close()
+        }
         void ctx.gitStatus.refresh(worktree, { force: true })
         return c.json({ revision: createHash('sha256').update(body.content, 'utf8').digest('hex') } satisfies EditorSaved)
       })
 
-      const create = async (id: string, wanted: unknown, make: (abs: string, path: string) => Promise<unknown>) => {
-        const { worktree, abs } = writable(id, wanted)
-        const path = relative(worktree.path, abs)
-        await mkdir(dirname(abs), { recursive: true }).catch(blocked(path))
-        await make(abs, path)
+      const create = async (id: string, wanted: unknown, make: (abs: string, fail: (error: unknown) => Promise<never>) => Promise<unknown>) => {
+        const { worktree, path, dir, abs } = entryAt(id, wanted)
+        await mkdir(dir, { recursive: true }).catch(blocked(worktree.path, path))
+        await make(abs, taken(worktree.path, path))
         void ctx.gitStatus.refresh(worktree, { force: true })
         return { path } satisfies EditorCreated
       }
 
       app.post('/v1/worktrees/:id/editor/file', async (c) => {
         const body = (await c.req.json().catch(() => null)) as Partial<EditorCreate> | null
-        return c.json(await create(c.req.param('id'), body?.path, (abs, path) => writeFile(abs, '', { flag: 'wx' }).catch(taken(path))), 201)
+        return c.json(await create(c.req.param('id'), body?.path, (abs, fail) => writeFile(abs, '', { flag: 'wx' }).catch(fail)), 201)
       })
 
       app.post('/v1/worktrees/:id/editor/folder', async (c) => {
         const body = (await c.req.json().catch(() => null)) as Partial<EditorCreate> | null
-        return c.json(await create(c.req.param('id'), body?.path, (abs, path) => mkdir(abs).catch(taken(path))), 201)
+        return c.json(await create(c.req.param('id'), body?.path, (abs, fail) => mkdir(abs).catch(fail)), 201)
       })
 
       app.delete('/v1/worktrees/:id/editor/entry', async (c) => {
-        const id = c.req.param('id')
-        changeable(id)
-        const path = entryPath(c.req.query('path'))
-        // Its folder is confined rather than the path, so a symlink goes to the Trash itself, wherever it leads.
-        const { worktree, abs: dir } = confine(id, dirname(path) === '.' ? '' : dirname(path))
-        const abs = join(dir, basename(path))
+        const { worktree, path, abs } = entryAt(c.req.param('id'), c.req.query('path'))
         await lstat(abs).catch((error) => {
           throw missing(error) ? notFound('File') : error
         })
@@ -245,16 +271,10 @@ export function editorPlugin(options: EditorPluginOptions = {}): ServerPlugin {
         return c.body(null, 204)
       })
 
-      // The folder is confined rather than the entry, so a symlink is renamed itself wherever it points.
       app.post('/v1/worktrees/:id/editor/rename', async (c) => {
-        const id = c.req.param('id')
         const body = (await c.req.json().catch(() => null)) as Partial<EditorRename> | null
-        const path = entryPath(body?.path)
         const name = newName(body?.name)
-        changeable(id)
-        const parent = parentOf(path)
-        const { worktree, abs: dir } = confine(id, parent)
-        const from = join(dir, basename(path))
+        const { worktree, parent, dir, abs: from } = entryAt(c.req.param('id'), body?.path)
         const to = join(dir, name)
         const source = await lstat(from).catch((error) => {
           throw missing(error) ? notFound('File or folder') : error
