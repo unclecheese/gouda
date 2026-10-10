@@ -4,7 +4,7 @@ import { ConfirmButton, EmptyState, IconButton, Label, Spinner } from '@gouda/ui
 import type { ChangedFile, FileStatus } from '../contract/changes.ts'
 import type { ChangesApi } from './api.ts'
 import { BranchBar } from './BranchBar.tsx'
-import { BusyConfirm, isBusy } from './busy.tsx'
+import { BusyConfirm, createBusyHold } from './busy.tsx'
 import { CommitBox, type CommitRequest } from './CommitBox.tsx'
 import { DiffLines } from './DiffLines.tsx'
 import { diffLines, sections, splitPath, statusLetter, type Entry, type Side } from './model.ts'
@@ -19,7 +19,7 @@ export function ChangesView(props: {
   worktreeId: string
   git?: GitStatus
   /** The project's default branch, which Rebase on <default> rebases onto. */
-  defaultBranch?: string
+  defaultBranch: string
   /** Further actions on the branch bar, before its remote actions. */
   branchActions?: JSX.Element
   onError(error: unknown): void
@@ -33,10 +33,12 @@ export function ChangesView(props: {
   const [selected, setSelected] = createSignal<Selection | null>(null)
   const [diff, setDiff] = createSignal<string | null>(null)
   const [busy, setBusy] = createSignal(false)
-  const [held, setHeld] = createSignal<{ message: string; retry(): void } | null>(null)
+  const held = createBusyHold()
   const base = () => `/v1/worktrees/${props.worktreeId}/changes`
   const grouped = createMemo(() => sections(files() ?? []))
   const conflicted = createMemo(() => (files() ?? []).filter((file) => file.unstaged === 'conflicted').map((file) => file.path))
+  // Discarding mid-rebase or mid-merge would leave the operation stranded, so it waits until that's done.
+  const discardable = () => !props.git?.operation
 
   const load = async () => {
     try {
@@ -67,7 +69,7 @@ export function ChangesView(props: {
   createEffect(on(() => props.worktreeId, () => {
     setFiles(null)
     setSelected(null)
-    setHeld(null)
+    held.clear()
     void load()
   }))
   createEffect(on(selected, () => void loadDiff(), { defer: true }))
@@ -96,20 +98,13 @@ export function ChangesView(props: {
 
   // Asks again, naming what's working in the worktree, before sending it with `force`.
   const discard = (route: 'discard' | 'discard-all', body?: { paths: string[]; from?: string }) => {
-    setHeld(null)
-    const send = (force: boolean) =>
+    held.clear()
+    const send = (force: boolean): Promise<void> =>
       act(async () => {
         try {
           await props.api.post(`${base()}/${route}`, force ? { ...body, force: true } : body)
         } catch (error) {
-          if (!isBusy(error)) throw error
-          setHeld({
-            message: error.message,
-            retry: () => {
-              setHeld(null)
-              void send(true)
-            },
-          })
+          if (!held.hold(error, 'Discard', () => void send(true))) throw error
         }
       })
     void send(false)
@@ -156,9 +151,7 @@ export function ChangesView(props: {
           />
         )}
       </Show>
-      <Show when={held()}>
-        {(pending) => <BusyConfirm message={pending().message} verb="Discard" onConfirm={() => pending().retry()} onCancel={() => setHeld(null)} />}
-      </Show>
+      <BusyConfirm hold={held} />
       <div class="changes-body">
         <Show when={files()} fallback={<div class="changes-loading"><Spinner /></div>}>
           {(list) => (
@@ -190,7 +183,7 @@ export function ChangesView(props: {
                                   busy={busy()}
                                   onSelect={() => setSelected({ path: entry.file.path, side })}
                                   onToggle={() => void toggle(entry, side)}
-                                  onDiscard={() => discardFile(entry.file)}
+                                  onDiscard={discardable() ? () => discardFile(entry.file) : undefined}
                                 />
                               )}
                             </For>
@@ -198,11 +191,13 @@ export function ChangesView(props: {
                         </Show>
                       )}
                     </For>
-                    <div class="changes-discard-all">
-                      <ConfirmButton variant="quiet" icon="undo" confirmLabel="Discard all changes?" disabled={busy()} onConfirm={() => discard('discard-all')}>
-                        Discard all
-                      </ConfirmButton>
-                    </div>
+                    <Show when={discardable()}>
+                      <div class="changes-discard-all">
+                        <ConfirmButton variant="quiet" icon="undo" confirmLabel="Discard all changes?" disabled={busy()} onConfirm={() => discard('discard-all')}>
+                          Discard all
+                        </ConfirmButton>
+                      </div>
+                    </Show>
                   </div>
                 </Show>
                 <CommitBox
@@ -237,7 +232,7 @@ export function ChangesView(props: {
   )
 }
 
-function FileRow(props: { entry: Entry; side: Side; selected: boolean; busy: boolean; onSelect(): void; onToggle(): void; onDiscard(): void }) {
+function FileRow(props: { entry: Entry; side: Side; selected: boolean; busy: boolean; onSelect(): void; onToggle(): void; onDiscard?(): void }) {
   const parts = () => splitPath(props.entry.file.path)
   // Staging a conflicted file is how git hears it's resolved.
   const conflicted = () => props.entry.status === 'conflicted'
@@ -254,9 +249,13 @@ function FileRow(props: { entry: Entry; side: Side; selected: boolean; busy: boo
           <Show when={props.entry.file.deletions}><span class="del">−{props.entry.file.deletions}</span></Show>
         </span>
       </Show>
-      <span class="changes-discard" onClick={(e) => e.stopPropagation()}>
-        <ConfirmButton variant="quiet" icon="undo" title="Discard" confirmLabel="Discard?" disabled={props.busy} onConfirm={() => props.onDiscard()} />
-      </span>
+      <Show when={props.onDiscard}>
+        {(onDiscard) => (
+          <span class="changes-discard" onClick={(e) => e.stopPropagation()}>
+            <ConfirmButton variant="quiet" icon="undo" title="Discard" confirmLabel="Discard?" disabled={props.busy} onConfirm={() => onDiscard()()} />
+          </span>
+        )}
+      </Show>
       <IconButton
         icon={conflicted() ? 'check' : props.side === 'staged' ? 'minus' : 'plus'}
         title={conflicted() ? 'Mark resolved' : props.side === 'staged' ? 'Unstage' : 'Stage'}

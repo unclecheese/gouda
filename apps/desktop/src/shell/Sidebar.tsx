@@ -1,5 +1,5 @@
 import { createMemo, For, Show } from 'solid-js'
-import type { Project, SidebarGroup, Worktree } from '@gouda/protocol/domain.ts'
+import { GIT_OPERATION_LABELS, type Project, type SidebarGroup, type Worktree } from '@gouda/protocol/domain.ts'
 import { GROUP_ORDER, GROUP_TITLE, groupOf } from '@gouda/core/grouping.ts'
 import { ComingSoon, EmptyState, IconButton, Button, SegmentedControl, StateDot, StateTag, Icon } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
@@ -128,7 +128,7 @@ function WorktreeRow(props: { worktree: Worktree; group: SidebarGroup; onContext
             <span class="g-tag wt-origin" title="Made by a workflow’s schedule">scheduled</span>
           </Show>
           <Show when={app.data.git[props.worktree.id]?.operation}>
-            {(operation) => <span class="g-tag wt-operation" title={`A ${operation()} is in progress`}>{operation() === 'rebase' ? 'rebasing' : 'merging'}</span>}
+            {(operation) => <span class="g-tag wt-operation" title={`A ${operation()} is in progress`}>{GIT_OPERATION_LABELS[operation()].tag}</span>}
           </Show>
           <span class="wt-meta" data-error={provisioning()?.status === 'failed' ? '' : undefined}>{meta()}</span>
         </span>

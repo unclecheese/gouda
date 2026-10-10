@@ -17,7 +17,7 @@ const MESSAGES: Record<Exclude<GitFailureCode, 'git_failed' | 'timeout' | 'rebas
 
 function message(failure: GitFailure): string {
   if (failure.code === 'git_failed') return failure.stderr.trim().slice(0, STDERR_LIMIT)
-  if (failure.code === 'rebase_dirty') return `Commit or discard your changes first, then ${failure.detail.then ?? 'rebase'}.`
+  if (failure.code === 'rebase_dirty') return `Commit or discard your changes first, then ${failure.detail.next ?? 'rebase'}.`
   if (failure.code === 'operation_in_progress') return operationInProgress(failure.detail.operation ?? 'rebase')
   if (failure.code === 'timeout') {
     return failure.network ? "The remote didn't answer in time. Check your connection and git credentials, then try again." : "Git didn't finish in time, so it was stopped."

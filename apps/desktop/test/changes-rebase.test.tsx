@@ -148,6 +148,29 @@ test('a Continue git refuses shows why in the banner', async () => {
   expect((await screen.findByRole('alert')).textContent).toBe(message)
 })
 
+test('a Continue refused for an empty commit offers Skip, which skips it', async () => {
+  const message = 'Resolving the conflict left this commit with no changes. Skip it to carry on with the rest.'
+  const { calls } = setup([], { operation: 'rebase', conflicted: 0 }, {
+    [`POST ${base}/continue`]: new ApiError(409, 'rebase_empty', message),
+    [`POST ${base}/skip`]: { status: clean },
+  })
+  expect(screen.queryByRole('button', { name: 'Skip' })).toBeNull()
+  fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
+  expect((await screen.findByRole('alert')).textContent).toBe(message)
+
+  const skip = screen.getByRole('button', { name: 'Skip' }) as HTMLButtonElement
+  expect(skip.title).toBe('git rebase --skip')
+  fireEvent.click(skip)
+  await waitFor(() => expect(posts(calls, 'skip')).toHaveLength(1))
+})
+
+test('discarding is hidden while a rebase is in progress', async () => {
+  setup([conflictedFile, { path: 'b.txt', staged: null, unstaged: 'modified', additions: 1, deletions: 0 }], rebasing)
+  await screen.findByText('b.txt')
+  expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Discard all' })).toBeNull()
+})
+
 test('Abort arms first, then aborts', async () => {
   const { calls } = setup([conflictedFile], rebasing, { [`POST ${base}/abort`]: { status: clean } })
   const abort = await screen.findByRole('button', { name: 'Abort' })

@@ -30,7 +30,7 @@ export type GitFailureCode =
   | 'git_failed'
 
 /** What a failure's message names: the operation in progress, or what to do once the tree is clean. */
-export type GitFailureDetail = { operation?: GitOperation; then?: 'pull' | 'rebase' }
+export type GitFailureDetail = { operation?: GitOperation; next?: 'pull' | 'rebase' }
 
 export class GitFailure extends Error {
   readonly code: GitFailureCode
@@ -226,8 +226,8 @@ export class GitChanges {
     if (operation) throw new GitFailure('operation_in_progress', '', false, { operation })
   }
 
-  async #refuseDirty(root: string, then: 'pull' | 'rebase'): Promise<void> {
-    if ((await this.#git(root, ['status', '--porcelain', '--untracked-files=no'])).stdout.trim()) throw new GitFailure('rebase_dirty', '', false, { then })
+  async #refuseDirty(root: string, next: 'pull' | 'rebase'): Promise<void> {
+    if ((await this.#git(root, ['status', '--porcelain', '--untracked-files=no'])).stdout.trim()) throw new GitFailure('rebase_dirty', '', false, { next })
   }
 
   async #conflicted(root: string): Promise<number> {

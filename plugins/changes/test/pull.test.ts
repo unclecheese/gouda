@@ -52,7 +52,8 @@ test('fetch brings in what origin has, so the branch reads as behind', async () 
 test('a fetch that brings nothing new publishes no status, so the editor has nothing to reload', async () => {
   const origin = await bareRepo()
   const { worktree } = await setup(origin)
-  await status(worktree.id)
+  await fetchOrigin(worktree.id)
+  await new Promise((resolve) => setTimeout(resolve, 300))
   const events = await svc.events()
 
   expect((await fetchOrigin(worktree.id)).status).toBe(200)

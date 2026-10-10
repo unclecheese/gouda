@@ -24,7 +24,7 @@ function setup(files: unknown[], routes: Record<string, unknown> = {}, wrap: (ap
   })
   const onCommitted = vi.fn()
   const mount = () => render(() => (
-    <ChangesView api={wrap(fake.api)} worktreeId="w1" onError={(e) => { throw e }} onCommitted={onCommitted} />
+    <ChangesView api={wrap(fake.api)} worktreeId="w1" defaultBranch="main" onError={(e) => { throw e }} onCommitted={onCommitted} />
   ))
   mount()
   return { ...fake, onCommitted, mount }
