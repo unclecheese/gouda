@@ -1,5 +1,5 @@
 import type { ChecksSettled, PrLinked } from '@gouda/plugin-github/contract.ts'
-import type { Worktree, WorktreeCreated } from '@gouda/protocol/domain.ts'
+import type { Project, Worktree, WorktreeCreated } from '@gouda/protocol/domain.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
 import type { JsonValue, LoadedWorkflow, WorkflowListing, WorkflowScheduleState, WorkflowTrigger, WorkflowTriggerOn, WorkflowTriggers, WorkflowTriggersChanged } from '../../contract.ts'
@@ -39,8 +39,10 @@ export type TriggerServiceOptions = {
   listing(path: string): WorkflowListing
   /** Why each of a workflow's steps, and its child workflows' steps, can't run on this service. */
   unavailable(workflow: LoadedWorkflow, graph: WorkflowGraph): string[]
-  /** Where a schedule trigger stands. `on` says whether it's switched on in a project that isn't paused. */
-  schedule?(key: ScheduleKey, trigger: WorkflowTrigger, on: boolean): WorkflowScheduleState | undefined
+  /** The workflows schedules run from: those the project's default branch has committed, with the personal ones. */
+  scheduled?(project: Project): Promise<WorkflowListing>
+  /** Where a schedule trigger stands. `on` says whether it's switched on in a project that isn't paused, and `onDefaultBranch` whether the default branch has it. */
+  schedule?(key: ScheduleKey, trigger: WorkflowTrigger, on: boolean, onDefaultBranch: boolean): WorkflowScheduleState | undefined
 }
 
 /**
@@ -173,12 +175,19 @@ export class TriggerService {
     }
   }
 
-  /** The worktree's workflows' triggers, with the project's switches, why any workflow can't run, and where each schedule stands. */
-  triggers(worktree: Worktree): WorkflowTriggers {
-    const { store, listing, unavailable, schedule } = this.#options
+  /**
+   * The worktree's workflows' triggers, with the project's switches, why any workflow can't run, and where
+   * each schedule stands. A schedule the default branch doesn't have won't run, so it has no next time.
+   */
+  async triggers(worktree: Worktree): Promise<WorkflowTriggers> {
+    const { ctx, store, listing, unavailable, scheduled, schedule } = this.#options
+    const project = ctx.projects.get(worktree.projectId)
+    const loaded = listing(worktree.path)
+    const committed = loaded.workflows.some((workflow) => workflow.triggers?.some((trigger) => trigger.on === 'schedule')) ? await scheduled?.(project) : undefined
+    const onDefaultBranch = (workflowId: string, id: string) => committed?.workflows.some((workflow) =>
+      workflow.id === workflowId && workflow.triggers?.some((trigger) => trigger.on === 'schedule' && triggerId(trigger) === id)) ?? false
     const enabled = store.enabled(worktree.projectId)
     const paused = store.paused(worktree.projectId)
-    const loaded = listing(worktree.path)
     return {
       paused,
       triggers: loaded.workflows.flatMap((workflow) => {
@@ -186,7 +195,9 @@ export class TriggerService {
         return (workflow.triggers ?? []).map((trigger) => {
           const id = triggerId(trigger)
           const on = enabled.has(triggerKey(workflow.id, id))
-          const standing = trigger.on === 'schedule' ? schedule?.({ projectId: worktree.projectId, workflowId: workflow.id, triggerId: id }, trigger, on && !paused) : undefined
+          const standing = trigger.on === 'schedule'
+            ? schedule?.({ projectId: worktree.projectId, workflowId: workflow.id, triggerId: id }, trigger, on && !paused, onDefaultBranch(workflow.id, id))
+            : undefined
           return {
             workflowId: workflow.id,
             triggerId: id,

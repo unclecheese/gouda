@@ -454,9 +454,15 @@ export type ScheduleSlot = { subject: string; outcome: ScheduleOutcome; runId: s
 export type WorkflowScheduleState = {
   cadence: string
   timezone: string
-  /** Null while it's switched off or its project is paused, and until the scheduler has counted from when it went on. */
+  /**
+   * Null while it's switched off, its project is paused or the default branch doesn't have it, and until
+   * the scheduler has counted from when it went on.
+   */
   nextDueAt: number | null
   last: ScheduleSlot | null
+  /** Whether the project's default branch has this schedule. Schedules run from there, so one it lacks won't run. */
+  onDefaultBranch: boolean
+  defaultBranch: string
 }
 /** `GET /v1/worktrees/:id/workflow-triggers/history`: a schedule's slots, newest first, each with the worktree its run is in while that run is kept. */
 export type WorkflowScheduleHistory = { slots: (ScheduleSlot & { worktreeId: string | null })[] }

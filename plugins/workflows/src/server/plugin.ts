@@ -3,9 +3,9 @@ import type { AgentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
 import type { ChecksSettled } from '@gouda/plugin-github/contract.ts'
 import { claudeGenerator, type ClaudeGenerator } from '@gouda/server/claude.ts'
 import type { ServerPlugin, ServiceContext } from '@gouda/server/service.ts'
-import type { StepKindContribution } from '../contract.ts'
+import type { LoadedWorkflow, StepKindContribution } from '../contract.ts'
 import { DraftStore } from './drafts.ts'
-import { loadWorkflowFiles } from './files.ts'
+import { loadCommittedWorkflows, loadWorkflowFiles } from './files.ts'
 import { builtinStepKinds, registerStepKind, unavailableSteps, validationCatalog } from './kinds.ts'
 import { runActionRoutes } from './run-actions.ts'
 import { workflowRoutes } from './routes.ts'
@@ -19,7 +19,7 @@ import { decideStep } from './steps/decide.ts'
 import { humanGate } from './steps/gate.ts'
 import { ifStep } from './steps/if.ts'
 import { policyStep, type ChecksSettledListener, type ChecksSource } from './steps/policy.ts'
-import { WorkflowStore } from './store.ts'
+import { WorkflowStore, type WorkflowGraph } from './store.ts'
 import { triggerRoutes } from './triggers/routes.ts'
 import { Scheduler } from './triggers/scheduler.ts'
 import { TriggerService, type ChecksWatch } from './triggers/service.ts'
@@ -91,12 +91,14 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
       const home = options.home ?? homedir()
       const triggerStore = new TriggerStore(ctx.dataDir)
       const drafts = new DraftStore(ctx.dataDir)
+      const listing = (path: string) => loadWorkflowFiles(path, home, validationCatalog(kinds))
+      const unavailable = (workflow: LoadedWorkflow, graph: WorkflowGraph) => unavailableSteps(workflow, kinds, graph)
       const scheduler = new Scheduler({
         ctx,
         store: triggerStore,
         runner,
-        listing: (path) => loadWorkflowFiles(path, home, validationCatalog(kinds)),
-        unavailable: (workflow, graph) => unavailableSteps(workflow, kinds, graph),
+        committed: (project, ref) => loadCommittedWorkflows(ctx.git, project.repoPath, ref, home, validationCatalog(kinds)),
+        unavailable,
         now: options.now,
         tickMs: options.scheduleTickMs,
       })
@@ -105,9 +107,10 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
         store: triggerStore,
         runner,
         checks: options.github,
-        listing: (path) => loadWorkflowFiles(path, home, validationCatalog(kinds)),
-        unavailable: (workflow, graph) => unavailableSteps(workflow, kinds, graph),
-        schedule: (key, trigger, on) => scheduler.standing(key, trigger, on),
+        listing,
+        unavailable,
+        scheduled: (project) => scheduler.listing(project),
+        schedule: (key, trigger, on, onDefaultBranch) => scheduler.standing(key, trigger, on, onDefaultBranch),
       })
       const stopTriggers = triggers.listen()
       let stopScheduler = () => {}

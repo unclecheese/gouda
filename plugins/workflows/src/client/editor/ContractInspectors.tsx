@@ -14,6 +14,7 @@ import {
   parseDaily,
   SCHEDULE_KEYS,
   systemTimezone,
+  timeInWords,
   triggerCadence,
   triggerTimezone,
   WEEKDAY_NAMES,
@@ -119,7 +120,7 @@ function SchedulePicker(props: { trigger: WorkflowTrigger; fold: string; onChang
   const weekly = () => /^(\S*) ?(.*)$/.exec(props.trigger.weekly ?? '')!
   const time = () => {
     const read = parseDaily(repeats() === 'weekly' ? weekly()[2] : props.trigger.daily)
-    return read ? `${String(read.hour).padStart(2, '0')}:${String(read.minute).padStart(2, '0')}` : ''
+    return read ? timeInWords(read) : ''
   }
   const day = () => weekly()[1]!.toLowerCase() || 'mon'
   const every = () => everyParts(props.trigger.every)
