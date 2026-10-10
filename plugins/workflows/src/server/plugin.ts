@@ -91,15 +91,6 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
       const home = options.home ?? homedir()
       const triggerStore = new TriggerStore(ctx.dataDir)
       const drafts = new DraftStore(ctx.dataDir)
-      const triggers = new TriggerService({
-        ctx,
-        store: triggerStore,
-        runner,
-        checks: options.github,
-        listing: (path) => loadWorkflowFiles(path, home, validationCatalog(kinds)),
-        unavailable: (workflow, graph) => unavailableSteps(workflow, kinds, graph),
-      })
-      const stopTriggers = triggers.listen()
       const scheduler = new Scheduler({
         ctx,
         store: triggerStore,
@@ -109,6 +100,16 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
         now: options.now,
         tickMs: options.scheduleTickMs,
       })
+      const triggers = new TriggerService({
+        ctx,
+        store: triggerStore,
+        runner,
+        checks: options.github,
+        listing: (path) => loadWorkflowFiles(path, home, validationCatalog(kinds)),
+        unavailable: (workflow, graph) => unavailableSteps(workflow, kinds, graph),
+        schedule: (key, trigger, on) => scheduler.standing(key, trigger, on),
+      })
+      const stopTriggers = triggers.listen()
       let stopScheduler = () => {}
       ctx.onClose(() => {
         stopTriggers()
@@ -125,7 +126,7 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
       })
       workflowRoutes(ctx, { kinds, runner, drafts, home, claude: options.claude ?? claudeGenerator(ctx.env, () => ctx.settings.get().claudePath) })
       runActionRoutes(ctx, runner)
-      triggerRoutes(ctx, { triggers, store: triggerStore })
+      triggerRoutes(ctx, { triggers, store: triggerStore, scheduler })
       // After every plugin listed before this one has started, so a contributed kind's handler is ready to run.
       void runner.reconcile()
       stopScheduler = scheduler.start()

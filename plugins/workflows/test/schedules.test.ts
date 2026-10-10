@@ -1,9 +1,10 @@
+import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import { waitFor } from '@gouda/server/test/helpers.ts'
 import { git } from '@gouda/server/test/repos.ts'
-import type { WorkflowNotice, WorkflowRun, WorkflowTriggers } from '../src/contract.ts'
+import type { RunScheduleNowResult, WorkflowNotice, WorkflowRun, WorkflowScheduleHistory, WorkflowTriggers } from '../src/contract.ts'
 import { TriggerStore, type ScheduleKey } from '../src/server/triggers/store.ts'
 import { boot, scripted, tempFolder } from './support.ts'
 
@@ -32,7 +33,16 @@ timezone = "UTC"
 with = { due = { event = "/schedule/dueAt" }, catch_up = { event = "/schedule/catchUp" } }
 ${scripted('work', step)}`
 
-type SetupOptions = { cadence?: string; step?: string; dataDir?: string; home?: string; at?: number; worktree?: Worktree }
+type SetupOptions = {
+  cadence?: string
+  step?: string
+  dataDir?: string
+  home?: string
+  at?: number
+  worktree?: Worktree
+  /** What a `test:work` step does in its worktree's folder. */
+  work?: (path: string) => void
+}
 
 /**
  * A service whose clock stands still until a test moves it, with the scheduled workflow in its home
@@ -41,7 +51,23 @@ type SetupOptions = { cadence?: string; step?: string; dataDir?: string; home?: 
 async function setup(options: SetupOptions = {}) {
   const clock = { now: options.at ?? MONDAY_8AM }
   const dataDir = options.dataDir ?? tempFolder('gouda-schedules-')
-  const booted = await boot({ dataDir, home: options.home, options: { now: () => clock.now, scheduleTickMs: 25 } })
+  let folderOf = (_worktreeId: string): Promise<string> => Promise.reject(new Error('not booted'))
+  const booted = await boot({
+    dataDir,
+    home: options.home,
+    options: { now: () => clock.now, scheduleTickMs: 25 },
+    plugins: (workflows) => {
+      workflows.register('test:work', {
+        describe: { label: 'Work', description: 'Works in its worktree.', icon: 'check', fields: [], output: { description: 'Nothing.' } },
+        handler: async (ctx) => {
+          options.work?.(await folderOf(ctx.worktreeId))
+          return { status: 'done', result: '' }
+        },
+      })
+      return []
+    },
+  })
+  folderOf = async (worktreeId) => ((await booted.svc.get('/v1/worktrees')).body as Worktree[]).find((worktree) => worktree.id === worktreeId)!.path
   const { svc, home, write } = booted
   const worktree = options.worktree ?? booted.worktree
   write('nightly', scheduled(options.cadence ?? 'daily = "09:00"', options.step), home)
@@ -72,6 +98,17 @@ async function setup(options: SetupOptions = {}) {
     },
     worktrees: async () => (await svc.get(`/v1/worktrees?projectId=${worktree.projectId}`)).body as Worktree[],
     dataDir,
+    /** The schedule as the triggers listing has it. */
+    listed: async () => (await listed())[0]!,
+    /** Reads the schedule's history through its route. */
+    async history() {
+      const query = new URLSearchParams({ workflowId: 'user:nightly', triggerId: (await listed())[0]!.triggerId })
+      return svc.get(`${triggers}/history?${query}`)
+    },
+    /** Asks to run the schedule now. */
+    async runNow(ignoreLive?: boolean) {
+      return svc.post(`${triggers}/run-now`, { workflowId: 'user:nightly', triggerId: (await listed())[0]!.triggerId, ...(ignoreLive ? { ignoreLive } : {}) })
+    },
     /** The schedule's slots as its ledger keeps them, newest first. */
     slots: () => kept((store, key) => store.slots(key)),
   }
@@ -110,7 +147,7 @@ test('a due slot makes a worktree off the default branch, named for the slot and
   const made = (await t.worktrees()).find((worktree) => worktree.id === run!.worktreeId)!
   expect(made).toMatchObject({ name: 'nightly-20261012-0900', branch: 'nightly-20261012-0900', isPrimary: false, provisioning: null })
   expect(made.origin).toMatchObject({ kind: 'schedule', workflowId: 'user:nightly', slot: '2026-10-12T09:00:00.000Z', base: 'main' })
-  expect(git(made.path, 'rev-parse', 'HEAD')).toBe(git(t.worktree.path, 'rev-parse', 'main'))
+  expect(git(t.worktree.path, 'rev-parse', made.branch)).toBe(git(t.worktree.path, 'rev-parse', 'main'))
   const notice = await events.next((m) => m.channel === 'workflows:notice' && (m.payload as WorkflowNotice).kind === 'triggered')
   expect(notice.payload).toEqual({ worktreeId: made.id, runId: run!.id, kind: 'triggered', message: 'Nightly started: Every day at 09:00' })
   events.close()
@@ -140,7 +177,7 @@ test('a scheduled worktree is cut from origin’s default branch, fetched first,
   const [run] = await t.at(MONDAY_8AM + HOUR, 1)
   const made = (await t.worktrees()).find((worktree) => worktree.id === run!.worktreeId)!
   expect(made).toMatchObject({ branch: 'nightly-20261012-0900-2', origin: { base: 'origin/main' } })
-  expect(git(made.path, 'log', '-1', '--format=%s')).toBe('theirs')
+  expect(git(t.worktree.path, 'log', '-1', '--format=%s', made.branch)).toBe('theirs')
 })
 
 test('each slot runs at most once, across a restart on the same data', async () => {
@@ -264,4 +301,105 @@ test('the ledger keeps a schedule’s last 20 slots', async () => {
   const slots = await t.slots()
   expect(slots).toHaveLength(20)
   expect(slots.at(-1)!.subject).toBe(new Date(MONDAY_8AM + 3 * 15 * MINUTE).toISOString())
+})
+
+test('the triggers listing says a schedule’s cadence and zone, when it next runs while it’s on, and its last slot', async () => {
+  const t = await setup()
+  expect((await t.listed()).schedule).toEqual({ cadence: 'Every day at 09:00', timezone: 'UTC', nextDueAt: null, last: null })
+
+  await t.switch(true)
+  expect((await t.listed()).schedule).toMatchObject({ nextDueAt: MONDAY_8AM + HOUR, last: null })
+
+  const [run] = await t.at(MONDAY_8AM + HOUR, 1)
+  await t.settled(run!.id)
+  expect((await t.listed()).schedule).toMatchObject({
+    nextDueAt: MONDAY_8AM + DAY + HOUR,
+    last: { subject: '2026-10-12T09:00:00.000Z', outcome: 'started', runId: run!.id, reason: null },
+  })
+
+  await t.pause(true)
+  expect((await t.listed()).schedule).toMatchObject({ nextDueAt: null, last: { runId: run!.id } })
+  await t.pause(false)
+  await t.switch(false)
+  expect((await t.listed()).schedule!.nextDueAt).toBeNull()
+})
+
+test('a schedule’s history lists its slots, newest first, with the worktree each started run is in', async () => {
+  const t = await setup({ cadence: 'every = "15m"', step: 'hang = true' })
+  await t.switch(true)
+  const [run] = await t.at(MONDAY_8AM + 15 * MINUTE, 1)
+  await t.until(run!.id, (detail) => detail.steps[0]!.status === 'running')
+  t.clock.now = MONDAY_8AM + 30 * MINUTE
+  await waitFor(async () => (await t.slots()).length === 2)
+
+  const res = await t.history()
+  expect(res.status).toBe(200)
+  expect((res.body as WorkflowScheduleHistory).slots).toMatchObject([
+    { subject: '2026-10-12T08:30:00.000Z', outcome: 'skipped', runId: null, worktreeId: null, reason: 'the last scheduled run is still going.' },
+    { subject: '2026-10-12T08:15:00.000Z', outcome: 'started', runId: run!.id, worktreeId: run!.worktreeId, reason: null },
+  ])
+
+  const unknown = await t.svc.get(`/v1/worktrees/${t.worktree.id}/workflow-triggers/history?workflowId=user:nightly&triggerId=nope`)
+  expect(unknown.status).toBe(404)
+  await t.svc.post(`/v1/workflow-runs/${run!.id}/cancel`)
+  await t.settled(run!.id)
+})
+
+test('Run now runs a schedule straight away, asking first while its last run is still going', async () => {
+  const t = await setup({ step: 'hang = true' })
+  const res = await t.runNow()
+  expect(res.status).toBe(202)
+  const { subject } = res.body as RunScheduleNowResult
+  expect(subject).toMatch(/^manual:[0-9a-f-]{36}$/)
+  const [run] = await t.at(MONDAY_8AM, 1)
+  expect(run!.trigger).toMatchObject({ on: 'schedule', cause: 'Every day at 09:00', event: { schedule: { dueAt: '2026-10-12T08:00:00.000Z', catchUp: false } } })
+  await t.until(run!.id, (detail) => detail.steps[0]!.status === 'running')
+  expect(await t.slots()).toMatchObject([{ subject, outcome: 'started', runId: run!.id }])
+
+  const refused = await t.runNow()
+  expect(refused.status).toBe(409)
+  expect(refused.body).toMatchObject({ error: 'schedule_running', message: 'The last scheduled run is still going.' })
+  expect(await t.slots()).toHaveLength(1)
+
+  const confirmed = await t.runNow(true)
+  expect(confirmed.status).toBe(202)
+  const [, second] = await t.at(MONDAY_8AM, 2)
+  expect(second!.id).not.toBe(run!.id)
+  expect(await t.slots()).toMatchObject([{ subject: (confirmed.body as RunScheduleNowResult).subject, outcome: 'started' }, { subject }])
+
+  const unknown = await t.svc.post(`/v1/worktrees/${t.worktree.id}/workflow-triggers/run-now`, { workflowId: 'user:nightly', triggerId: 'nope' })
+  expect(unknown.status).toBe(404)
+  const invalid = await t.svc.post(`/v1/worktrees/${t.worktree.id}/workflow-triggers/run-now`, {})
+  expect(invalid.status).toBe(400)
+  for (const each of [run!, second!]) await t.svc.post(`/v1/workflow-runs/${each.id}/cancel`)
+})
+
+test('a scheduled run that finishes done with nothing to show archives its worktree', async () => {
+  const t = await setup()
+  await t.switch(true)
+  const [run] = await t.at(MONDAY_8AM + HOUR, 1)
+  expect(await t.settled(run!.id)).toMatchObject({ status: 'done' })
+  const made = await waitFor(async () => (await t.worktrees()).find((worktree) => worktree.id === run!.worktreeId && worktree.archivedAt != null))
+  expect(existsSync(made.path)).toBe(false)
+})
+
+test.each([
+  ['uncommitted changes', { work: (path: string) => writeFileSync(join(path, 'notes.md'), 'notes\n') }],
+  ['a commit', { work: (path: string) => git(path, 'commit', '-q', '--allow-empty', '-m', 'work') }],
+  ['a failure', { step: 'fail = "it broke"' }],
+  ['a cancel', { step: 'hang = true', cancel: true }],
+])('a scheduled run that ends in %s keeps its worktree', async (_, { work, step, cancel }: { work?: (path: string) => void; step?: string; cancel?: boolean }) => {
+  const t = await setup({ work, step })
+  if (work) t.write('nightly', scheduled('daily = "09:00"').replace('kind = "test:scripted"', 'kind = "test:work"'), t.home)
+  await t.switch(true)
+  const [run] = await t.at(MONDAY_8AM + HOUR, 1)
+  if (cancel) {
+    await t.until(run!.id, (detail) => detail.steps[0]!.status === 'running')
+    await t.svc.post(`/v1/workflow-runs/${run!.id}/cancel`)
+  }
+  await t.settled(run!.id)
+  await t.ticks()
+  const made = (await t.worktrees()).find((worktree) => worktree.id === run!.worktreeId)!
+  expect(made.archivedAt).toBeNull()
+  expect(existsSync(made.path)).toBe(true)
 })

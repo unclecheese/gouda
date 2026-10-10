@@ -2,13 +2,13 @@ import type { ChecksSettled, PrLinked } from '@gouda/plugin-github/contract.ts'
 import type { Worktree, WorktreeCreated } from '@gouda/protocol/domain.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
-import type { JsonValue, LoadedWorkflow, WorkflowListing, WorkflowTriggerOn, WorkflowTriggers, WorkflowTriggersChanged } from '../../contract.ts'
+import type { JsonValue, LoadedWorkflow, WorkflowListing, WorkflowScheduleState, WorkflowTrigger, WorkflowTriggerOn, WorkflowTriggers, WorkflowTriggersChanged } from '../../contract.ts'
 import { resolveWorkflowInputs } from '../definition.ts'
 import type { WorkflowRunner } from '../runs/runner.ts'
 import type { WorkflowGraph } from '../store.ts'
 import { workflowTree } from '../tree.ts'
 import { branchMatches, triggerId, triggerInputs } from './definition.ts'
-import { triggerKey, type TriggerStore } from './store.ts'
+import { triggerKey, type ScheduleKey, type TriggerStore } from './store.ts'
 
 /** Something that happened in a worktree that a trigger may start a run for. `subject` is what it fires for at most once. */
 export type TriggerEvent = { on: WorkflowTriggerOn; worktreeId: string; subject: string; cause: string; event: JsonValue }
@@ -39,6 +39,8 @@ export type TriggerServiceOptions = {
   listing(path: string): WorkflowListing
   /** Why each of a workflow's steps, and its child workflows' steps, can't run on this service. */
   unavailable(workflow: LoadedWorkflow, graph: WorkflowGraph): string[]
+  /** Where a schedule trigger stands. `on` says whether it's switched on in a project that isn't paused. */
+  schedule?(key: ScheduleKey, trigger: WorkflowTrigger, on: boolean): WorkflowScheduleState | undefined
 }
 
 /**
@@ -171,23 +173,30 @@ export class TriggerService {
     }
   }
 
-  /** The worktree's workflows' triggers, with the project's switches, and why any workflow can't run. */
+  /** The worktree's workflows' triggers, with the project's switches, why any workflow can't run, and where each schedule stands. */
   triggers(worktree: Worktree): WorkflowTriggers {
-    const { store, listing, unavailable } = this.#options
+    const { store, listing, unavailable, schedule } = this.#options
     const enabled = store.enabled(worktree.projectId)
+    const paused = store.paused(worktree.projectId)
     const loaded = listing(worktree.path)
     return {
-      paused: store.paused(worktree.projectId),
+      paused,
       triggers: loaded.workflows.flatMap((workflow) => {
         const problem = unavailable(workflow, workflowTree(workflow, loaded).graph).join('\n') || null
-        return (workflow.triggers ?? []).map((trigger) => ({
-          workflowId: workflow.id,
-          triggerId: triggerId(trigger),
-          on: trigger.on,
-          branches: trigger.branches ?? [],
-          enabled: enabled.has(triggerKey(workflow.id, triggerId(trigger))),
-          problem,
-        }))
+        return (workflow.triggers ?? []).map((trigger) => {
+          const id = triggerId(trigger)
+          const on = enabled.has(triggerKey(workflow.id, id))
+          const standing = trigger.on === 'schedule' ? schedule?.({ projectId: worktree.projectId, workflowId: workflow.id, triggerId: id }, trigger, on && !paused) : undefined
+          return {
+            workflowId: workflow.id,
+            triggerId: id,
+            on: trigger.on,
+            branches: trigger.branches ?? [],
+            enabled: on,
+            problem,
+            ...(standing ? { schedule: standing } : {}),
+          }
+        })
       }),
     }
   }
