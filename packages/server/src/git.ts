@@ -134,11 +134,16 @@ export class Git {
     throw new PushError(reason, result.stderr, reason === 'rejected' && (await this.#rewritten(cwd, branch)))
   }
 
-  /** Whether every commit on origin's copy of `branch` was on the local branch at some point, so its history was rewritten since. */
+  /**
+   * Whether the branch dropped commits it once shared with origin's copy, by a rebase or an amend.
+   * Origin's copy as last fetched has to be off HEAD's history, and every commit on it once on the local branch.
+   */
   async #rewritten(cwd: string, branch: string): Promise<boolean> {
     const theirs = `refs/remotes/origin/${branch}`
+    if ((await this.tryRun(cwd, ['rev-parse', '--verify', '--quiet', theirs])) == null) return false
+    if ((await this.tryRun(cwd, ['merge-base', '--is-ancestor', theirs, 'HEAD'])) != null) return false
     const past = (await this.tryRun(cwd, ['log', '--walk-reflogs', '--format=%H', '-n', '100', `refs/heads/${branch}`]))?.split('\n').filter(Boolean) ?? []
-    if (!past.length || (await this.tryRun(cwd, ['rev-parse', '--verify', '--quiet', theirs])) == null) return false
+    if (!past.length) return false
     return (await this.tryRun(cwd, ['rev-list', '--count', theirs, '--not', ...past])) === '0'
   }
 
