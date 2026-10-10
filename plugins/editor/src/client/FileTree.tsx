@@ -3,11 +3,12 @@ import { createStore, reconcile } from 'solid-js/store'
 import { Alert, Button, ContextMenu, Icon, InlineInput, Spinner, type ContextMenuItem } from '@gouda/ui/kit.tsx'
 import { messageOf } from '@gouda/ui/errors.ts'
 import type { EditorEntry, EditorEntryKind, EditorListing } from '../contract/editor.ts'
+import { movedPath, under } from './tabs.ts'
 
 type Listing = { entries: EditorEntry[] | null; error: string | null }
 
-/** Lets the Editor ask the tree to read its folders again, or to ask for a new file or folder's name in `dir`. */
-export type FileTreeHandle = { refresh(): Promise<void>; create(kind: EditorEntryKind, dir: string): void }
+/** Lets the Editor ask the tree to read its folders again, to ask for a new file or folder's name in `dir`, or to ask for a new name for `path`. */
+export type FileTreeHandle = { refresh(): Promise<void>; create(kind: EditorEntryKind, dir: string): void; rename(path: string): void }
 
 const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name)
 export const parentOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')))
@@ -31,8 +32,8 @@ export type Row = { path: string; dir: boolean }
  * `expanded` holds the open folders, so they outlive the tree.
  *
  * One row is selected: the file in front, or the row last clicked or moved to. The arrow keys move
- * the selection and open or close folders, Enter opens, and Delete or ⌘⌫ asks to delete. Rows and
- * the space under them have a menu, from a right click, the menu key or Shift+F10.
+ * the selection and open or close folders, Enter opens, F2 renames, and Delete or ⌘⌫ asks to delete.
+ * Rows and the space under them have a menu, from a right click, the menu key or Shift+F10.
  */
 export function FileTree(props: {
   list(dir: string): Promise<EditorListing>
@@ -43,6 +44,8 @@ export function FileTree(props: {
   onPin(path: string): void
   /** Makes the file or folder. A rejection shows under the name being typed. */
   onCreate(kind: EditorEntryKind, path: string): Promise<void>
+  /** Renames `path` to `name` in its folder, resolving to the new path. A rejection shows under the name being typed. */
+  onRename(path: string, name: string): Promise<string>
   /** Asks to move the row to the Trash. */
   onDelete(row: Row): void
   ref?(tree: FileTreeHandle): void
@@ -52,6 +55,7 @@ export function FileTree(props: {
   const [selection, setSelection] = createSignal<string | null>(null)
   const [menu, setMenu] = createSignal<{ x: number; y: number; items: ContextMenuItem[] } | null>(null)
   const [creating, setCreating] = createSignal<{ kind: EditorEntryKind; dir: string } | null>(null)
+  const [renaming, setRenaming] = createSignal<string | null>(null)
   const rows = new Map<string, HTMLButtonElement>()
   const asked = new Map<string, number>()
   let refreshes = 0
@@ -108,7 +112,13 @@ export function FileTree(props: {
     setCreating({ kind, dir })
     if (dir) void open([...ancestors(dir), dir])
   }
-  props.ref?.({ refresh, create })
+  const rename = (path: string) => {
+    setMenu(null)
+    setSelection(path)
+    setRenaming(path)
+    void open(ancestors(path))
+  }
+  props.ref?.({ refresh, create, rename })
 
   /** Lists the root, then each folder left open whose parent still has it, parents first. */
   const restore = async () => {
@@ -153,13 +163,41 @@ export function FileTree(props: {
     if (!leaving) focusSelection()
   }
 
+  /** Where the tree's open folders and listings were, they now are under the new name. */
+  const commitRename = async (path: string, name: string) => {
+    const inTree = section.contains(document.activeElement)
+    if (name === path.slice(path.lastIndexOf('/') + 1)) {
+      setRenaming(null)
+      if (inTree) select(path)
+      return
+    }
+    const to = await props.onRename(path, name)
+    batch(() => {
+      setRenaming(null)
+      for (const dir of Object.keys(listings).filter((dir) => dir && under(dir, path))) {
+        setListings(movedPath(dir, path, to), listings[dir])
+        setListings(dir, undefined)
+        asked.delete(dir)
+      }
+      setSelection(to)
+    })
+    await refresh()
+    if (inTree) select(to)
+  }
+  const cancelRename = (leaving: boolean) => {
+    setRenaming(null)
+    if (!leaving) focusSelection()
+  }
+
   /** The menu for a row, or for the root without one. */
   const menuItems = (row: Row | null): ContextMenuItem[] => {
     const dir = !row ? '' : row.dir ? row.path : parentOf(row.path)
     return [
       { label: 'New file…', onSelect: () => create('file', dir) },
       { label: 'New folder…', onSelect: () => create('folder', dir) },
-      ...(row ? ['separator' as const, { label: 'Delete', danger: true, onSelect: () => props.onDelete(row) }] : []),
+      ...(row
+        ? ['separator' as const, { label: 'Rename…', onSelect: () => rename(row.path) }, { label: 'Delete', danger: true, onSelect: () => props.onDelete(row) }]
+        : []),
     ]
   }
   const showMenu = (row: Row | null, at: { x: number; y: number }) => setMenu({ ...at, items: menuItems(row) })
@@ -205,7 +243,8 @@ export function FileTree(props: {
     } else if (event.key === 'Enter' && row) {
       if (row.dir) toggle(row.path)
       else props.onOpen(row.path)
-    } else if ((event.key === 'Delete' || (event.key === 'Backspace' && event.metaKey)) && row) props.onDelete(row)
+    } else if (event.key === 'F2' && row) rename(row.path)
+    else if ((event.key === 'Delete' || (event.key === 'Backspace' && event.metaKey)) && row) props.onDelete(row)
     else return
     event.preventDefault()
   }
@@ -247,35 +286,46 @@ export function FileTree(props: {
               onCleanup(() => rows.get(path) === element && rows.delete(path))
               return (
                 <>
-                  <button
-                    ref={(button) => rows.set(path, (element = button))}
-                    type="button"
-                    class="editor-tree-row"
-                    style={indent(folder.depth)}
-                    data-selected={selection() === path ? '' : undefined}
-                    aria-expanded={entry.dir ? isOpen() : undefined}
-                    title={path}
-                    onFocus={() => setSelection(path)}
-                    onClick={() => {
-                      setSelection(path)
-                      if (entry.dir) toggle(path)
-                      else props.onOpen(path)
-                    }}
-                    onDblClick={() => !entry.dir && props.onPin(path)}
-                    onContextMenu={(event) => {
-                      event.preventDefault()
-                      event.stopPropagation()
-                      setSelection(path)
-                      // A menu key press reports no point, so the menu goes under the row.
-                      showMenu({ path, dir: entry.dir }, event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : below(path))
-                    }}
+                  <Show
+                    when={renaming() !== path}
+                    fallback={
+                      <div class="editor-tree-row editor-tree-new" style={indent(folder.depth)}>
+                        <span class="editor-tree-chevron" />
+                        <Show when={entry.dir}><Icon name="folder" size={12} class="editor-tree-folder" /></Show>
+                        <InlineInput label={`New name for ${entry.name}`} value={entry.name} onCommit={(name) => commitRename(path, name)} onCancel={cancelRename} />
+                      </div>
+                    }
                   >
-                    <span class="editor-tree-chevron">
-                      <Show when={entry.dir}><Icon name={isOpen() ? 'chevron-down' : 'chevron-right'} size={11} stroke={2.5} /></Show>
-                    </span>
-                    <Show when={entry.dir}><Icon name="folder" size={12} class="editor-tree-folder" /></Show>
-                    <span class="editor-tree-name">{entry.name}</span>
-                  </button>
+                    <button
+                      ref={(button) => rows.set(path, (element = button))}
+                      type="button"
+                      class="editor-tree-row"
+                      style={indent(folder.depth)}
+                      data-selected={selection() === path ? '' : undefined}
+                      aria-expanded={entry.dir ? isOpen() : undefined}
+                      title={path}
+                      onFocus={() => setSelection(path)}
+                      onClick={() => {
+                        setSelection(path)
+                        if (entry.dir) toggle(path)
+                        else props.onOpen(path)
+                      }}
+                      onDblClick={() => !entry.dir && props.onPin(path)}
+                      onContextMenu={(event) => {
+                        event.preventDefault()
+                        event.stopPropagation()
+                        setSelection(path)
+                        // A menu key press reports no point, so the menu goes under the row.
+                        showMenu({ path, dir: entry.dir }, event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : below(path))
+                      }}
+                    >
+                      <span class="editor-tree-chevron">
+                        <Show when={entry.dir}><Icon name={isOpen() ? 'chevron-down' : 'chevron-right'} size={11} stroke={2.5} /></Show>
+                      </span>
+                      <Show when={entry.dir}><Icon name="folder" size={12} class="editor-tree-folder" /></Show>
+                      <span class="editor-tree-name">{entry.name}</span>
+                    </button>
+                  </Show>
                   <Show when={entry.dir && isOpen()}><Folder dir={path} depth={folder.depth + 1} /></Show>
                 </>
               )

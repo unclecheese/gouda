@@ -42,8 +42,6 @@ export const hostExtensions = host
  * an edit saves after `AUTOSAVE_MS` of quiet, and blur, ⌘S, switching away or closing save at once.
  */
 export class CodeDocument {
-  readonly key: string
-  readonly path: string | undefined
   readonly dirty: Accessor<boolean>
   readonly saving: Accessor<boolean>
   /** Whether the document still holds the unsaved text it opened with, untouched. Nothing saves it meanwhile. */
@@ -52,7 +50,9 @@ export class CodeDocument {
   readonly error: Accessor<string | null>
   /** The text the source holds, as far as the document knows: as opened, then as last saved or reloaded. */
   readonly saved: Accessor<Text>
-  readonly #save: (text: string) => Promise<unknown>
+  #key: string
+  #path: string | undefined
+  #save: (text: string) => Promise<unknown>
   readonly #setDirty: (dirty: boolean) => void
   readonly #setSaving: (saving: boolean) => void
   readonly #setHeld: (held: boolean) => void
@@ -68,8 +68,8 @@ export class CodeDocument {
   #forgotten = false
 
   constructor(key: string, source: CodeDocumentSource) {
-    this.key = key
-    this.path = source.path
+    this.#key = key
+    this.#path = source.path
     this.#save = source.save
     const [dirty, setDirty] = createSignal(false)
     const [saving, setSaving] = createSignal(false)
@@ -88,6 +88,22 @@ export class CodeDocument {
     this.held = held
     this.#setHeld = setHeld
     setDirty(held())
+    this.#pickGrammar()
+  }
+
+  get key(): string {
+    return this.#key
+  }
+
+  get path(): string | undefined {
+    return this.#path
+  }
+
+  /** Takes a new key, save target and grammar, keeping the text, selection and undo history. */
+  rekey(key: string, source: Pick<CodeDocumentSource, 'path' | 'save'>): void {
+    this.#key = key
+    this.#path = source.path
+    this.#save = source.save
     this.#pickGrammar()
   }
 
@@ -236,9 +252,9 @@ export class CodeDocument {
 
   /** Loads the grammar for the path and the text's length. One that throws while parsing leaves the text plain. */
   #pickGrammar(): void {
-    if (!this.path) return
+    if (!this.#path) return
     const ask = ++this.#grammarAsked
-    void languageFor(this.path, this.#state.doc.length).then((grammar) => {
+    void languageFor(this.#path, this.#state.doc.length).then((grammar) => {
       if (ask !== this.#grammarAsked || grammar === this.#grammar) return
       try {
         this.dispatch({ effects: language.reconfigure(grammar) })
@@ -268,6 +284,11 @@ export type DocumentPool = {
   close(key: string): Promise<void>
   /** Drops a document without saving it, and it never saves again. */
   forget(key: string): void
+  /**
+   * Moves the document at `from` to `to`, in place of any there, keeping its text and undo history.
+   * From then on it saves through `source.save` and takes its grammar from `source.path`.
+   */
+  rename(from: string, to: string, source: Pick<CodeDocumentSource, 'path' | 'save'>): CodeDocument | undefined
   keys(): string[]
   /** Saves every dirty document. */
   flushAll(): Promise<void>
@@ -289,6 +310,14 @@ export function createDocumentPool(): DocumentPool {
     forget(key) {
       documents.get(key)?.forget()
       documents.delete(key)
+    },
+    rename(from, to, source) {
+      const document = documents.get(from)
+      if (!document) return undefined
+      documents.delete(from)
+      documents.set(to, document)
+      document.rekey(to, source)
+      return document
     },
     keys: () => [...documents.keys()],
     async flushAll() {

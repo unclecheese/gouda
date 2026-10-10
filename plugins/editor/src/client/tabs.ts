@@ -32,6 +32,26 @@ export function closeTab(tabs: OpenTabs, path: string): OpenTabs {
   return { files, active: files[Math.min(index, files.length - 1)]?.path ?? null }
 }
 
+/** Whether `path` is `prefix` or inside it. */
+export const under = (path: string, prefix: string) => path === prefix || path.startsWith(`${prefix}/`)
+
+/** Where `path` is once `from` is renamed to `to`. */
+export const movedPath = (path: string, from: string, to: string) => (under(path, from) ? to + path.slice(from.length) : path)
+
+/**
+ * Follows `from` being renamed to `to`, keeping each tab's place and preview state. Any tab already
+ * at or under `to` was for a file that has gone, so it gives way.
+ */
+export function renameTabs(tabs: OpenTabs, from: string, to: string): OpenTabs {
+  const files = tabs.files.filter((tab) => !under(tab.path, to)).map((tab) => ({ ...tab, path: movedPath(tab.path, from, to) }))
+  const active = tabs.active === null ? null : movedPath(tabs.active, from, to)
+  return { files, active: files.some((tab) => tab.path === active) ? active : (files[0]?.path ?? null) }
+}
+
+/** Follows `from` being renamed to `to` in a set of open folders. */
+export const renameExpanded = (expanded: ReadonlySet<string>, from: string, to: string): ReadonlySet<string> =>
+  new Set([...expanded].map((dir) => movedPath(dir, from, to)))
+
 const pin = (files: OpenTab[], path: string) => files.map((tab) => (tab.path === path ? { ...tab, ephemeral: false } : tab))
 
 export function readTabs(worktreeId: string): OpenTabs {
@@ -54,9 +74,6 @@ export function writeTabs(worktreeId: string, tabs: OpenTabs): void {
   }
   writeStored(KEY_PREFIX + worktreeId, files.length ? { files, active: tabs.active } : null)
 }
-
-/** Whether `path` is `prefix` or inside it. */
-export const under = (path: string, prefix: string) => path === prefix || path.startsWith(`${prefix}/`)
 
 /** Closes every tab at or inside `path`, as closing each in turn would. */
 export function closeTabsUnder(tabs: OpenTabs, path: string): OpenTabs {

@@ -4,7 +4,7 @@ import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount, 
 import type { CodeDocument } from '@gouda/ui/code-editor/document.ts'
 import { Alert, Button, Dialog, EmptyState, IconButton, Tabs } from '@gouda/ui/kit.tsx'
 import { ApiError, messageOf } from '@gouda/ui/errors.ts'
-import type { EditorCreated, EditorEntryKind, EditorFile, EditorListing, EditorSaved } from '../contract/editor.ts'
+import type { EditorCreated, EditorEntryKind, EditorFile, EditorListing, EditorRename, EditorSaved } from '../contract/editor.ts'
 import { imageType } from '../contract/image.ts'
 import type { LineMarkers } from '../contract/markers.ts'
 import type { EditorApi, EditorRequest } from './api.ts'
@@ -16,12 +16,12 @@ import { FileTree, parentOf, type FileTreeHandle, type RevealRequest, type Row }
 import { ImagePreview } from './ImagePreview.tsx'
 import { lineMarkersEffect, lineMarkersExtension } from './line-markers.ts'
 import { readEditorMode, writeEditorMode } from './mode.ts'
-import { dropRecovery, dropRecoveryUnder, flushRecovery, keepRecovery, recoveredText } from './recovery.ts'
+import { dropRecovery, dropRecoveryUnder, flushRecovery, keepRecovery, moveRecovery, recoveredText } from './recovery.ts'
 import { onTreeStale, reloadClean } from './reload.ts'
 import { SearchPanel, type SearchPanelHandle } from './SearchPanel.tsx'
 import { editorSession, onCloseTab } from './session.ts'
 import { readStored, writeStored } from './storage.ts'
-import { closeTab, closeTabsUnder, openTab, pinTab, readTabs, under, writeTabs, type OpenTabs } from './tabs.ts'
+import { closeTab, closeTabsUnder, movedPath, openTab, pinTab, readTabs, renameExpanded, renameTabs, under, writeTabs, type OpenTabs } from './tabs.ts'
 import './editor.css'
 
 
@@ -185,6 +185,44 @@ export function EditorView(props: {
     setLineToReveal({ path, line: 1 })
     update(openTab(tabs(), path, false))
   }
+  /**
+   * Saves what's unsaved under `path`, renames it, then moves its tabs, documents, where the reader
+   * was, kept text and open folders to the new path. Recovered text that's still held refuses it.
+   */
+  const rename = async (path: string, name: string) => {
+    const docs = pool.keys().filter((key) => under(key, path)).map((key) => pool.get(key)!)
+    if (docs.some((doc) => doc.held())) throw new Error('Save or discard the recovered text first.')
+    for (const doc of docs) {
+      do await doc.flush()
+      while (doc.dirty() && !doc.held())
+    }
+    const { path: to } = await props.api.post<EditorCreated>(`${base}/rename`, { path, name } satisfies EditorRename)
+    const [openFolders, setOpenFolders] = expanded
+    const move = (from: string) => movedPath(from, path, to)
+    const rekey = <T,>(record: Record<string, T>) => Object.fromEntries(Object.entries(record).map(([key, value]) => [move(key), value]))
+    for (const doc of docs) {
+      const key = move(doc.key)
+      pool.rename(doc.key, key, { path: key, save: save(key) })
+    }
+    for (const [key, state] of [...viewStates]) {
+      if (!under(key, path)) continue
+      viewStates.delete(key)
+      viewStates.set(move(key), state)
+    }
+    moveRecovery(props.worktreeId, path, to)
+    for (const key of [...loaded]) {
+      loaded.delete(key)
+      loaded.add(move(key))
+    }
+    batch(() => {
+      setDocuments(rekey)
+      setUnreadable(rekey)
+      update(renameTabs(tabs(), path, to))
+      setOpenFolders(renameExpanded(openFolders(), path, to))
+    })
+    return to
+  }
+
   const askName = (kind: EditorEntryKind, dir: string) => {
     showSidebar('files')
     tree?.create(kind, dir)
@@ -221,6 +259,12 @@ export function EditorView(props: {
     } finally {
       setTrashing(false)
     }
+  }
+  const askRename = () => {
+    const path = active()
+    if (!path) return props.onNotify('Open a file to rename it.')
+    showSidebar('files')
+    tree?.rename(path)
   }
 
   const openAt = (path: string, line?: number) => {
@@ -272,6 +316,7 @@ export function EditorView(props: {
       const path = active()
       return path && askDelete({ path, dir: false })
     }
+    if ('rename' in request) return askRename()
     showSidebar('search')
     queueMicrotask(() => search?.show(request.find.query))
   }))
@@ -338,6 +383,7 @@ export function EditorView(props: {
               onPin={(path) => update(openTab(tabs(), path, false))}
               onCreate={create}
               onDelete={askDelete}
+              onRename={rename}
             />
           </div>
           <div class="editor-sidebar-panel" hidden={collapsed() || sidebar() !== 'search'}>

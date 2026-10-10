@@ -52,3 +52,6 @@ export const createInEditor = (app: App, kind: EditorEntryKind) => ask(app, { cr
 
 /** Switches to the Editor, asking whether to move the file in front to the Trash. */
 export const deleteInEditor = (app: App) => ask(app, { delete: true })
+
+/** Switches to the Editor, asking for a new name for the file in front. */
+export const renameInEditor = (app: App) => ask(app, { rename: true })

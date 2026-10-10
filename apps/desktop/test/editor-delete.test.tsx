@@ -63,7 +63,7 @@ test("a file's menu moves it to the Trash after asking, and its tab closes", asy
   const fake = await mount()
   await openFile('README.md')
   fireEvent.contextMenu(row('README.md'))
-  expect(menuItems()).toEqual(['New file…', 'New folder…', 'Delete'])
+  expect(menuItems()).toEqual(['New file…', 'New folder…', 'Rename…', 'Delete'])
   pick('Delete')
   expect(dialog().getAttribute('aria-label')).toBe('Move README.md to the Trash?')
   expect(within(dialog()).queryByRole('alert')).toBeNull()

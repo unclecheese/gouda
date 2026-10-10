@@ -39,6 +39,9 @@ export type EditorCreate = { path: string }
 /** Where the new file or folder is. */
 export type EditorCreated = { path: string }
 
+/** The body of `POST …/editor/rename`, which renames `path` to `name` in the same folder. A symlink is renamed itself. Answers with an `EditorCreated`. */
+export type EditorRename = { path: string; name: string }
+
 /** `revision` is the sha256 of the text as written. */
 export type EditorSaved = { revision: string }
 
@@ -54,8 +57,8 @@ export type EditorSaved = { revision: string }
  * - `not_a_file` (422): `local-file` was given a folder, device or socket.
  * - `file_too_large` (422): `local-file` was given a file over `MAX_LOCAL_FILE_BYTES`.
  * - `unreadable` (403): `local-file` isn't allowed to read the file.
- * - `exists` (409): something is already where a new file or folder, or a folder on the way to it, would go.
- * - `invalid_name` (400): a name in the path is empty, `.` or `..`, or holds a NUL.
+ * - `exists` (409): something is already where a new or renamed file or folder, or a folder on the way to it, would go.
+ * - `invalid_name` (400): a name in the path is empty, `.` or `..`, or holds a NUL, or a rename's new name holds a slash.
  * - `protected_path` (403): the path is the worktree itself, or is at or inside a `.git`.
  * - `worktree_unavailable` (409): the worktree is archived or still being created, so its files can't change.
  * - `trash_failed` (500): `DELETE …/editor/entry?path=`, which moves a file, folder or symlink itself to the Trash, couldn't, so it's still there.
