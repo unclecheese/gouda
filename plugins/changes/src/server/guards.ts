@@ -20,3 +20,19 @@ export function refuseBusy(worktree: Worktree, busy: WorktreeBusy[], force: bool
     if (reason) throw conflict('worktree_busy', reason)
   }
 }
+
+/** Lets one git action at a time change each worktree, so a pull and a discard never interleave. */
+export class WorktreeLocks {
+  readonly #held = new Set<string>()
+
+  /** Runs `work` holding the worktree's lock, refusing with `worktree_busy` while another action holds it. */
+  async hold<T>(worktreeId: string, work: () => Promise<T>): Promise<T> {
+    if (this.#held.has(worktreeId)) throw conflict('worktree_busy', 'Another git action is running.')
+    this.#held.add(worktreeId)
+    try {
+      return await work()
+    } finally {
+      this.#held.delete(worktreeId)
+    }
+  }
+}
