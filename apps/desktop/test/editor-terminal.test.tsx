@@ -48,7 +48,7 @@ test('the toggle opens the active file in $EDITOR in a terminal', async () => {
 test('in terminal mode, opening a file opens it in $EDITOR', async () => {
   localStorage.setItem('gouda.editor.mode', '"terminal"')
   const fake = await mountEditor(files)
-  fireEvent.click(await waitFor(() => tree().getByRole('button', { name: 'b.ts' })))
+  fireEvent.click(await waitFor(() => tree().getByRole('treeitem', { name: 'b.ts' })))
   await screen.findByTestId('xterm')
   expect(screen.getByText('Editing b.ts')).toBeTruthy()
   expect(opens(fake.calls)).toEqual([{ method: 'POST', path: `${E}/terminal`, body: { path: 'b.ts' } }])
@@ -87,7 +87,7 @@ test('a non-zero exit says so, until the reader moves on', async () => {
   expect((await screen.findByRole('alert')).textContent).toBe('Your editor exited with status 3.')
   await waitFor(() => expect(codeEditor().text()).toBe('const a = 1\n'))
 
-  fireEvent.click(tree().getByRole('button', { name: 'b.ts' }))
+  fireEvent.click(tree().getByRole('treeitem', { name: 'b.ts' }))
   await screen.findByTestId('xterm')
   expect(screen.getByText('Editing b.ts')).toBeTruthy()
   expect(screen.queryByRole('alert')).toBeNull()

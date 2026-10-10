@@ -1,5 +1,6 @@
 // A worktree's open tabs and the active one, kept in local storage so coming back to the worktree
 // restores them.
+import { movedPath, under } from './paths.ts'
 import { readStored, writeStored } from './storage.ts'
 
 /** An ephemeral tab is a preview: italic, and replaced by the next preview unless pinned. */
@@ -31,12 +32,6 @@ export function closeTab(tabs: OpenTabs, path: string): OpenTabs {
   if (tabs.active !== path) return { files, active: tabs.active }
   return { files, active: files[Math.min(index, files.length - 1)]?.path ?? null }
 }
-
-/** Whether `path` is `prefix` or inside it. */
-export const under = (path: string, prefix: string) => path === prefix || path.startsWith(`${prefix}/`)
-
-/** Where `path` is once `from` is renamed to `to`. */
-export const movedPath = (path: string, from: string, to: string) => (under(path, from) ? to + path.slice(from.length) : path)
 
 /**
  * Follows `from` being renamed to `to`, keeping each tab's place and preview state. Any tab already

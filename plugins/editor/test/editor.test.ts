@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
@@ -131,6 +131,25 @@ test('invalid UTF-8 and NUL bytes are unsupported_text, on read and on write', a
     expect(await svc.put(`${base}/file`, { path: 'b.txt', content })).toMatchObject({ status: 422, body: { error: 'unsupported_text' } })
   }
   expect(readFileSync(join(repo, 'b.txt'), 'utf8')).toBe('bee\n')
+})
+
+test('a write never creates a file, so a save racing a delete or rename leaves the path gone', async () => {
+  const { repo, base } = await setup()
+  expect(await svc.put(`${base}/file`, { path: 'gone.txt', content: 'stale' })).toMatchObject({ status: 404, body: { error: 'not_found' } })
+  expect(await svc.put(`${base}/file`, { path: 'src/new/gone.txt', content: 'stale' })).toMatchObject({ status: 404, body: { error: 'not_found' } })
+  expect(existsSync(join(repo, 'gone.txt'))).toBe(false)
+  expect(existsSync(join(repo, 'src', 'new'))).toBe(false)
+})
+
+test('a write in .git is refused by name, by case and through a symlink', async () => {
+  const { repo, base } = await setup()
+  const config = readFileSync(join(repo, '.git', 'config'), 'utf8')
+  symlinkSync('.git', join(repo, 'g'))
+  symlinkSync('.git/config', join(repo, 'config-link'))
+  for (const path of ['.git/config', '.GIT/config', 'g/config', 'config-link']) {
+    expect(await svc.put(`${base}/file`, { path, content: '[core]\n\tfsmonitor = pwned\n' })).toMatchObject({ status: 403, body: { error: 'protected_path' } })
+  }
+  expect(readFileSync(join(repo, '.git', 'config'), 'utf8')).toBe(config)
 })
 
 test('a write needs a path and string content', async () => {

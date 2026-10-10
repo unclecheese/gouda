@@ -2,7 +2,7 @@ import { cleanup, render, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, expect, test } from 'vitest'
 import { CodeEditor } from '@gouda/ui/code-editor/CodeEditor.tsx'
-import { createDocumentPool } from '@gouda/ui/code-editor/document.ts'
+import { AUTOSAVE_MS, createDocumentPool } from '@gouda/ui/code-editor/document.ts'
 import { codeEditor } from '@gouda/ui/code-editor/testing.ts'
 
 afterEach(cleanup)
@@ -51,4 +51,16 @@ test('a rename takes the place of a document already at the new key, and renamin
   expect(pool.keys()).toEqual(['b.ts'])
   expect(pool.rename('missing.ts', 'c.ts', source('c.ts'))).toBeUndefined()
   expect(pool.keys()).toEqual(['b.ts'])
+})
+
+test('the document a rename takes the place of never saves its stale text over the renamed file', async () => {
+  const { pool, saves, source, open } = setup()
+  open('a.ts', 'a\n')
+  const stale = open('b.ts', 'b\n')
+  render(() => <CodeEditor document={stale} label="Code" />)
+  codeEditor().type('stale ', 0)
+  pool.rename('a.ts', 'b.ts', source('b.ts'))
+  await new Promise((resolve) => setTimeout(resolve, AUTOSAVE_MS + 200))
+  await stale.flush()
+  expect(saves).toEqual([])
 })

@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs'
+import { lstat } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { exec } from '@gouda/server/exec.ts'
 
@@ -13,13 +14,25 @@ const reasonOf = (stderr: string) => (/Code=-?\d+ "([^"]+)"/.exec(stderr)?.[1] ?
 
 /**
  * The macOS Trash, so Finder can put the item back. macOS 15 and later have `trash`; older ones ask
- * Finder. Either way a failure rejects, and nothing is ever deleted outright.
+ * Finder, which may follow a symlink to what it points at, so a symlink is refused there. Either way
+ * a failure rejects, and nothing is ever deleted outright.
  */
-export const systemTrash: Trash = async (path) => {
-  if (process.platform !== 'darwin') throw new Error('Gouda can only move files to the macOS Trash.')
-  const result = existsSync(TRASH_COMMAND)
-    ? await exec(TRASH_COMMAND, ['-s', path], { cwd: dirname(path), timeoutMs: 30_000 })
-    : await exec('osascript', [...FINDER_DELETE.flatMap((line) => ['-e', line]), path], { cwd: dirname(path), timeoutMs: 30_000 })
+export const macTrash = (run: typeof exec = exec, hasTrashCommand = () => existsSync(TRASH_COMMAND)): Trash => async (path) => {
+  const options = { cwd: dirname(path), timeoutMs: 30_000 }
+  let result
+  if (hasTrashCommand()) {
+    result = await run(TRASH_COMMAND, ['-s', path], options)
+  } else {
+    if ((await lstat(path)).isSymbolicLink()) throw new Error("This macOS reaches the Trash through Finder, which may follow a symlink to its target, so Gouda won't send one. Delete it in a terminal instead.")
+    result = await run('osascript', [...FINDER_DELETE.flatMap((line) => ['-e', line]), path], options)
+  }
   if (result.timedOut) throw new Error('The Trash took too long to answer.')
   if (result.code !== 0) throw new Error(reasonOf(result.stderr))
+}
+
+const darwinTrash = macTrash()
+
+export const systemTrash: Trash = async (path) => {
+  if (process.platform !== 'darwin') throw new Error('Gouda can only move files to the macOS Trash.')
+  await darwinTrash(path)
 }
