@@ -1,4 +1,5 @@
 // The definition format and the wire shapes the service and renderer share.
+import type { CheckNames } from '@gouda/plugin-github/contract.ts'
 import type { Usage } from '@gouda/protocol/domain.ts'
 
 export type WorkflowPosture = 'gated' | 'autonomous'
@@ -499,7 +500,7 @@ export type WorkflowStepEvent = {
 export type ChecksWaitProgress = { type: 'checks'; headSha: string | null; running: number; passed: number; failed: number; waitedMs: number }
 
 /** What a checks gate hands on, passing or failing: the head commit it judged, and every check it saw by name, by how it stands. */
-export type ChecksGateOutput = { pass: boolean; headSha: string | null; checks: { passed: string[]; failed: string[]; pending: string[] } }
+export type ChecksGateOutput = { pass: boolean; headSha: string | null; checks: CheckNames }
 
 /**
  * A Claude turn held to the step's and its run's budgets: refused, with the safety rail's words, when a

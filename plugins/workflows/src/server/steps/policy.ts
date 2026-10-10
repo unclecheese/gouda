@@ -1,6 +1,6 @@
 import { messageOf } from '@gouda/ui/errors.ts'
 import { cancelledOutcome, type ChecksGateOutput, type ChecksWaitProgress, type StepHandler, type StepHandlerContext, type StepHandlerOutcome } from '../../contract.ts'
-import type { ChecksWatch } from '../triggers/service.ts'
+import type { CheckNames, ChecksWatch } from '@gouda/plugin-github/contract.ts'
 
 /**
  * A pull request's checks: the commit they ran on, how many there are, and a line per check that
@@ -13,7 +13,7 @@ export type CheckStates = {
   failing: string
   failed: string
   pending: string
-  checks: { passed: string[]; failed: string[]; pending: string[] }
+  checks: CheckNames
 }
 
 /** Where `checks-green` and `ci-loop` read a worktree's pull request checks, null when it has no pull request. */

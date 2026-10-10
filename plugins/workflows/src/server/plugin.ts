@@ -1,6 +1,6 @@
 import { homedir } from 'node:os'
 import type { AgentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
-import type { ChecksSettled } from '@gouda/plugin-github/contract.ts'
+import type { ChecksSettled, ChecksWatch } from '@gouda/plugin-github/contract.ts'
 import { claudeGenerator, type ClaudeGenerator } from '@gouda/server/claude.ts'
 import type { ServerPlugin, ServiceContext } from '@gouda/server/service.ts'
 import type { LoadedWorkflow, StepKindContribution } from '../contract.ts'
@@ -22,7 +22,7 @@ import { policyStep, type ChecksSettledListener, type ChecksSource } from './ste
 import { WorkflowStore, type WorkflowGraph } from './store.ts'
 import { triggerRoutes } from './triggers/routes.ts'
 import { Scheduler } from './triggers/scheduler.ts'
-import { TriggerService, type ChecksWatch } from './triggers/service.ts'
+import { TriggerService } from './triggers/service.ts'
 import { TriggerStore } from './triggers/store.ts'
 
 export type WorkflowsPluginOptions = {

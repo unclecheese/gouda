@@ -1,4 +1,4 @@
-import type { ChecksSettled, PrLinked } from '@gouda/plugin-github/contract.ts'
+import type { ChecksSettled, ChecksWatch, PrLinked } from '@gouda/plugin-github/contract.ts'
 import type { Project, Worktree, WorktreeCreated } from '@gouda/protocol/domain.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
@@ -26,9 +26,6 @@ const SOURCES: Record<string, (payload: never, worktree: Worktree) => TriggerEve
 
 // After any of these, a different set of worktrees may have checks a trigger waits on.
 const REWATCH = new Set(['workflows:triggers-changed', 'projects:changed', 'worktrees:changed', 'github:prs', 'git:status'])
-
-/** The github plugin's watching of a worktree's pull request checks, which `checks-failed` triggers fire on, and its polls of them. */
-export type ChecksWatch = { watchChecks(worktreeId: string): () => void; onChecksPoll(listener: () => void): () => void }
 
 export type TriggerServiceOptions = {
   ctx: Pick<ServiceContext, 'projects' | 'worktrees' | 'events'>
