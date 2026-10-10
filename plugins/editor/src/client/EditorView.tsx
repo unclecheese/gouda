@@ -2,7 +2,7 @@ import type { Text } from '@codemirror/state'
 import { EditorView as CodeMirrorView } from '@codemirror/view'
 import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from 'solid-js'
 import type { CodeDocument } from '@gouda/ui/code-editor/document.ts'
-import { Alert, EmptyState, IconButton, Tabs } from '@gouda/ui/kit.tsx'
+import { Alert, Button, Dialog, EmptyState, IconButton, Tabs } from '@gouda/ui/kit.tsx'
 import { ApiError, messageOf } from '@gouda/ui/errors.ts'
 import type { EditorCreated, EditorEntryKind, EditorFile, EditorListing, EditorSaved } from '../contract/editor.ts'
 import { imageType } from '../contract/image.ts'
@@ -12,16 +12,16 @@ import { DocumentPane } from './DocumentPane.tsx'
 import { EditorActions } from './EditorActions.tsx'
 import { EditorTabs } from './EditorTabs.tsx'
 import { EditorTerminal } from './EditorTerminal.tsx'
-import { FileTree, parentOf, type FileTreeHandle, type RevealRequest } from './FileTree.tsx'
+import { FileTree, parentOf, type FileTreeHandle, type RevealRequest, type Row } from './FileTree.tsx'
 import { ImagePreview } from './ImagePreview.tsx'
 import { lineMarkersEffect, lineMarkersExtension } from './line-markers.ts'
 import { readEditorMode, writeEditorMode } from './mode.ts'
-import { dropRecovery, flushRecovery, keepRecovery, recoveredText } from './recovery.ts'
+import { dropRecovery, dropRecoveryUnder, flushRecovery, keepRecovery, recoveredText } from './recovery.ts'
 import { onTreeStale, reloadClean } from './reload.ts'
 import { SearchPanel, type SearchPanelHandle } from './SearchPanel.tsx'
 import { editorSession, onCloseTab } from './session.ts'
 import { readStored, writeStored } from './storage.ts'
-import { closeTab, openTab, pinTab, readTabs, writeTabs, type OpenTabs } from './tabs.ts'
+import { closeTab, closeTabsUnder, openTab, pinTab, readTabs, under, writeTabs, type OpenTabs } from './tabs.ts'
 import './editor.css'
 
 
@@ -190,6 +190,39 @@ export function EditorView(props: {
     tree?.create(kind, dir)
   }
 
+  // The row waiting for a yes before it goes to the Trash, with how many open files under it are unsaved.
+  const [deleting, setDeleting] = createSignal<{ row: Row; unsaved: number } | null>(null)
+  const [trashing, setTrashing] = createSignal(false)
+  const [trashError, setTrashError] = createSignal<string | null>(null)
+  const askDelete = (row: Row) => {
+    const unsaved = pool.keys().filter((key) => under(key, row.path) && pool.get(key)?.dirty()).length
+    batch(() => {
+      setTrashError(null)
+      setDeleting({ row, unsaved })
+    })
+  }
+  // Nothing in the Editor changes until the Trash has the path, so a failure leaves its tabs and text as they were. After that nothing under it saves.
+  const remove = async (path: string) => {
+    await props.api.del(`${base}/entry${query(path)}`)
+    for (const key of pool.keys()) if (under(key, path)) pool.forget(key)
+    for (const key of viewStates.keys()) if (under(key, path)) viewStates.delete(key)
+    for (const key of Object.keys(unreadable())) if (under(key, path)) readable(key, null)
+    dropRecoveryUnder(props.worktreeId, path)
+    update(closeTabsUnder(tabs(), path))
+    void tree?.refresh()
+  }
+  const confirmDelete = async (path: string) => {
+    setTrashing(true)
+    try {
+      await remove(path)
+      setDeleting(null)
+    } catch (error) {
+      setTrashError(messageOf(error))
+    } finally {
+      setTrashing(false)
+    }
+  }
+
   const openAt = (path: string, line?: number) => {
     setLineToReveal(line === undefined ? null : { path, line })
     update(openTab(tabs(), path, true))
@@ -235,6 +268,10 @@ export function EditorView(props: {
     props.onRequestTaken?.()
     if ('open' in request) return openAt(request.open.path, request.open.line)
     if ('create' in request) return askName(request.create, parentOf(active() ?? ''))
+    if ('delete' in request) {
+      const path = active()
+      return path && askDelete({ path, dir: false })
+    }
     showSidebar('search')
     queueMicrotask(() => search?.show(request.find.query))
   }))
@@ -300,6 +337,7 @@ export function EditorView(props: {
               onOpen={(path) => update(openTab(tabs(), path, true))}
               onPin={(path) => update(openTab(tabs(), path, false))}
               onCreate={create}
+              onDelete={askDelete}
             />
           </div>
           <div class="editor-sidebar-panel" hidden={collapsed() || sidebar() !== 'search'}>
@@ -372,6 +410,26 @@ export function EditorView(props: {
             {(path) => <EditorTerminal api={props.api} worktreeId={props.worktreeId} path={path} onExit={(code) => setQuit({ path, code })} />}
           </Show>
         </div>
+        <Show when={deleting()} keyed>
+          {(asking) => (
+            <Dialog
+              title={`Move ${asking.row.path.slice(asking.row.path.lastIndexOf('/') + 1)} to the Trash?`}
+              onClose={() => !trashing() && setDeleting(null)}
+              footer={
+                <>
+                  <Button disabled={trashing()} onClick={() => setDeleting(null)}>Cancel</Button>
+                  <Button variant="danger" icon="trash" disabled={trashing()} onClick={() => void confirmDelete(asking.row.path)}>Move to Trash</Button>
+                </>
+              }
+            >
+              <span class="editor-delete-path">{asking.row.path}</span>
+              <Show when={asking.unsaved}>
+                {(count) => <Alert tone="warn">{count() === 1 ? '1 open file has unsaved changes.' : `${count()} open files have unsaved changes.`}</Alert>}
+              </Show>
+              <Show when={trashError()}>{(error) => <Alert>{error()}</Alert>}</Show>
+            </Dialog>
+          )}
+        </Show>
       </div>
     </Show>
   )

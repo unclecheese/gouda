@@ -65,6 +65,7 @@ export class CodeDocument {
   #reveal: number | null = null
   #grammar: Extension = []
   #grammarAsked = 0
+  #forgotten = false
 
   constructor(key: string, source: CodeDocumentSource) {
     this.key = key
@@ -152,6 +153,7 @@ export class CodeDocument {
   /** Saves now if dirty and not held. Resolves once the text on screen at the call is saved; rejects if a save fails. */
   flush(): Promise<void> {
     clearTimeout(this.#timer)
+    if (this.#forgotten) return Promise.resolve()
     if (this.#pending) return this.#pending.then(() => this.flush())
     if (!this.#isDirty() || this.held()) return Promise.resolve()
     const submitted = this.#state.doc
@@ -171,6 +173,12 @@ export class CodeDocument {
       this.#setDirty(this.#isDirty())
     })
     return this.#pending
+  }
+
+  /** Stops saving for good, dropping any autosave due, e.g. once the file is gone. A save already sent still lands. */
+  forget(): void {
+    this.#forgotten = true
+    clearTimeout(this.#timer)
   }
 
   /** `CodeEditor` hands its view over while it shows this document, and takes the state from here. */
@@ -258,6 +266,9 @@ export type DocumentPool = {
   open(key: string, source: CodeDocumentSource): CodeDocument
   /** Saves and drops a document. Rejects, keeping it, if the save fails. */
   close(key: string): Promise<void>
+  /** Drops a document without saving it, and it never saves again. */
+  forget(key: string): void
+  keys(): string[]
   /** Saves every dirty document. */
   flushAll(): Promise<void>
 }
@@ -275,6 +286,11 @@ export function createDocumentPool(): DocumentPool {
       await documents.get(key)?.flush()
       documents.delete(key)
     },
+    forget(key) {
+      documents.get(key)?.forget()
+      documents.delete(key)
+    },
+    keys: () => [...documents.keys()],
     async flushAll() {
       await Promise.all([...documents.values()].map((document) => document.flush()))
     },

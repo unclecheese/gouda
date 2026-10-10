@@ -20,3 +20,12 @@ export function writeStored(key: string, value: unknown): void {
     // Nothing to do: the value lasts as long as the app.
   }
 }
+
+/** Every stored key starting with `prefix`. */
+export function storedKeys(prefix: string): string[] {
+  try {
+    return Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)).filter((key): key is string => !!key?.startsWith(prefix))
+  } catch {
+    return []
+  }
+}

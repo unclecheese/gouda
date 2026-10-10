@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, relative } from 'node:path'
+import { basename, dirname, join, relative } from 'node:path'
 import { badRequest, conflict, HttpError, notFound } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { Terminals } from '@gouda/plugin-terminal/server/terminals.ts'
@@ -14,8 +14,10 @@ import { previewType, readImage } from './image.ts'
 import { readLocalFile } from './local-file.ts'
 import { lineMarkers, uncommittedMarkers, workingLine, type LineMarkerProvider } from './markers.ts'
 import { ripgrepArgs, runRipgrep, SearchFailure } from './search.ts'
+import { systemTrash, type Trash } from './trash.ts'
 
 export type { LineMarkerProvider } from './markers.ts'
+export type { Trash } from './trash.ts'
 
 /** `$1` is the file, so its path never passes through the shell's parser. */
 const EDITOR_COMMAND = 'exec ${EDITOR:-${VISUAL:-vi}} "$1"'
@@ -83,6 +85,8 @@ export type EditorPluginOptions = {
   searchTimeoutMs?: number
   /** Where `$EDITOR` runs, from the terminal plugin. */
   terminals?: () => Pick<Terminals, 'create'> | null
+  /** Where a delete sends things, the macOS Trash by default. Tests record the calls instead. */
+  trash?: Trash
 }
 
 export function editorPlugin(options: EditorPluginOptions = {}): ServerPlugin {
@@ -98,11 +102,15 @@ export function editorPlugin(options: EditorPluginOptions = {}): ServerPlugin {
         if (!abs) throw outside()
         return { worktree, abs }
       }
-      const writable = (id: string, path: unknown) => {
+      const changeable = (id: string) => {
         const worktree = ctx.worktrees.get(id)
         if (worktree.archivedAt != null || worktree.provisioning) throw conflict('worktree_unavailable', 'That worktree is archived or still being created.')
+      }
+      const writable = (id: string, path: unknown) => {
+        changeable(id)
         return confine(id, entryPath(path))
       }
+      const trash = options.trash ?? systemTrash
 
       app.get('/v1/worktrees/:id/editor/list', async (c) => {
         const { abs } = confine(c.req.param('id'), c.req.query('path'))
@@ -209,6 +217,23 @@ export function editorPlugin(options: EditorPluginOptions = {}): ServerPlugin {
       app.post('/v1/worktrees/:id/editor/folder', async (c) => {
         const body = (await c.req.json().catch(() => null)) as Partial<EditorCreate> | null
         return c.json(await create(c.req.param('id'), body?.path, (abs, path) => mkdir(abs).catch(taken(path))), 201)
+      })
+
+      app.delete('/v1/worktrees/:id/editor/entry', async (c) => {
+        const id = c.req.param('id')
+        changeable(id)
+        const path = entryPath(c.req.query('path'))
+        // Its folder is confined rather than the path, so a symlink goes to the Trash itself, wherever it leads.
+        const { worktree, abs: dir } = confine(id, dirname(path) === '.' ? '' : dirname(path))
+        const abs = join(dir, basename(path))
+        await lstat(abs).catch((error) => {
+          throw missing(error) ? notFound('File') : error
+        })
+        await trash(abs).catch((error: unknown) => {
+          throw new HttpError(500, 'trash_failed', `Couldn't move ${path} to the Trash: ${(error as Error).message}`)
+        })
+        void ctx.gitStatus.refresh(worktree, { force: true })
+        return c.body(null, 204)
       })
 
       app.post('/v1/worktrees/:id/editor/search', async (c) => {

@@ -7,6 +7,7 @@ export const GO_TO_FILE = 'editor.go-to-file'
 export const FIND_IN_FILES = 'editor.find-in-files'
 export const NEW_FILE = 'editor.new-file'
 export const NEW_FOLDER = 'editor.new-folder'
+export const DELETE_FILE = 'editor.delete-file'
 
 const editable = (ctx: CommandContext) => ctx.worktree != null && !ctx.worktree.archivedAt
 
@@ -14,13 +15,14 @@ const editable = (ctx: CommandContext) => ctx.worktree != null && !ctx.worktree.
  * The Editor's palette commands. Go to file lists the worktree's files once per opening and ranks
  * them over the whole path; Find in files hands the typed text to the Editor's search, or just shows
  * the search with nothing typed. New file and New folder ask for a name in the tree, beside the file
- * in front.
+ * in front, and Delete file asks to move the file in front to the Trash.
  */
 export function editorCommands<C extends CommandContext>(deps: {
   api: Pick<EditorApi, 'get'>
   open(ctx: C, path: string): void
   find(ctx: C, query?: string): void
   create(ctx: C, kind: EditorEntryKind): void
+  remove(ctx: C): void
 }): Command<C>[] {
   return [
     {
@@ -68,6 +70,14 @@ export function editorCommands<C extends CommandContext>(deps: {
       keywords: ['create', 'directory'],
       when: editable,
       run: (ctx) => deps.create(ctx, 'folder'),
+    },
+    {
+      kind: 'action',
+      id: DELETE_FILE,
+      title: 'Delete file',
+      keywords: ['remove', 'trash'],
+      when: editable,
+      run: (ctx) => deps.remove(ctx),
     },
   ]
 }

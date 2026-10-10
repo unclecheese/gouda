@@ -23,7 +23,7 @@ const ancestors = (path: string) => {
 export type RevealRequest = { path: string }
 
 /** A row the tree shows: a file, or a folder when `dir`. */
-type Row = { path: string; dir: boolean }
+export type Row = { path: string; dir: boolean }
 
 /**
  * A worktree's files, each folder listed the first time it's opened. A click previews a file and a
@@ -31,8 +31,8 @@ type Row = { path: string; dir: boolean }
  * `expanded` holds the open folders, so they outlive the tree.
  *
  * One row is selected: the file in front, or the row last clicked or moved to. The arrow keys move
- * the selection and open or close folders, and Enter opens. Rows and the space under them have a
- * menu, from a right click, the menu key or Shift+F10.
+ * the selection and open or close folders, Enter opens, and Delete or ⌘⌫ asks to delete. Rows and
+ * the space under them have a menu, from a right click, the menu key or Shift+F10.
  */
 export function FileTree(props: {
   list(dir: string): Promise<EditorListing>
@@ -43,6 +43,8 @@ export function FileTree(props: {
   onPin(path: string): void
   /** Makes the file or folder. A rejection shows under the name being typed. */
   onCreate(kind: EditorEntryKind, path: string): Promise<void>
+  /** Asks to move the row to the Trash. */
+  onDelete(row: Row): void
   ref?(tree: FileTreeHandle): void
 }) {
   const [listings, setListings] = createStore<Record<string, Listing | undefined>>({})
@@ -157,6 +159,7 @@ export function FileTree(props: {
     return [
       { label: 'New file…', onSelect: () => create('file', dir) },
       { label: 'New folder…', onSelect: () => create('folder', dir) },
+      ...(row ? ['separator' as const, { label: 'Delete', danger: true, onSelect: () => props.onDelete(row) }] : []),
     ]
   }
   const showMenu = (row: Row | null, at: { x: number; y: number }) => setMenu({ ...at, items: menuItems(row) })
@@ -202,7 +205,8 @@ export function FileTree(props: {
     } else if (event.key === 'Enter' && row) {
       if (row.dir) toggle(row.path)
       else props.onOpen(row.path)
-    } else return
+    } else if ((event.key === 'Delete' || (event.key === 'Backspace' && event.metaKey)) && row) props.onDelete(row)
+    else return
     event.preventDefault()
   }
 

@@ -54,3 +54,11 @@ export function writeTabs(worktreeId: string, tabs: OpenTabs): void {
   }
   writeStored(KEY_PREFIX + worktreeId, files.length ? { files, active: tabs.active } : null)
 }
+
+/** Whether `path` is `prefix` or inside it. */
+export const under = (path: string, prefix: string) => path === prefix || path.startsWith(`${prefix}/`)
+
+/** Closes every tab at or inside `path`, as closing each in turn would. */
+export function closeTabsUnder(tabs: OpenTabs, path: string): OpenTabs {
+  return tabs.files.reduce((next, tab) => (under(tab.path, path) ? closeTab(next, tab.path) : next), tabs)
+}

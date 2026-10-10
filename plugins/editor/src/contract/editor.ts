@@ -58,6 +58,7 @@ export type EditorSaved = { revision: string }
  * - `invalid_name` (400): a name in the path is empty, `.` or `..`, or holds a NUL.
  * - `protected_path` (403): the path is the worktree itself, or is at or inside a `.git`.
  * - `worktree_unavailable` (409): the worktree is archived or still being created, so its files can't change.
+ * - `trash_failed` (500): `DELETE …/editor/entry?path=`, which moves a file, folder or symlink itself to the Trash, couldn't, so it's still there.
  */
 export type EditorErrorCode =
   | 'path_outside'
@@ -74,3 +75,4 @@ export type EditorErrorCode =
   | 'invalid_name'
   | 'protected_path'
   | 'worktree_unavailable'
+  | 'trash_failed'

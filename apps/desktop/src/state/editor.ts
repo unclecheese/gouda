@@ -49,3 +49,6 @@ export const findInFiles = (app: App, query?: string) => ask(app, { find: { quer
 
 /** Switches to the Editor, asking for a new file or folder's name beside the file in front. */
 export const createInEditor = (app: App, kind: EditorEntryKind) => ask(app, { create: kind })
+
+/** Switches to the Editor, asking whether to move the file in front to the Trash. */
+export const deleteInEditor = (app: App) => ask(app, { delete: true })
