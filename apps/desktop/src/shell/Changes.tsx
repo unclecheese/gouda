@@ -13,6 +13,7 @@ export function Changes() {
           api={app.api}
           worktreeId={worktree().id}
           git={app.data.git[worktree().id]}
+          defaultBranch={app.data.projects.find((p) => p.id === worktree().projectId)?.defaultBranch}
           branchActions={
             <Show when={app.canCreatePull(worktree().id)}>
               <Button icon="pr" onClick={() => app.setUi('createPullWorktreeId', worktree().id)}>Create pull request…</Button>
@@ -22,6 +23,7 @@ export function Changes() {
           onCommitted={() => app.notify('info', 'Committed.')}
           onPushed={() => app.notify('info', 'Pushed.')}
           onPulled={() => app.notify('info', 'Pulled.')}
+          onRebased={() => app.notify('info', 'Rebased.')}
           onOpenInEditor={(path, line, from) => openInEditor(app, { path, line }, from)}
         />
       )}

@@ -1,8 +1,9 @@
 import { readFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { exec } from '@gouda/server/exec.ts'
-import { remoteFailure } from '@gouda/server/git.ts'
+import { operationIn, remoteFailure } from '@gouda/server/git.ts'
 import { badRequest, conflict } from '@gouda/server/http.ts'
+import type { GitOperation } from '@gouda/protocol/domain.ts'
 import type { ChangedFile, FileStatus } from '../contract/changes.ts'
 
 const UNTRACKED_COUNT_LIMIT = 2 * 1024 * 1024
@@ -10,7 +11,17 @@ const UNTRACKED_COUNT_LIMIT = 2 * 1024 * 1024
 const CODES: Record<string, FileStatus> = { M: 'modified', T: 'modified', A: 'added', D: 'deleted', R: 'renamed', C: 'added' }
 
 /** Why a git command failed, as a code the routes turn into what the user reads. */
-export type GitFailureCode = 'pull_not_fast_forward' | 'pull_conflict' | 'no_remote' | 'no_upstream' | 'auth' | 'timeout' | 'git_failed'
+export type GitFailureCode =
+  | 'pull_not_fast_forward'
+  | 'pull_conflict'
+  | 'rebase_dirty'
+  | 'rebase_conflict'
+  | 'no_operation'
+  | 'no_remote'
+  | 'no_upstream'
+  | 'auth'
+  | 'timeout'
+  | 'git_failed'
 
 export class GitFailure extends Error {
   readonly code: GitFailureCode
@@ -39,7 +50,8 @@ export class GitChanges {
   readonly #timeouts: GitTimeouts
 
   constructor(env: NodeJS.ProcessEnv, timeouts: Partial<GitTimeouts> = {}) {
-    this.#env = { ...env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' }
+    // Continuing a rebase or merge would otherwise open an editor for the commit message, and wait on it.
+    this.#env = { ...env, GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 'true', LC_ALL: 'C' }
     this.#timeouts = { ...TIMEOUTS, ...timeouts }
   }
 
@@ -126,14 +138,72 @@ export class GitChanges {
     await this.#git(root, ['fetch', '--quiet', 'origin'], { network: true })
   }
 
-  /** Fetches, then fast-forwards the branch to origin's copy of it, which is where a push sends it, whatever it tracks. */
-  async pull(root: string): Promise<void> {
+  /**
+   * Fetches, then fast-forwards the branch to origin's copy of it, which is where a push sends it, whatever it tracks.
+   * `rebase` replays the branch's own commits on top of origin's instead, stopping at the first conflict.
+   */
+  async pull(root: string, rebase = false): Promise<void> {
     const branch = (await this.#git(root, ['symbolic-ref', '--quiet', '--short', 'HEAD'], { ok: null })).stdout.trim()
     if (!branch) throw new GitFailure('git_failed', 'HEAD is detached, so there is no branch to pull into.')
+    if (rebase) await this.#refuseDirty(root)
     await this.fetch(root)
     const theirs = `refs/remotes/origin/${branch}`
-    if ((await this.#git(root, ['rev-parse', '--verify', '--quiet', theirs], { ok: null })).code !== 0) throw new GitFailure('no_upstream')
-    await this.#git(root, ['merge', '--ff-only', '--quiet', theirs])
+    if (!(await this.#exists(root, theirs))) throw new GitFailure('no_upstream')
+    if (rebase) await this.#rebase(root, theirs)
+    else await this.#git(root, ['merge', '--ff-only', '--quiet', theirs])
+  }
+
+  /** Rebases onto origin's copy of `base` after fetching it, or onto the local one when there's no origin, stopping at the first conflict. */
+  async rebaseOn(root: string, base: string): Promise<void> {
+    await this.#refuseDirty(root)
+    const remote = (await this.#git(root, ['remote', 'get-url', 'origin'], { ok: null })).code === 0
+    if (remote) await this.fetch(root)
+    const onto = remote && (await this.#exists(root, `refs/remotes/origin/${base}`)) ? `refs/remotes/origin/${base}` : `refs/heads/${base}`
+    if (!(await this.#exists(root, onto))) throw new GitFailure('git_failed', `There's no ${base} branch to rebase onto.`)
+    await this.#rebase(root, onto)
+  }
+
+  /** The rebase or merge stopped partway in the worktree, read from its git dir. */
+  async operation(root: string): Promise<GitOperation | null> {
+    const gitDir = (await this.#git(root, ['rev-parse', '--absolute-git-dir'])).stdout.trim()
+    return (await operationIn(gitDir)).operation
+  }
+
+  /** Carries on with the rebase or merge in progress once nothing is conflicted. A rebase may stop again at a later commit's conflict. */
+  async continue(root: string): Promise<void> {
+    const operation = await this.operation(root)
+    if (!operation) throw new GitFailure('no_operation')
+    if (await this.#conflicted(root)) throw new GitFailure('rebase_conflict')
+    const result = await this.#git(root, [operation, '--continue'], { ok: null, slow: true })
+    if (result.code === 0 || ((await this.operation(root)) && (await this.#conflicted(root)))) return
+    throw new GitFailure('git_failed', result.stderr.trim() || result.stdout.trim() || `git ${operation} --continue failed.`)
+  }
+
+  /** Abandons the rebase or merge in progress, putting the branch back where it started. */
+  async abort(root: string): Promise<void> {
+    const operation = await this.operation(root)
+    if (!operation) throw new GitFailure('no_operation')
+    await this.#git(root, [operation, '--abort'], { slow: true })
+  }
+
+  /** Rebases onto `onto`. Stopping at a conflict isn't a failure: the rebase waits in progress to be continued or aborted. */
+  async #rebase(root: string, onto: string): Promise<void> {
+    const result = await this.#git(root, ['rebase', onto], { ok: null, slow: true })
+    if (result.code === 0 || (await this.operation(root))) return
+    throw new GitFailure(failureCode(result.stderr, false), result.stderr.trim() || 'git rebase failed.')
+  }
+
+  async #refuseDirty(root: string): Promise<void> {
+    if (await this.operation(root)) throw new GitFailure('git_failed', 'A rebase or merge is already in progress. Continue or abort it first.')
+    if ((await this.#git(root, ['status', '--porcelain', '--untracked-files=no'])).stdout.trim()) throw new GitFailure('rebase_dirty')
+  }
+
+  async #conflicted(root: string): Promise<number> {
+    return (await this.#git(root, ['diff', '--name-only', '--diff-filter=U', '-z'])).stdout.split('\0').filter(Boolean).length
+  }
+
+  async #exists(root: string, ref: string): Promise<boolean> {
+    return (await this.#git(root, ['rev-parse', '--verify', '--quiet', ref], { ok: null })).code === 0
   }
 
   async #numstat(root: string): Promise<Map<string, { additions: number; deletions: number }>> {

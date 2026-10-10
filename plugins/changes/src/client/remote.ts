@@ -1,7 +1,7 @@
 import { needsPush, type GitStatus } from '@gouda/protocol/domain.ts'
 import type { IconName } from '@gouda/ui/kit.tsx'
 
-export type RemoteActionId = 'publish' | 'fetch' | 'pull' | 'push'
+export type RemoteActionId = 'publish' | 'fetch' | 'pull' | 'pull-rebase' | 'rebase' | 'push' | 'force-push'
 
 export type RemoteAction = {
   id: RemoteActionId
@@ -10,7 +10,11 @@ export type RemoteAction = {
   running: string
   icon: IconName
   /** The Changes route it posts to. */
-  route: 'fetch' | 'pull' | 'push'
+  route: 'fetch' | 'pull' | 'rebase' | 'push'
+  /** What it posts, beside the `force` of a busy prompt's confirmation. */
+  body?: { rebase?: true; force?: true }
+  /** What it reads once armed, for an action that asks twice. */
+  confirm?: string
   /** The git it runs, for its tooltip. */
   command: string
   /** Why it can't run now, or null when it can. */
@@ -18,12 +22,14 @@ export type RemoteAction = {
 }
 
 /** The chevron menu's actions, in order. */
-export const REMOTE_MENU: RemoteActionId[] = ['fetch', 'pull', 'push']
+export const REMOTE_MENU: Array<RemoteActionId | 'separator'> = ['fetch', 'pull', 'pull-rebase', 'rebase', 'push', 'separator', 'force-push']
 
-export function remoteActions(git: GitStatus): Record<RemoteActionId, RemoteAction> {
+export function remoteActions(git: GitStatus, defaultBranch = 'main'): Record<RemoteActionId, RemoteAction> {
   const branch = git.branch ?? 'HEAD'
   const push = `git push --set-upstream origin HEAD:${branch}`
-  return {
+  const unpushed = git.upstream ? null : 'origin has no copy of this branch yet.'
+  const dirty = git.modified > 0 ? 'Commit or discard your changes first.' : null
+  const actions: Record<RemoteActionId, RemoteAction> = {
     publish: { id: 'publish', label: 'Publish', running: 'Publishing…', icon: 'arrow-up', route: 'push', command: push, blocked: null },
     fetch: { id: 'fetch', label: 'Fetch', running: 'Fetching…', icon: 'refresh', route: 'fetch', command: 'git fetch origin', blocked: null },
     pull: {
@@ -33,7 +39,26 @@ export function remoteActions(git: GitStatus): Record<RemoteActionId, RemoteActi
       icon: 'arrow-down',
       route: 'pull',
       command: `git fetch origin && git merge --ff-only origin/${branch}`,
-      blocked: git.upstream ? null : 'origin has no copy of this branch yet.',
+      blocked: unpushed,
+    },
+    'pull-rebase': {
+      id: 'pull-rebase',
+      label: 'Pull with rebase',
+      running: 'Pulling…',
+      icon: 'arrow-down',
+      route: 'pull',
+      body: { rebase: true },
+      command: `git fetch origin && git rebase origin/${branch}`,
+      blocked: unpushed ?? dirty,
+    },
+    rebase: {
+      id: 'rebase',
+      label: `Rebase on ${defaultBranch}`,
+      running: 'Rebasing…',
+      icon: 'git-branch',
+      route: 'rebase',
+      command: `git fetch origin && git rebase origin/${defaultBranch}`,
+      blocked: dirty,
     },
     push: {
       id: 'push',
@@ -44,11 +69,30 @@ export function remoteActions(git: GitStatus): Record<RemoteActionId, RemoteActi
       command: push,
       blocked: needsPush(git) ? null : 'origin has every commit on this branch.',
     },
+    'force-push': {
+      id: 'force-push',
+      label: 'Force push',
+      running: 'Pushing…',
+      icon: 'arrow-up',
+      route: 'push',
+      body: { force: true },
+      confirm: 'Force push?',
+      command: `git push --force-with-lease --set-upstream origin HEAD:${branch}`,
+      blocked: unpushed ?? (git.ahead || git.behind ? null : "origin's copy already matches this branch."),
+    },
   }
+  if (!git.operation) return actions
+  const reason = `A ${git.operation} is in progress. Continue or abort it first.`
+  for (const action of Object.values(actions)) action.blocked = reason
+  return actions
 }
 
-/** The branch bar's main action: Publish an unpushed branch, else Pull when behind (a push would be refused), else Push when ahead, else Fetch. */
+/**
+ * The branch bar's main action: Publish an unpushed branch, else Pull when behind (a push would be refused), else Push when ahead, else Fetch.
+ * While a rebase or merge is in progress it's Fetch, and blocked like every other.
+ */
 export function primaryRemote(git: GitStatus): RemoteActionId {
+  if (git.operation) return 'fetch'
   if (!git.upstream) return 'publish'
   if (git.behind > 0) return 'pull'
   if (git.ahead > 0) return 'push'

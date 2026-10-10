@@ -17,7 +17,7 @@ test('a fresh worktree reports a clean status', async () => {
   svc = await bootService()
   const worktree = await primary(svc, await initRepo())
   const status = (await svc.get(`/v1/worktrees/${worktree.id}/status`)).body as GitStatus
-  expect(status).toEqual({ branch: 'main', dirty: false, modified: 0, untracked: 0, ahead: 0, behind: 0, upstream: null })
+  expect(status).toEqual({ branch: 'main', dirty: false, modified: 0, untracked: 0, ahead: 0, behind: 0, upstream: null, operation: null, conflicted: 0 })
 })
 
 test('file changes are pushed as status events', async () => {

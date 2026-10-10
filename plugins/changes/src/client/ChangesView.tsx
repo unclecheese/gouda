@@ -9,6 +9,7 @@ import { CommitBox, type CommitRequest } from './CommitBox.tsx'
 import { DiffLines } from './DiffLines.tsx'
 import { diffLines, sections, splitPath, statusLetter, type Entry, type Side } from './model.ts'
 import { OpenInEditorButton, type OpenInEditor } from './OpenInEditor.tsx'
+import { OperationBanner } from './OperationBanner.tsx'
 import './changes.css'
 
 type Selection = { path: string; side: Side }
@@ -17,12 +18,15 @@ export function ChangesView(props: {
   api: ChangesApi
   worktreeId: string
   git?: GitStatus
+  /** The project's default branch, which Rebase on <default> rebases onto. */
+  defaultBranch?: string
   /** Further actions on the branch bar, before its remote actions. */
   branchActions?: JSX.Element
   onError(error: unknown): void
   onCommitted?(sha: string): void
   onPushed?(): void
   onPulled?(): void
+  onRebased?(): void
   onOpenInEditor?: OpenInEditor
 }) {
   const [files, setFiles] = createSignal<ChangedFile[] | null>(null)
@@ -32,6 +36,7 @@ export function ChangesView(props: {
   const [held, setHeld] = createSignal<{ message: string; retry(): void } | null>(null)
   const base = () => `/v1/worktrees/${props.worktreeId}/changes`
   const grouped = createMemo(() => sections(files() ?? []))
+  const conflicted = createMemo(() => (files() ?? []).filter((file) => file.unstaged === 'conflicted').map((file) => file.path))
 
   const load = async () => {
     try {
@@ -124,8 +129,32 @@ export function ChangesView(props: {
 
   return (
     <div class="changes">
+      <Show when={props.git?.operation}>
+        {(operation) => (
+          <OperationBanner
+            api={props.api}
+            worktreeId={props.worktreeId}
+            operation={operation()}
+            conflicted={props.git?.conflicted ?? 0}
+            files={conflicted()}
+            onOpen={props.onOpenInEditor && ((path) => props.onOpenInEditor?.(path))}
+            onDone={() => void load()}
+          />
+        )}
+      </Show>
       <Show when={props.git}>
-        {(git) => <BranchBar api={props.api} worktreeId={props.worktreeId} git={git()} actions={props.branchActions} onPushed={props.onPushed} onPulled={props.onPulled} />}
+        {(git) => (
+          <BranchBar
+            api={props.api}
+            worktreeId={props.worktreeId}
+            git={git()}
+            defaultBranch={props.defaultBranch}
+            actions={props.branchActions}
+            onPushed={props.onPushed}
+            onPulled={props.onPulled}
+            onRebased={props.onRebased}
+          />
+        )}
       </Show>
       <Show when={held()}>
         {(pending) => <BusyConfirm message={pending().message} verb="Discard" onConfirm={() => pending().retry()} onCancel={() => setHeld(null)} />}
@@ -210,6 +239,8 @@ export function ChangesView(props: {
 
 function FileRow(props: { entry: Entry; side: Side; selected: boolean; busy: boolean; onSelect(): void; onToggle(): void; onDiscard(): void }) {
   const parts = () => splitPath(props.entry.file.path)
+  // Staging a conflicted file is how git hears it's resolved.
+  const conflicted = () => props.entry.status === 'conflicted'
   return (
     <div class="changes-row" classList={{ selected: props.selected }} onClick={props.onSelect} title={props.entry.file.path}>
       <span class="changes-status" data-status={props.entry.status}>{statusLetter(props.entry.status)}</span>
@@ -227,8 +258,8 @@ function FileRow(props: { entry: Entry; side: Side; selected: boolean; busy: boo
         <ConfirmButton variant="quiet" icon="undo" title="Discard" confirmLabel="Discard?" disabled={props.busy} onConfirm={() => props.onDiscard()} />
       </span>
       <IconButton
-        icon={props.side === 'staged' ? 'minus' : 'plus'}
-        title={props.side === 'staged' ? 'Unstage' : 'Stage'}
+        icon={conflicted() ? 'check' : props.side === 'staged' ? 'minus' : 'plus'}
+        title={conflicted() ? 'Mark resolved' : props.side === 'staged' ? 'Unstage' : 'Stage'}
         size={13}
         disabled={props.busy}
         onClick={(e) => {

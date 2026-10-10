@@ -127,6 +127,9 @@ function WorktreeRow(props: { worktree: Worktree; group: SidebarGroup; onContext
           <Show when={props.worktree.origin?.kind === 'schedule'}>
             <span class="g-tag wt-origin" title="Made by a workflow’s schedule">scheduled</span>
           </Show>
+          <Show when={app.data.git[props.worktree.id]?.operation}>
+            {(operation) => <span class="g-tag wt-operation" title={`A ${operation()} is in progress`}>{operation() === 'rebase' ? 'rebasing' : 'merging'}</span>}
+          </Show>
           <span class="wt-meta" data-error={provisioning()?.status === 'failed' ? '' : undefined}>{meta()}</span>
         </span>
       </span>

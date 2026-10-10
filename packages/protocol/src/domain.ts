@@ -75,7 +75,11 @@ export type Session = {
   contextWindow?: { used: number; size: number }
 }
 
+/** A git operation that stopped partway and waits to be continued or aborted. */
+export type GitOperation = 'rebase' | 'merge'
+
 export type GitStatus = {
+  /** The branch checked out, or the one being rebased while a rebase is in progress. */
   branch: string | null
   dirty: boolean
   modified: number
@@ -84,6 +88,9 @@ export type GitStatus = {
   behind: number
   /** origin's copy of the branch, which `ahead` and `behind` count against. Null until the branch is pushed. */
   upstream: string | null
+  operation: GitOperation | null
+  /** Files with unresolved conflicts, counted in `modified` too. */
+  conflicted: number
 }
 
 /** Whether origin is missing any of the branch: it was never pushed, or has commits since. */
