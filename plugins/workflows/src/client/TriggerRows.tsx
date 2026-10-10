@@ -1,20 +1,20 @@
 import { createResource, createSignal, For, Show } from 'solid-js'
 import { Badge, Button, Fold } from '@gouda/ui/kit.tsx'
-import { occurrenceInWords } from '../cadence.ts'
+import { occurrenceInWords, weekdayTimeInWords } from '../cadence.ts'
 import type { ScheduleOutcome, WorkflowScheduleHistory, WorkflowScheduleState, WorkflowTriggerState } from '../contract.ts'
 import { TRIGGER_LABEL } from '../triggers.ts'
 import { errorText } from './api.ts'
 
 const OUTCOME: Record<ScheduleOutcome, string> = { claimed: 'starting', started: 'started', skipped: 'skipped', 'couldnt-run': 'couldn’t run' }
 
-/** An instant as its weekday and time in a zone, such as "Tue 09:00". */
-const weekdayTime = (instant: number, timezone: string) =>
-  new Intl.DateTimeFormat('en-GB', { timeZone: timezone, weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(instant)
-
-/** When a schedule next runs and how its last slot went, the way its row says it after its cadence. */
+/**
+ * When a schedule next runs and how its last slot went, the way its row says it after its cadence, or
+ * that it won't run while the default branch doesn't have it.
+ */
 function standing(schedule: WorkflowScheduleState): string {
+  if (!schedule.onDefaultBranch) return ` · Runs from ${schedule.defaultBranch}. Not there yet, so it won’t run`
   const parts = [
-    ...(schedule.nextDueAt != null ? [`next ${weekdayTime(schedule.nextDueAt, schedule.timezone)}`] : []),
+    ...(schedule.nextDueAt != null ? [`next ${weekdayTimeInWords(schedule.nextDueAt, schedule.timezone)}`] : []),
     ...(schedule.last ? [`last: ${OUTCOME[schedule.last.outcome]}`] : []),
   ]
   return parts.map((part) => ` · ${part}`).join('')
@@ -29,7 +29,8 @@ export type ScheduleActions = {
 
 /**
  * A workflow's triggers, each with its switch for the project. One whose workflow can't run says why, and stays off.
- * A schedule says when it runs next and how it last went, and has Run now and a History fold.
+ * A schedule says when it runs next and how it last went, and has Run now and a History fold, while the
+ * default branch has it.
  */
 export function TriggerRows(props: { triggers: WorkflowTriggerState[]; disabled: boolean; onSwitch(trigger: WorkflowTriggerState, enabled: boolean): void; schedules: ScheduleActions }) {
   // Each new listing of the triggers draws their rows afresh, so which folds are open is kept here.
@@ -67,11 +68,11 @@ export function TriggerRows(props: { triggers: WorkflowTriggerState[]; disabled:
             </Show>
             <Show when={trigger.schedule}>
               <span class="workflows-trigger-actions">
-                <Button variant="quiet" icon="play" onClick={() => props.schedules.runNow(trigger)}>Run now</Button>
+                <Button variant="quiet" icon="play" disabled={!trigger.schedule!.onDefaultBranch} onClick={() => props.schedules.runNow(trigger)}>Run now</Button>
               </span>
             </Show>
           </li>
-          <Show when={trigger.schedule}>
+          <Show when={trigger.schedule?.onDefaultBranch && trigger.schedule}>
             {(schedule) => (
               <li class="workflows-history">
                 <Fold title="History" defaultOpen={opened().has(keyOf(trigger))} onToggle={(open) => toggle(trigger, open)}>

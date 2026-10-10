@@ -1,9 +1,9 @@
-import { batch, createEffect, createSignal, For, on, onCleanup, Show, type Signal } from 'solid-js'
+import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show, type Signal } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
 import { Alert, Button, ContextMenu, Icon, InlineInput, Spinner, type ContextMenuItem } from '@gouda/ui/kit.tsx'
 import { messageOf } from '@gouda/ui/errors.ts'
 import type { EditorEntry, EditorEntryKind, EditorListing } from '../contract/editor.ts'
-import { movedPath, under } from './tabs.ts'
+import { movedPath, parentOf, under } from './paths.ts'
 
 type Listing = { entries: EditorEntry[] | null; error: string | null }
 
@@ -11,7 +11,6 @@ type Listing = { entries: EditorEntry[] | null; error: string | null }
 export type FileTreeHandle = { refresh(): Promise<void>; create(kind: EditorEntryKind, dir: string): void; rename(path: string): void }
 
 const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name)
-export const parentOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')))
 const depth = (dir: string) => (dir ? dir.split('/').length : 0)
 const indent = (depth: number) => ({ 'padding-left': `${10 + depth * 14}px` })
 /** The folders above `path`, outermost first. */
@@ -31,8 +30,9 @@ export type Row = { path: string; dir: boolean }
  * double click pins it. A folder that fails to list keeps its last good listing and offers Retry.
  * `expanded` holds the open folders, so they outlive the tree.
  *
- * One row is selected: the file in front, or the row last clicked or moved to. The arrow keys move
- * the selection and open or close folders, Enter opens, F2 renames, and Delete or ⌘⌫ asks to delete.
+ * One row is selected: the file in front, or the row last clicked or moved to. It's the tree's one Tab
+ * stop, the first row standing in while it isn't showing. The arrow keys move the selection and open
+ * or close folders, Enter opens, F2 renames, and Delete or ⌘⌫ asks to delete.
  * Rows and the space under them have a menu, from a right click, the menu key or Shift+F10.
  */
 export function FileTree(props: {
@@ -221,6 +221,11 @@ export function FileTree(props: {
     return shown
   }
 
+  const tabStop = createMemo(() => {
+    const shown = visible()
+    return shown.some((row) => row.path === selection()) ? selection() : (shown[0]?.path ?? null)
+  })
+
   const onKeyDown = (event: KeyboardEvent) => {
     // The menu is portalled out of the tree, but its keys still bubble here.
     if (event.target instanceof HTMLInputElement || !section.contains(event.target as Node)) return
@@ -299,9 +304,13 @@ export function FileTree(props: {
                     <button
                       ref={(button) => rows.set(path, (element = button))}
                       type="button"
+                      role="treeitem"
                       class="editor-tree-row"
                       style={indent(folder.depth)}
+                      tabIndex={tabStop() === path ? 0 : -1}
                       data-selected={selection() === path ? '' : undefined}
+                      aria-selected={selection() === path}
+                      aria-level={folder.depth + 1}
                       aria-expanded={entry.dir ? isOpen() : undefined}
                       title={path}
                       onFocus={() => setSelection(path)}
@@ -358,7 +367,9 @@ export function FileTree(props: {
           </div>
         )}
       </For>
-      <Folder dir="" depth={0} />
+      <div role="tree" aria-label="Files">
+        <Folder dir="" depth={0} />
+      </div>
       <Show when={menu()}>{(shown) => <ContextMenu x={shown().x} y={shown().y} items={shown().items} onClose={() => setMenu(null)} />}</Show>
     </section>
   )

@@ -255,6 +255,21 @@ test('a pull request that never gets checks reads green once the grace period is
   expect(promptsReceived(agentState)).toEqual([])
 })
 
+test('a ci-loop reads its checks again after GitHub fails, and gives up once the grace is over', async () => {
+  const { worktree, agentState } = await setup()
+  greenAfter(agentState, 0)
+  env.gh.state.failures.push({ path: '/graphql', status: 502 }, { path: '/graphql', status: 502 })
+  const run = await settled(await start(worktree, CI_LOOP))
+  expect(env.gh.state.failures).toEqual([])
+  expect(run.steps[0]).toMatchObject({ status: 'done', result: { green: true, iterations: 0 } })
+
+  env.gh.state.failures.push(...Array.from({ length: 200 }, () => ({ path: '/graphql', status: 502 })))
+  const down = await settled(await start(worktree, CI_LOOP))
+  env.gh.state.failures.length = 0
+  expect(down.steps.map((s) => [s.status, s.error])).toEqual([['failed', "GitHub couldn't be read: github_unavailable"]])
+  expect(promptsReceived(agentState)).toEqual([])
+})
+
 test('a ci-loop fails when there is no pull request to fix', async () => {
   const { worktree, agentState } = await setup([])
 

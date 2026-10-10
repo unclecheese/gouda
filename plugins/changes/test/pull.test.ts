@@ -49,6 +49,20 @@ test('fetch brings in what origin has, so the branch reads as behind', async () 
   events.close()
 })
 
+test('a fetch that brings nothing new publishes no status, so the editor has nothing to reload', async () => {
+  const origin = await bareRepo()
+  const { worktree } = await setup(origin)
+  await fetchOrigin(worktree.id)
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  const events = await svc.events()
+
+  expect((await fetchOrigin(worktree.id)).status).toBe(200)
+  await new Promise((resolve) => setTimeout(resolve, 300))
+
+  expect(events.received.filter((m) => m.channel === 'git:status')).toEqual([])
+  events.close()
+})
+
 test('pull fast-forwards the branch to origin', async () => {
   const origin = await bareRepo()
   const { repo, worktree } = await setup(origin)
@@ -191,4 +205,34 @@ test('a pull while Claude is mid-turn in the worktree asks first, and goes ahead
   const forced = await pull(worktree.id, { force: true })
   expect(forced.status).toBe(200)
   expect(git(repo, 'log', '-1', '--format=%s')).toBe('Add theirs.txt')
+})
+
+test('while one git action runs in a worktree, another that changes it is refused rather than interleaved', async () => {
+  let reached: () => void
+  const asked = new Promise<void>((resolve) => (reached = resolve))
+  const remote = await httpRemote(() => reached())
+  server = remote.server
+  const { repo, worktree } = await setup(undefined, { timeouts: { networkMs: 2_000 } })
+  git(repo, 'remote', 'add', 'origin', remote.url)
+  git(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+  await writeFile(join(repo, 'README.md'), 'mine\n')
+  const pulling = pull(worktree.id)
+  await asked
+
+  const post = (route: string, body?: unknown) => svc.post(`/v1/worktrees/${worktree.id}/changes/${route}`, body)
+  for (const res of [
+    await pull(worktree.id),
+    await post('rebase'),
+    await post('continue'),
+    await post('abort'),
+    await post('discard', { paths: ['README.md'], force: true }),
+    await post('discard-all', { force: true }),
+    await post('commit', { message: 'Reworded', amend: true }),
+  ]) {
+    expect(res.status).toBe(409)
+    expect(res.body).toEqual({ error: 'worktree_busy', message: 'Another git action is running.' })
+  }
+  expect(git(repo, 'status', '--porcelain')).toBe('M README.md')
+  expect((await pulling).body).toMatchObject({ error: 'timeout' })
+  expect((await post('discard', { paths: ['README.md'] })).status).toBe(200)
 })

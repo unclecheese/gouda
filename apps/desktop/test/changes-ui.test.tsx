@@ -31,6 +31,7 @@ function setup(files: unknown[], git?: Partial<GitStatus>, routes: Record<string
       api={fake.api}
       worktreeId="w1"
       git={git && { ...clean, ...git }}
+      defaultBranch="main"
       onError={(e) => { throw e }}
       onCommitted={onCommitted}
       onPushed={onPushed}

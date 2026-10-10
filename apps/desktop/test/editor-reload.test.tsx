@@ -240,7 +240,7 @@ test('a folder that has gone is forgotten rather than listed again', async () =>
   const before = listed(fake.calls).length
   fake.routes[list('src')] = listing(['a.ts'])
   fake.emit('git:status', { worktreeId: 'w1', status: {} })
-  await waitFor(() => expect(tree().queryByRole('button', { name: 'lib' })).toBeNull())
+  await waitFor(() => expect(tree().queryByRole('treeitem', { name: 'lib' })).toBeNull())
   await settle()
   expect(listed(fake.calls).slice(before)).toEqual(['', 'src'])
 })

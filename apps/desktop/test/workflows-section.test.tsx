@@ -362,7 +362,15 @@ const TUESDAY_9AM = Date.UTC(2026, 9, 12, 20, 0)
 const nightly = (extra: Partial<WorkflowTriggerState> = {}): WorkflowTriggerState => triggered('user:nightly', '~nightly', {
   on: 'schedule',
   enabled: true,
-  schedule: { cadence: 'Every day at 09:00', timezone: 'Pacific/Auckland', nextDueAt: TUESDAY_9AM, last: { subject: '2026-10-11T20:00:00.000Z', outcome: 'started', runId: 'r1', reason: null, at: 0 } },
+  schedule: {
+    cadence: 'Every day at 09:00',
+    timezone: 'Pacific/Auckland',
+    nextDueAt: TUESDAY_9AM,
+    last: { subject: '2026-10-11T20:00:00.000Z', outcome: 'started', runId: 'r1', reason: null, at: 0 },
+    anchorAt: null,
+    onDefaultBranch: true,
+    defaultBranch: 'main',
+  },
   ...extra,
 })
 const scheduleRoutes = (state: WorkflowTriggerState = nightly()) => ({
@@ -383,6 +391,15 @@ test('a schedule’s row says its cadence and zone, when it next runs and how it
   fake.emit('workflows:triggers-changed', { projectId: 'p1' })
   await waitFor(() => expect(screen.getByRole<HTMLInputElement>('switch', { name: 'Every day at 09:00 (Pacific/Auckland)' }).checked).toBe(false))
   expect(scheduleRow().querySelector('.workflows-trigger-schedule')).toBeNull()
+})
+
+test('a schedule the default branch doesn’t have yet says it won’t run, with no next time, and can’t be run or show its history', async () => {
+  mount(scheduleRoutes(nightly({ schedule: { ...nightly().schedule!, nextDueAt: null, onDefaultBranch: false } })))
+  await openWorkflows()
+  await screen.findByRole('switch', { name: 'Every day at 09:00 (Pacific/Auckland)' })
+  expect(scheduleRow().querySelector('.workflows-trigger-schedule')!.textContent).toBe(' · Runs from main. Not there yet, so it won’t run')
+  expect(within(scheduleRow()).getByRole<HTMLButtonElement>('button', { name: 'Run now' }).disabled).toBe(true)
+  expect(screen.queryByRole('region', { name: 'History' })).toBeNull()
 })
 
 test('without a schedule the section doesn’t say when schedules run', async () => {

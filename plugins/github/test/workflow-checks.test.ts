@@ -314,6 +314,22 @@ test('a checks-green step reads again after GitHub fails, and fails at once on a
   expect(refused.steps.map((s) => [s.status, s.error])).toEqual([['failed', "GitHub turned down Gouda's sign-in. Reconnect GitHub."]])
 })
 
+test('a checks-green step never passes on what Gouda last read when GitHub fails while it waits', async () => {
+  const { worktree, github } = await setup([OPEN], { workflows: { gatePollMs: 20 } })
+  setChecks([checkRun('test', 'SUCCESS')])
+  expect((await github.checkStates(worktree.id))!.failing).toBe('')
+  setChecks([checkRun('test', null, 'IN_PROGRESS')], 'def456')
+  env.gh.state.failures.push({ path: '/graphql', status: 502 }, { path: '/graphql', status: 502 })
+  const runId = await startPolicy(worktree)
+  await sleep(200)
+  expect((await readRun(runId)).status).toBe('running')
+  expect(env.gh.state.failures).toEqual([])
+
+  setChecks([checkRun('test', 'SUCCESS')], 'def456')
+  const run = await finished(runId)
+  expect(run.steps[0]!.result).toMatchObject({ pass: true, headSha: 'def456' })
+})
+
 test('a checks-green step stops waiting at once when its run is cancelled', async () => {
   const { worktree } = await setup([OPEN], { workflows: { gatePollMs: 60_000 } })
   setChecks([checkRun('test', null, 'IN_PROGRESS')])

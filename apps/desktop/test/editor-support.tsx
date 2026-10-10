@@ -55,7 +55,7 @@ export async function mountEditor(routes: Record<string, unknown>) {
 }
 
 export const tree = () => within(screen.getByRole('region', { name: 'Files' }))
-export const row = (name: string) => tree().getByRole('button', { name })
+export const row = (name: string) => tree().getByRole('treeitem', { name })
 export const shown = (path: string) => waitFor(() => expect(screen.getByRole('textbox', { name: `Contents of ${path}` })).toBeTruthy())
 
 /** Clicks `path`'s row in the tree, its folders already open, and waits for the file to show. */

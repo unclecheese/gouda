@@ -1,4 +1,4 @@
-import { needsPush, type GitStatus } from '@gouda/protocol/domain.ts'
+import { needsPush, operationInProgress, type GitStatus } from '@gouda/protocol/domain.ts'
 import type { IconName } from '@gouda/ui/kit.tsx'
 
 export type RemoteActionId = 'publish' | 'fetch' | 'pull' | 'pull-rebase' | 'rebase' | 'push' | 'force-push'
@@ -24,7 +24,7 @@ export type RemoteAction = {
 /** The chevron menu's actions, in order. */
 export const REMOTE_MENU: Array<RemoteActionId | 'separator'> = ['fetch', 'pull', 'pull-rebase', 'rebase', 'push', 'separator', 'force-push']
 
-export function remoteActions(git: GitStatus, defaultBranch = 'main'): Record<RemoteActionId, RemoteAction> {
+export function remoteActions(git: GitStatus, defaultBranch: string): Record<RemoteActionId, RemoteAction> {
   const branch = git.branch ?? 'HEAD'
   const push = `git push --set-upstream origin HEAD:${branch}`
   const unpushed = git.upstream ? null : 'origin has no copy of this branch yet.'
@@ -82,7 +82,7 @@ export function remoteActions(git: GitStatus, defaultBranch = 'main'): Record<Re
     },
   }
   if (!git.operation) return actions
-  const reason = `A ${git.operation} is in progress. Continue or abort it first.`
+  const reason = operationInProgress(git.operation)
   for (const action of Object.values(actions)) action.blocked = reason
   return actions
 }

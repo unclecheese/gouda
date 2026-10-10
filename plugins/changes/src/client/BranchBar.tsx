@@ -3,7 +3,7 @@ import type { GitStatus } from '@gouda/protocol/domain.ts'
 import { ApiError, messageOf } from '@gouda/ui/errors.ts'
 import { Button, ContextMenu, Icon, IconButton } from '@gouda/ui/kit.tsx'
 import type { ChangesApi } from './api.ts'
-import { BusyConfirm, isBusy } from './busy.tsx'
+import { BusyConfirm, createBusyHold } from './busy.tsx'
 import { FETCH_EVERY_MS, FETCH_FRESH_MS, fetchedOf } from './fetched.ts'
 import { primaryRemote, REMOTE_MENU, remoteActions, type RemoteAction, type RemoteActionId } from './remote.ts'
 
@@ -23,7 +23,7 @@ export function BranchBar(props: {
   worktreeId: string
   git: GitStatus
   /** The branch Rebase on <default> rebases onto. */
-  defaultBranch?: string
+  defaultBranch: string
   actions?: JSX.Element
   onPushed?(): void
   onPulled?(): void
@@ -33,7 +33,7 @@ export function BranchBar(props: {
   const [running, setRunning] = createSignal<RemoteActionId | null>(null)
   const [error, setError] = createSignal<string | null>(null)
   const [fetchFailed, setFetchFailed] = createSignal<string | null>(null)
-  const [held, setHeld] = createSignal<{ action: RemoteAction; message: string } | null>(null)
+  const busy = createBusyHold()
   const [menu, setMenu] = createSignal<{ x: number; y: number } | null>(null)
   const actions = createMemo(() => remoteActions(props.git, props.defaultBranch))
   const main = () => actions()[primaryRemote(props.git)]
@@ -53,7 +53,7 @@ export function BranchBar(props: {
     const worktreeId = props.worktreeId
     setRunning(action.id)
     setError(null)
-    setHeld(null)
+    busy.clear()
     try {
       const res = await post(worktreeId, action, force)
       if (action.route === 'push') props.onPushed?.()
@@ -63,8 +63,7 @@ export function BranchBar(props: {
       if (action.route === 'pull') props.onPulled?.()
       if (action.route === 'rebase') props.onRebased?.()
     } catch (e) {
-      if (isBusy(e)) setHeld({ action, message: e.message })
-      else setError(messageOf(e))
+      if (!busy.hold(e, action.label, () => void run(action, true))) setError(messageOf(e))
     } finally {
       setRunning(null)
     }
@@ -88,7 +87,7 @@ export function BranchBar(props: {
 
   createEffect(on(() => props.worktreeId, (worktreeId) => {
     setError(null)
-    setHeld(null)
+    busy.clear()
     setMenu(null)
     setFetchFailed(fetched.get(worktreeId)?.failed ?? null)
     if (Date.now() - (fetched.get(worktreeId)?.at ?? 0) > FETCH_FRESH_MS) void fetchInBackground()
@@ -124,11 +123,7 @@ export function BranchBar(props: {
           )}
         </Show>
       </div>
-      <Show when={held()}>
-        {(pending) => (
-          <BusyConfirm message={pending().message} verb={pending().action.label} onConfirm={() => void run(pending().action, true)} onCancel={() => setHeld(null)} />
-        )}
-      </Show>
+      <BusyConfirm hold={busy} />
       <Show when={error()}>{(text) => <div class="changes-branch-error" role="alert">{text()}</div>}</Show>
       <Show when={menu()}>
         {(at) => (

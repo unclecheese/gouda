@@ -19,6 +19,16 @@ export function commitScope(files: readonly ChangedFile[]): CommitScope | null {
 
 const sizeOf = (file: CommitFile) => file.additions + file.deletions
 
+const SECRET_NAME = /^\.env|\.pem$|\.key$|^id_rsa|secret/i
+const baseName = (path: string) => path.slice(path.lastIndexOf('/') + 1)
+
+/**
+ * Whether Claude may read the file's patch. A new file is only named, as is one whose name says it may hold a
+ * secret, such as `.env` or `id_rsa`; an untracked one is often something nobody meant to commit.
+ */
+export const readable = (file: CommitFile): boolean =>
+  !file.untracked && ![file.path, file.from].some((path) => path != null && SECRET_NAME.test(baseName(path)))
+
 /** The files in `scope`, smallest first. */
 export function commitFiles(files: readonly ChangedFile[], scope: CommitScope): CommitFile[] {
   return files
@@ -81,22 +91,31 @@ export const COMMIT_MESSAGE_SYSTEM = [
 
 const fileLine = (file: CommitFile) => `- ${file.from != null ? `${file.from} → ` : ''}${file.path} +${file.additions} -${file.deletions}`
 
-/** The question: the branch, which files the commit takes, and as much of their patches as the budget holds. */
+/** How many files the prompt names before it only counts the rest. */
+const LISTED_FILES = 200
+
+/**
+ * The question: the branch, which files the commit takes, and as much of their patches as the budget holds.
+ * `named` are the files whose patches Claude isn't shown at all.
+ */
 export function commitPrompt(args: {
   branch: string | null
   scope: CommitScope
   include: readonly CommitFile[]
   omit: readonly CommitFile[]
+  named: readonly CommitFile[]
   patches: ReadonlyMap<string, string>
   budget?: number
 }): string {
   const budget = args.budget ?? COMMIT_MESSAGE_BUDGET
+  const files = [...args.named, ...args.include, ...args.omit]
   const lines = [
     `Branch: ${args.branch ?? 'detached HEAD'}`,
     args.scope === 'staged' ? 'Committing what is staged.' : 'Nothing is staged, so committing every change.',
     '',
     'Files:',
-    ...[...args.include, ...args.omit].map(fileLine),
+    ...files.slice(0, LISTED_FILES).map(fileLine),
+    ...(files.length > LISTED_FILES ? [`… and ${files.length - LISTED_FILES} more`] : []),
   ]
   let spent = 0
   for (const file of args.include) {
@@ -107,6 +126,7 @@ export function commitPrompt(args: {
     lines.push('', patch.length > room ? `${patch.slice(0, room)}\n… patch cut short` : patch)
     spent += Math.min(patch.length, room)
   }
+  if (args.named.length) lines.push('', 'New files, and files whose names suggest secrets, are listed without their contents.')
   if (args.omit.length) lines.push('', `The last ${args.omit.length === 1 ? 'file' : `${args.omit.length} files`} above changed too; their patches didn’t fit.`)
   return lines.join('\n')
 }

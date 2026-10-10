@@ -69,11 +69,11 @@ test('the Search tab sits beside Files, and both keep their state while the othe
   expect(status()).toBe("Type to search this worktree's files.")
   type('needle')
   fireEvent.click(screen.getByRole('tab', { name: 'Files' }))
-  fireEvent.click(within(screen.getByRole('region', { name: 'Files' })).getByRole('button', { name: 'src' }))
+  fireEvent.click(within(screen.getByRole('region', { name: 'Files' })).getByRole('treeitem', { name: 'src' }))
   fireEvent.click(screen.getByRole('tab', { name: 'Search' }))
   expect(box().value).toBe('needle')
   fireEvent.click(screen.getByRole('tab', { name: 'Files' }))
-  expect(within(screen.getByRole('region', { name: 'Files' })).getByRole('button', { name: 'src' }).getAttribute('aria-expanded')).toBe('true')
+  expect(within(screen.getByRole('region', { name: 'Files' })).getByRole('treeitem', { name: 'src' }).getAttribute('aria-expanded')).toBe('true')
 })
 
 test('typing searches once it pauses, then lists a row per matching line, with counts and every match marked', async () => {

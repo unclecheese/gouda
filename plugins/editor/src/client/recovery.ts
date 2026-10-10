@@ -2,7 +2,7 @@
 // when the file is next opened, and nothing writes it to disk by itself.
 import type { CodeDocument } from '@gouda/ui/code-editor/document.ts'
 import { readStored, storedKeys, writeStored } from './storage.ts'
-import { movedPath, under } from './tabs.ts'
+import { movedPath, under } from './paths.ts'
 
 const KEY_PREFIX = 'gouda.editor.recovery.'
 const RECOVERY_MS = 250

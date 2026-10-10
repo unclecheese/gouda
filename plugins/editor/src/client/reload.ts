@@ -2,8 +2,12 @@
 import type { CodeDocument } from '@gouda/ui/code-editor/document.ts'
 import type { EditorApi } from './api.ts'
 
-/** Calls `refresh` whenever the tree may be stale: the worktree's git status changed, the events socket reconnected, or the window regained focus. */
-export function onTreeStale(api: Pick<EditorApi, 'on'>, worktreeId: string, refresh: () => void): () => void {
+/**
+ * Calls `refresh` whenever what the Editor shows may be stale: the worktree's git status changed (a
+ * pull or a discard rewrites files without the window losing focus), the events socket reconnected,
+ * or the window regained focus.
+ */
+export function onStale(api: Pick<EditorApi, 'on'>, worktreeId: string, refresh: () => void): () => void {
   const offStatus = api.on('git:status', (payload: { worktreeId: string }) => payload.worktreeId === worktreeId && refresh())
   const offSocket = api.on('socket:reconnected', refresh)
   window.addEventListener('focus', refresh)

@@ -22,7 +22,7 @@ const start = (): Disk => ({
  * The Editor over a worktree whose folders are `disk`. Creating a file or folder adds it, and the
  * folders on the way, to their listings, as the service would.
  */
-async function mount(disk: Disk = start(), routes: Record<string, unknown> = {}, options: { app?: boolean } = {}) {
+async function mount(disk: Disk = start(), routes: Record<string, unknown> = {}, options: { app?: boolean; closed?: boolean } = {}) {
   const listings = () => Object.fromEntries(Object.entries(disk).map(([dir, entries]) => [list(dir), entries]))
   const fake = mountShell({
     ...listings(),
@@ -30,7 +30,7 @@ async function mount(disk: Disk = start(), routes: Record<string, unknown> = {},
     [read('src/a.ts')]: { text: 'export const a = 1\n' },
     ...routes,
   }, options)
-  await openTool('Editor')
+  if (!options.closed) await openTool('Editor')
   const relist = () => Object.assign(fake.routes, listings())
   const add = (path: string, dir: boolean) => {
     const names = path.split('/')
@@ -50,7 +50,7 @@ async function mount(disk: Disk = start(), routes: Record<string, unknown> = {},
       return { path: body.path }
     }
   }
-  await waitFor(() => row('README.md'))
+  if (!options.closed) await waitFor(() => row('README.md'))
   return fake
 }
 
@@ -123,10 +123,12 @@ test('leaving an empty box puts it away and leaves focus where it went', async (
   fireEvent.contextMenu(row('src'))
   pick('New folder…')
   await waitFor(() => expect(document.activeElement).toBe(nameBox('folder')))
+  const pulledBack = vi.spyOn(row('src'), 'focus')
   const elsewhere = screen.getByRole('button', { name: 'Hide sidebar' })
   elsewhere.focus()
   await waitFor(() => expect(screen.queryByRole('textbox', { name: 'New folder name' })).toBeNull())
   expect(document.activeElement).toBe(elsewhere)
+  expect(pulledBack).not.toHaveBeenCalled()
   expect(posts(fake.calls)).toEqual([])
 })
 
@@ -216,6 +218,24 @@ test('Shift+F10 and the menu key open the selected row’s menu, focused on its 
   await waitFor(() => expect(document.activeElement).toBe(nameBox('folder')))
 })
 
+test('the tree is one Tab stop, which the arrow keys move', async () => {
+  await mount()
+  const files = within(screen.getByRole('tree', { name: 'Files' }))
+  const stops = () => files.getAllByRole('treeitem').filter((item) => item.tabIndex === 0).map((item) => item.textContent)
+  expect(files.getAllByRole('treeitem').map((item) => [item.textContent, item.getAttribute('aria-level')])).toEqual([['src', '1'], ['README.md', '1']])
+  expect(stops()).toEqual(['src'])
+  row('src').focus()
+  key('ArrowDown')
+  expect(document.activeElement).toBe(row('README.md'))
+  expect(stops()).toEqual(['README.md'])
+  expect(row('README.md').getAttribute('aria-selected')).toBe('true')
+  key('ArrowUp')
+  key('ArrowRight')
+  await waitFor(() => row('lib'))
+  expect(row('lib').getAttribute('aria-level')).toBe('2')
+  expect(stops()).toEqual(['src'])
+})
+
 test('the file open in front is the selected row', async () => {
   await mount()
   fireEvent.click(row('src'))
@@ -242,6 +262,18 @@ test('New file… in the palette asks for a name in the folder of the file in fr
   enter()
   await waitFor(() => expect(tab('b.ts')).toBeTruthy())
   expect(posts(fake.calls)[0]!.body).toEqual({ path: 'src/b.ts' })
+})
+
+test('New file… in the palette opens the Editor to ask for the name when another tool is in front', async () => {
+  const fake = await mount(start(), {}, { app: true, closed: true })
+  await waitFor(() => expect(screen.getByTitle('Editor').hasAttribute('disabled')).toBe(false))
+  expect(screen.queryByRole('region', { name: 'Files' })).toBeNull()
+  await runCommand('New file…')
+  await waitFor(() => expect(document.activeElement).toBe(nameBox()))
+  type('notes.md')
+  enter()
+  await waitFor(() => expect(tab('notes.md')).toBeTruthy())
+  expect(posts(fake.calls)[0]!.body).toEqual({ path: 'notes.md' })
 })
 
 test('New folder… in the palette makes one at the root with no file in front', async () => {

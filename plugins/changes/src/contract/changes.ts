@@ -1,3 +1,5 @@
+import type { Usage } from '@gouda/protocol/domain.ts'
+
 export type FileStatus = 'modified' | 'added' | 'deleted' | 'renamed' | 'untracked' | 'conflicted'
 
 export type ChangedFile = {
@@ -14,5 +16,5 @@ export type ChangedFile = {
 
 export type Changes = { files: ChangedFile[] }
 
-/** A commit message Claude wrote, for the box to show and the user to edit. */
-export type CommitMessage = { message: string }
+/** A commit message Claude wrote, for the box to show and the user to edit, and what writing it spent. */
+export type CommitMessage = { message: string; usage: Usage }

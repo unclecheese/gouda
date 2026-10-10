@@ -12,16 +12,17 @@ import { DocumentPane } from './DocumentPane.tsx'
 import { EditorActions } from './EditorActions.tsx'
 import { EditorTabs } from './EditorTabs.tsx'
 import { EditorTerminal } from './EditorTerminal.tsx'
-import { FileTree, parentOf, type FileTreeHandle, type RevealRequest, type Row } from './FileTree.tsx'
+import { FileTree, type FileTreeHandle, type RevealRequest, type Row } from './FileTree.tsx'
 import { ImagePreview } from './ImagePreview.tsx'
 import { lineMarkersEffect, lineMarkersExtension } from './line-markers.ts'
 import { readEditorMode, writeEditorMode } from './mode.ts'
 import { dropRecovery, dropRecoveryUnder, flushRecovery, keepRecovery, moveRecovery, recoveredText } from './recovery.ts'
-import { onTreeStale, reloadClean } from './reload.ts'
+import { documentsUnder, movedPath, parentOf, under } from './paths.ts'
+import { onStale, reloadClean } from './reload.ts'
 import { SearchPanel, type SearchPanelHandle } from './SearchPanel.tsx'
 import { editorSession, onCloseTab } from './session.ts'
 import { readStored, writeStored } from './storage.ts'
-import { closeTab, closeTabsUnder, movedPath, openTab, pinTab, readTabs, renameExpanded, renameTabs, under, writeTabs, type OpenTabs } from './tabs.ts'
+import { closeTab, closeTabsUnder, openTab, pinTab, readTabs, renameExpanded, renameTabs, writeTabs, type OpenTabs } from './tabs.ts'
 import './editor.css'
 
 
@@ -47,6 +48,7 @@ export function EditorView(props: {
   const base = `/v1/worktrees/${props.worktreeId}/editor`
   const query = (path: string) => `?path=${encodeURIComponent(path)}`
   const { pool, viewStates, expanded } = editorSession(props.api, props.worktreeId)
+  const [openFolders, setOpenFolders] = expanded
   const [missing, setMissing] = createSignal(false)
   const [tabs, setTabs] = createSignal<OpenTabs>(readTabs(props.worktreeId))
   const [documents, setDocuments] = createSignal<Record<string, CodeDocument>>(
@@ -108,9 +110,6 @@ export function EditorView(props: {
 
   // A commit moves the uncommitted and pull request lines without touching the file.
   const [gitMoved, setGitMoved] = createSignal(0)
-  onCleanup(props.api.on('git:status', (payload: { worktreeId: string }) => {
-    if (payload.worktreeId === props.worktreeId) setGitMoved((n) => n + 1)
-  }))
 
   // Markers belong to the text on disk, so they're asked for whenever the document is clean against a new saved text.
   createEffect(() => {
@@ -154,7 +153,7 @@ export function EditorView(props: {
     }
   }
 
-  // On focus or a git status change, clean files take what's on disk and a file that couldn't be read is tried again.
+  // Clean files take what's on disk and a file that couldn't be read is tried again.
   const reload = () => {
     for (const doc of Object.values(documents())) {
       reloadClean(doc, () => read(doc.key)).then(
@@ -185,19 +184,31 @@ export function EditorView(props: {
     setLineToReveal({ path, line: 1 })
     update(openTab(tabs(), path, false))
   }
-  /**
-   * Saves what's unsaved under `path`, renames it, then moves its tabs, documents, where the reader
-   * was, kept text and open folders to the new path. Recovered text that's still held refuses it.
-   */
+  /** Holds off saving `docs` while `request` runs, so no save lands on a path it moves or deletes, and hands its answer to `done` before they save again. */
+  const holding = async <T,>(docs: CodeDocument[], request: () => Promise<T>, done: (answer: T) => void) => {
+    const resumes = docs.map((doc) => doc.pause())
+    try {
+      const answer = await request()
+      done(answer)
+      return answer
+    } finally {
+      for (const resume of resumes) resume()
+    }
+  }
+
+  /** Saves what's unsaved under `path` and renames it, holding saves until it's done. Recovered text that's still held refuses it. */
   const rename = async (path: string, name: string) => {
-    const docs = pool.keys().filter((key) => under(key, path)).map((key) => pool.get(key)!)
+    const docs = documentsUnder(pool, path)
     if (docs.some((doc) => doc.held())) throw new Error('Save or discard the recovered text first.')
     for (const doc of docs) {
       do await doc.flush()
       while (doc.dirty() && !doc.held())
     }
-    const { path: to } = await props.api.post<EditorCreated>(`${base}/rename`, { path, name } satisfies EditorRename)
-    const [openFolders, setOpenFolders] = expanded
+    const request = () => props.api.post<EditorCreated>(`${base}/rename`, { path, name } satisfies EditorRename)
+    return (await holding(docs, request, ({ path: to }) => follow(docs, path, to))).path
+  }
+  /** Moves the tabs, documents, where the reader was, kept text and open folders under `path` to `to`. */
+  const follow = (docs: CodeDocument[], path: string, to: string) => {
     const move = (from: string) => movedPath(from, path, to)
     const rekey = <T,>(record: Record<string, T>) => Object.fromEntries(Object.entries(record).map(([key, value]) => [move(key), value]))
     for (const doc of docs) {
@@ -220,7 +231,6 @@ export function EditorView(props: {
       update(renameTabs(tabs(), path, to))
       setOpenFolders(renameExpanded(openFolders(), path, to))
     })
-    return to
   }
 
   const askName = (kind: EditorEntryKind, dir: string) => {
@@ -233,22 +243,22 @@ export function EditorView(props: {
   const [trashing, setTrashing] = createSignal(false)
   const [trashError, setTrashError] = createSignal<string | null>(null)
   const askDelete = (row: Row) => {
-    const unsaved = pool.keys().filter((key) => under(key, row.path) && pool.get(key)?.dirty()).length
+    const unsaved = documentsUnder(pool, row.path).filter((doc) => doc.dirty()).length
     batch(() => {
       setTrashError(null)
       setDeleting({ row, unsaved })
     })
   }
-  // Nothing in the Editor changes until the Trash has the path, so a failure leaves its tabs and text as they were. After that nothing under it saves.
-  const remove = async (path: string) => {
-    await props.api.del(`${base}/entry${query(path)}`)
-    for (const key of pool.keys()) if (under(key, path)) pool.forget(key)
+  // Nothing under the path saves while the Trash answers. A failure leaves its tabs and text as they were; after a success nothing under it saves again.
+  const remove = (path: string) => holding(documentsUnder(pool, path), () => props.api.del(`${base}/entry${query(path)}`), () => {
+    for (const doc of documentsUnder(pool, path)) pool.forget(doc.key)
     for (const key of viewStates.keys()) if (under(key, path)) viewStates.delete(key)
     for (const key of Object.keys(unreadable())) if (under(key, path)) readable(key, null)
     dropRecoveryUnder(props.worktreeId, path)
+    setOpenFolders((open) => new Set([...open].filter((dir) => !under(dir, path))))
     update(closeTabsUnder(tabs(), path))
     void tree?.refresh()
-  }
+  })
   const confirmDelete = async (path: string) => {
     setTrashing(true)
     try {
@@ -314,7 +324,7 @@ export function EditorView(props: {
     if ('create' in request) return askName(request.create, parentOf(active() ?? ''))
     if ('delete' in request) {
       const path = active()
-      return path && askDelete({ path, dir: false })
+      return path ? askDelete({ path, dir: false }) : props.onNotify('Open a file to delete it.')
     }
     if ('rename' in request) return askRename()
     showSidebar('search')
@@ -337,13 +347,13 @@ export function EditorView(props: {
       const path = active()
       if (path) void close(path)
     }))
-    onCleanup(onTreeStale(props.api, props.worktreeId, () => void tree?.refresh()))
-    // A pull or a discard rewrites files without the window losing focus.
-    onCleanup(props.api.on('git:status', (payload: { worktreeId: string }) => payload.worktreeId === props.worktreeId && reload()))
-    window.addEventListener('focus', reload)
+    onCleanup(onStale(props.api, props.worktreeId, () => batch(() => {
+      void tree?.refresh()
+      setGitMoved((n) => n + 1)
+      reload()
+    })))
     window.addEventListener('beforeunload', flushRecovery)
     onCleanup(() => {
-      window.removeEventListener('focus', reload)
       window.removeEventListener('beforeunload', flushRecovery)
       flushRecovery()
     })

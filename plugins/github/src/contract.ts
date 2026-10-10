@@ -68,6 +68,10 @@ export type CreatePullInput = { title: string; body?: string; base?: string; dra
 
 /** A check that finished without passing, as a trigger reads it. */
 export type FailedCheck = { name: string; status: string | null; url: string | null }
+/** Every check's name on a pull request's head commit, by how it stands. */
+export type CheckNames = { passed: string[]; failed: string[]; pending: string[] }
+/** Watching a worktree's pull request checks, which publishes `github:checks-settled`, and hearing each poll of them. */
+export type ChecksWatch = { watchChecks(worktreeId: string): () => void; onChecksPoll(listener: () => void): () => void }
 /**
  * `github:checks-settled`, when every check on a watched worktree's pull request's head commit has
  * finished: red when any failed, with those that did.

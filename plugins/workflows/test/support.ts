@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, expect } from 'vitest'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import type { ContextSection } from '@gouda/plugin-agents/server/context.ts'
+import type { AgentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
 import { bootWithAgents, primaryWorktree } from '@gouda/plugin-agents/test/support.ts'
 import { waitFor } from '@gouda/server/test/helpers.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
@@ -101,8 +102,8 @@ export type BootOptions = {
   agentEnv?: Record<string, string>
   /** More of the workflows plugin's options. `agents` stands in for the agents plugin when `agents` above is off. */
   options?: Omit<WorkflowsPluginOptions, 'home'>
-  /** Registers more kinds, and returns plugins to boot before the workflows plugin. */
-  plugins?(workflows: WorkflowsPlugin): ServerPlugin[]
+  /** Registers more kinds, and returns plugins to boot before the workflows plugin, given the agents plugin when `agents` is on. */
+  plugins?(workflows: WorkflowsPlugin, agents?: AgentsPlugin): ServerPlugin[]
 }
 
 /**
@@ -112,10 +113,10 @@ export type BootOptions = {
 export async function boot(options: BootOptions = {}) {
   const home = options.home ?? tempFolder('gouda-home-')
   const log: string[] = []
-  const make = (agents?: WorkflowsPluginOptions['agents']) => {
+  const make = (agents?: AgentsPlugin) => {
     const workflows = workflowsPlugin({ ...options.options, home, agents: agents ?? options.options?.agents })
     workflows.register('test:scripted', scriptedKind(log, options.hangs))
-    return [...(options.plugins?.(workflows) ?? []), workflows]
+    return [...(options.plugins?.(workflows, agents) ?? []), workflows]
   }
   let svc: TestService
   let agentState: string | undefined

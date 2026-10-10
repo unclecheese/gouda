@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
-import type { Project, Worktree } from '@gouda/protocol/domain.ts'
+import type { Project, Session, Worktree } from '@gouda/protocol/domain.ts'
 import { changesPlugin } from '@gouda/plugin-changes/server/plugin.ts'
-import { addProject, createWorktree } from '@gouda/server/test/helpers.ts'
+import { addProject, createWorktree, waitFor } from '@gouda/server/test/helpers.ts'
 import { initRepo } from '@gouda/server/test/repos.ts'
 import type { WorkflowCatalog, WorkflowListing, WorkflowRun, WorkflowRunDetail } from '../src/contract.ts'
 import { workflowsPlugin } from '../src/server/plugin.ts'
@@ -237,4 +237,29 @@ test('a live run makes its worktree busy, so a pull there asks first', async () 
   await svc.post(`/v1/workflow-runs/${runId}/cancel`)
   await settled(runId)
   expect((await svc.post(`/v1/worktrees/${worktree.id}/changes/pull`)).body).toMatchObject({ error: 'no_remote' })
+})
+
+test('a step working in a worktree of its own makes that worktree busy, both for the run and for its Claude turn', async () => {
+  let probes: Array<(worktreeId: string) => string | null> = []
+  const { svc, write, start, until, settled } = await boot({
+    agents: true,
+    plugins: (workflows, agents) => {
+      probes = [workflows.busy, agents!.busy]
+      return [changesPlugin({ busy: [workflows.busy] })]
+    },
+  })
+  write('try', flow('Try', '[[steps]]\nid = "spike"\nname = "Spike"\nprompt = "wait"\nisolation = "worktree"\n'))
+  const runId = await start('repo:try')
+  const run = await until(runId, (r) => r.steps[0]!.worktreeId != null)
+  const isolated = run.steps[0]!.worktreeId!
+  await waitFor(async () => ((await svc.get('/v1/sessions')).body as Session[]).find((s) => s.worktreeId === isolated && s.state === 'running') ?? null)
+
+  expect(probes[0]!(isolated)).toBe('A workflow run is working in this worktree.')
+  expect(probes[1]!(isolated)).toBe('A workflow step’s Claude is working in this worktree.')
+  const busy = await svc.post(`/v1/worktrees/${isolated}/changes/pull`)
+  expect(busy.body).toEqual({ error: 'worktree_busy', message: 'A workflow run is working in this worktree.' })
+
+  await svc.post(`/v1/workflow-runs/${runId}/cancel`)
+  await settled(runId)
+  expect(probes[0]!(isolated)).toBeNull()
 })

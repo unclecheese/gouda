@@ -95,6 +95,21 @@ test('the worktree itself and anything at or inside .git are protected at either
   expect(existsSync(join(repo, 'src'))).toBe(true)
 })
 
+test('a .git reached through a symlink is protected', async () => {
+  const { repo, rename } = await setup()
+  symlinkSync('.git', join(repo, 'g'))
+  expect(await rename('g/config', 'config2')).toMatchObject({ status: 403, body: { error: 'protected_path' } })
+  expect(await rename('g/hooks', 'hooks2')).toMatchObject({ status: 403, body: { error: 'protected_path' } })
+  expect(existsSync(join(repo, '.git', 'config'))).toBe(true)
+  expect(existsSync(join(repo, '.git', 'hooks'))).toBe(true)
+})
+
+test('an absolute path is path_outside and a missing one says so', async () => {
+  const { rename } = await setup()
+  expect(await rename('/etc/passwd', 'x')).toMatchObject({ status: 403, body: { error: 'path_outside', message: 'Paths are relative to the worktree.' } })
+  expect(await rename(undefined, 'x')).toMatchObject({ status: 400, body: { error: 'invalid_name', message: 'No path given.' } })
+})
+
 test('a path through a symlink out of the worktree is refused', async () => {
   const { rename, repo } = await setup()
   const outside = realpathSync(mkdtempSync(join(tmpdir(), 'gouda-outside-')))

@@ -13,7 +13,7 @@ test('the main action is the obvious next step, with behind beating ahead', () =
 })
 
 test('each action names the git it runs against origin’s copy of the branch', () => {
-  const actions = remoteActions(git({}))
+  const actions = remoteActions(git({}), 'main')
   expect(actions.fetch.command).toBe('git fetch origin')
   expect(actions.pull.command).toBe('git fetch origin && git merge --ff-only origin/feature')
   expect(actions.push.command).toBe('git push --set-upstream origin HEAD:feature')
@@ -21,10 +21,10 @@ test('each action names the git it runs against origin’s copy of the branch', 
 })
 
 test('pull needs origin to have the branch, and push needs something to send', () => {
-  expect(remoteActions(git({ upstream: null })).pull.blocked).toMatch(/no copy/)
-  expect(remoteActions(git({})).push.blocked).toMatch(/every commit/)
-  expect(remoteActions(git({ ahead: 1 })).push.blocked).toBeNull()
-  expect(remoteActions(git({})).pull.blocked).toBeNull()
+  expect(remoteActions(git({ upstream: null }), 'main').pull.blocked).toMatch(/no copy/)
+  expect(remoteActions(git({}), 'main').push.blocked).toMatch(/every commit/)
+  expect(remoteActions(git({ ahead: 1 }), 'main').push.blocked).toBeNull()
+  expect(remoteActions(git({}), 'main').pull.blocked).toBeNull()
 })
 
 test('rebasing names the git it runs against origin’s copy of the branch, or of the default branch', () => {
@@ -35,16 +35,16 @@ test('rebasing names the git it runs against origin’s copy of the branch, or o
 })
 
 test('a rebase needs a tree with nothing uncommitted, and a force push needs something to replace', () => {
-  expect(remoteActions(git({ modified: 1 }))['pull-rebase'].blocked).toMatch(/Commit or discard/)
-  expect(remoteActions(git({ modified: 1 })).rebase.blocked).toMatch(/Commit or discard/)
-  expect(remoteActions(git({ untracked: 1 })).rebase.blocked).toBeNull()
-  expect(remoteActions(git({}))['force-push'].blocked).toMatch(/already matches/)
-  expect(remoteActions(git({ upstream: null }))['force-push'].blocked).toMatch(/no copy/)
-  expect(remoteActions(git({ ahead: 1, behind: 1 }))['force-push'].blocked).toBeNull()
+  expect(remoteActions(git({ modified: 1 }), 'main')['pull-rebase'].blocked).toMatch(/Commit or discard/)
+  expect(remoteActions(git({ modified: 1 }), 'main').rebase.blocked).toMatch(/Commit or discard/)
+  expect(remoteActions(git({ untracked: 1 }), 'main').rebase.blocked).toBeNull()
+  expect(remoteActions(git({}), 'main')['force-push'].blocked).toMatch(/already matches/)
+  expect(remoteActions(git({ upstream: null }), 'main')['force-push'].blocked).toMatch(/no copy/)
+  expect(remoteActions(git({ ahead: 1, behind: 1 }), 'main')['force-push'].blocked).toBeNull()
 })
 
 test('while a rebase or merge is in progress, every remote action says why it can’t run', () => {
-  const actions = remoteActions(git({ operation: 'rebase', behind: 2 }))
+  const actions = remoteActions(git({ operation: 'rebase', behind: 2 }), 'main')
   expect(primaryRemote(git({ operation: 'merge', upstream: null }))).toBe('fetch')
   for (const action of Object.values(actions)) expect(action.blocked).toBe('A rebase is in progress. Continue or abort it first.')
 })

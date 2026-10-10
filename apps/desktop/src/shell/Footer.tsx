@@ -1,4 +1,5 @@
 import { Show } from 'solid-js'
+import { GIT_OPERATION_LABELS } from '@gouda/protocol/domain.ts'
 import { Icon } from '@gouda/ui/kit.tsx'
 import { useService } from '../api/service.tsx'
 import { useApp } from '../state/app.tsx'
@@ -34,7 +35,7 @@ export function Footer() {
             <Show when={git()?.operation}>
               {(operation) => (
                 <span class="footer-operation" title={`${git()?.conflicted ?? 0} conflicted`}>
-                  <Icon name="alert" size={12} />{operation() === 'rebase' ? 'Rebase' : 'Merge'} in progress
+                  <Icon name="alert" size={12} />{GIT_OPERATION_LABELS[operation()].title}
                 </span>
               )}
             </Show>

@@ -63,7 +63,7 @@ test('threads resolve and unresolve through GraphQL, and the mirror follows at o
   expect(call.query).toContain('resolveReviewThread')
   expect(call.variables).toEqual({ id: 'T_1' })
   env.gh.state.graphqlErrors = ['down']
-  expect(((await env.svc.get(`${PR}/7?force=1`)).body as PullDetail).threads[0]!.resolved).toBe(true)
+  expect(((await env.svc.get(`${PR}/7`)).body as PullDetail).threads[0]!.resolved).toBe(true)
   env.gh.state.graphqlErrors = null
   await synced(() => env.svc.post(`${PR}/7/threads/T_1/resolve`, { resolved: false }))
   expect(JSON.parse(graphqlCalls(env.gh).at(-1)!.body).query).toContain('unresolveReviewThread')
