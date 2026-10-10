@@ -1,6 +1,7 @@
 import { createEffect, createSignal, on, Show } from 'solid-js'
 import { messageOf } from '@gouda/ui/errors.ts'
-import { Button, Kbd } from '@gouda/ui/kit.tsx'
+import { Button, ConfirmButton, Kbd } from '@gouda/ui/kit.tsx'
+import type { CommitMessage } from '../contract/changes.ts'
 import type { ChangesApi } from './api.ts'
 import { readDraft, writeDraft } from './draft.ts'
 
@@ -8,7 +9,8 @@ export type CommitRequest = { message: string; all: boolean; amend: boolean }
 
 /**
  * The commit message, kept as a draft per worktree, and the button that commits it. With nothing staged it commits
- * everything; with Amend on it folds what's staged into the last commit, or rewords it when nothing is.
+ * everything; with Amend on it folds what's staged into the last commit, or rewords it when nothing is. Claude can
+ * write the message, which lands in the box to edit.
  */
 export function CommitBox(props: {
   api: ChangesApi
@@ -23,6 +25,7 @@ export function CommitBox(props: {
   const [message, setMessage] = createSignal(readDraft(props.worktreeId))
   const [amend, setAmend] = createSignal(false)
   const [committing, setCommitting] = createSignal(false)
+  const [writing, setWriting] = createSignal(false)
   const [error, setError] = createSignal<string | null>(null)
 
   const edit = (text: string) => {
@@ -46,6 +49,22 @@ export function CommitBox(props: {
       if (amend() && worktreeId === props.worktreeId && !message().trim()) edit(head.message)
     } catch (e) {
       setError(messageOf(e))
+    }
+  }
+
+  // The answer only lands if the box still reads as it did when asked, so typing in the meantime wins.
+  const writeWithClaude = async () => {
+    const worktreeId = props.worktreeId
+    const before = message()
+    setWriting(true)
+    setError(null)
+    try {
+      const written = await props.api.post<CommitMessage>(`/v1/worktrees/${worktreeId}/changes/message`)
+      if (worktreeId === props.worktreeId && message() === before) edit(written.message)
+    } catch (e) {
+      if (worktreeId === props.worktreeId) setError(messageOf(e))
+    } finally {
+      setWriting(false)
     }
   }
 
@@ -94,6 +113,16 @@ export function CommitBox(props: {
       <div class="changes-commit-row">
         <span class="changes-hint"><Kbd>⌘⏎</Kbd> {hint()}</span>
         <div class="changes-commit-actions">
+          <ConfirmButton
+            variant="quiet"
+            icon="agent"
+            confirmLabel="Replace?"
+            skipConfirm={!message().trim()}
+            disabled={props.disabled || writing() || props.changed === 0}
+            onConfirm={() => void writeWithClaude()}
+          >
+            {writing() ? 'Writing…' : 'Write with Claude'}
+          </ConfirmButton>
           <label class="g-check changes-amend">
             <input type="checkbox" checked={amend()} onChange={(e) => void toggleAmend(e.currentTarget.checked)} />
             Amend

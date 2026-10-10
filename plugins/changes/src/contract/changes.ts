@@ -13,3 +13,6 @@ export type ChangedFile = {
 }
 
 export type Changes = { files: ChangedFile[] }
+
+/** A commit message Claude wrote, for the box to show and the user to edit. */
+export type CommitMessage = { message: string }

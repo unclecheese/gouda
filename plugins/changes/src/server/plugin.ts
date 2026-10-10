@@ -1,6 +1,11 @@
 import type { Worktree } from '@gouda/protocol/domain.ts'
+import { claudeGenerator, type ClaudeGenerator } from '@gouda/server/claude.ts'
+import { HttpError } from '@gouda/server/http.ts'
 import { pushWorktree } from '@gouda/server/push.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
+import { messageOf } from '@gouda/ui/errors.ts'
+import type { CommitMessage } from '../contract/changes.ts'
+import { cleanCommitMessage, COMMIT_MESSAGE_SYSTEM, commitFiles, commitPrompt, commitScope, splitByBudget } from './commit-message.ts'
 import { failing } from './failures.ts'
 import { GitChanges, type GitTimeouts } from './git-changes.ts'
 import { operable, refuseBusy, type WorktreeBusy } from './guards.ts'
@@ -10,6 +15,8 @@ export type ChangesPluginOptions = {
   busy?: WorktreeBusy[]
   /** Replaces how long git may run, for tests. */
   timeouts?: Partial<GitTimeouts>
+  /** Asks Claude to write a commit message. */
+  claude?: ClaudeGenerator
 }
 
 export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin {
@@ -18,6 +25,7 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
     id: 'changes',
     init(ctx) {
       const git = new GitChanges(ctx.env, options.timeouts)
+      const claude = options.claude ?? claudeGenerator(ctx.env, () => ctx.settings.get().claudePath)
       const { app } = ctx
       const rootOf = (id: string) => ctx.worktrees.get(id).path
       const refresh = (id: string) => void ctx.gitStatus.refresh(ctx.worktrees.get(id))
@@ -96,6 +104,24 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
         refuseBusy(worktree, busy, await forced(c.req))
         await failing(git.discardAll(worktree.path))
         return c.json({ status: await changed(worktree) })
+      })
+      // Claude writes a message for what the next commit takes, read fresh rather than from the client's copy. Nothing is committed.
+      app.post('/v1/worktrees/:id/changes/message', async (c) => {
+        const worktree = operable(ctx, c.req.param('id'))
+        const files = await failing(git.list(worktree.path))
+        const scope = commitScope(files)
+        if (!scope) throw new HttpError(422, 'nothing_to_commit', 'There’s nothing to commit, so nothing to describe.')
+        const { include, omit } = splitByBudget(commitFiles(files, scope))
+        const [branch, patches] = await failing(Promise.all([git.branch(worktree.path), git.patches(worktree.path, include, scope === 'staged')]))
+        let message: string
+        try {
+          const reply = await claude({ system: COMMIT_MESSAGE_SYSTEM, prompt: commitPrompt({ branch, scope, include, omit, patches }), cwd: worktree.path, signal: c.req.raw.signal })
+          message = cleanCommitMessage(reply.text)
+        } catch (error) {
+          throw new HttpError(502, 'claude_failed', messageOf(error, "Claude couldn't answer."))
+        }
+        if (!message) throw new HttpError(502, 'claude_failed', "Claude's answer was empty.")
+        return c.json({ message } satisfies CommitMessage)
       })
       app.get('/v1/worktrees/:id/changes/head', async (c) => c.json(await failing(git.head(operable(ctx, c.req.param('id')).path))))
     },
