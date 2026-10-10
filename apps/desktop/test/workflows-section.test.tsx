@@ -472,7 +472,7 @@ test('Run now runs the schedule, and asks first when its last run is still going
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(bodies.at(-1)).toEqual({ workflowId: 'user:nightly', triggerId: '~nightly', ignoreLive: true })
 
-  fake.routes[`POST ${runNow}`] = new ApiError(404, 'not_found', 'Schedule not found.')
+  fake.routes[`POST ${runNow}`] = new ApiError(409, 'not_on_default_branch', "This schedule isn't on main yet, so it won't run.")
   fireEvent.click(within(scheduleRow()).getByText('Run now'))
-  expect(await screen.findByText('Schedule not found.')).toBeTruthy()
+  expect(await screen.findByText("This schedule isn't on main yet, so it won't run.")).toBeTruthy()
 })

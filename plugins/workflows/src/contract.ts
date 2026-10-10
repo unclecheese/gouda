@@ -471,7 +471,8 @@ export type WorkflowScheduleState = {
 export type WorkflowScheduleHistory = { slots: (ScheduleSlot & { worktreeId: string | null })[] }
 /**
  * `POST /v1/worktrees/:id/workflow-triggers/run-now`: runs a schedule of the worktree's project now. It's
- * refused with `schedule_running` while the schedule's last run is still going, unless `ignoreLive`.
+ * refused with `schedule_running` while the schedule's last run is still going, unless `ignoreLive`, and
+ * with `not_on_default_branch`, like its history, while only the worktree's branch has the schedule.
  */
 export type RunScheduleNow = { workflowId: string; triggerId: string; ignoreLive?: boolean }
 /** What `run-now` answers: the slot it claimed, whose outcome the schedule's history shows. */
