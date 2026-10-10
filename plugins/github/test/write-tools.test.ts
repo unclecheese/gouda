@@ -100,7 +100,7 @@ test('an allowed resolve resolves the thread on GitHub and in the mirror', async
   expect(mutation.query).toContain('resolveReviewThread')
   expect(mutation.variables).toEqual({ id: 'T_1' })
   gh.state.graphqlErrors = ['down']
-  expect(((await svc.get(`${PR}/7?force=1`)).body as PullDetail).threads[0]!.resolved).toBe(true)
+  expect(((await svc.get(`${PR}/7`)).body as PullDetail).threads[0]!.resolved).toBe(true)
 })
 
 test('a card for a thread Gouda has not read names it by its id', async () => {

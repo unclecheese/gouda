@@ -240,8 +240,13 @@ test('a list GitHub capped says it is incomplete', async () => {
   expect(output.split('\n').at(-1)).toBe('GitHub lists only the first 3000 of 3001 files.')
 })
 
-test('GitHub failing reads as a sentence', async () => {
+test('GitHub failing reads as a sentence, even with an earlier read to hand', async () => {
   const { svc, gh, session } = await setupAlone()
+  gh.state.failures.push({ path: '/graphql', status: 502 })
+  expect(await callTool(svc, session.id, 'pr_overview')).toMatchObject({ status: 'failed', output: "GitHub couldn't be reached. Try again shortly." })
+
+  pull(gh)
+  expect(await callTool(svc, session.id, 'pr_overview')).toMatchObject({ status: 'completed' })
   gh.state.failures.push({ path: '/graphql', status: 502 })
   expect(await callTool(svc, session.id, 'pr_overview')).toMatchObject({ status: 'failed', output: "GitHub couldn't be reached. Try again shortly." })
 })

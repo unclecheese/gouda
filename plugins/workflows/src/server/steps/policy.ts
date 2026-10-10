@@ -35,7 +35,7 @@ export type PolicyOptions = {
 
 const NO_PULL = 'No pull request is linked.'
 const NO_CHECKS = 'The pull request has no checks.'
-const REAUTH = "GitHub turned down Gouda's sign-in. Reconnect GitHub."
+export const REAUTH = "GitHub turned down Gouda's sign-in. Reconnect GitHub."
 
 const verdict = (states: CheckStates, pass: boolean): ChecksGateOutput => ({ pass, headSha: states.headSha, checks: states.checks })
 const passed = (states: CheckStates): StepHandlerOutcome => ({ status: 'done', result: verdict(states, true) })

@@ -164,7 +164,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         const found = linkedTo(worktreeId)
         if (!found) return null
         const { link, repo } = found
-        // A policy or Claude is only as good as its read, so GitHub is asked again; the mirror answers when it can't be reached.
+        // A policy or Claude is only as good as its read, so GitHub is asked again, and a read that fails says so.
         return { ...(await pulls.detail(repo, link.number, { force: true })), repo, number: link.number, url: link.url }
       }
       const filesFor = async (worktreeId: string): Promise<WorktreePull<PullFiles> | null> => {

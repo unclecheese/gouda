@@ -104,7 +104,7 @@ test('a forced read waits for a fresh fetch', async () => {
   expect((await detail('?force=1')).body.pull!.title).toBe('Renamed')
 })
 
-test('a refresh that fails on a later page leaves the old mirror whole', async () => {
+test('a forced refresh that fails on a later page fails, and leaves the old mirror whole', async () => {
   env = await bootGitHub()
   env.gh.state.pageSize = 2
   env.gh.state.details.set('acme/widgets#7', richDetail())
@@ -113,10 +113,12 @@ test('a refresh that fails on a later page leaves the old mirror whole', async (
   stub.title = 'Renamed'
   stub.labels = [{ name: 'only', color: null }]
   env.gh.state.failures.push({ path: '/graphql', status: 502, skip: 1 })
-  expect((await detail('?force=1')).body).toEqual(before)
+  expect((await detail('?force=1')).status).toBe(502)
+  expect((await detail()).body).toEqual(before)
 
   env.gh.state.graphqlErrors = ['Something broke']
-  expect((await detail('?force=1')).body).toEqual(before)
+  expect((await detail('?force=1')).body).toMatchObject({ error: 'github_unavailable' })
+  expect((await detail()).body).toEqual(before)
 })
 
 test('GitHub failures map to the error taxonomy', async () => {
