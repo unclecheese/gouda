@@ -181,6 +181,18 @@ test('Write with Claude fills an empty box with Claude’s message, to edit befo
   await waitFor(() => expect(posts(calls, 'commit')).toEqual([{ message: 'Fix the parser', all: true, amend: false }]))
 })
 
+test('what Claude spent writing the message shows beside it, until the commit', async () => {
+  const usage = { inputTokens: 1200, cacheReadTokens: 0, outputTokens: 40, costUsd: 0.006, turns: 1 }
+  setup([modified], { [`POST ${base}/message`]: { message: 'Fix the parser', usage } })
+  const box = await messageBox()
+  fireEvent.click(button('Write with Claude'))
+  await waitFor(() => expect(box.value).toBe('Fix the parser'))
+  expect(screen.getByText(/^\$0\.01 · 1 turn/)).toBeTruthy()
+
+  fireEvent.click(button('commit all'))
+  await waitFor(() => expect(screen.queryByText(/^\$0\.01 · 1 turn/)).toBeNull())
+})
+
 test('Write with Claude asks Replace? before overwriting what’s typed', async () => {
   const { calls } = setup([modified], { [`POST ${base}/message`]: { message: 'From Claude' } })
   const box = await messageBox()

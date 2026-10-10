@@ -1,6 +1,8 @@
 import { createEffect, createSignal, on, Show } from 'solid-js'
+import type { Usage } from '@gouda/protocol/domain.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
 import { Button, ConfirmButton, Kbd } from '@gouda/ui/kit.tsx'
+import { UsageLine } from '@gouda/ui/usage.tsx'
 import type { CommitMessage } from '../contract/changes.ts'
 import type { ChangesApi } from './api.ts'
 import { readDraft, writeDraft } from './draft.ts'
@@ -27,6 +29,7 @@ export function CommitBox(props: {
   const [committing, setCommitting] = createSignal(false)
   const [writing, setWriting] = createSignal(false)
   const [error, setError] = createSignal<string | null>(null)
+  const [spent, setSpent] = createSignal<Usage | undefined>()
 
   const edit = (text: string) => {
     setMessage(text)
@@ -37,6 +40,7 @@ export function CommitBox(props: {
     setMessage(readDraft(worktreeId))
     setAmend(false)
     setError(null)
+    setSpent(undefined)
   }, { defer: true }))
 
   // Fills only an empty box, checked again once the message arrives so typing in the meantime wins.
@@ -60,7 +64,10 @@ export function CommitBox(props: {
     setError(null)
     try {
       const written = await props.api.post<CommitMessage>(`/v1/worktrees/${worktreeId}/changes/message`)
-      if (worktreeId === props.worktreeId && message() === before) edit(written.message)
+      if (worktreeId === props.worktreeId && message() === before) {
+        edit(written.message)
+        setSpent(written.usage)
+      }
     } catch (e) {
       if (worktreeId === props.worktreeId) setError(messageOf(e))
     } finally {
@@ -81,6 +88,7 @@ export function CommitBox(props: {
       if (worktreeId === props.worktreeId) {
         setMessage('')
         setAmend(false)
+        setSpent(undefined)
       }
     } catch (e) {
       setError(messageOf(e))
@@ -112,6 +120,7 @@ export function CommitBox(props: {
       <Show when={error()}>{(text) => <div class="changes-commit-error" role="alert">{text()}</div>}</Show>
       <div class="changes-commit-row">
         <span class="changes-hint"><Kbd>⌘⏎</Kbd> {hint()}</span>
+        <UsageLine usage={spent()} class="changes-commit-usage" />
         <div class="changes-commit-actions">
           <ConfirmButton
             variant="quiet"

@@ -49,6 +49,19 @@ test('fetch brings in what origin has, so the branch reads as behind', async () 
   events.close()
 })
 
+test('a fetch that brings nothing new publishes no status, so the editor has nothing to reload', async () => {
+  const origin = await bareRepo()
+  const { worktree } = await setup(origin)
+  await status(worktree.id)
+  const events = await svc.events()
+
+  expect((await fetchOrigin(worktree.id)).status).toBe(200)
+  await new Promise((resolve) => setTimeout(resolve, 300))
+
+  expect(events.received.filter((m) => m.channel === 'git:status')).toEqual([])
+  events.close()
+})
+
 test('pull fast-forwards the branch to origin', async () => {
   const origin = await bareRepo()
   const { repo, worktree } = await setup(origin)

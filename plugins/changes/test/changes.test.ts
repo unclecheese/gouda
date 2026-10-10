@@ -125,3 +125,30 @@ test('a diff names its path exactly, so brackets in a name never match another f
   const staged = await svc.get(`/v1/worktrees/${worktree.id}/changes/diff?path=${encodeURIComponent('a[1].ts')}&staged=1`)
   expect(staged.body.diff).toBe('')
 })
+
+test('a worktree still being made refuses every change to it', async () => {
+  const { worktree } = await setup()
+  await svc.patch(`/v1/projects/${worktree.projectId}`, { postCreateCommand: 'sleep 2' })
+  const created = await svc.post(`/v1/projects/${worktree.projectId}/worktrees`, { name: 'fresh', base: 'main' })
+  expect(created.body).toMatchObject({ provisioning: { status: 'running' } })
+  const id = (created.body as Worktree).id
+
+  const routes: Array<[string, unknown?]> = [
+    ['stage', { paths: ['a.txt'] }],
+    ['unstage', { paths: ['a.txt'] }],
+    ['commit', { message: 'Too soon', all: true }],
+    ['fetch'],
+    ['pull'],
+    ['rebase'],
+    ['continue'],
+    ['skip'],
+    ['abort'],
+    ['discard', { paths: ['a.txt'] }],
+    ['discard-all'],
+    ['message'],
+  ]
+  for (const [route, body] of routes) {
+    const res = await svc.post(`/v1/worktrees/${id}/changes/${route}`, body)
+    expect([route, res.status, res.body.error]).toEqual([route, 409, 'worktree_unavailable'])
+  }
+})

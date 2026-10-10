@@ -50,7 +50,7 @@ test('with something staged, Claude describes only what’s staged, told the bra
   const res = await write()
 
   expect(res.status).toBe(200)
-  expect(res.body).toEqual({ message: 'Fix the empty header' })
+  expect(res.body).toEqual({ message: 'Fix the empty header', usage: USAGE })
   expect(requests).toHaveLength(1)
   const [request] = requests
   expect(request!.cwd).toBe(worktree.path)
@@ -154,8 +154,8 @@ test('one enormous file still gets its patch, cut to the budget', async () => {
 test('the answer comes back without the fence or quotes Claude wrapped it in', async () => {
   const { repo, write } = await setup('```\nFix the parser\n\nIt crashed on an empty header.\n```', '"Fix the parser"')
   await writeFile(join(repo, 'a.txt'), 'changed\n')
-  expect((await write()).body).toEqual({ message: 'Fix the parser\n\nIt crashed on an empty header.' })
-  expect((await write()).body).toEqual({ message: 'Fix the parser' })
+  expect((await write()).body).toMatchObject({ message: 'Fix the parser\n\nIt crashed on an empty header.' })
+  expect((await write()).body).toMatchObject({ message: 'Fix the parser' })
 })
 
 test('a Claude failure, or an empty answer, is claude_failed', async () => {

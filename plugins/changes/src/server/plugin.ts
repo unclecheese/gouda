@@ -1,5 +1,5 @@
 import type { Worktree } from '@gouda/protocol/domain.ts'
-import { claudeGenerator, type ClaudeGenerator } from '@gouda/server/claude.ts'
+import { claudeGenerator, type ClaudeGenerator, type ClaudeReply } from '@gouda/server/claude.ts'
 import { HttpError } from '@gouda/server/http.ts'
 import { pushWorktree } from '@gouda/server/push.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
@@ -42,21 +42,21 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
         return c.json({ diff: await failing(git.diff(rootOf(c.req.param('id')), c.req.query('path') ?? '', staged)) })
       })
       app.post('/v1/worktrees/:id/changes/stage', async (c) => {
-        const id = c.req.param('id')
-        await failing(git.stage(rootOf(id), await pathsOf(c.req)))
+        const { id, path } = operable(ctx, c.req.param('id'))
+        await failing(git.stage(path, await pathsOf(c.req)))
         refresh(id)
         return c.body(null, 204)
       })
       app.post('/v1/worktrees/:id/changes/unstage', async (c) => {
-        const id = c.req.param('id')
-        await failing(git.unstage(rootOf(id), await pathsOf(c.req)))
+        const { id, path } = operable(ctx, c.req.param('id'))
+        await failing(git.unstage(path, await pathsOf(c.req)))
         refresh(id)
         return c.body(null, 204)
       })
       app.post('/v1/worktrees/:id/changes/commit', async (c) => {
-        const id = c.req.param('id')
+        const { id, path } = operable(ctx, c.req.param('id'))
         const body = (await c.req.json()) as { message?: unknown; all?: unknown; amend?: unknown }
-        const commit = () => failing(git.commit(rootOf(id), String(body.message ?? ''), body.all === true, body.amend === true))
+        const commit = () => failing(git.commit(path, String(body.message ?? ''), body.all === true, body.amend === true))
         const sha = body.amend === true ? await locks.hold(id, commit) : await commit()
         refresh(id)
         return c.json({ sha })
@@ -69,7 +69,7 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
       app.post('/v1/worktrees/:id/changes/fetch', async (c) => {
         const worktree = operable(ctx, c.req.param('id'))
         await failing(git.fetch(worktree.path))
-        return c.json({ status: await changed(worktree) })
+        return c.json({ status: await ctx.gitStatus.status(worktree.id) })
       })
       app.post('/v1/worktrees/:id/changes/pull', async (c) => {
         const worktree = operable(ctx, c.req.param('id'))
@@ -138,16 +138,16 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
         const { include, omit } = splitByBudget(taken.filter(readable))
         const named = taken.filter((file) => !readable(file))
         const [branch, patches] = await failing(Promise.all([git.branch(worktree.path), git.patches(worktree.path, include, scope === 'staged')]))
-        let message: string
+        let reply: ClaudeReply
         try {
           const prompt = commitPrompt({ branch, scope, include, omit, named, patches })
-          const reply = await claude({ system: COMMIT_MESSAGE_SYSTEM, prompt, cwd: worktree.path, signal: c.req.raw.signal })
-          message = cleanCommitMessage(reply.text)
+          reply = await claude({ system: COMMIT_MESSAGE_SYSTEM, prompt, cwd: worktree.path, signal: c.req.raw.signal })
         } catch (error) {
           throw new HttpError(502, 'claude_failed', messageOf(error, "Claude couldn't answer."))
         }
+        const message = cleanCommitMessage(reply.text)
         if (!message) throw new HttpError(502, 'claude_failed', "Claude's answer was empty.")
-        return c.json({ message } satisfies CommitMessage)
+        return c.json({ message, usage: reply.usage } satisfies CommitMessage)
       })
       app.get('/v1/worktrees/:id/changes/head', async (c) => c.json(await failing(git.head(operable(ctx, c.req.param('id')).path))))
     },
