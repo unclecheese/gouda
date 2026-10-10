@@ -218,6 +218,24 @@ test('Shift+F10 and the menu key open the selected row’s menu, focused on its 
   await waitFor(() => expect(document.activeElement).toBe(nameBox('folder')))
 })
 
+test('the tree is one Tab stop, which the arrow keys move', async () => {
+  await mount()
+  const files = within(screen.getByRole('tree', { name: 'Files' }))
+  const stops = () => files.getAllByRole('treeitem').filter((item) => item.tabIndex === 0).map((item) => item.textContent)
+  expect(files.getAllByRole('treeitem').map((item) => [item.textContent, item.getAttribute('aria-level')])).toEqual([['src', '1'], ['README.md', '1']])
+  expect(stops()).toEqual(['src'])
+  row('src').focus()
+  key('ArrowDown')
+  expect(document.activeElement).toBe(row('README.md'))
+  expect(stops()).toEqual(['README.md'])
+  expect(row('README.md').getAttribute('aria-selected')).toBe('true')
+  key('ArrowUp')
+  key('ArrowRight')
+  await waitFor(() => row('lib'))
+  expect(row('lib').getAttribute('aria-level')).toBe('2')
+  expect(stops()).toEqual(['src'])
+})
+
 test('the file open in front is the selected row', async () => {
   await mount()
   fireEvent.click(row('src'))

@@ -69,7 +69,7 @@ test("a file's menu moves it to the Trash after asking, and its tab closes", asy
   expect(dialog().getAttribute('aria-label')).toBe('Move README.md to the Trash?')
   expect(within(dialog()).queryByRole('alert')).toBeNull()
   confirm()
-  await waitFor(() => expect(tree().queryByRole('button', { name: 'README.md' })).toBeNull())
+  await waitFor(() => expect(tree().queryByRole('treeitem', { name: 'README.md' })).toBeNull())
   expect(fake.trashed).toEqual(['README.md'])
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(tabNames()).toEqual([])
@@ -118,7 +118,7 @@ test('a folder going to the Trash closes every tab inside it without writing, wa
   await new Promise((resolve) => setTimeout(resolve, AUTOSAVE_MS + 200))
   expect(writes(fake.calls)).toEqual([])
   expect(localStorage.getItem(recoveryKey('src/lib/deep.ts'))).toBeNull()
-  expect(tree().queryByRole('button', { name: 'src' })).toBeNull()
+  expect(tree().queryByRole('treeitem', { name: 'src' })).toBeNull()
 })
 
 test('unsaved text kept for recovery under the path is dropped, so a new file there starts clean', async () => {
@@ -164,7 +164,7 @@ test('a folder going to the Trash is no longer open, so a new one by that name s
   fireEvent.contextMenu(row('src'))
   pick('Delete')
   confirm()
-  await waitFor(() => expect(tree().queryByRole('button', { name: 'src' })).toBeNull())
+  await waitFor(() => expect(tree().queryByRole('treeitem', { name: 'src' })).toBeNull())
   fake.disk[''] = listing(['src', true], ['README.md'])
   fake.sync()
   fake.emit('git:status', { worktreeId: 'w1' })

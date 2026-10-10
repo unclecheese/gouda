@@ -138,7 +138,7 @@ test('a picked file replaces the preview tab of an Editor already open', async (
   mount()
   await waitFor(() => expect(document.querySelector('.main-title')).toBeTruthy())
   fireEvent.click(screen.getByTitle('Editor'))
-  fireEvent.click(await screen.findByRole('button', { name: 'README.md' }))
+  fireEvent.click(await screen.findByRole('treeitem', { name: 'README.md' }))
   await waitFor(() => expect(screen.getByRole('textbox', { name: 'Contents of README.md' })).toBeTruthy())
   await goToFile()
   await waitFor(() => expect(rows()).toHaveLength(4))

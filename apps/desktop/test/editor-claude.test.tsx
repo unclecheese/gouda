@@ -108,7 +108,7 @@ test('reveal shows the Files tab, opens the folders down to the active file and 
   mount()
   await openTool('Editor')
   await shown('src/lib/deep.txt')
-  expect(tree().queryByRole('button', { name: 'deep.txt' })).toBeNull()
+  expect(tree().queryByRole('treeitem', { name: 'deep.txt' })).toBeNull()
   fireEvent.click(screen.getByRole('tab', { name: 'Search' }))
   await command('Reveal in file tree')
   expect(screen.getByRole('tab', { name: 'Files' }).getAttribute('aria-selected')).toBe('true')

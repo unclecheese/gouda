@@ -105,7 +105,7 @@ test('F2 asks for a new name with the stem selected, and the open tab follows th
   expect(tabNames()).toEqual(['README.md', 'alpha.js', 'b.ts'])
   expect(activeTab()).toBe('alpha.js')
   expect(screen.getByRole('textbox', { name: 'Contents of src/alpha.js' })).toBeTruthy()
-  expect(tree().queryByRole('button', { name: 'a.js' })).toBeNull()
+  expect(tree().queryByRole('treeitem', { name: 'a.js' })).toBeNull()
   await waitFor(() => expect(document.activeElement).toBe(row('alpha.js')))
 })
 

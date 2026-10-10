@@ -1,4 +1,4 @@
-import { createSignal, For, onCleanup, onMount, Show, splitProps, type JSX, type ParentProps } from 'solid-js'
+import { createEffect, createSignal, For, on, onCleanup, onMount, Show, splitProps, type JSX, type ParentProps } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import type { SessionState } from '@gouda/protocol/domain.ts'
 import { messageOf } from './errors.ts'
@@ -276,16 +276,24 @@ export function Spinner(props: { size?: number }) {
   return <Icon name="loader" size={props.size ?? 12} class="g-spinner" />
 }
 
-/** An item with `confirm` asks twice: selecting it arms it, reading `confirm`, and selecting it again runs it. */
+/** An item with `confirm` asks twice: selecting it arms it, reading `confirm`, and selecting it again within three seconds runs it. */
 export type ContextMenuItem = { label: string; icon?: IconName; danger?: boolean; disabled?: boolean; title?: string; confirm?: string; onSelect(): void } | 'separator'
 
 /**
- * A menu at a point, as from a right click or the menu key. It takes focus on its first item, and the
- * arrow keys move between items. Closing it gives focus back to what had it, unless focus moved on.
+ * A menu at a point, as from a right click or the menu key. It takes focus on its first item, the
+ * arrow keys move between items, and Tab closes it. Closing it gives focus back to what had it, unless
+ * focus moved on.
  */
 export function ContextMenu(props: { x: number; y: number; items: ContextMenuItem[]; onClose(): void }) {
   let ref: HTMLDivElement | undefined
-  const [armed, setArmed] = createSignal<string | null>(null)
+  const [armed, setArmed] = createSignal<ContextMenuItem | null>(null)
+  let disarm: ReturnType<typeof setTimeout> | undefined
+  const arm = (item: ContextMenuItem | null) => {
+    clearTimeout(disarm)
+    setArmed(() => item)
+    if (item) disarm = setTimeout(() => setArmed(null), 3_000)
+  }
+  createEffect(on(() => props.items, () => arm(null), { defer: true }))
   const before = document.activeElement as HTMLElement | null
   const onDown = (event: MouseEvent) => {
     if (ref && !ref.contains(event.target as Node)) props.onClose()
@@ -293,6 +301,10 @@ export function ContextMenu(props: { x: number; y: number; items: ContextMenuIte
   const onKey = (event: KeyboardEvent) => event.key === 'Escape' && props.onClose()
   const items = () => [...(ref?.querySelectorAll<HTMLButtonElement>('.g-menu-item:not(:disabled)') ?? [])]
   const move = (event: KeyboardEvent) => {
+    if (event.key === 'Tab') {
+      event.preventDefault()
+      return props.onClose()
+    }
     const all = items()
     const at = all.indexOf(document.activeElement as HTMLButtonElement)
     const next = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: all.length - 1 }[event.key]
@@ -312,6 +324,7 @@ export function ContextMenu(props: { x: number; y: number; items: ContextMenuIte
     items()[0]?.focus()
   })
   onCleanup(() => {
+    clearTimeout(disarm)
     window.removeEventListener('mousedown', onDown, true)
     window.removeEventListener('keydown', onKey)
     const focused = document.activeElement
@@ -326,16 +339,16 @@ export function ContextMenu(props: { x: number; y: number; items: ContextMenuIte
               item === 'separator' ? <MenuSeparator /> : (
                 <MenuItem
                   icon={item.icon}
-                  danger={item.danger || armed() === item.label}
+                  danger={item.danger || armed() === item}
                   disabled={item.disabled}
                   title={item.title}
                   onClick={() => {
-                    if (item.confirm && armed() !== item.label) return setArmed(item.label)
+                    if (item.confirm && armed() !== item) return arm(item)
                     props.onClose()
                     item.onSelect()
                   }}
                 >
-                  {armed() === item.label ? item.confirm : item.label}
+                  {armed() === item ? item.confirm : item.label}
                 </MenuItem>
               )}
           </For>
