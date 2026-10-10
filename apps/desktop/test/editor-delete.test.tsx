@@ -220,3 +220,11 @@ test('Delete file in the palette asks about the file in front', async () => {
   await waitFor(() => expect(fake.trashed).toEqual(['src/a.ts']))
   await waitFor(() => expect(tabNames()).toEqual([]))
 })
+
+test('Delete file in the palette with no file open says to open one', async () => {
+  const fake = await mount({ app: true })
+  await runCommand('Delete file')
+  await waitFor(() => expect(screen.getByText('Open a file to delete it.')).toBeTruthy())
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(fake.calls.filter((c) => c.method === 'DELETE')).toEqual([])
+})

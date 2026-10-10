@@ -324,7 +324,7 @@ export function EditorView(props: {
     if ('create' in request) return askName(request.create, parentOf(active() ?? ''))
     if ('delete' in request) {
       const path = active()
-      return path && askDelete({ path, dir: false })
+      return path ? askDelete({ path, dir: false }) : props.onNotify('Open a file to delete it.')
     }
     if ('rename' in request) return askRename()
     showSidebar('search')
