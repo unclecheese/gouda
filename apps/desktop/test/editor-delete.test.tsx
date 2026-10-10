@@ -23,7 +23,7 @@ const entry = (path: string) => `${E}/entry?path=${encodeURIComponent(path)}`
 const recoveryKey = (path: string) => `gouda.editor.recovery.${JSON.stringify(['w1', path])}`
 
 /** The Editor over `disk`, where a delete takes the path out of its folder's listing, as the service would. */
-async function mount(options: { app?: boolean; trash?: Error } = {}) {
+async function mount(options: { app?: boolean; trash?: Error; until?: Promise<void> } = {}) {
   const disk = start()
   const listings = () => Object.fromEntries(Object.entries(disk).map(([dir, entries]) => [list(dir), entries]))
   const fake = mountShell({
@@ -35,6 +35,7 @@ async function mount(options: { app?: boolean; trash?: Error } = {}) {
   const trashed: string[] = []
   fake.api.del = async <T,>(path: string) => {
     fake.calls.push({ method: 'DELETE', path })
+    await options.until
     if (options.trash) throw options.trash
     const gone = decodeURIComponent(path.slice(path.indexOf('=') + 1))
     trashed.push(gone)
@@ -46,7 +47,7 @@ async function mount(options: { app?: boolean; trash?: Error } = {}) {
   }
   await openTool('Editor')
   await waitFor(() => row('README.md'))
-  return { ...fake, trashed }
+  return { ...fake, disk, trashed, sync: () => Object.assign(fake.routes, listings()) }
 }
 
 const dialog = () => screen.getByRole('dialog')
@@ -154,6 +155,51 @@ test('a Trash that fails says why and leaves the file and its tab', async () => 
   expect(codeEditor().text()).toBe('mine # Alpha\n')
   expect(row('README.md')).toBeTruthy()
   expect(fake.calls.filter((c) => c.method === 'DELETE')).toEqual([{ method: 'DELETE', path: entry('README.md') }])
+})
+
+test('a folder going to the Trash is no longer open, so a new one by that name starts closed', async () => {
+  const fake = await mount()
+  fireEvent.click(row('src'))
+  await waitFor(() => row('lib'))
+  fireEvent.contextMenu(row('src'))
+  pick('Delete')
+  confirm()
+  await waitFor(() => expect(tree().queryByRole('button', { name: 'src' })).toBeNull())
+  fake.disk[''] = listing(['src', true], ['README.md'])
+  fake.sync()
+  fake.emit('git:status', { worktreeId: 'w1' })
+  await waitFor(() => row('src'))
+  expect(row('src').getAttribute('aria-expanded')).toBe('false')
+})
+
+test('an autosave due while the Trash answers never writes the file back', async () => {
+  let finish!: () => void
+  const fake = await mount({ until: new Promise((resolve) => (finish = resolve)) })
+  await openFile('README.md')
+  codeEditor().type('mine ', 0)
+  fireEvent.contextMenu(row('README.md'))
+  pick('Delete')
+  confirm()
+  await new Promise((resolve) => setTimeout(resolve, AUTOSAVE_MS + 200))
+  finish()
+  await waitFor(() => expect(tabNames()).toEqual([]))
+  await new Promise((resolve) => setTimeout(resolve, AUTOSAVE_MS + 200))
+  expect(writes(fake.calls)).toEqual([])
+})
+
+test('edits held while the Trash answers save again once it fails', async () => {
+  let finish!: () => void
+  const fake = await mount({ until: new Promise((resolve) => (finish = resolve)), trash: new ApiError(500, 'trash_failed', "Couldn't move README.md to the Trash: no permission") })
+  await openFile('README.md')
+  codeEditor().type('mine ', 0)
+  fireEvent.contextMenu(row('README.md'))
+  pick('Delete')
+  confirm()
+  await new Promise((resolve) => setTimeout(resolve, AUTOSAVE_MS + 200))
+  expect(writes(fake.calls)).toEqual([])
+  finish()
+  await waitFor(() => expect(writes(fake.calls)).toEqual([{ method: 'PUT', path: `${E}/file`, body: { path: 'README.md', content: 'mine # Alpha\n' } }]), { timeout: AUTOSAVE_MS + 1000 })
+  expect(tabNames()).toEqual(['README.md'])
 })
 
 async function runCommand(title: string) {

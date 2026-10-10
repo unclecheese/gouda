@@ -3,7 +3,7 @@ import { createStore, reconcile } from 'solid-js/store'
 import { Alert, Button, ContextMenu, Icon, InlineInput, Spinner, type ContextMenuItem } from '@gouda/ui/kit.tsx'
 import { messageOf } from '@gouda/ui/errors.ts'
 import type { EditorEntry, EditorEntryKind, EditorListing } from '../contract/editor.ts'
-import { movedPath, under } from './tabs.ts'
+import { movedPath, parentOf, under } from './paths.ts'
 
 type Listing = { entries: EditorEntry[] | null; error: string | null }
 
@@ -11,7 +11,6 @@ type Listing = { entries: EditorEntry[] | null; error: string | null }
 export type FileTreeHandle = { refresh(): Promise<void>; create(kind: EditorEntryKind, dir: string): void; rename(path: string): void }
 
 const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name)
-export const parentOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')))
 const depth = (dir: string) => (dir ? dir.split('/').length : 0)
 const indent = (depth: number) => ({ 'padding-left': `${10 + depth * 14}px` })
 /** The folders above `path`, outermost first. */

@@ -66,6 +66,9 @@ export class CodeDocument {
   #grammar: Extension = []
   #grammarAsked = 0
   #forgotten = false
+  #pauses = 0
+  #resumed: Promise<void> | null = null
+  #resume: () => void = () => {}
 
   constructor(key: string, source: CodeDocumentSource) {
     this.#key = key
@@ -170,6 +173,7 @@ export class CodeDocument {
   flush(): Promise<void> {
     clearTimeout(this.#timer)
     if (this.#forgotten) return Promise.resolve()
+    if (this.#resumed) return this.#resumed.then(() => this.flush())
     if (this.#pending) return this.#pending.then(() => this.flush())
     if (!this.#isDirty() || this.held()) return Promise.resolve()
     const submitted = this.#state.doc
@@ -195,6 +199,25 @@ export class CodeDocument {
   forget(): void {
     this.#forgotten = true
     clearTimeout(this.#timer)
+    this.#resume()
+  }
+
+  /**
+   * Holds off saving, dropping any autosave due, until the returned function is called, e.g. while
+   * the file is renamed or deleted. A flush meanwhile waits, and edits meanwhile autosave once it resumes.
+   */
+  pause(): () => void {
+    clearTimeout(this.#timer)
+    if (this.#pauses++ === 0) this.#resumed = new Promise((resolve) => (this.#resume = resolve))
+    let resumed = false
+    return () => {
+      if (resumed) return
+      resumed = true
+      if (--this.#pauses > 0) return
+      this.#resumed = null
+      this.#resume()
+      this.#autosave()
+    }
   }
 
   /** `CodeEditor` hands its view over while it shows this document, and takes the state from here. */
@@ -244,10 +267,13 @@ export class CodeDocument {
     this.#state = state
     if (!docChanged) return
     this.#setHeld(false)
-    const dirty = this.#isDirty()
-    this.#setDirty(dirty)
+    this.#setDirty(this.#isDirty())
+    this.#autosave()
+  }
+
+  #autosave(): void {
     clearTimeout(this.#timer)
-    if (dirty) this.#timer = setTimeout(() => void this.flush().catch(() => {}), AUTOSAVE_MS)
+    if (this.#isDirty() && !this.#resumed && !this.#forgotten) this.#timer = setTimeout(() => void this.flush().catch(() => {}), AUTOSAVE_MS)
   }
 
   /** Loads the grammar for the path and the text's length. One that throws while parsing leaves the text plain. */
@@ -285,7 +311,8 @@ export type DocumentPool = {
   /** Drops a document without saving it, and it never saves again. */
   forget(key: string): void
   /**
-   * Moves the document at `from` to `to`, in place of any there, keeping its text and undo history.
+   * Moves the document at `from` to `to`, keeping its text and undo history. One already at `to` is
+   * forgotten, so it never saves over the moved one.
    * From then on it saves through `source.save` and takes its grammar from `source.path`.
    */
   rename(from: string, to: string, source: Pick<CodeDocumentSource, 'path' | 'save'>): CodeDocument | undefined
@@ -314,6 +341,8 @@ export function createDocumentPool(): DocumentPool {
     rename(from, to, source) {
       const document = documents.get(from)
       if (!document) return undefined
+      const replaced = documents.get(to)
+      if (replaced !== document) replaced?.forget()
       documents.delete(from)
       documents.set(to, document)
       document.rekey(to, source)

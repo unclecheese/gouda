@@ -1,8 +1,9 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { AUTOSAVE_MS } from '@gouda/ui/code-editor/document.ts'
 import { codeEditor } from '@gouda/ui/code-editor/testing.ts'
 import { ApiError } from '../src/api/client.ts'
-import { E, list, listing, mountShell, openFile, openTool, read, row, shown, tree } from './editor-support.tsx'
+import { E, list, listing, mountShell, openFile, openTool, read, row, shown, tree, writes } from './editor-support.tsx'
 
 vi.mock('@tauri-apps/api/event', () => ({ listen: async () => () => {} }))
 
@@ -133,6 +134,31 @@ test('unsaved text is saved, then renamed, and later edits save to the new name 
   codeEditor().press('z')
   codeEditor().press('z')
   expect(codeEditor().text()).toBe('const a = 1\n')
+})
+
+test('an edit made while the rename is under way saves to the new name, never the old', async () => {
+  const fake = await mount()
+  await openSrc()
+  await openFile('src/a.js')
+  let finish!: () => void
+  const answered = new Promise<void>((resolve) => (finish = resolve))
+  const renameOnDisk = fake.routes[`POST ${E}/rename`] as (body: unknown) => unknown
+  fake.routes[`POST ${E}/rename`] = async (body: unknown) => {
+    await answered
+    return renameOnDisk(body)
+  }
+  row('a.js').focus()
+  key('F2')
+  type('a.js', 'a.ts')
+  enter('a.js')
+  await waitFor(() => expect(renames(fake.calls)).toHaveLength(1))
+  codeEditor().type('// meanwhile\n', 0)
+  await new Promise((resolve) => setTimeout(resolve, AUTOSAVE_MS + 200))
+  expect(writes(fake.calls)).toEqual([])
+  finish()
+  await waitFor(() => expect(fake.files['src/a.ts']).toBe('// meanwhile\nconst a = 1\n'), { timeout: AUTOSAVE_MS + 1000 })
+  expect(fake.files['src/a.js']).toBeUndefined()
+  expect(writes(fake.calls).map((c) => (c.body as { path: string }).path)).toEqual(['src/a.ts'])
 })
 
 test('renaming a folder retargets its open tabs and keeps its folders open', async () => {
