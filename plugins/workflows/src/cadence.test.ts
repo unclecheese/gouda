@@ -112,11 +112,11 @@ describe('a schedule’s slot', () => {
     expect(dueSlot(daily, 'UTC', due, due + 30_000)).toEqual({ slot: due, catchUp: false, next: at('2026-10-11T09:00:00Z') })
   })
 
-  it('catches up once for every slot missed, then resumes from now', () => {
-    expect(dueSlot(daily, 'UTC', due, at('2026-10-13T10:00:00Z'))).toEqual({ slot: due, catchUp: true, next: at('2026-10-14T09:00:00Z') })
+  it('catches up once for every slot missed, as the most recent of them, then resumes from now', () => {
+    expect(dueSlot(daily, 'UTC', due, at('2026-10-13T10:00:00Z'))).toEqual({ slot: at('2026-10-13T09:00:00Z'), catchUp: true, next: at('2026-10-14T09:00:00Z') })
     const half = { every: 30 * MINUTE }
     const anchor = at('2026-10-10T00:07:00Z')
-    expect(dueSlot(half, 'UTC', at('2026-10-10T00:37:00Z'), at('2026-10-10T05:00:00Z'), anchor)).toEqual({ slot: at('2026-10-10T00:37:00Z'), catchUp: true, next: at('2026-10-10T05:07:00Z') })
+    expect(dueSlot(half, 'UTC', at('2026-10-10T00:37:00Z'), at('2026-10-10T05:00:00Z'), anchor)).toEqual({ slot: at('2026-10-10T04:37:00Z'), catchUp: true, next: at('2026-10-10T05:07:00Z') })
   })
 })
 

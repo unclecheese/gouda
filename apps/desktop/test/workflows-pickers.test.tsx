@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import type { LoadedWorkflow, WorkflowCheck, WorkflowCondition, WorkflowDef, WorkflowSource } from '@gouda/plugin-workflows/contract.ts'
+import type { LoadedWorkflow, WorkflowCheck, WorkflowCondition, WorkflowDef, WorkflowSource, WorkflowTriggers } from '@gouda/plugin-workflows/contract.ts'
 import { forgetRuns } from '@gouda/plugin-workflows/client/view-state.ts'
 import { CONDITION_OPERATORS, PRESENCE_OPERATORS } from '@gouda/plugin-workflows/condition-operators.ts'
 import { parseWorkflowToml } from '@gouda/plugin-workflows/toml.ts'
@@ -409,6 +409,44 @@ test('a schedule trigger picks its cadence and zone instead of branches, and sho
     expect(trigger.getByRole('textbox', { name: /^Branches/ })).toBeTruthy()
     expect(trigger.queryByRole('combobox', { name: 'Timezone' })).toBeNull()
     expect(written().triggers).toEqual([{ on: 'pr-opened' }])
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('a schedule’s next runs count from when the project switched it on, and one without an id offers to add one', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(Date.parse('2026-10-10T00:00:00Z'))
+  try {
+    const fake = await openTriage(`${TRIAGE}
+[[triggers]]
+id = "nightly"
+on = "schedule"
+every = "30m"
+timezone = "Pacific/Auckland"
+
+[[triggers]]
+on = "schedule"
+daily = "09:00"
+`)
+    fake.routes['/v1/worktrees/w1/workflow-triggers'] = {
+      paused: false,
+      triggers: [{
+        workflowId: 'repo:triage', triggerId: 'nightly', on: 'schedule', branches: [], enabled: true, problem: null,
+        schedule: { cadence: 'Every 30 minutes', timezone: 'Pacific/Auckland', nextDueAt: null, last: null, onDefaultBranch: true, defaultBranch: 'main', anchorAt: Date.parse('2026-10-09T23:47:00Z') },
+      }],
+    } satisfies WorkflowTriggers
+    part('Triggers')
+    const card = (n: number) => within(inspector().getByRole('region', { name: `Trigger ${n}` }))
+    const runs = (n: number) => within(card(n).getByRole('list', { name: 'Next three runs' })).getAllByRole('listitem').map((item) => item.textContent)
+    await waitFor(() => expect(runs(1)).toEqual(['Sat 10 Oct, 13:17', 'Sat 10 Oct, 13:47', 'Sat 10 Oct, 14:17']))
+    const hint = 'Give this schedule an id so edits keep its switch and history'
+    expect(card(1).queryByText(hint)).toBeNull()
+
+    expect(card(2).getByText(hint)).toBeTruthy()
+    fireEvent.click(button('Add id', card(2)))
+    expect(written().triggers![1]).toEqual({ id: 'triage-daily', on: 'schedule', daily: '09:00' })
+    expect(card(2).queryByText(hint)).toBeNull()
   } finally {
     vi.useRealTimers()
   }

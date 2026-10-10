@@ -160,7 +160,7 @@ export function WorkflowPanes(props: {
                   <Match when={shown() === 'settings'}><SettingsInspector def={def()} edit={edit} /></Match>
                   <Match when={shown() === 'inputs'}><InputsInspector def={def()} edit={edit} /></Match>
                   <Match when={shown() === 'outputs'}><OutputsInspector def={def()} describe={describe} edit={edit} /></Match>
-                  <Match when={shown() === 'triggers'}><TriggersInspector def={def()} describe={describe} edit={edit} /></Match>
+                  <Match when={shown() === 'triggers'}><TriggersInspector def={def()} describe={describe} edit={edit} schedules={editor.schedules} /></Match>
                   <Match when={selectedStepId()} keyed>
                     {(id) => (
                       <Show when={def().steps.find((step) => step.id === id)}>

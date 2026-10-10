@@ -1,4 +1,4 @@
-import type { Check, ChecksSettled } from '../contract.ts'
+import type { Check, CheckNames, ChecksSettled } from '../contract.ts'
 
 const GREEN = new Set(['success', 'neutral', 'skipped'])
 // A check run that is queued or running, or a status context still waiting on its result.
@@ -21,7 +21,7 @@ export type CheckStates = {
   failing: string
   failed: string
   pending: string
-  checks: { passed: string[]; failed: string[]; pending: string[] }
+  checks: CheckNames
 }
 
 export function checkStates(checks: readonly Check[], headSha: string | null): CheckStates {

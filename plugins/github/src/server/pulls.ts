@@ -23,7 +23,8 @@ export const filesResource = (repo: string, number: number) => `files:${repo}#${
 /**
  * Pull request reads, served from the mirror and revalidated behind it. A cold read blocks on GitHub,
  * a stale one (older than 45s) answers from the mirror and refreshes in the background, and a forced
- * one blocks on a fresh fetch. A failed refresh leaves the old mirror in place.
+ * one blocks on a fresh fetch and fails when that does, never answering from the mirror. A failed
+ * refresh leaves the old mirror in place.
  */
 export class PullService {
   readonly #deps: PullDeps
@@ -71,9 +72,8 @@ export class PullService {
       await refresh()
       return read()!
     }
-    // A sign-in GitHub turned down won't mend by itself, so a forced read says so rather than answering from the mirror.
     if (force) await refresh().catch((error: unknown) => {
-      if (error instanceof HttpError && error.code === 'reauth') throw error
+      throw error instanceof HttpError ? error : failure(502, 'github_unavailable')
     })
     else if (now() - fetchedAt! > STALE_AFTER_MS && now() >= this.#backoffUntil) refresh().catch(() => {})
     return read() ?? held

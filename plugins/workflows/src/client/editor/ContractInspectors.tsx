@@ -1,9 +1,10 @@
-import { createSignal, For, Index, Show } from 'solid-js'
+import { createResource, createSignal, For, Index, Show } from 'solid-js'
 import { Button, Field, Label, TextInput } from '@gouda/ui/kit.tsx'
-import type { StepKindDescription, WorkflowDef, WorkflowOutput, WorkflowTrigger, WorkflowTriggerOn } from '../../contract.ts'
+import type { StepKindDescription, WorkflowDef, WorkflowOutput, WorkflowTrigger, WorkflowTriggerOn, WorkflowTriggerState } from '../../contract.ts'
 import {
   CADENCE_KEYS,
   type CadenceKey,
+  cadenceInWords,
   durationInWords,
   EVERY_MAX_MS,
   EVERY_MIN_MS,
@@ -14,6 +15,7 @@ import {
   parseDaily,
   SCHEDULE_KEYS,
   systemTimezone,
+  timeInWords,
   triggerCadence,
   triggerTimezone,
   WEEKDAY_NAMES,
@@ -113,13 +115,29 @@ const everyParts = (every: string | undefined) => {
   return { amount: match?.[1] ?? '', unit: match?.[2] ?? 'h' }
 }
 
-/** A schedule's cadence (every so often, daily at a time, or weekly on a day at a time), its zone, and when it next runs. */
-function SchedulePicker(props: { trigger: WorkflowTrigger; fold: string; onChange(change: Partial<WorkflowTrigger>, fold?: string): void }) {
+/**
+ * Where a schedule the file holds stands in the project: the row with its id, or for one without an id,
+ * the row with its cadence and zone.
+ */
+function standingOf(trigger: WorkflowTrigger, schedules: readonly WorkflowTriggerState[]): WorkflowTriggerState | undefined {
+  if (trigger.id) return schedules.find((each) => each.triggerId === trigger.id)
+  const read = triggerCadence(trigger)
+  const zone = triggerTimezone(trigger)
+  return read ? schedules.find((each) => each.triggerId.startsWith('~') && each.schedule!.cadence === cadenceInWords(read) && each.schedule!.timezone === zone) : undefined
+}
+
+const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+
+/**
+ * A schedule's cadence (every so often, daily at a time, or weekly on a day at a time), its zone, and when
+ * it next runs, counted from when the project switched it on once it has been, and from now until then.
+ */
+function SchedulePicker(props: { trigger: WorkflowTrigger; fold: string; anchorAt?: number | null; onChange(change: Partial<WorkflowTrigger>, fold?: string): void }) {
   const repeats = (): CadenceKey => CADENCE_KEYS.find((key) => props.trigger[key] !== undefined) ?? 'daily'
   const weekly = () => /^(\S*) ?(.*)$/.exec(props.trigger.weekly ?? '')!
   const time = () => {
     const read = parseDaily(repeats() === 'weekly' ? weekly()[2] : props.trigger.daily)
-    return read ? `${String(read.hour).padStart(2, '0')}:${String(read.minute).padStart(2, '0')}` : ''
+    return read ? timeInWords(read) : ''
   }
   const day = () => weekly()[1]!.toLowerCase() || 'mon'
   const every = () => everyParts(props.trigger.every)
@@ -137,7 +155,7 @@ function SchedulePicker(props: { trigger: WorkflowTrigger; fold: string; onChang
   const runs = () => {
     const read = triggerCadence(props.trigger)
     const zone = triggerTimezone(props.trigger)
-    return read && knownTimezone(zone) ? nextOccurrences(read, Date.now(), zone, 3).map((instant) => occurrenceInWords(instant, zone)) : []
+    return read && knownTimezone(zone) ? nextOccurrences(read, Date.now(), zone, 3, props.anchorAt ?? undefined).map((instant) => occurrenceInWords(instant, zone)) : []
   }
   return (
     <>
@@ -187,9 +205,14 @@ function SchedulePicker(props: { trigger: WorkflowTrigger; fold: string; onChang
   )
 }
 
+/** A free id for a schedule, made from the workflow's name and how often it repeats, such as "nightly-daily". */
+const freeId = (triggers: readonly WorkflowTrigger[], trigger: WorkflowTrigger, name: string) =>
+  freeName(triggers.flatMap((each) => (each.id ? [each.id] : [])), slug(`${name} ${CADENCE_KEYS.find((key) => trigger[key] !== undefined) ?? ''}`) || 'schedule')
+
 /** What starts the workflow on its own: each trigger's event, the branches it fires on, and the inputs it fills from the event. */
-export function TriggersInspector(props: Props) {
+export function TriggersInspector(props: Props & { schedules?(): Promise<WorkflowTriggerState[]> }) {
   const problems = useProblems()
+  const [schedules] = createResource(async () => (await props.schedules?.().catch(() => undefined)) ?? [])
   const triggers = () => props.def.triggers ?? []
   const write = (next: WorkflowTrigger[], fold?: string) => props.edit(setList(props.def, 'triggers', next), fold)
   const patch = (index: number, change: Partial<WorkflowTrigger>, fold?: string) =>
@@ -218,7 +241,18 @@ export function TriggersInspector(props: Props) {
               </select>
             </Field>
             <Show when={trigger().on === 'schedule'} fallback={<BranchPatterns value={trigger().branches} onChange={(branches) => patch(index, { branches })} />}>
-              <SchedulePicker trigger={trigger()} fold={`trigger:${index}`} onChange={(change, fold) => patch(index, change, fold)} />
+              <SchedulePicker
+                trigger={trigger()}
+                fold={`trigger:${index}`}
+                anchorAt={standingOf(trigger(), schedules() ?? [])?.schedule?.anchorAt}
+                onChange={(change, fold) => patch(index, change, fold)}
+              />
+              <Show when={!trigger().id}>
+                <div class="workflow-inspector-note workflow-binding-row">
+                  <span>Give this schedule an id so edits keep its switch and history</span>
+                  <Button variant="quiet" onClick={() => patch(index, { id: freeId(triggers(), trigger(), props.def.name) })}>Add id</Button>
+                </div>
+              </Show>
             </Show>
             <Field label="Id" hint="Optional. Keeps its switch with it when the file changes how it fires.">
               <TextInput class="g-input workflow-inspector-mono" value={trigger().id ?? ''} onInput={(event) => patch(index, { id: event.currentTarget.value }, `trigger:${index}:id`)} />

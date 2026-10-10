@@ -154,16 +154,22 @@ export function nextOccurrences(cadence: Cadence, after: number, timezone: strin
 }
 
 /**
- * What a schedule next due at `due` does at `now`: nothing before then, else run that slot and be next due
- * at the first slot after now. A slot overdue by more than a round catches up once for all it missed.
+ * What a schedule next due at `due` does at `now`: nothing before then, else run the most recent slot up to
+ * now and be next due at the first slot after now. A slot overdue by more than a round catches up once for
+ * all it missed.
  */
 export function dueSlot(cadence: Cadence, timezone: string, due: number, now: number, anchor?: number): { slot: number; catchUp: boolean; next: number } | null {
   if (now < due) return null
-  return { slot: due, catchUp: now - due > cadencePeriod(cadence), next: nextOccurrence(cadence, now, timezone, anchor) }
+  const next = nextOccurrence(cadence, now, timezone, anchor)
+  let slot = due
+  for (let later = nextOccurrence(cadence, due, timezone, anchor); later < next; later = nextOccurrence(cadence, later, timezone, anchor)) slot = later
+  return { slot, catchUp: now - due > cadencePeriod(cadence), next }
 }
 
 const pad = (n: number) => String(n).padStart(2, '0')
-const timeInWords = (time: TimeOfDay) => `${pad(time.hour)}:${pad(time.minute)}`
+
+/** A time of day on a 24-hour clock, such as "09:00". */
+export const timeInWords = (time: TimeOfDay): string => `${pad(time.hour)}:${pad(time.minute)}`
 
 /** A cadence as the Workflows section and a run's cause say it, such as "Every day at 09:00". */
 export function cadenceInWords(cadence: Cadence): string {
@@ -176,6 +182,10 @@ export function cadenceInWords(cadence: Cadence): string {
 /** An instant as its day and time in a zone, such as "Sun 11 Oct, 09:00". */
 export const occurrenceInWords = (instant: number, timezone: string): string =>
   new Intl.DateTimeFormat('en-GB', { timeZone: timezone, weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(instant)
+
+/** An instant as its weekday and time in a zone, such as "Tue 09:00". */
+export const weekdayTimeInWords = (instant: number, timezone: string): string =>
+  new Intl.DateTimeFormat('en-GB', { timeZone: timezone, weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(instant)
 
 /** An instant as its date and time in a zone, such as "20261011-0900", for naming what it made. */
 export function stampInZone(instant: number, timezone: string): string {

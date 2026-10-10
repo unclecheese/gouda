@@ -46,7 +46,8 @@ const MIGRATIONS = [
     fired_at INTEGER NOT NULL,
     PRIMARY KEY (workflow_id, worktree_id, trigger_id, subject)
   );`,
-  // A schedule's slots are fires too, kept against its project, since each runs in a worktree made for it.
+  // A schedule's slots are fires too, kept against its project, since each runs in a worktree made for
+  // it: a slot's worktree_id holds its project's id.
   `ALTER TABLE workflow_trigger_fires ADD COLUMN outcome TEXT;
   ALTER TABLE workflow_trigger_fires ADD COLUMN reason TEXT;
   CREATE TABLE workflow_schedule_state (
@@ -165,7 +166,8 @@ export class TriggerStore {
 
   /**
    * Claims a slot for the schedule, at `at`, moving it on to `nextDueAt` when given. False when the slot
-   * was claimed before, so each runs at most once. The ledger keeps the schedule's last slots.
+   * was claimed before, so each runs at most once. The ledger keeps the schedule's last slots, each a
+   * fire whose `worktree_id` holds the project's id.
    */
   claimSlot(key: ScheduleKey, subject: string, at: number, nextDueAt?: number): boolean {
     return this.#db.transaction(() => {
@@ -207,10 +209,19 @@ export class TriggerStore {
     )
   }
 
-  /** A slot still claimed when the service started never got its run: the service stopped while its worktree was being made. */
-  abandonClaims(reason: string): void {
-    this.#db.run("UPDATE workflow_trigger_fires SET outcome = 'couldnt-run', reason = ? WHERE outcome = 'claimed'", reason)
-    this.#db.run("UPDATE workflow_schedule_state SET last_outcome = 'couldnt-run' WHERE last_outcome = 'claimed'")
+  /**
+   * A slot still claimed when the service started never got its run: the service stopped while its
+   * worktree was being made. Each is recorded as couldn't run, and returned.
+   */
+  abandonClaims(reason: string): Array<ScheduleKey & { subject: string }> {
+    return this.#db.transaction(() => {
+      const claimed = this.#db.all<{ workflow_id: string; worktree_id: string; trigger_id: string; subject: string }>(
+        "SELECT workflow_id, worktree_id, trigger_id, subject FROM workflow_trigger_fires WHERE outcome = 'claimed'",
+      )
+      this.#db.run("UPDATE workflow_trigger_fires SET outcome = 'couldnt-run', reason = ? WHERE outcome = 'claimed'", reason)
+      this.#db.run("UPDATE workflow_schedule_state SET last_outcome = 'couldnt-run' WHERE last_outcome = 'claimed'")
+      return claimed.map((row) => ({ projectId: row.worktree_id, workflowId: row.workflow_id, triggerId: row.trigger_id, subject: row.subject }))
+    })
   }
 
   /** The schedule's slots the ledger keeps, newest first. */
