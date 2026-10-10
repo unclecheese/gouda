@@ -447,8 +447,11 @@ test('a schedule only a feature branch has is listed as not on the default branc
   await t.ticks()
   expect((await row()).schedule).toMatchObject({ onDefaultBranch: false, defaultBranch: 'main', nextDueAt: null })
 
-  expect((await t.svc.post(`${triggers}/run-now`, { workflowId: id, triggerId })).status).toBe(404)
-  expect((await t.svc.get(`${triggers}/history?${new URLSearchParams({ workflowId: id, triggerId })}`)).status).toBe(404)
+  const notOnMain = { error: 'not_on_default_branch', message: "This schedule isn't on main yet, so it won't run." }
+  const runNow = await t.svc.post(`${triggers}/run-now`, { workflowId: id, triggerId })
+  expect([runNow.status, runNow.body]).toEqual([409, notOnMain])
+  const history = await t.svc.get(`${triggers}/history?${new URLSearchParams({ workflowId: id, triggerId })}`)
+  expect([history.status, history.body]).toEqual([409, notOnMain])
   t.clock.now = MONDAY_8AM + HOUR
   await t.ticks()
   expect(await t.scheduledRuns()).toEqual([])

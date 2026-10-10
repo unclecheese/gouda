@@ -74,6 +74,36 @@ test('a push the remote rejects says so, and changes nothing', async () => {
   expect(git(origin, 'log', '-1', '--format=%s', 'main')).toBe('Add theirs.txt')
 })
 
+test('a push refused because a teammate pushed first says to pull, even before a fetch has seen their commit', async () => {
+  const origin = await bareRepo()
+  const { repo, worktree } = await setup(origin)
+  await push(worktree.id)
+  const other = await otherClone(origin)
+  await commit(other, 'theirs.txt')
+  git(other, 'push', '-q', 'origin', 'main')
+  await commit(repo, 'mine.txt')
+
+  const res = await push(worktree.id)
+
+  expect(res.status).toBe(409)
+  expect(res.body).toEqual({ error: 'push_rejected', message: expect.stringMatching(/Pull them in/) })
+  expect(res.body.message).not.toMatch(/Force push/)
+})
+
+test('a push refused after an amend suggests Force push', async () => {
+  const origin = await bareRepo()
+  const { repo, worktree } = await setup(origin)
+  await commit(repo, 'mine.txt')
+  await push(worktree.id)
+  git(repo, 'commit', '-q', '--amend', '-m', 'Reworded')
+
+  const res = await push(worktree.id)
+
+  expect(res.status).toBe(409)
+  expect(res.body).toEqual({ error: 'push_rejected', message: expect.stringMatching(/rewritten.*Force push/) })
+  expect(res.body.message).not.toMatch(/Pull/)
+})
+
 test('a worktree cut from a remote base pushes to its own branch and leaves the base alone', async () => {
   const origin = await bareRepo()
   const { repo } = await setup(origin)
