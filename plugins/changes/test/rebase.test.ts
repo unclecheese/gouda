@@ -1,4 +1,4 @@
-import { writeFile } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import type { GitStatus, Worktree } from '@gouda/protocol/domain.ts'
@@ -184,11 +184,68 @@ test('a rebase refuses a tree with uncommitted changes', async () => {
   await writeFile(join(repo, 'README.md'), 'edited\n')
   const head = git(repo, 'rev-parse', 'HEAD')
 
-  for (const res of [await post(worktree.id, 'pull', { rebase: true }), await post(worktree.id, 'rebase')]) {
-    expect(res.status).toBe(409)
-    expect(res.body).toEqual({ error: 'rebase_dirty', message: expect.stringMatching(/Commit or discard your changes first/) })
-  }
+  const pulled = await post(worktree.id, 'pull', { rebase: true })
+  expect(pulled.status).toBe(409)
+  expect(pulled.body).toEqual({ error: 'rebase_dirty', message: 'Commit or discard your changes first, then pull.' })
+  const rebased = await post(worktree.id, 'rebase')
+  expect(rebased.status).toBe(409)
+  expect(rebased.body).toEqual({ error: 'rebase_dirty', message: 'Commit or discard your changes first, then rebase.' })
   expect(git(repo, 'rev-parse', 'HEAD')).toBe(head)
+})
+
+test('while a rebase is in progress, pull, rebase and discard are refused, saying to continue or abort first', async () => {
+  const origin = await bareRepo()
+  const { repo, worktree } = await setup(origin)
+  await commit(repo, 'README.md', 'mine\n')
+  await pushTheirs(origin, 'README.md', 'theirs\n')
+  await writeFile(join(repo, 'notes.txt'), 'kept\n')
+  expect((await post(worktree.id, 'pull', { rebase: true })).body.status).toMatchObject({ operation: 'rebase' })
+
+  for (const res of [
+    await post(worktree.id, 'pull'),
+    await post(worktree.id, 'pull', { rebase: true }),
+    await post(worktree.id, 'rebase'),
+    await post(worktree.id, 'discard', { paths: ['notes.txt'] }),
+    await post(worktree.id, 'discard-all'),
+  ]) {
+    expect(res.status).toBe(409)
+    expect(res.body).toEqual({ error: 'operation_in_progress', message: 'A rebase is in progress. Continue or abort it first.' })
+  }
+  expect(git(repo, 'status', '--porcelain', 'notes.txt')).toBe('?? notes.txt')
+  expect((await status(worktree.id)).operation).toBe('rebase')
+})
+
+test('a continue whose resolved commit turns out empty says so, and Skip moves past it', async () => {
+  const origin = await bareRepo()
+  const { repo, worktree } = await setup(origin)
+  git(repo, 'config', 'rebase.backend', 'apply')
+  await commit(repo, 'README.md', 'mine\n')
+  await commit(repo, 'other.txt')
+  await pushTheirs(origin, 'README.md', 'theirs\n')
+  expect((await post(worktree.id, 'pull', { rebase: true })).body.status).toMatchObject({ operation: 'rebase', conflicted: 1 })
+  await writeFile(join(repo, 'README.md'), 'theirs\n')
+  git(repo, 'add', 'README.md')
+
+  const empty = await post(worktree.id, 'continue')
+  expect(empty.status).toBe(409)
+  expect(empty.body).toEqual({ error: 'rebase_empty', message: expect.stringMatching(/Skip/) })
+
+  const skipped = await post(worktree.id, 'skip')
+  expect(skipped.status).toBe(200)
+  expect(skipped.body.status).toMatchObject({ operation: null, ahead: 1, behind: 0 })
+  expect(subjects(repo)).toEqual(['Add other.txt', 'Add README.md', 'init'])
+})
+
+test('skip refuses when no rebase is in progress', async () => {
+  const { worktree } = await setup()
+  expect((await post(worktree.id, 'skip')).body).toMatchObject({ error: 'no_operation' })
+})
+
+test('a git am stopped partway isn’t read as a rebase', async () => {
+  const { repo, worktree } = await setup()
+  await mkdir(join(repo, '.git', 'rebase-apply'))
+  await writeFile(join(repo, '.git', 'rebase-apply', 'applying'), '')
+  expect((await status(worktree.id)).operation).toBeNull()
 })
 
 test('rebase asks first while something is working in the worktree, and goes ahead when forced', async () => {
@@ -230,6 +287,22 @@ test('force push replaces origin’s copy of the branch, with a lease', async ()
   expect(git(origin, 'log', '-1', '--format=%s', 'feature')).toBe('Reworded')
 })
 
+test('a push refused after a rebase suggests Force push, not pulling the old commits back in', async () => {
+  const origin = await bareRepo()
+  const { project } = await setup(origin)
+  const worktree = await createWorktree(svc, project, { name: 'feature', base: 'main' })
+  await commit(worktree.path, 'mine.txt')
+  expect((await post(worktree.id, 'push')).status).toBe(200)
+  await pushTheirs(origin, 'theirs.txt')
+  expect((await post(worktree.id, 'rebase')).status).toBe(200)
+
+  const res = await post(worktree.id, 'push')
+
+  expect(res.status).toBe(409)
+  expect(res.body).toEqual({ error: 'push_rejected', message: expect.stringMatching(/rewritten.*Force push/) })
+  expect(res.body.message).not.toMatch(/Pull/)
+})
+
 test('a force push is refused when origin moved since the last fetch, and says to fetch first', async () => {
   const origin = await bareRepo()
   const { project } = await setup(origin)
@@ -242,6 +315,6 @@ test('a force push is refused when origin moved since the last fetch, and says t
   const res = await post(worktree.id, 'push', { force: true })
 
   expect(res.status).toBe(409)
-  expect(res.body).toEqual({ error: 'lease_stale', message: expect.stringMatching(/fetch first/i) })
+  expect(res.body).toEqual({ error: 'push_lease_stale', message: expect.stringMatching(/fetch first/i) })
   expect(git(origin, 'log', '-1', '--format=%s', 'feature')).toBe('Add theirs.txt')
 })

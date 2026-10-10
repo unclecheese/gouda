@@ -9,6 +9,9 @@ import { splitPatch, type CommitFile } from './commit-message.ts'
 
 const UNTRACKED_COUNT_LIMIT = 2 * 1024 * 1024
 
+/** What git says when a resolved commit has nothing left to commit. */
+const EMPTY_COMMIT = /No changes - did you forget to use 'git add'|nothing to commit|previous cherry-pick is now empty/i
+
 const CODES: Record<string, FileStatus> = { M: 'modified', T: 'modified', A: 'added', D: 'deleted', R: 'renamed', C: 'added' }
 
 /** Why a git command failed, as a code the routes turn into what the user reads. */
@@ -17,6 +20,8 @@ export type GitFailureCode =
   | 'pull_conflict'
   | 'rebase_dirty'
   | 'rebase_conflict'
+  | 'rebase_empty'
+  | 'operation_in_progress'
   | 'no_operation'
   | 'no_remote'
   | 'no_upstream'
@@ -24,17 +29,22 @@ export type GitFailureCode =
   | 'timeout'
   | 'git_failed'
 
+/** What a failure's message names: the operation in progress, or what to do once the tree is clean. */
+export type GitFailureDetail = { operation?: GitOperation; then?: 'pull' | 'rebase' }
+
 export class GitFailure extends Error {
   readonly code: GitFailureCode
   readonly stderr: string
   /** The command talked to a remote. */
   readonly network: boolean
+  readonly detail: GitFailureDetail
 
-  constructor(code: GitFailureCode, stderr = '', network = false) {
+  constructor(code: GitFailureCode, stderr = '', network = false, detail: GitFailureDetail = {}) {
     super(`git failed: ${code}`)
     this.code = code
     this.stderr = stderr
     this.network = network
+    this.detail = detail
   }
 }
 
@@ -97,6 +107,7 @@ export class GitChanges {
    */
   async discard(root: string, paths: string[], from?: string): Promise<void> {
     const safe = safePaths(root, from == null ? paths : [...paths, from])
+    await this.#refuseOperation(root)
     const untracked = (await this.#git(root, ['ls-files', '-z', '--others', '--exclude-standard', '--', ...literal(safe)])).stdout.split('\0').filter(Boolean)
     const tracked = safe.filter((path) => !untracked.includes(path))
     if (tracked.length) {
@@ -108,6 +119,7 @@ export class GitChanges {
 
   /** Puts every tracked file back as the last commit has it and deletes untracked files, leaving ignored ones. */
   async discardAll(root: string): Promise<void> {
+    await this.#refuseOperation(root)
     if (await this.#hasHead(root)) await this.#git(root, ['reset', '-q', '--hard', 'HEAD'])
     else await this.#git(root, ['read-tree', '--empty'])
     await this.#git(root, ['clean', '-q', '-f', '-d'])
@@ -144,9 +156,10 @@ export class GitChanges {
    * `rebase` replays the branch's own commits on top of origin's instead, stopping at the first conflict.
    */
   async pull(root: string, rebase = false): Promise<void> {
+    await this.#refuseOperation(root)
     const branch = await this.branch(root)
     if (!branch) throw new GitFailure('git_failed', 'HEAD is detached, so there is no branch to pull into.')
-    if (rebase) await this.#refuseDirty(root)
+    if (rebase) await this.#refuseDirty(root, 'pull')
     await this.fetch(root)
     const theirs = `refs/remotes/origin/${branch}`
     if (!(await this.#exists(root, theirs))) throw new GitFailure('no_upstream')
@@ -156,7 +169,8 @@ export class GitChanges {
 
   /** Rebases onto origin's copy of `base` after fetching it, or onto the local one when there's no origin, stopping at the first conflict. */
   async rebaseOn(root: string, base: string): Promise<void> {
-    await this.#refuseDirty(root)
+    await this.#refuseOperation(root)
+    await this.#refuseDirty(root, 'rebase')
     const remote = (await this.#git(root, ['remote', 'get-url', 'origin'], { ok: null })).code === 0
     if (remote) await this.fetch(root)
     const onto = remote && (await this.#exists(root, `refs/remotes/origin/${base}`)) ? `refs/remotes/origin/${base}` : `refs/heads/${base}`
@@ -170,14 +184,27 @@ export class GitChanges {
     return (await operationIn(gitDir)).operation
   }
 
-  /** Carries on with the rebase or merge in progress once nothing is conflicted. A rebase may stop again at a later commit's conflict. */
+  /**
+   * Carries on with the rebase or merge in progress once nothing is conflicted. A rebase may stop again at a later
+   * commit's conflict, or refuse a commit the resolution left empty, which Skip moves past.
+   */
   async continue(root: string): Promise<void> {
     const operation = await this.operation(root)
     if (!operation) throw new GitFailure('no_operation')
     if (await this.#conflicted(root)) throw new GitFailure('rebase_conflict')
     const result = await this.#git(root, [operation, '--continue'], { ok: null, slow: true })
     if (result.code === 0 || ((await this.operation(root)) && (await this.#conflicted(root)))) return
+    const output = `${result.stderr}\n${result.stdout}`
+    if (operation === 'rebase' && EMPTY_COMMIT.test(output)) throw new GitFailure('rebase_empty', output.trim())
     throw new GitFailure('git_failed', result.stderr.trim() || result.stdout.trim() || `git ${operation} --continue failed.`)
+  }
+
+  /** Drops the commit the rebase in progress stopped at, and carries on with the rest. */
+  async skip(root: string): Promise<void> {
+    if ((await this.operation(root)) !== 'rebase') throw new GitFailure('no_operation')
+    const result = await this.#git(root, ['rebase', '--skip'], { ok: null, slow: true })
+    if (result.code === 0 || ((await this.operation(root)) && (await this.#conflicted(root)))) return
+    throw new GitFailure('git_failed', result.stderr.trim() || result.stdout.trim() || 'git rebase --skip failed.')
   }
 
   /** Abandons the rebase or merge in progress, putting the branch back where it started. */
@@ -194,9 +221,13 @@ export class GitChanges {
     throw new GitFailure(failureCode(result.stderr, false), result.stderr.trim() || 'git rebase failed.')
   }
 
-  async #refuseDirty(root: string): Promise<void> {
-    if (await this.operation(root)) throw new GitFailure('git_failed', 'A rebase or merge is already in progress. Continue or abort it first.')
-    if ((await this.#git(root, ['status', '--porcelain', '--untracked-files=no'])).stdout.trim()) throw new GitFailure('rebase_dirty')
+  async #refuseOperation(root: string): Promise<void> {
+    const operation = await this.operation(root)
+    if (operation) throw new GitFailure('operation_in_progress', '', false, { operation })
+  }
+
+  async #refuseDirty(root: string, then: 'pull' | 'rebase'): Promise<void> {
+    if ((await this.#git(root, ['status', '--porcelain', '--untracked-files=no'])).stdout.trim()) throw new GitFailure('rebase_dirty', '', false, { then })
   }
 
   async #conflicted(root: string): Promise<number> {

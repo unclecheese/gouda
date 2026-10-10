@@ -78,6 +78,15 @@ export type Session = {
 /** A git operation that stopped partway and waits to be continued or aborted. */
 export type GitOperation = 'rebase' | 'merge'
 
+/** How each operation reads: as a title, "Rebase in progress", and as a tag, "rebasing". */
+export const GIT_OPERATION_LABELS: Record<GitOperation, { title: string; tag: string }> = {
+  rebase: { title: 'Rebase in progress', tag: 'rebasing' },
+  merge: { title: 'Merge in progress', tag: 'merging' },
+}
+
+/** Why nothing else can change the branch while `operation` is stopped partway. */
+export const operationInProgress = (operation: GitOperation): string => `A ${operation} is in progress. Continue or abort it first.`
+
 export type GitStatus = {
   /** The branch checked out, or the one being rebased while a rebase is in progress. */
   branch: string | null

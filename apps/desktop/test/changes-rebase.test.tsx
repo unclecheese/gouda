@@ -98,7 +98,7 @@ test('force push arms first, then pushes with a lease', async () => {
 
 test('a stale lease says to fetch first', async () => {
   const message = "origin's copy of this branch has moved since the last fetch, so a force push could lose commits. Fetch first, then try again."
-  setup([], { ahead: 1, behind: 1 }, { [`POST ${base}/push`]: new ApiError(409, 'lease_stale', message) })
+  setup([], { ahead: 1, behind: 1 }, { [`POST ${base}/push`]: new ApiError(409, 'push_lease_stale', message) })
   fireEvent.click(item(await menuItems(), 'Force push'))
   fireEvent.click(screen.getByRole('menuitem', { name: 'Force push?' }))
   expect((await screen.findByRole('alert')).textContent).toBe(message)

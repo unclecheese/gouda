@@ -96,6 +96,13 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
           return c.json({ status: await changed(worktree) })
         })
       })
+      app.post('/v1/worktrees/:id/changes/skip', async (c) => {
+        const worktree = operable(ctx, c.req.param('id'))
+        return locks.hold(worktree.id, async () => {
+          await failing(git.skip(worktree.path))
+          return c.json({ status: await changed(worktree) })
+        })
+      })
       app.post('/v1/worktrees/:id/changes/abort', async (c) => {
         const worktree = operable(ctx, c.req.param('id'))
         return locks.hold(worktree.id, async () => {

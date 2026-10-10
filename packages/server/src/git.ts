@@ -19,11 +19,14 @@ export type PushFailure = 'rejected' | 'lease_stale' | 'no_remote' | 'auth'
 export class PushError extends Error {
   readonly reason: PushFailure
   readonly stderr: string
+  /** For a rejected push: origin's copy was once this branch, which was rebased or amended since. */
+  readonly rewritten: boolean
 
-  constructor(reason: PushFailure, stderr = '') {
+  constructor(reason: PushFailure, stderr = '', rewritten = false) {
     super(`git push failed: ${reason}`)
     this.reason = reason
     this.stderr = stderr
+    this.rewritten = rewritten
   }
 }
 
@@ -127,7 +130,16 @@ export class Git {
     const result = await exec('git', args, { cwd, env: this.#env, timeoutMs: 120_000 })
     if (result.code === 0) return
     const reason = pushFailure(result.stderr)
-    throw reason ? new PushError(reason, result.stderr) : new GitError(args, result.stderr)
+    if (!reason) throw new GitError(args, result.stderr)
+    throw new PushError(reason, result.stderr, reason === 'rejected' && (await this.#rewritten(cwd, branch)))
+  }
+
+  /** Whether every commit on origin's copy of `branch` was on the local branch at some point, so its history was rewritten since. */
+  async #rewritten(cwd: string, branch: string): Promise<boolean> {
+    const theirs = `refs/remotes/origin/${branch}`
+    const past = (await this.tryRun(cwd, ['log', '--walk-reflogs', '--format=%H', '-n', '100', `refs/heads/${branch}`]))?.split('\n').filter(Boolean) ?? []
+    if (!past.length || (await this.tryRun(cwd, ['rev-parse', '--verify', '--quiet', theirs])) == null) return false
+    return (await this.tryRun(cwd, ['rev-list', '--count', theirs, '--not', ...past])) === '0'
   }
 
   async status(cwd: string): Promise<GitStatus> {
@@ -174,6 +186,8 @@ export class Git {
 export async function operationIn(gitDir: string): Promise<{ operation: GitOperation | null; branch: string | null }> {
   for (const dir of ['rebase-merge', 'rebase-apply']) {
     if (!(await exists(join(gitDir, dir)))) continue
+    // `git am` stops in rebase-apply too, marked by `applying`.
+    if (await exists(join(gitDir, dir, 'applying'))) break
     const head = await readFile(join(gitDir, dir, 'head-name'), 'utf8').catch(() => '')
     return { operation: 'rebase', branch: head.trim().startsWith('refs/heads/') ? head.trim().slice(11) : null }
   }

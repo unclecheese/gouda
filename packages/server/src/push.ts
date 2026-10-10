@@ -3,28 +3,32 @@ import { GitError, PushError, type PushFailure } from './git.ts'
 import { conflict } from './http.ts'
 import type { ServiceContext } from './service.ts'
 
+/** What the user reads when git couldn't reach the remote, for any command that talks to one. */
+export const REMOTE_MESSAGES: Record<'no_remote' | 'auth', string> = {
+  no_remote: 'This repository has no remote. Add one named origin, then try again.',
+  auth: "Git couldn't sign in to the remote. Check your git credentials, then try again.",
+}
+
 const PUSH_MESSAGES: Record<PushFailure, string> = {
   rejected: "The remote has commits this branch doesn't. Pull them in, then push again.",
   lease_stale: "origin's copy of this branch has moved since the last fetch, so a force push could lose commits. Fetch first, then try again.",
-  no_remote: 'This repository has no remote to push to. Add one named origin, then push again.',
-  auth: "Git couldn't sign in to the remote. Check your git credentials, then push again.",
+  ...REMOTE_MESSAGES,
 }
 
 /** What the user reads for a failed push: the remote's own reason when it refused the push outright. */
 function pushMessage(error: PushError): string {
   const refused = error.stderr.match(/! \[remote rejected\][^(\n]*\(([^)\n]+)\)/)
-  return refused ? `The remote refused the push (${refused[1]}).` : PUSH_MESSAGES[error.reason]
+  if (refused) return `The remote refused the push (${refused[1]}).`
+  if (error.rewritten) return "This branch was rewritten since it was pushed, by a rebase or an amend, so origin's copy no longer fits. Force push to replace it."
+  return PUSH_MESSAGES[error.reason]
 }
 
-/**
- * Pushes the worktree's branch, failing as a 409 that names why: `push_rejected`, `push_no_remote`, `push_auth` or `push_failed`,
- * or `lease_stale` when a force push finds origin moved since the last fetch.
- */
+/** Pushes the worktree's branch, failing as a 409 that names why: `push_rejected`, `push_lease_stale`, `push_no_remote`, `push_auth` or `push_failed`. */
 export async function pushWorktree(ctx: ServiceContext, worktree: Worktree, options: { force?: boolean } = {}): Promise<void> {
   try {
     await ctx.git.push(worktree.path, options)
   } catch (error) {
-    if (error instanceof PushError) throw conflict(error.reason === 'lease_stale' ? 'lease_stale' : `push_${error.reason}`, pushMessage(error))
+    if (error instanceof PushError) throw conflict(`push_${error.reason}`, pushMessage(error))
     if (error instanceof GitError) throw conflict('push_failed', error.stderr.trim() || error.message)
     throw error
   }
