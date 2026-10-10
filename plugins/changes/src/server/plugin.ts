@@ -5,7 +5,7 @@ import { pushWorktree } from '@gouda/server/push.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
 import type { CommitMessage } from '../contract/changes.ts'
-import { cleanCommitMessage, COMMIT_MESSAGE_SYSTEM, commitFiles, commitPrompt, commitScope, splitByBudget } from './commit-message.ts'
+import { cleanCommitMessage, COMMIT_MESSAGE_SYSTEM, commitFiles, commitPrompt, commitScope, readable, splitByBudget } from './commit-message.ts'
 import { failing } from './failures.ts'
 import { GitChanges, type GitTimeouts } from './git-changes.ts'
 import { operable, refuseBusy, type WorktreeBusy } from './guards.ts'
@@ -111,11 +111,14 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
         const files = await failing(git.list(worktree.path))
         const scope = commitScope(files)
         if (!scope) throw new HttpError(422, 'nothing_to_commit', 'There’s nothing to commit, so nothing to describe.')
-        const { include, omit } = splitByBudget(commitFiles(files, scope))
+        const taken = commitFiles(files, scope)
+        const { include, omit } = splitByBudget(taken.filter(readable))
+        const named = taken.filter((file) => !readable(file))
         const [branch, patches] = await failing(Promise.all([git.branch(worktree.path), git.patches(worktree.path, include, scope === 'staged')]))
         let message: string
         try {
-          const reply = await claude({ system: COMMIT_MESSAGE_SYSTEM, prompt: commitPrompt({ branch, scope, include, omit, patches }), cwd: worktree.path, signal: c.req.raw.signal })
+          const prompt = commitPrompt({ branch, scope, include, omit, named, patches })
+          const reply = await claude({ system: COMMIT_MESSAGE_SYSTEM, prompt, cwd: worktree.path, signal: c.req.raw.signal })
           message = cleanCommitMessage(reply.text)
         } catch (error) {
           throw new HttpError(502, 'claude_failed', messageOf(error, "Claude couldn't answer."))

@@ -108,3 +108,20 @@ test('paths outside the worktree are refused', async () => {
   expect((await svc.get(`/v1/worktrees/${worktree.id}/changes/diff?path=../etc/passwd`)).status).toBe(400)
   expect((await svc.post(`/v1/worktrees/${worktree.id}/changes/stage`, { paths: ['/etc/passwd'] })).status).toBe(400)
 })
+
+test('a diff names its path exactly, so brackets in a name never match another file', async () => {
+  const { repo, worktree } = await setup()
+  await writeFile(join(repo, 'a1.ts'), 'tracked\n')
+  git(repo, 'add', 'a1.ts')
+  git(repo, 'commit', '-qm', 'a1')
+  await writeFile(join(repo, 'a1.ts'), 'changed\n')
+  await writeFile(join(repo, 'a[1].ts'), 'new\n')
+
+  const res = await svc.get(`/v1/worktrees/${worktree.id}/changes/diff?path=${encodeURIComponent('a[1].ts')}`)
+
+  expect(res.body.diff).toContain('+new')
+  expect(res.body.diff).not.toContain('changed')
+  git(repo, 'add', 'a1.ts')
+  const staged = await svc.get(`/v1/worktrees/${worktree.id}/changes/diff?path=${encodeURIComponent('a[1].ts')}&staged=1`)
+  expect(staged.body.diff).toBe('')
+})

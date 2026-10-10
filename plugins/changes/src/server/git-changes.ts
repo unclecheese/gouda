@@ -76,7 +76,7 @@ export class GitChanges {
     if (!staged && (await this.#isUntracked(root, safe))) {
       return (await this.#git(root, ['diff', '--no-index', '--no-color', '--', '/dev/null', safe], { ok: [0, 1] })).stdout
     }
-    const args = staged ? ['diff', '--cached', '--no-color', '--', safe] : ['diff', '--no-color', '--', safe]
+    const args = staged ? ['diff', '--cached', '--no-color', '--', ...literal([safe])] : ['diff', '--no-color', '--', ...literal([safe])]
     return (await this.#git(root, args)).stdout
   }
 
@@ -212,14 +212,14 @@ export class GitChanges {
     return (await this.#git(root, ['symbolic-ref', '--quiet', '--short', 'HEAD'], { ok: null })).stdout.trim() || null
   }
 
-  /** Each file's patch, keyed by its path: what's staged, or the working tree's changes. A rename's old path is diffed with it, so it reads as a rename. */
+  /**
+   * Each tracked file's patch, keyed by its path: what's staged, or the working tree's changes. A rename's old path is
+   * diffed with it, so it reads as a rename. Untracked files have none.
+   */
   async patches(root: string, files: readonly CommitFile[], staged: boolean): Promise<Map<string, string>> {
     const tracked = files.filter((file) => !file.untracked).flatMap((file) => (file.from == null ? [file.path] : [file.path, file.from]))
-    const patches = tracked.length
-      ? splitPatch((await this.#git(root, ['-c', 'core.quotePath=false', 'diff', ...(staged ? ['--cached'] : []), '-M', '--no-color', '--', ...literal(safePaths(root, tracked))])).stdout)
-      : new Map<string, string>()
-    for (const file of files) if (file.untracked) patches.set(file.path, await this.diff(root, file.path, false))
-    return patches
+    if (!tracked.length) return new Map()
+    return splitPatch((await this.#git(root, ['-c', 'core.quotePath=false', 'diff', ...(staged ? ['--cached'] : []), '-M', '--no-color', '--', ...literal(safePaths(root, tracked))])).stdout)
   }
 
   async #numstat(root: string): Promise<Map<string, { additions: number; deletions: number }>> {
@@ -235,7 +235,7 @@ export class GitChanges {
   }
 
   async #isUntracked(root: string, path: string): Promise<boolean> {
-    return (await this.#git(root, ['ls-files', '--error-unmatch', '--', path], { ok: null })).code !== 0
+    return (await this.#git(root, ['ls-files', '--error-unmatch', '--', ...literal([path])], { ok: null })).code !== 0
   }
 
   async #hasHead(root: string): Promise<boolean> {

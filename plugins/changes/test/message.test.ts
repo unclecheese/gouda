@@ -6,7 +6,7 @@ import type { ClaudeRequest } from '@gouda/server/claude.ts'
 import { addProject } from '@gouda/server/test/helpers.ts'
 import { git, initRepo } from '@gouda/server/test/repos.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
-import { cleanCommitMessage, COMMIT_MESSAGE_BUDGET, splitByBudget } from '../src/server/commit-message.ts'
+import { cleanCommitMessage, COMMIT_MESSAGE_BUDGET, commitPrompt, splitByBudget } from '../src/server/commit-message.ts'
 import { changesPlugin } from '../src/server/plugin.ts'
 
 const USAGE = { inputTokens: 1000, cacheReadTokens: 0, outputTokens: 20, costUsd: 0.01, turns: 1 }
@@ -61,10 +61,11 @@ test('with something staged, Claude describes only what’s staged, told the bra
   expect(request!.prompt).not.toContain('left alone')
 })
 
-test('with nothing staged, Claude describes every change, new files included, as commit all would take them', async () => {
+test('with nothing staged, Claude describes every change as commit all would take them, naming new files without their contents', async () => {
   const { repo, requests, write } = await setup('Update the files')
   await writeFile(join(repo, 'a.txt'), 'one\nTWO\n')
   await writeFile(join(repo, 'new.txt'), 'fresh\n')
+  await writeFile(join(repo, '.env'), 'API_TOKEN=hunter2\n')
 
   expect((await write()).status).toBe(200)
 
@@ -72,7 +73,29 @@ test('with nothing staged, Claude describes every change, new files included, as
   expect(prompt).toContain('Nothing is staged')
   expect(prompt).toContain('+TWO')
   expect(prompt).toContain('- new.txt +1 -0')
-  expect(prompt).toContain('+fresh')
+  expect(prompt).toContain('- .env +1 -0')
+  expect(prompt).not.toContain('fresh')
+  expect(prompt).not.toContain('hunter2')
+})
+
+test('files that may hold secrets are named without their contents, staged or not', async () => {
+  const { repo, requests, write } = await setup('Rotate the keys', 'Rotate again')
+  for (const file of ['.env.local', 'server.pem', 'deploy.key', 'id_rsa', 'app-secrets.yml']) await writeFile(join(repo, file), 'old\n')
+  git(repo, 'add', '.')
+  git(repo, 'commit', '-qm', 'secrets')
+  for (const file of ['.env.local', 'server.pem', 'deploy.key', 'id_rsa', 'app-secrets.yml']) await writeFile(join(repo, file), 'PRIVATE\n')
+  await writeFile(join(repo, 'a.txt'), 'one\nTWO\n')
+
+  expect((await write()).status).toBe(200)
+  git(repo, 'add', '.')
+  expect((await write()).status).toBe(200)
+
+  for (const { prompt } of requests) {
+    expect(prompt).toContain('- server.pem +1 -1')
+    expect(prompt).toContain('- app-secrets.yml +1 -1')
+    expect(prompt).toContain('+TWO')
+    expect(prompt).not.toContain('PRIVATE')
+  }
 })
 
 test('a staged rename reads as a rename', async () => {
@@ -97,6 +120,10 @@ test('a clean tree is refused before Claude is asked', async () => {
 test('the diff is budgeted smallest file first, always with the first, naming the rest with their counts', async () => {
   const { repo, requests, write } = await setup('Grow the files')
   const lines = (count: number, word: string) => Array.from({ length: count }, (_, i) => `${word} ${i}`).join('\n') + '\n'
+  await writeFile(join(repo, 'big.txt'), '')
+  await writeFile(join(repo, 'huge.txt'), '')
+  git(repo, 'add', '.')
+  git(repo, 'commit', '-qm', 'empty files')
   await writeFile(join(repo, 'a.txt'), 'one\nTWO\n')
   await writeFile(join(repo, 'big.txt'), lines(400, 'big'))
   await writeFile(join(repo, 'huge.txt'), lines(2000, 'huge'))
@@ -146,6 +173,14 @@ test('the budget takes the smallest files first and always the first', () => {
   const file = (path: string, additions: number) => ({ path, additions, deletions: 0, untracked: false })
   expect(splitByBudget([file('a', 1), file('b', 2), file('c', 500)], 1000)).toEqual({ include: [file('a', 1), file('b', 2)], omit: [file('c', 500)] })
   expect(splitByBudget([file('c', 500)], 1000)).toEqual({ include: [file('c', 500)], omit: [] })
+})
+
+test('the file list stops at 200, saying how many more there are', () => {
+  const files = Array.from({ length: 250 }, (_, i) => ({ path: `f${i}.txt`, additions: 1, deletions: 0, untracked: false }))
+  const prompt = commitPrompt({ branch: 'main', scope: 'staged', include: files.slice(0, 10), omit: files.slice(10), named: [], patches: new Map() })
+  expect(prompt).toContain('- f199.txt +1 -0')
+  expect(prompt).not.toContain('- f200.txt')
+  expect(prompt).toContain('… and 50 more')
 })
 
 test('clean-up keeps quotes inside the message', () => {
