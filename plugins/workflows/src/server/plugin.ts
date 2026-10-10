@@ -21,6 +21,7 @@ import { ifStep } from './steps/if.ts'
 import { policyStep, type ChecksSettledListener, type ChecksSource } from './steps/policy.ts'
 import { WorkflowStore } from './store.ts'
 import { triggerRoutes } from './triggers/routes.ts'
+import { Scheduler } from './triggers/scheduler.ts'
 import { TriggerService, type ChecksWatch } from './triggers/service.ts'
 import { TriggerStore } from './triggers/store.ts'
 
@@ -47,6 +48,10 @@ export type WorkflowsPluginOptions = {
   notes?: HandoffNotes
   /** Asks Claude to write or revise a workflow in the editor. Defaults to the Claude CLI; tests answer from a script. */
   claude?: ClaudeGenerator
+  /** The clock schedules run by. Defaults to the system's; tests move it themselves. */
+  now?: () => number
+  /** How often the scheduler looks for due slots. */
+  scheduleTickMs?: number
 }
 
 export type WorkflowsPlugin = ServerPlugin & {
@@ -95,8 +100,19 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
         unavailable: (workflow, graph) => unavailableSteps(workflow, kinds, graph),
       })
       const stopTriggers = triggers.listen()
+      const scheduler = new Scheduler({
+        ctx,
+        store: triggerStore,
+        runner,
+        listing: (path) => loadWorkflowFiles(path, home, validationCatalog(kinds)),
+        unavailable: (workflow, graph) => unavailableSteps(workflow, kinds, graph),
+        now: options.now,
+        tickMs: options.scheduleTickMs,
+      })
+      let stopScheduler = () => {}
       ctx.onClose(() => {
         stopTriggers()
+        stopScheduler()
         runner.stop()
         store.close()
         triggerStore.close()
@@ -112,6 +128,7 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
       triggerRoutes(ctx, { triggers, store: triggerStore })
       // After every plugin listed before this one has started, so a contributed kind's handler is ready to run.
       void runner.reconcile()
+      stopScheduler = scheduler.start()
     },
   }
 }

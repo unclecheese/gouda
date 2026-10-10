@@ -176,3 +176,10 @@ export function cadenceInWords(cadence: Cadence): string {
 /** An instant as its day and time in a zone, such as "Sun 11 Oct, 09:00". */
 export const occurrenceInWords = (instant: number, timezone: string): string =>
   new Intl.DateTimeFormat('en-GB', { timeZone: timezone, weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(instant)
+
+/** An instant as its date and time in a zone, such as "20261011-0900", for naming what it made. */
+export function stampInZone(instant: number, timezone: string): string {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    .formatToParts(instant).map((part) => [part.type, part.value]))
+  return `${parts.year}${parts.month}${parts.day}-${parts.hour}${parts.minute}`
+}

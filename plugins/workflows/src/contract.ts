@@ -441,6 +441,13 @@ export type WorkflowTriggerState = {
   /** Why the workflow can't run here, when it can't. The trigger is skipped until it can. */
   problem: string | null
 }
+/**
+ * What a schedule's slot came to: claimed while its worktree is made, then started, skipped while the
+ * schedule's last run was still going, or couldn't run, with the reason.
+ */
+export type ScheduleOutcome = 'claimed' | 'started' | 'skipped' | 'couldnt-run'
+/** One slot of a schedule: the instant it was due as an ISO string, or `manual:<id>` for one a person ran. */
+export type ScheduleSlot = { subject: string; outcome: ScheduleOutcome; runId: string | null; reason: string | null; at: number }
 /** `GET /v1/worktrees/:id/workflow-triggers`: the worktree's project's switches, for the workflows the worktree can run. */
 export type WorkflowTriggers = { paused: boolean; triggers: WorkflowTriggerState[] }
 /** `POST /v1/worktrees/:id/workflow-triggers`: switches one trigger on or off for the worktree's project. */
