@@ -460,6 +460,8 @@ export type WorkflowScheduleState = {
    */
   nextDueAt: number | null
   last: ScheduleSlot | null
+  /** The instant its `every` slots count from: when the project first switched it on. Null until then. */
+  anchorAt: number | null
   /** Whether the project's default branch has this schedule. Schedules run from there, so one it lacks won't run. */
   onDefaultBranch: boolean
   defaultBranch: string

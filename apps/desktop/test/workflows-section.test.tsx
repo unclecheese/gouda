@@ -367,6 +367,7 @@ const nightly = (extra: Partial<WorkflowTriggerState> = {}): WorkflowTriggerStat
     timezone: 'Pacific/Auckland',
     nextDueAt: TUESDAY_9AM,
     last: { subject: '2026-10-11T20:00:00.000Z', outcome: 'started', runId: 'r1', reason: null, at: 0 },
+    anchorAt: null,
     onDefaultBranch: true,
     defaultBranch: 'main',
   },

@@ -206,6 +206,7 @@ export class Scheduler {
       timezone,
       nextDueAt: counted ? state.nextDueAt : null,
       last: store.slots(key)[0] ?? null,
+      anchorAt: state?.anchorAt ?? null,
       onDefaultBranch,
       defaultBranch: ctx.projects.get(key.projectId).defaultBranch,
     }

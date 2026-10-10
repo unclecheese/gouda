@@ -312,7 +312,7 @@ test('the ledger keeps a schedule’s last 20 slots', async () => {
 
 test('the triggers listing says a schedule’s cadence and zone, when it next runs while it’s on, and its last slot', async () => {
   const t = await setup()
-  expect((await t.listed()).schedule).toEqual({ cadence: 'Every day at 09:00', timezone: 'UTC', nextDueAt: null, last: null, onDefaultBranch: true, defaultBranch: 'main' })
+  expect((await t.listed()).schedule).toEqual({ cadence: 'Every day at 09:00', timezone: 'UTC', nextDueAt: null, last: null, anchorAt: null, onDefaultBranch: true, defaultBranch: 'main' })
 
   await t.switch(true)
   expect((await t.listed()).schedule).toMatchObject({ nextDueAt: MONDAY_8AM + HOUR, last: null })
@@ -494,7 +494,7 @@ test('a slot left making its worktree when Gouda stopped is recorded as couldn�
 
   const notices: WorkflowNotice[] = []
   const second = await setup({ dataDir: first.dataDir, home: first.home, worktree: first.worktree, at: MONDAY_8AM + HOUR + MINUTE, notices })
-  await waitFor(() => notices.length > 0)
+  await waitFor(async () => notices.length > 0)
   expect(notices).toEqual([{ worktreeId: first.worktree.id, workflowId: 'user:nightly', kind: 'trigger-skipped', message: 'Nightly wasn’t started: Gouda stopped before its run started.' }])
   expect((await second.slots())[0]).toMatchObject({ subject, outcome: 'couldnt-run', reason: 'Gouda stopped before its run started.' })
   await waitFor(async () => (await second.worktrees()).find((worktree) => worktree.path === path && worktree.archivedAt != null))

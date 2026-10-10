@@ -1,6 +1,6 @@
 import { batch, createSignal, type Accessor, type Setter } from 'solid-js'
 import { ApiError } from '@gouda/ui/errors.ts'
-import { refId, type CreateWorkflowSource, type SaveWorkflowDraft, type WorkflowChanged, type WorkflowCheck, type WorkflowDef, type WorkflowRef, type WorkflowSource } from '../../contract.ts'
+import { refId, type CreateWorkflowSource, type SaveWorkflowDraft, type WorkflowChanged, type WorkflowCheck, type WorkflowDef, type WorkflowRef, type WorkflowSource, type WorkflowTriggers, type WorkflowTriggerState } from '../../contract.ts'
 import { mergeWorkflow } from '../../merge.ts'
 import { hasTomlComments, writeWorkflowToml } from '../../toml.ts'
 import { errorText, type WorkflowsApi } from '../api.ts'
@@ -101,6 +101,8 @@ export type WorkflowEditor = {
   duplicate(): Promise<WorkflowSource>
   /** Claude writing or revising the workflow, for the editor to apply. */
   claude: ClaudeWriter
+  /** Where each of the file's schedules stands in the project, as the triggers listing has it. */
+  schedules(): Promise<WorkflowTriggerState[]>
   dispose(): void
 }
 
@@ -369,6 +371,8 @@ export function createWorkflowEditor(api: WorkflowsApi, worktreeId: string, ref:
     remove: () => busyWith(() => api.del(path)),
     duplicate: () => busyWith(() => api.post<WorkflowSource>(`${path}/duplicate`)),
     claude,
+    schedules: async () => (await api.get<WorkflowTriggers>(`/v1/worktrees/${encodeURIComponent(worktreeId)}/workflow-triggers`)).triggers
+      .filter((trigger) => trigger.workflowId === refId(ref) && trigger.schedule),
     dispose() {
       clearTimeout(checkTimer)
       drafts.dispose()
