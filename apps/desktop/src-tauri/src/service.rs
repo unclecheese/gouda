@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
 const HANDSHAKE_PREFIX: &str = "GOUDA_SERVICE_READY ";
+const REFUSED_PREFIX: &str = "GOUDA_SERVICE_REFUSED ";
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
 // A run that lasted this long resets the backoff, so one crash a day doesn't stretch to 30s.
 const HEALTHY_RUN: Duration = Duration::from_secs(60);
@@ -30,6 +31,24 @@ pub struct ServiceConfig {
     pub entry: PathBuf,
     pub data_dir: PathBuf,
     pub data_key: String,
+}
+
+/// A line the service prints: its handshake, why it refuses to start, or anything else, which is logged.
+#[derive(Debug, PartialEq, Eq)]
+enum ServiceLine<'a> {
+    Ready(&'a str),
+    Refused(&'a str),
+    Log(&'a str),
+}
+
+fn service_line(line: &str) -> ServiceLine<'_> {
+    if let Some(json) = line.strip_prefix(HANDSHAKE_PREFIX) {
+        ServiceLine::Ready(json)
+    } else if let Some(reason) = line.strip_prefix(REFUSED_PREFIX) {
+        ServiceLine::Refused(reason)
+    } else {
+        ServiceLine::Log(line)
+    }
 }
 
 #[derive(Default)]
@@ -98,6 +117,11 @@ impl Supervisor {
         }
     }
 
+    fn give_up(&self, failure: String) {
+        self.state.lock().unwrap().failure = Some(failure.clone());
+        let _ = self.app.emit("service-failed", failure);
+    }
+
     fn run(&self) {
         let app = &self.app;
         let config = &self.config;
@@ -112,25 +136,30 @@ impl Supervisor {
                 Ok(node) => node,
                 Err(failure) => {
                     eprintln!("[service] {failure}");
-                    self.state.lock().unwrap().failure = Some(failure.clone());
-                    let _ = app.emit("service-failed", failure);
+                    self.give_up(failure);
                     return;
                 }
             };
             let started = Instant::now();
+            let mut refused: Option<String> = None;
             match self.spawn(&node, config) {
                 Ok(stdout) => {
                     for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                        if let Some(json) = line.strip_prefix(HANDSHAKE_PREFIX) {
-                            match serde_json::from_str::<Endpoint>(json) {
+                        match service_line(&line) {
+                            ServiceLine::Ready(json) => match serde_json::from_str::<Endpoint>(json) {
                                 Ok(endpoint) => {
                                     self.state.lock().unwrap().endpoint = Some(endpoint.clone());
                                     let _ = app.emit("service-ready", endpoint);
                                 }
                                 Err(error) => eprintln!("[service] bad handshake: {error}"),
+                            },
+                            ServiceLine::Refused(reason) => {
+                                eprintln!("[service] refused to start: {reason}");
+                                refused = Some(reason.to_string());
+                                // Under `node --watch` the watcher outlives the service and waits for an edit.
+                                self.terminate_child();
                             }
-                        } else {
-                            println!("[service] {line}");
+                            ServiceLine::Log(line) => println!("[service] {line}"),
                         }
                     }
                 }
@@ -148,6 +177,10 @@ impl Supervisor {
                 }
                 state.child.take().and_then(|mut c| c.wait().ok())
             };
+            if let Some(failure) = refused {
+                self.give_up(failure);
+                return;
+            }
             if started.elapsed() > HEALTHY_RUN {
                 backoff = Duration::from_secs(1);
                 quick_failures = 0;
@@ -162,14 +195,19 @@ impl Supervisor {
                     last_error.clone().unwrap_or_default()
                 );
                 eprintln!("[service] giving up: {failure}");
-                self.state.lock().unwrap().failure = Some(failure.clone());
-                let _ = app.emit("service-failed", failure);
+                self.give_up(failure);
                 return;
             }
             eprintln!("[service] exited ({status:?}); restarting in {backoff:?}");
             let _ = app.emit("service-lost", ());
             thread::sleep(backoff);
             backoff = (backoff * 2).min(MAX_BACKOFF);
+        }
+    }
+
+    fn terminate_child(&self) {
+        if let Some(child) = &self.state.lock().unwrap().child {
+            unsafe { libc::kill(-(child.id() as i32), libc::SIGTERM) };
         }
     }
 
@@ -187,5 +225,29 @@ impl Supervisor {
         let stdout = child.stdout.take().expect("piped stdout");
         self.state.lock().unwrap().child = Some(child);
         Ok(stdout)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_handshake_line_carries_the_endpoint() {
+        assert_eq!(service_line(r#"GOUDA_SERVICE_READY {"port":4317,"token":"t"}"#), ServiceLine::Ready(r#"{"port":4317,"token":"t"}"#));
+    }
+
+    #[test]
+    fn a_refusal_line_carries_the_reason() {
+        assert_eq!(
+            service_line("GOUDA_SERVICE_REFUSED Another Gouda is using this data folder."),
+            ServiceLine::Refused("Another Gouda is using this data folder.")
+        );
+    }
+
+    #[test]
+    fn any_other_line_is_logged() {
+        assert_eq!(service_line("listening"), ServiceLine::Log("listening"));
+        assert_eq!(service_line(" GOUDA_SERVICE_REFUSED indented"), ServiceLine::Log(" GOUDA_SERVICE_REFUSED indented"));
     }
 }

@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { HANDSHAKE_PREFIX, type Handshake } from '@gouda/protocol/health.ts'
+import { HANDSHAKE_PREFIX, REFUSED_PREFIX, type Handshake } from '@gouda/protocol/health.ts'
+import { DataDirLockedError, retryWhileLocked } from '@gouda/server/data-lock.ts'
 import { caffeinate } from '@gouda/server/keep-awake.ts'
 import { createService } from '@gouda/server/service.ts'
 import { loginEnv } from '@gouda/server/login-env.ts'
@@ -16,7 +17,15 @@ const dataKey = process.env.GOUDA_DATA_KEY ?? (() => {
 const env = await loginEnv({ ...process.env })
 delete env.GOUDA_DATA_KEY
 
-const service = createService({ dataDir, dataKey, env, plugins: plugins(), keepAwake: process.platform === 'darwin' ? caffeinate : undefined })
+const servicePlugins = plugins()
+const service = await retryWhileLocked(
+  () => createService({ dataDir, dataKey, env, plugins: servicePlugins, keepAwake: process.platform === 'darwin' ? caffeinate : undefined }),
+  { waitMs: 5_000 },
+).catch((error: unknown) => {
+  if (!(error instanceof DataDirLockedError)) throw error
+  process.stdout.write(`${REFUSED_PREFIX}${error.message}\n`)
+  process.exit(1)
+})
 const handshake: Handshake = await service.listen(Number(process.env.GOUDA_PORT ?? 0))
 process.stdout.write(`${HANDSHAKE_PREFIX}${JSON.stringify(handshake)}\n`)
 
