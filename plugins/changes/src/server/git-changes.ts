@@ -130,6 +130,9 @@ export class GitChanges {
     }
     const built = buildPatch(current.diff, request.lines, request.action)
     if ('refused' in built) throw badRequest(built.refused, REFUSALS[built.refused])
+    if (request.action === 'discard' && (await this.#rewritesEndings(root, safePath(root, request.path)))) {
+      throw badRequest('mixed_line_endings', 'This file mixes Windows and Unix line endings, so only the whole file can be discarded.')
+    }
     const result = await this.#git(root, ['apply', ...APPLY[request.action], '--recount', '--whitespace=nowarn', '-'], { ok: null, input: built.patch })
     if (result.code !== 0) throw new GitFailure(INDEX_LOCKED.test(result.stderr) ? 'worktree_busy' : 'diff_stale', result.stderr)
   }
@@ -387,6 +390,20 @@ export class GitChanges {
 
   async #isUntracked(root: string, path: string): Promise<boolean> {
     return (await this.#git(root, ['ls-files', '--error-unmatch', '--', ...literal([path])], { ok: null })).code !== 0
+  }
+
+  /**
+   * Whether applying a patch to the file would rewrite the endings of lines it doesn't touch: git converts the file's
+   * line endings on the way in and out, and the file mixes them, so writing it back evens them out.
+   */
+  async #rewritesEndings(root: string, path: string): Promise<boolean> {
+    const bytes = await readFile(join(root, path), 'latin1')
+    if (!bytes.includes('\r\n') || !/(^|[^\r])\n/.test(bytes)) return false
+    const [filtered, raw] = await Promise.all([
+      this.#git(root, ['hash-object', '--', path]),
+      this.#git(root, ['hash-object', '--no-filters', '--', path]),
+    ])
+    return filtered.stdout !== raw.stdout
   }
 
   async #hasHead(root: string): Promise<boolean> {
