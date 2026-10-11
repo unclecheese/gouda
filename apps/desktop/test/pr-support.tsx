@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from '@solidjs/testing-library'
 import { expect } from 'vitest'
 import type { Project, PullRequest, Worktree } from '@gouda/protocol/domain.ts'
-import type { PullDetail, PullFile } from '@gouda/plugin-github/contract.ts'
+import type { MergeSettings, PullDetail, PullFile } from '@gouda/plugin-github/contract.ts'
 import { ApiError } from '../src/api/client.ts'
 import { StaticServiceProvider } from '../src/api/service.tsx'
 import { AppProvider } from '../src/state/app.tsx'
@@ -11,6 +11,11 @@ import { fakeApi } from './fake-api.ts'
 import './memory-storage.ts'
 
 export const PR_PATH = '/v1/github/repos/acme/widgets/pulls/7'
+export const MERGE_SETTINGS_PATH = '/v1/github/repos/acme/widgets/merge-settings'
+
+export const mergeSettings = (extra: Partial<MergeSettings> = {}): MergeSettings => ({
+  methods: ['merge', 'squash', 'rebase'], defaultMethod: 'squash', autoMergeAllowed: true, deleteBranchOnMerge: false, defaultBranch: 'main', ...extra,
+})
 
 export function pullDetail(extra: { pull?: Partial<NonNullable<PullDetail['pull']>> } & Partial<Omit<PullDetail, 'pull'>> = {}): PullDetail {
   const { pull, ...rest } = extra
@@ -47,6 +52,7 @@ export function mountShell(routes: Record<string, unknown> = {}, options: { tool
     '/v1/sessions': [],
     '/v1/github/account': { connected: false },
     [PR_PATH]: pullDetail(),
+    [MERGE_SETTINGS_PATH]: mergeSettings(),
     [`${PR_PATH}/files`]: { files: [], completeness: { kind: 'complete' } },
     ...routes,
   })
