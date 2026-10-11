@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { linkSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { linkSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { uptime } from 'node:os'
 import { join } from 'node:path'
 
@@ -44,10 +44,30 @@ const alive = (pid: number) => {
 const holds = (holder: Holder) => Math.abs(holder.bootedAt - bootedAt()) < SAME_BOOT_MS && alive(holder.pid)
 
 /**
+ * Moves a stale lock out of the way. Another starter may have taken it over since it was read, so what was moved is
+ * checked, and put back when it's their live lock rather than the stale one.
+ */
+const setAside = (path: string, stale: Holder | null, aside: string) => {
+  try {
+    renameSync(path, aside)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+    throw error
+  }
+  try {
+    if (read(aside)?.id !== stale?.id) linkSync(aside, path)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+  } finally {
+    rmSync(aside, { force: true })
+  }
+}
+
+/**
  * Takes the data folder for this process, so two services never run the same schedules twice. The lock is a pid file,
  * written whole before it's linked into place; one whose process has gone is stale and taken over.
  */
-export function lockDataDir(dataDir: string): { release(): void } {
+export function lockDataDir(dataDir: string, { beforeTakeover }: { beforeTakeover?: () => void } = {}): { release(): void } {
   const path = join(dataDir, LOCK_FILE)
   const mine: Holder = { pid: process.pid, bootedAt: bootedAt(), id: randomBytes(8).toString('hex') }
   const draft = `${path}.${mine.id}`
@@ -63,7 +83,8 @@ export function lockDataDir(dataDir: string): { release(): void } {
       const holder = read(path)
       if (holder && holds(holder)) throw new DataDirLockedError(dataDir, holder.pid)
       if (attempt === ATTEMPTS) throw new Error(`Gouda couldn't take the lock in ${dataDir}.`)
-      rmSync(path, { force: true })
+      beforeTakeover?.()
+      setAside(path, holder, `${draft}.stale`)
     }
   } finally {
     rmSync(draft, { force: true })
