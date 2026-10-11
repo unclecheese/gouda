@@ -29,6 +29,10 @@ export type Comment = { id: string; author: string | null; body: string | null; 
 export type PullCommit = { sha: string; message: string; author: string | null; authorLogin: string | null; committedAt: number | null }
 export type Check = { name: string; status: string | null; url: string | null; runId: number | null }
 export type Label = { name: string; color: string | null }
+/** An org team, as a reviewer request names it. */
+export type Team = { slug: string; name: string }
+/** The people and teams a pull request waits on for review. */
+export type RequestedReviewers = { reviewers: string[]; teams: Team[] }
 export type ThreadComment = { id: string; databaseId: number | null; author: string | null; body: string | null; createdAt: number | null }
 export type Thread = { threadId: string; path: string | null; line: number | null; side: string | null; resolved: boolean; comments: ThreadComment[] }
 
@@ -37,6 +41,7 @@ export type PullDetail = {
   labels: Label[]
   reviews: Review[]
   requestedReviewers: string[]
+  requestedTeams: Team[]
   comments: Comment[]
   commits: PullCommit[]
   checks: Check[]
@@ -47,6 +52,21 @@ export type PullFile = { path: string; status: string | null; additions: number 
 export type FilesCompleteness = { kind: 'complete' } | { kind: 'incomplete'; received: number; reportedTotal: number | null; limit: number }
 export type PullFiles = { files: PullFile[]; completeness: FilesCompleteness }
 export type PullConflicts = { available: boolean; files: string[] }
+
+/**
+ * A line comment Gouda holds for the user's next review of a pull request, until it's submitted or
+ * discarded. With `startLine` and `startSide` it spans the lines from there to `line`.
+ */
+export type PendingComment = {
+  id: number
+  path: string
+  line: number
+  side: 'LEFT' | 'RIGHT'
+  startLine: number | null
+  startSide: 'LEFT' | 'RIGHT' | null
+  body: string
+  createdAt: number
+}
 
 export type JobStep = { number: number; name: string; status: string | null; conclusion: string | null }
 export type RunJob = { id: number; name: string; status: string | null; conclusion: string | null; steps: JobStep[] }

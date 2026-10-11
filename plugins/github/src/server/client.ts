@@ -43,7 +43,7 @@ const toPull = (p: RawPull): RepoPull => ({
 export type NewPull = { head: string; base: string; title: string; body: string; draft: boolean }
 
 /** GitHub's own reason for turning a write down, from a 422's `errors`, else its `message`. */
-async function validationMessage(res: Response): Promise<string> {
+export async function validationMessage(res: Response): Promise<string> {
   const body = (await res.json().catch(() => ({}))) as { message?: string; errors?: Array<{ message?: string } | string> }
   const reasons = (body.errors ?? []).flatMap((e) => (typeof e === 'string' ? [e] : e.message ? [e.message] : []))
   return reasons.join(' ') || body.message || "GitHub didn't accept that."
