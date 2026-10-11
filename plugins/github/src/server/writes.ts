@@ -1,11 +1,14 @@
-import type { Comment, Label } from '../contract.ts'
+import { HttpError } from '@gouda/server/http.ts'
+import type { Comment, Label, MergeMethod } from '../contract.ts'
+import { validationMessage } from './client.ts'
 import { failure, ghError, notLoaded } from './errors.ts'
+import { branchFacts, branchRefusal } from './merge-settings.ts'
+import type { PrLinks } from './pr-sync.ts'
 import type { PullService } from './pulls.ts'
 
 /** A pull request as the mirror keys it: lower-case `owner/name` and a number. */
 export type PullKey = { repo: string; number: number }
 
-export type MergeMethod = 'merge' | 'squash' | 'rebase'
 export type ReviewEvent = 'APPROVE' | 'REQUEST_CHANGES' | 'COMMENT'
 export type LineComment = { path: string; line: number; side: 'LEFT' | 'RIGHT'; body: string }
 
@@ -16,24 +19,68 @@ export async function mirroredTarget(pulls: PullService, { repo, number }: PullK
   return { repo, number, ref, token: await pulls.token() }
 }
 
+/** The mirrored pull a write acts on, with the head commit Gouda last read, which the write insists on. */
+async function headTarget(pulls: PullService, pull: PullKey) {
+  const target = await mirroredTarget(pulls, pull)
+  if (!target.ref.headSha) throw notLoaded('head_sha_unknown')
+  return { ...target, headSha: target.ref.headSha }
+}
+
 /**
  * What Gouda posts to a pull request as the user, for the PR tool's routes and Claude's tools alike.
- * Each write keeps the mirror in step and announces the pull as synced.
+ * Each write keeps the mirror and the worktree links in step and announces the pull as synced.
  */
 export class PullWrites {
   readonly #pulls: PullService
+  readonly #links: PrLinks
 
-  constructor(pulls: PullService) {
+  constructor(pulls: PullService, links: PrLinks) {
     this.#pulls = pulls
+    this.#links = links
   }
 
+  /** Merges the head commit Gouda last read, never a newer one. */
   async merge(pull: PullKey, method: MergeMethod): Promise<{ state: 'merged' }> {
-    const { repo, number, token } = await mirroredTarget(this.#pulls, pull)
-    const res = await this.#pulls.client.rest(token, `/repos/${repo}/pulls/${number}/merge`, { method: 'PUT', body: { merge_method: method } })
-    if (res.status === 405 || res.status === 409) throw failure(409, 'merge_failed')
+    const { repo, number, token, headSha } = await headTarget(this.#pulls, pull)
+    const res = await this.#pulls.client.rest(token, `/repos/${repo}/pulls/${number}/merge`, { method: 'PUT', body: { merge_method: method, sha: headSha } })
+    if (res.status === 409) {
+      await this.#reread(repo, number)
+      throw failure(409, 'head_moved')
+    }
+    if (res.status === 405) throw new HttpError(409, 'not_mergeable', await validationMessage(res))
     const error = ghError(res)
     if (error) throw error
     return this.#patched(repo, number, { state: 'merged' as const })
+  }
+
+  /** Brings the head branch up to date with its base, as long as its head is still the commit Gouda last read. */
+  async updateBranch(pull: PullKey): Promise<void> {
+    const { repo, number, token, headSha } = await headTarget(this.#pulls, pull)
+    const res = await this.#pulls.client.rest(token, `/repos/${repo}/pulls/${number}/update-branch`, { method: 'PUT', body: { expected_head_sha: headSha } })
+    if (res.status === 422) {
+      const message = await validationMessage(res)
+      await this.#reread(repo, number)
+      if (this.#pulls.mirror.ref(repo, number)?.headSha !== headSha) throw failure(409, 'head_moved')
+      throw new HttpError(409, 'update_refused', message)
+    }
+    const error = ghError(res)
+    if (error) throw error
+    this.#pulls.written(repo, number)
+  }
+
+  /** Deletes a merged pull's head branch on GitHub, when it's the repo's own and not its default branch. A branch already gone is fine. */
+  async deleteBranch(pull: PullKey): Promise<void> {
+    const { repo, number } = pull
+    const facts = await branchFacts(this.#pulls, pull)
+    const refused = branchRefusal(facts)
+    if (refused) throw failure(409, refused)
+    if (facts.headRef) {
+      const ref = facts.headRefName.split('/').map(encodeURIComponent).join('/')
+      const res = await this.#pulls.client.rest(await this.#pulls.token(), `/repos/${repo}/git/refs/heads/${ref}`, { method: 'DELETE' })
+      const error = res.status === 422 ? null : ghError(res)
+      if (error) throw error
+    }
+    this.#pulls.synced(repo, number)
   }
 
   async enableAutoMerge(pull: PullKey, method: MergeMethod): Promise<{ autoMergeEnabled: true }> {
@@ -141,8 +188,15 @@ export class PullWrites {
 
   #patched<P extends { state?: string; draft?: boolean; autoMergeEnabled?: boolean }>(repo: string, number: number, patch: P): P {
     this.#pulls.mirror.update(repo, number, patch)
+    const ref = this.#pulls.mirror.ref(repo, number)
+    if (ref) this.#links.setState(repo, number, ref.state === 'merged' || ref.state === 'closed' ? ref.state : ref.draft ? 'draft' : 'open')
     this.#pulls.synced(repo, number)
     return patch
+  }
+
+  /** Reads the pull again after GitHub turned a write down over its head, or marks it stale when that read fails. */
+  async #reread(repo: string, number: number): Promise<void> {
+    await this.#pulls.refresh(repo, number).catch(() => this.#pulls.written(repo, number))
   }
 
   async #labels(repo: string, number: number, res: Response): Promise<Label[]> {

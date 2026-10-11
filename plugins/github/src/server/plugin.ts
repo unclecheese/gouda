@@ -16,6 +16,7 @@ import { createWorktreePull, pullBase, pullCandidate, type CreatePullDeps } from
 import { pullRequestSection, type ContextPull } from './context.ts'
 import { openGitHubDatabase } from './db.ts'
 import { pullRequestRanges, type PullPatch } from './line-markers.ts'
+import { MergeSettingsCache } from './merge-settings.ts'
 import { PrMirror } from './mirror.ts'
 import { filesResource, PullService, type WorktreePull } from './pulls.ts'
 import { actionsRoutes, bodyOf, pullRoutes, repoRoutes } from './routes.ts'
@@ -173,7 +174,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         const { link, repo } = found
         return { ...(await pulls.files(repo, link.number, { force: true })), repo, number: link.number, url: link.url }
       }
-      const writes = new PullWrites(pulls)
+      const writes = new PullWrites(pulls, links)
       started = { writes, mirror, creating, pullFor, markersFor, detailFor, filesFor }
       const announce = () => ctx.events.publish('github:account', accounts.account())
 
@@ -286,7 +287,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       })
       pullRoutes(ctx, pulls, writes)
       actionsRoutes(ctx, pulls)
-      repoRoutes(ctx, pulls)
+      repoRoutes(ctx, pulls, new MergeSettingsCache(pulls, options.now ?? Date.now))
     },
   }
 }

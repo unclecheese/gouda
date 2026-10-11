@@ -1,20 +1,17 @@
 import { createMemo, For, Show } from 'solid-js'
 import { relativeAge } from '@gouda/ui/age.ts'
 import { Alert, Avatar, Badge, Button, Chip, ConfirmButton, Facts, StatusDot, type Fact } from '@gouda/ui/kit.tsx'
-import { avatarUrl, checksDot, checksSummary } from './model.ts'
+import type { MergeMethod } from '../../contract.ts'
+import { avatarUrl, canMerge, checksDot, checksSummary, mergeReason } from './model.ts'
 import type { Pull } from './state.ts'
 
 const STATE_WORD: Record<string, string> = { open: 'Open', draft: 'Draft', closed: 'Closed', merged: 'Merged' }
 
-const MERGE_METHODS = [
-  { value: 'squash', label: 'Squash and merge' },
-  { value: 'merge', label: 'Create a merge commit' },
-  { value: 'rebase', label: 'Rebase and merge' },
-]
-const MERGE_METHOD_WORD: Record<string, string> = { squash: 'squash', merge: 'merge commit', rebase: 'rebase' }
+const MERGE_METHOD_LABEL: Record<MergeMethod, string> = { squash: 'Squash and merge', merge: 'Create a merge commit', rebase: 'Rebase and merge' }
+const MERGE_METHOD_WORD: Record<MergeMethod, string> = { squash: 'squash', merge: 'merge commit', rebase: 'rebase' }
 
-/** What the pull request is, where it stands, and the verbs that change that. */
-export function Overview(props: { pull: Pull; onReconnect(): void }) {
+/** What the pull request is, where it stands, and the verbs that change that. `onArchive` archives its worktree, when it has one. */
+export function Overview(props: { pull: Pull; onReconnect(): void; onArchive?(): void }) {
   const pull = () => props.pull.pull()
   const busy = () => props.pull.busy() != null
   const state = () => (pull()?.draft ? 'draft' : pull()?.state ?? 'open')
@@ -78,6 +75,22 @@ export function Overview(props: { pull: Pull; onReconnect(): void }) {
           <Button disabled={busy()} onClick={() => void props.pull.run('reopen', () => props.pull.post('/reopen'))}>Reopen</Button>
         </div>
       </Show>
+      <Show when={state() === 'merged' && (props.pull.branch()?.deletable || props.onArchive)}>
+        <div class="pr-actions">
+          <Show when={props.pull.branch()?.deletable}>
+            <Button
+              disabled={busy()}
+              title={`Delete ${props.pull.branch()!.name} on GitHub. The local branch stays.`}
+              onClick={() => void props.pull.run('delete-branch', () => props.pull.del('/branch')).then(() => props.pull.reloadBranch())}
+            >
+              Delete branch
+            </Button>
+          </Show>
+          <Show when={props.onArchive}>
+            {(archive) => <Button disabled={busy()} onClick={() => archive()()}>Archive worktree</Button>}
+          </Show>
+        </div>
+      </Show>
       <Show when={props.pull.actionError()}>
         {(text) => (
           <Alert actions={props.pull.actionNeedsReconnect() ? <Button onClick={() => props.onReconnect()}>Reconnect GitHub</Button> : undefined}>
@@ -115,10 +128,21 @@ function MergeBox(props: { pull: Pull }) {
   const run = props.pull.run
   const draft = () => p()?.draft === true
   const autoMerge = () => !draft() && p()?.autoMergeEnabled === true
-  const blocked = () => !draft() && !autoMerge() && p()?.mergeStateStatus === 'BLOCKED'
+  const status = () => p()?.mergeStateStatus ?? null
+  const behind = () => !draft() && !autoMerge() && status() === 'BEHIND'
+  const held = () => !draft() && !autoMerge() && (status() === 'BLOCKED' || behind())
+  const offerAutoMerge = () => held() && (props.pull.mergeSettings()?.autoMergeAllowed ?? true)
+  const reason = () => (autoMerge() ? null : mergeReason(draft() ? 'DRAFT' : status(), p()?.baseRef ?? null))
   const method = props.pull.mergeMethod
+  const mergeTitle = () => {
+    if (props.pull.conflicting()) return 'Resolve merge conflicts before merging'
+    return canMerge(status()) ? undefined : reason()?.text
+  }
   return (
     <div class="pr-merge">
+      <Show when={reason()}>
+        {(r) => <p class="pr-merge-reason" data-tone={r().tone}>{r().text}</p>}
+      </Show>
       <div class="pr-actions">
         <Show when={draft()}>
           <Button variant="filled" disabled={busy()} onClick={() => void run('ready', () => props.pull.post('/draft', { draft: false }))}>Ready for review</Button>
@@ -127,24 +151,27 @@ function MergeBox(props: { pull: Pull }) {
           <Button disabled={busy()} onClick={() => void run('auto-merge', () => props.pull.del('/auto-merge'))}>Turn off auto-merge</Button>
           <span class="muted">Merges on its own when checks pass.</span>
         </Show>
-        <Show when={blocked()}>
+        <Show when={behind()}>
+          <Button variant="filled" disabled={busy()} onClick={() => void run('update-branch', () => props.pull.post('/update-branch'))}>Update branch</Button>
+        </Show>
+        <Show when={offerAutoMerge()}>
           <Button disabled={busy()} onClick={() => void run('auto-merge', () => props.pull.post('/auto-merge', { method: method() }))}>
-            Enable auto-merge ({MERGE_METHOD_WORD[method()] ?? method()})
+            Enable auto-merge ({MERGE_METHOD_WORD[method()]})
           </Button>
         </Show>
-        <Show when={!draft() && !autoMerge() && !blocked()}>
+        <Show when={!draft() && !autoMerge() && !held()}>
           <Button
             variant="filled"
-            disabled={busy() || props.pull.conflicting()}
-            title={props.pull.conflicting() ? 'Resolve merge conflicts before merging' : undefined}
+            disabled={busy() || props.pull.conflicting() || !canMerge(status())}
+            title={mergeTitle()}
             onClick={() => void run('merge', () => props.pull.post('/merge', { method: method() }))}
           >
             Merge
           </Button>
         </Show>
         <Show when={!draft() && !autoMerge()}>
-          <select class="g-select" aria-label="Merge method" value={method()} onChange={(e) => props.pull.setMergeMethod(e.currentTarget.value)}>
-            <For each={MERGE_METHODS}>{(m) => <option value={m.value}>{m.label}</option>}</For>
+          <select class="g-select" aria-label="Merge method" value={method()} onChange={(e) => props.pull.setMergeMethod(e.currentTarget.value as MergeMethod)}>
+            <For each={props.pull.mergeMethods()}>{(m) => <option value={m}>{MERGE_METHOD_LABEL[m]}</option>}</For>
           </select>
         </Show>
       </div>
