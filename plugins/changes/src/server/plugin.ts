@@ -202,6 +202,12 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
         return c.json({ diff })
       })
       app.get('/v1/worktrees/:id/changes/branches', async (c) => c.json(await branchesOf(ctx, ctx.worktrees.get(c.req.param('id')))))
+      // The switch left the tree as the stash found it, so the stash pops back cleanly. If it can't, it stays, named in the refusal.
+      const unstash = async (worktree: Worktree, stashed: string, refused: unknown) => {
+        const popped = await stashes.apply(worktree, stashed, true).then(({ conflicted }) => !conflicted, () => false)
+        if (popped || !(refused instanceof HttpError)) return
+        throw new HttpError(refused.status, refused.code, `${refused.message} Your changes are kept in a stash.`, { ...refused.details, stashed })
+      }
       app.post('/v1/worktrees/:id/changes/switch', async (c) => {
         const worktree = operable(ctx, c.req.param('id'))
         if (!followsCheckout(worktree)) throw conflict('worktree_owned', 'A workflow or a schedule made this worktree, so it stays on its branch.')
@@ -213,7 +219,10 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
           await failing(git.switch(worktree.path, args).catch((error: unknown) => {
             if (error instanceof GitFailure && error.code === 'branch_in_use' && error.detail.path) throw branchInUse(ctx, worktree, request.branch, error.detail.path)
             throw error
-          }))
+          })).catch(async (error: unknown) => {
+            if (stashed) await unstash(worktree, stashed, error)
+            throw error
+          })
           ctx.worktrees.followBranch(worktree.id, request.branch)
           return c.json({ status: await changed(worktree), stashed } satisfies Switched)
         })

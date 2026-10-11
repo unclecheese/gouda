@@ -146,6 +146,22 @@ test('changes a switch would overwrite are refused, then stashed and left stashe
   expect((await svc.get(route(worktree.id, 'stashes'))).body).toHaveLength(1)
 })
 
+test('Stash and switch that git refuses puts the changes back and leaves no stash', async () => {
+  const { repo, worktree } = await setup()
+  git(repo, 'worktree', 'add', '-q', '-b', 'elsewhere', `${repo}-elsewhere`)
+  await writeFile(join(repo, 'README.md'), '# mine\n')
+  await writeFile(join(repo, 'new.txt'), 'new\n')
+
+  const res = await switchTo(worktree.id, { branch: 'elsewhere', stash: true })
+
+  expect(res.status).toBe(409)
+  expect(res.body).toMatchObject({ error: 'branch_in_use' })
+  expect(res.body).not.toHaveProperty('stashed')
+  expect(head(repo)).toBe('main')
+  expect(git(repo, 'status', '--porcelain')).toBe('M README.md\n?? new.txt')
+  expect((await svc.get(route(worktree.id, 'stashes'))).body).toEqual([])
+})
+
 test('changes a switch doesn’t touch come along, as git carries them', async () => {
   const { repo, worktree } = await setup()
   await sideBranch(repo, 'side')
