@@ -1,6 +1,6 @@
 import type { PullRequest, Worktree } from '@gouda/protocol/domain.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
-import type { PrLinked, PullRequestRef } from '../contract.ts'
+import type { PrLinked, PrLinkVia, PullRequestRef } from '../contract.ts'
 import type { RepoPull } from './client.ts'
 
 const STATE_RANK: Record<PullRequest['state'], number> = { open: 0, draft: 1, merged: 2, closed: 3 }
@@ -56,6 +56,8 @@ export class PrLinks {
   #pulls: Record<string, RepoPull> = {}
   /** The pull request last announced for each worktree. */
   readonly #announced = new Map<string, number>()
+  /** The branch each worktree switched to that no lookup has seen since, so a pull request found there came with the switch. */
+  readonly #followed = new Map<string, string>()
   readonly #ctx: ServiceContext
 
   constructor(ctx: ServiceContext) {
@@ -71,25 +73,48 @@ export class PrLinks {
     return this.#pulls
   }
 
-  link(worktreeId: string, pr: RepoPull): void {
-    this.replace({ ...this.#pulls, [worktreeId]: pr })
+  /** `via` says how the link arose, when it's something other than finding the pull request on the worktree's branch. */
+  link(worktreeId: string, pr: RepoPull, via?: PrLinkVia): void {
+    this.replace({ ...this.#pulls, [worktreeId]: pr }, new Map(), via ? { [worktreeId]: via } : {})
   }
 
-  replace(found: Record<string, RepoPull>): void {
+  /** Notes that a worktree switched to `branch`, dropping its link straight away when its pull request is from another branch. */
+  followed(worktreeId: string, branch: string): void {
+    this.#followed.set(worktreeId, branch)
+    const pr = this.#pulls[worktreeId]
+    if (!pr || pr.headBranch === branch) return
+    const { [worktreeId]: _, ...rest } = this.#pulls
+    this.replace(rest)
+  }
+
+  /**
+   * `looked` names the branch each worktree's link was looked up for. A lookup for a branch the worktree
+   * has since left keeps the link it has; one for the branch it switched to settles the switch.
+   */
+  replace(found: Record<string, RepoPull>, looked: ReadonlyMap<string, string> = new Map(), via: Record<string, PrLinkVia> = {}): void {
+    const pulls = { ...found }
     const opened: PrLinked[] = []
     for (const project of this.#ctx.projects.list()) {
       for (const worktree of this.#ctx.worktrees.list(project.id)) {
-        const pr = found[worktree.id]
+        const branch = looked.get(worktree.id)
+        if (branch != null && branch !== worktree.branch) {
+          if (this.#pulls[worktree.id]) pulls[worktree.id] = this.#pulls[worktree.id]!
+          else delete pulls[worktree.id]
+        }
+        const pr = pulls[worktree.id]
+        const followed = this.#followed.get(worktree.id)
+        if (followed != null && branch === followed && followed === worktree.branch) this.#followed.delete(worktree.id)
         const number = pr?.number ?? null
         if (worktree.prNumber === number) continue
         this.#ctx.worktrees.update(worktree.id, { prNumber: number })
         if (worktree.prNumber != null || !pr || !isOpen(pr) || this.#announced.get(worktree.id) === pr.number) continue
         this.#announced.set(worktree.id, pr.number)
-        opened.push({ worktreeId: worktree.id, pr: pullRequestRef({ ...pr, base: pr.baseBranch, head: pr.headBranch }) })
+        const how = via[worktree.id] ?? (followed === pr.headBranch ? 'follow' : 'found')
+        opened.push({ worktreeId: worktree.id, pr: pullRequestRef({ ...pr, base: pr.baseBranch, head: pr.headBranch }), via: how })
       }
     }
-    this.#pulls = found
-    const next = Object.fromEntries(Object.entries(found).map(([worktreeId, pr]) => [worktreeId, publicPull(pr)]))
+    this.#pulls = pulls
+    const next = Object.fromEntries(Object.entries(pulls).map(([worktreeId, pr]) => [worktreeId, publicPull(pr)]))
     if (JSON.stringify(next) !== JSON.stringify(this.#links)) {
       this.#links = next
       this.#ctx.events.publish('github:prs', next)

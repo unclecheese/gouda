@@ -56,8 +56,13 @@ export type PrSynced = { repo: string; number: number; headSha: string | null }
 
 /** A pull request as a trigger reads it: where it goes from and to, and the commit it is at. */
 export type PullRequestRef = { number: number; title: string; url: string; base: string | null; head: string | null; headSha: string | null }
+/**
+ * How a worktree came to have its pull request: `opened` from Gouda, `found` open on the worktree's branch,
+ * `follow` already open on a branch the worktree switched to, or `checkout` of the pull request into a worktree.
+ */
+export type PrLinkVia = 'opened' | 'found' | 'follow' | 'checkout'
 /** `github:pr-linked`, when a worktree that had no pull request gets an open one. */
-export type PrLinked = { worktreeId: string; pr: PullRequestRef }
+export type PrLinked = { worktreeId: string; pr: PullRequestRef; via: PrLinkVia }
 
 /** A commit on a worktree's branch that its pull request's base doesn't have. */
 export type CandidateCommit = { sha: string; subject: string; body: string }
