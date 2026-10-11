@@ -3,7 +3,8 @@ import type { Worktree } from '@gouda/protocol/domain.ts'
 import { GitError, remoteFailure, type Git } from '@gouda/server/git.ts'
 import { badRequest, conflict } from '@gouda/server/http.ts'
 import { REMOTE_MESSAGES } from '@gouda/server/push.ts'
-import type { CreatePullDeps } from './create-pull.ts'
+import type { WorktreePullDeps } from './create-pull.ts'
+import { noGitHubRepo } from './errors.ts'
 import { ownPull } from './pr-sync.ts'
 
 /**
@@ -11,12 +12,12 @@ import { ownPull } from './pr-sync.ts'
  * marked as made from it and linked to it straight away. A fork's pull request is refused, since
  * origin has neither its branch nor a way to push back to it.
  */
-export async function checkoutPull(deps: CreatePullDeps, projectId: string, number: number): Promise<Worktree> {
+export async function checkoutPull(deps: WorktreePullDeps, projectId: string, number: number): Promise<Worktree> {
   const { ctx, client, links } = deps
   if (!Number.isInteger(number) || number <= 0) throw badRequest('bad_number', 'That is not a pull request number.')
   const project = ctx.projects.get(projectId)
   const repo = project.githubRepo
-  if (!repo) throw conflict('no_github_repo', "This project's origin isn't on GitHub.")
+  if (!repo) throw noGitHubRepo()
   const pr = await client.pull(await deps.token(), repo, number)
   if (!ownPull(pr, repo)) throw conflict('fork_pull', `#${number} comes from a fork, so Gouda can only show it here.`)
   const branch = pr.headBranch

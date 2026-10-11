@@ -9,6 +9,12 @@ const TERMINAL_ERRORS = new Set(['expired_token', 'access_denied', 'unsupported_
 
 export class GitHubUnauthorized extends Error {}
 
+/** `owner/name` as the owner and repo GraphQL queries take. */
+export const ownerAndName = (repo: string) => {
+  const [owner, name] = repo.split('/')
+  return { owner, repo: name }
+}
+
 export type GitHubEndpoints = { apiBase: string; webBase: string; clientId: string }
 
 type RawPull = {

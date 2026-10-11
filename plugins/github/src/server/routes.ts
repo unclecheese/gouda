@@ -5,7 +5,8 @@ import { MERGE_METHODS, REVIEW_EVENTS, SIDES, type Label, type MergeMethod, type
 import { failure, ghError } from './errors.ts'
 import type { NewPendingComment, PendingComments } from './pending.ts'
 import type { PullService } from './pulls.ts'
-import { pullBranch, type MergeSettingsCache } from './merge-settings.ts'
+import { pullBranch } from './branch.ts'
+import type { MergeSettingsCache } from './merge-settings.ts'
 import type { PullWrites } from './writes.ts'
 
 type RouteContext = { req: { param(name: string): string | undefined; json(): Promise<unknown>; query(name: string): string | undefined } }

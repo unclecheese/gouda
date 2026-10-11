@@ -6,7 +6,7 @@ import { canMerge, MERGE_METHODS, REVIEW_EVENTS, SIDES, type Check, type Comment
 import { checkStates, checksReport, count } from './checks.ts'
 import { plainText } from './context.ts'
 import type { WorktreePull } from './pulls.ts'
-import { textVersion, type PullWrites, type ReviewComment } from './writes.ts'
+import { plain, textVersion, type PullWrites, type ReviewComment } from './writes.ts'
 
 type Place = { path: string | null; line: number | null }
 
@@ -73,7 +73,7 @@ const listed = (names: readonly string[] | undefined) => (names?.length ? names.
 
 function overview({ number, url, pull }: WorktreePull<PullDetail>): string {
   if (!pull) return `Pull request #${number}\n${url}`
-  const body = (pull.body ?? '').replaceAll('\r\n', '\n').trim()
+  const body = plain(pull.body).trim()
   return [
     `Pull request #${number}: ${pull.title}`,
     url,

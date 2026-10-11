@@ -3,7 +3,7 @@ import type { Database } from '@gouda/server/db.ts'
 import type { EventBus } from '@gouda/server/events.ts'
 import { badRequest } from '@gouda/server/http.ts'
 import type { ListedPull, PullListFilter, PullListPage, PullListState, PullsChanged } from '../contract.ts'
-import type { GitHubClient, RepoPull } from './client.ts'
+import { ownerAndName, type GitHubClient, type RepoPull } from './client.ts'
 import { STALE_AFTER_MS } from './pulls.ts'
 
 const PAGE_SIZE = 25
@@ -234,8 +234,7 @@ export class PullLists {
   }
 
   async #graphql<T>(query: string, repo: string, variables: Record<string, unknown>): Promise<T> {
-    const [owner, name] = repo.split('/')
-    return this.#deps.client.graphql<T>(await this.#deps.token(), query, { owner, repo: name, ...variables })
+    return this.#deps.client.graphql<T>(await this.#deps.token(), query, { ...ownerAndName(repo), ...variables })
   }
 
   /** The repo's mirrored open pulls, and the cursor the rest start after when there are more. */

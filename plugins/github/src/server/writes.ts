@@ -3,7 +3,7 @@ import { HttpError } from '@gouda/server/http.ts'
 import type { Comment, Label, MergeMethod, PullText, RequestedReviewers, ReviewEvent, Side, Team } from '../contract.ts'
 import { validationMessage } from './client.ts'
 import { failure, ghError, notLoaded } from './errors.ts'
-import { branchFacts, branchRefusal } from './merge-settings.ts'
+import { branchFacts, branchRefusal } from './branch.ts'
 import type { PrLinks } from './pr-sync.ts'
 import type { PullService } from './pulls.ts'
 
@@ -43,7 +43,8 @@ const reviewersBody = ({ logins = [], teams = [] }: Reviewers) => ({
 
 const TEXT_FIELDS = ['title', 'body'] as const
 const FULL_BODY = 'application/vnd.github.full+json'
-const plain = (text: string | null | undefined) => (text ?? '').replaceAll('\r\n', '\n')
+/** Text with Windows line endings made plain newlines, and null as empty. */
+export const plain = (text: string | null | undefined) => (text ?? '').replaceAll('\r\n', '\n')
 const FINGERPRINT_LENGTH = 8
 const fingerprint = (text: string | null | undefined) => createHash('sha256').update(plain(text)).digest('hex').slice(0, FINGERPRINT_LENGTH)
 
@@ -209,11 +210,10 @@ export class PullWrites {
 
   /** Submits a review at the pull's head commit: the verdict, its body and its line comments, all in one. */
   async review(pull: PullKey, event: ReviewEvent, body: string, comments: ReviewComment[] = []): Promise<void> {
-    const { repo, number, ref, token } = await mirroredTarget(this.#pulls, pull)
-    if (!ref.headSha) throw notLoaded('head_sha_unknown')
+    const { repo, number, token, headSha } = await headTarget(this.#pulls, pull)
     const res = await this.#pulls.client.rest(token, `/repos/${repo}/pulls/${number}/reviews`, {
       method: 'POST',
-      body: { event, body, commit_id: ref.headSha, comments: comments.map(reviewComment) },
+      body: { event, body, commit_id: headSha, comments: comments.map(reviewComment) },
     })
     if (res.status === 422) throw await reviewRefusal(res)
     const error = ghError(res)
@@ -230,16 +230,15 @@ export class PullWrites {
 
   /** Comments on one line of the pull's head commit. */
   async lineComment(pull: PullKey, { path, line, side, body }: LineComment): Promise<void> {
-    const { repo, number, ref, token } = await mirroredTarget(this.#pulls, pull)
-    if (!ref.headSha) throw notLoaded('head_sha_unknown')
-    await this.#pulls.client.restOk(token, `/repos/${repo}/pulls/${number}/comments`, { method: 'POST', body: { body, commit_id: ref.headSha, path, line, side } })
+    const { repo, number, token, headSha } = await headTarget(this.#pulls, pull)
+    await this.#pulls.client.restOk(token, `/repos/${repo}/pulls/${number}/comments`, { method: 'POST', body: { body, commit_id: headSha, path, line, side } })
     this.#pulls.written(repo, number)
   }
 
   /** Comments on the pull request's conversation. */
   async comment(pull: PullKey, body: string): Promise<Comment> {
     const { repo, number, token } = await mirroredTarget(this.#pulls, pull)
-    const res = await this.#pulls.client.restOk(token, `/repos/${repo}/issues/${number}/comments`, { method: 'POST', body: { body }, accept: 'application/vnd.github.full+json' })
+    const res = await this.#pulls.client.restOk(token, `/repos/${repo}/issues/${number}/comments`, { method: 'POST', body: { body }, accept: FULL_BODY })
     const made = (await res.json()) as { node_id: string; user: { login: string } | null; body_html?: string; created_at: string }
     const added = { id: made.node_id, author: made.user?.login ?? null, body: made.body_html ?? body, createdAt: Date.parse(made.created_at) }
     this.#pulls.mirror.addComment(repo, number, added)
