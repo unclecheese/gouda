@@ -136,6 +136,7 @@ export function createPull(scope: PullScope) {
     branch: () => (branch.loading ? null : branch() ?? null),
     reloadBranch,
     post: <T,>(suffix: string, body?: unknown) => api.post<T>(path(suffix), body),
+    patch: <T,>(suffix: string, body: unknown) => api.patch<T>(path(suffix), body),
     del: <T,>(suffix: string) => api.del<T>(path(suffix)),
     api,
   }

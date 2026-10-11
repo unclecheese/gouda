@@ -33,7 +33,8 @@ export type ThreadComment = { id: string; databaseId: number | null; author: str
 export type Thread = { threadId: string; path: string | null; line: number | null; side: string | null; resolved: boolean; comments: ThreadComment[] }
 
 export type PullDetail = {
-  pull: (Pull & { body: string | null; headSha: string | null }) | null
+  /** `body` is the description in Markdown, as written, and `bodyHtml` as GitHub renders it. */
+  pull: (Pull & { body: string | null; bodyHtml: string | null; lastEditedAt: number | null; headSha: string | null }) | null
   labels: Label[]
   reviews: Review[]
   requestedReviewers: string[]
@@ -42,6 +43,14 @@ export type PullDetail = {
   checks: Check[]
   threads: Thread[]
 }
+
+/** A pull request's title and description, the description in Markdown. */
+export type PullText = { title: string; body: string | null }
+/**
+ * `PATCH …/pulls/:number`: the fields to write, and each one's value when the writer started. A field
+ * GitHub has changed since comes back as 409 `pull_edited`, with `current` holding GitHub's value of each.
+ */
+export type PullEdit = { title?: string; body?: string; base: Partial<PullText> }
 
 export type PullFile = { path: string; status: string | null; additions: number | null; deletions: number | null; sha: string | null; viewed: boolean; patch: string | null }
 export type FilesCompleteness = { kind: 'complete' } | { kind: 'incomplete'; received: number; reportedTotal: number | null; limit: number }

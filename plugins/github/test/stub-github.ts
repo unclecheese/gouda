@@ -40,7 +40,10 @@ export type StubDetail = {
   title: string
   state: 'OPEN' | 'CLOSED' | 'MERGED'
   isDraft: boolean
+  /** The description as written, in Markdown. */
+  body: string | null
   bodyHTML: string | null
+  lastEditedAt: string | null
   headRefOid: string | null
   author: Actor
   baseRefName: string | null
@@ -98,7 +101,9 @@ export const stubDetail = (number: number, extra: Partial<StubDetail> = {}): Stu
   title: `Pull ${number}`,
   state: 'OPEN',
   isDraft: false,
+  body: null,
   bodyHTML: null,
+  lastEditedAt: null,
   headRefOid: 'abc123',
   author: { login: 'octocat' },
   baseRefName: 'main',
@@ -335,8 +340,17 @@ export async function stubGitHub() {
     }
     if ((m = /^\/pulls\/(\d+)$/.exec(rest))) {
       const detail = detailOf(m[1]!)
-      if (method === 'PATCH' && detail) detail.state = json().state === 'closed' ? 'CLOSED' : 'OPEN'
-      return send(res, 200, { number: Number(m[1]), changed_files: state.changedFiles.get(`${repo}#${m[1]}`) ?? 0 })
+      if (method === 'PATCH' && detail) {
+        const patch = json() as { state?: string; title?: string; body?: string }
+        if (patch.state) detail.state = patch.state === 'closed' ? 'CLOSED' : 'OPEN'
+        if (patch.title != null) detail.title = patch.title
+        if (patch.body != null) {
+          detail.body = patch.body
+          detail.bodyHTML = patch.body ? `<p>${patch.body}</p>` : null
+        }
+      }
+      const text = detail ? { title: detail.title, body: detail.body, body_html: detail.bodyHTML } : {}
+      return send(res, 200, { number: Number(m[1]), ...text, changed_files: state.changedFiles.get(`${repo}#${m[1]}`) ?? 0 })
     }
     if ((m = /^\/pulls\/(\d+)\/files$/.exec(rest))) {
       const all = state.files.get(`${repo}#${m[1]}`) ?? []

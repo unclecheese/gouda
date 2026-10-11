@@ -1,5 +1,5 @@
 import { HttpError } from '@gouda/server/http.ts'
-import type { Comment, Label, MergeMethod } from '../contract.ts'
+import type { Comment, Label, MergeMethod, PullText } from '../contract.ts'
 import { validationMessage } from './client.ts'
 import { failure, ghError, notLoaded } from './errors.ts'
 import { branchFacts, branchRefusal } from './merge-settings.ts'
@@ -11,6 +11,16 @@ export type PullKey = { repo: string; number: number }
 
 export type ReviewEvent = 'APPROVE' | 'REQUEST_CHANGES' | 'COMMENT'
 export type LineComment = { path: string; line: number; side: 'LEFT' | 'RIGHT'; body: string }
+
+const TEXT_FIELDS = ['title', 'body'] as const
+const FULL_BODY = 'application/vnd.github.full+json'
+const sameText = (a: string | null | undefined, b: string | null | undefined) => (a ?? '').replaceAll('\r\n', '\n') === (b ?? '').replaceAll('\r\n', '\n')
+
+/** A REST pull's title and description, read with its rendered body. */
+async function renderedText(res: Response): Promise<PullText & { bodyHtml: string | null }> {
+  const read = (await res.json()) as { title: string; body?: string | null; body_html?: string | null }
+  return { title: read.title, body: read.body ?? null, bodyHtml: read.body_html ?? null }
+}
 
 /** The mirrored pull a write acts on, with the token to act as. */
 export async function mirroredTarget(pulls: PullService, { repo, number }: PullKey) {
@@ -113,6 +123,26 @@ export class PullWrites {
     return this.#patched(repo, number, { state })
   }
 
+  /**
+   * Rewrites the title, the description, or both. GitHub has no compare-and-set for this, so each
+   * field written is checked against `base`, the value the writer started from, on a fresh read, and
+   * one GitHub has changed since refuses the whole edit. A field not written is never sent, so a title
+   * edit can't undo a description edit made elsewhere.
+   */
+  async edit(pull: PullKey, edit: Partial<PullText>, base: Partial<PullText>): Promise<PullText> {
+    const { repo, number, token } = await mirroredTarget(this.#pulls, pull)
+    const path = `/repos/${repo}/pulls/${number}`
+    const current = await renderedText(await this.#pulls.client.restOk(token, path, { accept: FULL_BODY }))
+    const moved = TEXT_FIELDS.filter((field) => edit[field] !== undefined && !sameText(current[field], base[field]))
+    if (moved.length) {
+      this.#mirrorText(repo, number, current)
+      throw failure(409, 'pull_edited', { current: Object.fromEntries(moved.map((field) => [field, current[field]])) })
+    }
+    const written = await renderedText(await this.#pulls.client.restOk(token, path, { method: 'PATCH', body: edit, accept: FULL_BODY }))
+    this.#mirrorText(repo, number, written)
+    return { title: written.title, body: written.body }
+  }
+
   async addLabel(pull: PullKey, name: string): Promise<Label[]> {
     const { repo, number, token } = await mirroredTarget(this.#pulls, pull)
     return this.#labels(repo, number, await this.#pulls.client.restOk(token, `/repos/${repo}/issues/${number}/labels`, { method: 'POST', body: { labels: [name] } }))
@@ -192,6 +222,11 @@ export class PullWrites {
     if (ref) this.#links.setState(repo, number, ref.state === 'merged' || ref.state === 'closed' ? ref.state : ref.draft ? 'draft' : 'open')
     this.#pulls.synced(repo, number)
     return patch
+  }
+
+  #mirrorText(repo: string, number: number, text: PullText & { bodyHtml: string | null }): void {
+    this.#pulls.mirror.updateText(repo, number, text)
+    this.#pulls.synced(repo, number)
   }
 
   /** Reads the pull again after GitHub turned a write down over its head, or marks it stale when that read fails. */

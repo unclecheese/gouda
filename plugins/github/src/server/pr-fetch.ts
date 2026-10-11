@@ -39,7 +39,9 @@ type PullScalars = {
   title: string
   state: string
   isDraft: boolean
+  body: string | null
   bodyHTML: string | null
+  lastEditedAt: string | null
   headRefOid: string | null
   author: GqlActor
   baseRefName: string | null
@@ -83,7 +85,7 @@ const PULL_CONNECTIONS = {
   },
 } as const
 
-const SCALARS = `id number title state isDraft bodyHTML headRefOid author { login } baseRefName headRefName updatedAt
+const SCALARS = `id number title state isDraft body bodyHTML lastEditedAt headRefOid author { login } baseRefName headRefName updatedAt
       mergeable mergeStateStatus reviewDecision autoMergeRequest { mergeMethod }`
 
 const FIRST_QUERY = `

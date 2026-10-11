@@ -61,6 +61,31 @@
   line-height: 1.4;
   color: var(--ink);
 }
+.pr-title-button {
+  all: unset;
+  cursor: text;
+  border-radius: 4px;
+}
+.pr-title-button:hover {
+  background: var(--surface-low);
+}
+.pr-title-button:focus-visible {
+  outline: 1px solid var(--accent);
+}
+.pr-title-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pr-theirs {
+  white-space: pre-wrap;
+  max-height: 120px;
+  overflow: auto;
+  user-select: text;
+}
+.pr-description-box {
+  min-height: 120px;
+}
 .pr .muted {
   color: var(--faint);
 }

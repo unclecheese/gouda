@@ -13,6 +13,6 @@ export function ghError(res: Response): HttpError | null {
   return failure(502, 'github_unavailable')
 }
 
-export const failure = (status: 401 | 403 | 404 | 409 | 422 | 429 | 502, code: string) => new HttpError(status, code, code)
+export const failure = (status: 401 | 403 | 404 | 409 | 422 | 429 | 502, code: string, details?: Record<string, unknown>) => new HttpError(status, code, code, details)
 
 export const notLoaded = (code: 'node_id_unknown' | 'head_sha_unknown') => failure(409, code)

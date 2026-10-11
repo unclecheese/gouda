@@ -1,7 +1,9 @@
-import { createMemo, For, Show } from 'solid-js'
+import { createMemo, createSignal, For, Show } from 'solid-js'
 import { relativeAge } from '@gouda/ui/age.ts'
-import { Alert, Avatar, Badge, Button, Chip, ConfirmButton, Facts, StatusDot, type Fact } from '@gouda/ui/kit.tsx'
+import { Alert, Avatar, Badge, Button, Chip, ConfirmButton, Facts, StatusDot, TextInput, type Fact } from '@gouda/ui/kit.tsx'
 import type { MergeMethod } from '../../contract.ts'
+import { createTextEdit } from './edit.ts'
+import { EditedAlert } from './EditedAlert.tsx'
 import { avatarUrl, canMerge, checksDot, checksSummary, mergeReason } from './model.ts'
 import type { Pull } from './state.ts'
 
@@ -64,7 +66,7 @@ export function Overview(props: { pull: Pull; onReconnect(): void; onArchive?():
     <div class="pr-overview">
       <div class="pr-heading">
         <span class="pr-eyebrow">#{props.pull.number}</span>
-        <h2 class="pr-title">{pull()?.title}</h2>
+        <Title pull={props.pull} />
       </div>
       <Facts items={facts()} />
       <Show when={state() !== 'closed' && state() !== 'merged'}>
@@ -118,6 +120,43 @@ export function Overview(props: { pull: Pull; onReconnect(): void; onArchive?():
         </Alert>
       </Show>
     </div>
+  )
+}
+
+/** The title, which a click turns into a box to rewrite it in. Enter saves and Escape cancels. */
+function Title(props: { pull: Pull }) {
+  const edit = createTextEdit(props.pull, 'title', createSignal(''))
+  return (
+    <Show
+      when={edit.editing()}
+      fallback={
+        <h2 class="pr-title">
+          <button type="button" class="pr-title-button" title="Edit title" onClick={edit.start}>{props.pull.pull()?.title}</button>
+        </h2>
+      }
+    >
+      <div class="pr-title-edit">
+        <TextInput
+          aria-label="Title"
+          autofocus
+          value={edit.value()}
+          disabled={edit.saving()}
+          onInput={(e) => edit.setValue(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') void edit.save()
+            else if (e.key === 'Escape') edit.cancel()
+            else return
+            e.preventDefault()
+            e.stopPropagation()
+          }}
+        />
+        <div class="pr-actions">
+          <Button variant="filled" aria-label="Save title" disabled={edit.saving() || !edit.value().trim()} onClick={() => void edit.save()}>Save</Button>
+          <Button variant="quiet" disabled={edit.saving()} onClick={edit.cancel}>Cancel</Button>
+        </div>
+        <EditedAlert edit={edit} />
+      </div>
+    </Show>
   )
 }
 

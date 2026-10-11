@@ -57,8 +57,8 @@ test('a draft with no reviews or checks says so', async () => {
   expect(fact('Updated')).toBeUndefined()
 })
 
-test('the description is sanitised HTML with a copy button, and left out when empty', async () => {
-  const fake = await openPr({ [PR_PATH]: pullDetail({ pull: { body: '<p>Adds <a href="https://github.com/acme/widgets/issues/3">#3</a></p><script>bad()</script><img src=x onerror="bad()">' } }) })
+test('the description is sanitised HTML with a copy button, and offers to add one when empty', async () => {
+  const fake = await openPr({ [PR_PATH]: pullDetail({ pull: { bodyHtml: '<p>Adds <a href="https://github.com/acme/widgets/issues/3">#3</a></p><script>bad()</script><img src=x onerror="bad()">' } }) })
   const description = section('Description')!
   expect(description.textContent).toContain('Adds #3')
   expect(description.querySelector('script')).toBeNull()
@@ -67,7 +67,8 @@ test('the description is sanitised HTML with a copy button, and left out when em
   cleanup()
   localStorage.clear()
   await openPr()
-  expect(section('Description')).toBeNull()
+  expect(within(section('Description')!).queryByLabelText('Copy description')).toBeNull()
+  expect(within(section('Description')!).getByRole('button', { name: 'Add description' })).toBeTruthy()
   expect(fake).toBeTruthy()
 })
 

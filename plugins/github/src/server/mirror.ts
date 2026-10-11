@@ -1,6 +1,6 @@
 import type { SQLInputValue } from 'node:sqlite'
 import type { Database, Row } from '@gouda/server/db.ts'
-import type { Comment, FilesCompleteness, Label, PullDetail, Thread } from '../contract.ts'
+import type { Comment, FilesCompleteness, Label, PullDetail, PullText, Thread } from '../contract.ts'
 import type { PullComposite } from './pr-fetch.ts'
 
 const ms = (s: string | null) => (s ? Date.parse(s) : null)
@@ -55,13 +55,13 @@ export class PrMirror {
     }
     this.#db.transaction(() => {
       this.#db.run(
-        `INSERT INTO pull_requests (repo, number, node_id, state, draft, title, body, head_sha, head_ref, base_ref, author, updated_at, mergeable, merge_state_status, review_decision, auto_merge_enabled)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO pull_requests (repo, number, node_id, state, draft, title, body, body_md, last_edited_at, head_sha, head_ref, base_ref, author, updated_at, mergeable, merge_state_status, review_decision, auto_merge_enabled)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (repo, number) DO UPDATE SET node_id = excluded.node_id, state = excluded.state, draft = excluded.draft, title = excluded.title,
-           body = excluded.body, head_sha = excluded.head_sha, head_ref = excluded.head_ref, base_ref = excluded.base_ref, author = excluded.author,
+           body = excluded.body, body_md = excluded.body_md, last_edited_at = excluded.last_edited_at, head_sha = excluded.head_sha, head_ref = excluded.head_ref, base_ref = excluded.base_ref, author = excluded.author,
            updated_at = excluded.updated_at, mergeable = excluded.mergeable, merge_state_status = excluded.merge_state_status, review_decision = excluded.review_decision,
            auto_merge_enabled = excluded.auto_merge_enabled`,
-        repo, number, pr.id, pr.state.toLowerCase(), pr.isDraft ? 1 : 0, pr.title, pr.bodyHTML, pr.headRefOid, pr.headRefName, pr.baseRefName,
+        repo, number, pr.id, pr.state.toLowerCase(), pr.isDraft ? 1 : 0, pr.title, pr.bodyHTML, pr.body ?? null, ms(pr.lastEditedAt ?? null), pr.headRefOid, pr.headRefName, pr.baseRefName,
         pr.author?.login ?? null, ms(pr.updatedAt), pr.mergeable ?? null, pr.mergeStateStatus ?? null, pr.reviewDecision ?? null, pr.autoMergeRequest ? 1 : 0,
       )
       for (const table of CHILD_TABLES) this.#db.run(`DELETE FROM ${table} WHERE repo = ? AND number = ?`, repo, number)
@@ -142,7 +142,9 @@ export class PrMirror {
       pull: {
         number,
         title: p.title as string,
-        body: str(p.body),
+        body: str(p.body_md),
+        bodyHtml: str(p.body),
+        lastEditedAt: num(p.last_edited_at),
         state: p.state as string,
         draft: p.draft === 1,
         author: str(p.author),
@@ -173,6 +175,11 @@ export class PrMirror {
     this.#db.run('UPDATE pull_requests SET state = ?, draft = ?, auto_merge_enabled = ? WHERE repo = ? AND number = ?',
       next.state, next.draft ? 1 : 0, next.autoMergeEnabled ? 1 : 0, repo, number)
     return next.state !== before.state || next.draft !== before.draft || next.autoMergeEnabled !== before.autoMergeEnabled
+  }
+
+  /** Applies a title and description GitHub has accepted. */
+  updateText(repo: string, number: number, text: PullText & { bodyHtml: string | null }): void {
+    this.#db.run('UPDATE pull_requests SET title = ?, body_md = ?, body = ? WHERE repo = ? AND number = ?', text.title, text.body, text.bodyHtml, repo, number)
   }
 
   setThreadResolved(repo: string, number: number, threadId: string, resolved: boolean): void {

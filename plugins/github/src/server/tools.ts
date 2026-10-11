@@ -13,6 +13,8 @@ type Place = { path: string | null; line: number | null }
 /** The worktree's pull request, read fresh from GitHub (the mirror answers when it can't be reached), or null when it has none. */
 export type PullAccess = {
   pullDetail(worktreeId: string): Promise<WorktreePull<PullDetail> | null>
+  /** The worktree's pull request as Gouda last read it, asking GitHub only when it never has. */
+  lastRead(worktreeId: string): Promise<WorktreePull<PullDetail> | null>
   /** The files it changes, with their patches. */
   pullFiles(worktreeId: string): Promise<WorktreePull<PullFiles> | null>
   /** What Gouda posts to pull requests as the user. */
@@ -38,6 +40,8 @@ const FAILURES: Record<string, string> = {
   pull_not_found: "GitHub can't find this worktree's pull request.",
 }
 
+const TEXT_FIELD_WORDS: Record<string, string> = { title: 'title', body: 'description' }
+
 const WRITE_FAILURES: Record<string, string> = { ...FAILURES, forbidden: "Gouda's GitHub account can't post to this repository." }
 
 /** Asks GitHub, telling Claude in a sentence when it can't. */
@@ -58,7 +62,7 @@ const said = (html: string | null) => (html ? plainText(html) : '')
 
 function overview({ number, url, pull }: WorktreePull<PullDetail>): string {
   if (!pull) return `Pull request #${number}\n${url}`
-  const body = said(pull.body)
+  const body = (pull.body ?? '').replaceAll('\r\n', '\n').trim()
   return [
     `Pull request #${number}: ${pull.title}`,
     url,
@@ -138,6 +142,12 @@ function openedNumber(output: string | undefined): number | null {
   }
 }
 
+/** The fields an edit found changed on GitHub, from its `pull_edited` refusal, as words. */
+const editedWords = (error: HttpError) => {
+  const fields = Object.keys((error.details.current ?? {}) as object).map((field) => TEXT_FIELD_WORDS[field] ?? field)
+  return fields.join(' and ') || 'title or description'
+}
+
 export const pullRequestTools = (github: PullAccess): AgentTool[] => [
   agentTool({
     name: 'pr_overview',
@@ -207,6 +217,27 @@ export const pullRequestTools = (github: PullAccess): AgentTool[] => [
     handler: async (input, { worktreeId }): Promise<Opened> => {
       const pr = await writing(() => github.createPull(worktreeId, input))
       return { number: pr.number, url: pr.url, title: pr.title, state: pr.state }
+    },
+  }),
+  agentTool({
+    name: 'pr_edit',
+    description: "Rewrites the current worktree's pull request's title, description, or both, as the user. Only the fields given change. Read it with pr_overview first: a field someone changed on GitHub since then isn't overwritten. The user is asked first.",
+    input: z.object({
+      title: z.string().trim().min(1).optional().describe('The new title.'),
+      body: z.string().optional().describe('The new description, in GitHub Markdown, replacing the whole of the old one.'),
+    }).refine((edit) => edit.title !== undefined || edit.body !== undefined, 'Give a title, a body or both.'),
+    risk: 'write',
+    approval: 'ask',
+    row: () => ({ verb: 'edited', action: 'edit', subject: 'the PR' }),
+    handler: async ({ title, body }, { worktreeId }) => {
+      const pull = await reading(() => github.lastRead(worktreeId))
+      if (!pull) return NO_PULL
+      const base = { title: pull.pull?.title, body: pull.pull?.body ?? null }
+      await writing(() => github.writes().edit(pull, { title, body }, base).catch((error: unknown) => {
+        if (!(error instanceof HttpError) || error.code !== 'pull_edited') throw error
+        throw new ToolError(`Someone changed the pull request's ${editedWords(error)} on GitHub since you read it. Read it again with pr_overview before editing it.`)
+      }))
+      return `Edited pull request #${pull.number}.`
     },
   }),
   agentTool({

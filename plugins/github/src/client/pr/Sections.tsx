@@ -1,28 +1,23 @@
 import { Show } from 'solid-js'
-import { Fold, IconButton, StatusDot } from '@gouda/ui/kit.tsx'
+import { Button, Fold, IconButton, StatusDot } from '@gouda/ui/kit.tsx'
 import { Checks } from './Checks.tsx'
 import { Conversation } from './Conversation.tsx'
+import { createTextEdit } from './edit.ts'
+import { EditedAlert } from './EditedAlert.tsx'
 import { Files } from './Files.tsx'
 import { Labels, Reviewers } from './People.tsx'
 import { ThreadSnippet } from './Threads.tsx'
 import { checksDot, checksSummary, conversationEntries, hasRenderableBody } from './model.ts'
 import { HtmlBody, htmlText } from './HtmlBody.tsx'
+import { createDraft } from './lazy.ts'
 import type { Pull } from './state.ts'
 
 /** The folds under the overview. A section with nothing to say is left out. */
 export function Sections(props: { pull: Pull; onOpen(url: string): void }) {
-  const body = () => props.pull.pull()?.body ?? null
   const checks = () => props.pull.detail()?.checks ?? []
   return (
     <>
-      <Show when={hasRenderableBody(body())}>
-        <Fold
-          title="Description"
-          actions={<IconButton icon="copy" title="Copy description" size={13} onClick={() => void navigator.clipboard?.writeText(htmlText(body()!))} />}
-        >
-          <HtmlBody html={body()!} onOpen={props.onOpen} />
-        </Fold>
-      </Show>
+      <Description pull={props.pull} onOpen={props.onOpen} />
       <Fold title="Labels" count={props.pull.detail()?.labels.length ?? 0}>
         <Labels pull={props.pull} />
       </Fold>
@@ -45,5 +40,57 @@ export function Sections(props: { pull: Pull; onOpen(url: string): void }) {
         <Conversation pull={props.pull} onOpen={props.onOpen} snippet={(thread) => <ThreadSnippet pull={props.pull} thread={thread} />} />
       </Fold>
     </>
+  )
+}
+
+/** The description as GitHub renders it, rewritten as Markdown in a text box kept across remounts. */
+function Description(props: { pull: Pull; onOpen(url: string): void }) {
+  const edit = createTextEdit(props.pull, 'body', createDraft(`pr-description:${props.pull.repo}/${props.pull.number}`))
+  const html = () => props.pull.pull()?.bodyHtml ?? null
+  const described = () => hasRenderableBody(html())
+  return (
+    <Fold
+      title="Description"
+      actions={
+        <Show when={!edit.editing()}>
+          <Show when={described()}>
+            <IconButton icon="copy" title="Copy description" size={13} onClick={() => void navigator.clipboard?.writeText(htmlText(html()!))} />
+          </Show>
+          <IconButton icon="square-pen" title="Edit description" size={13} onClick={edit.start} />
+        </Show>
+      }
+    >
+      <Show
+        when={edit.editing()}
+        fallback={
+          <Show when={described()} fallback={<Button variant="quiet" icon="plus" onClick={edit.start}>Add description</Button>}>
+            <HtmlBody html={html()!} onOpen={props.onOpen} />
+          </Show>
+        }
+      >
+        <div class="pr-composer">
+          <textarea
+            class="pr-textarea pr-description-box"
+            rows={8}
+            aria-label="Description"
+            placeholder="Describe the change in Markdown…"
+            value={edit.value()}
+            disabled={edit.saving()}
+            onInput={(e) => edit.setValue(e.currentTarget.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && e.metaKey) {
+                e.preventDefault()
+                void edit.save()
+              }
+            }}
+          />
+          <div class="pr-actions">
+            <Button variant="filled" disabled={edit.saving()} onClick={() => void edit.save()}>Save</Button>
+            <Button variant="quiet" disabled={edit.saving()} onClick={edit.cancel}>Cancel</Button>
+          </div>
+          <EditedAlert edit={edit} />
+        </div>
+      </Show>
+    </Fold>
   )
 }

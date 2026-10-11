@@ -83,6 +83,8 @@ const MIGRATIONS = [
     PRIMARY KEY (repo, number, path)
   );`,
   `ALTER TABLE pull_requests ADD COLUMN review_decision TEXT;`,
+  `ALTER TABLE pull_requests ADD COLUMN body_md TEXT;
+  ALTER TABLE pull_requests ADD COLUMN last_edited_at INTEGER;`,
 ]
 
 export const openGitHubDatabase = (dataDir: string): Database => openDatabase(dataDir, 'github.sqlite', MIGRATIONS)
