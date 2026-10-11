@@ -69,7 +69,8 @@ const real = (path: string) => {
   }
 }
 
-const within = (path: string, root: string) => path === root || path.startsWith(root.endsWith(sep) ? root : root + sep)
+/** Whether `path` is `root` or inside it, by whole path segment. */
+export const within = (path: string, root: string): boolean => path === root || path.startsWith(root.endsWith(sep) ? root : root + sep)
 
 const secretName = (name: string) => {
   if (name === '.env' || (name.startsWith('.env.') && !ENV_ALLOWED.some((suffix) => name.endsWith(suffix)))) return true

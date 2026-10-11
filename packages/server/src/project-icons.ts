@@ -3,7 +3,7 @@ import { realpathSync, statSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { iconMime, imageSize, looksLikeIcon, pickIcon, type IconCandidate } from '@gouda/core/icons.ts'
 import { badRequest } from './http.ts'
-import { isSensitivePath } from './sensitive-paths.ts'
+import { isSensitivePath, within } from './sensitive-paths.ts'
 
 const MAX_DEPTH = 7
 const MAX_ENTRIES = 25_000
@@ -63,8 +63,8 @@ export function validIconPath(repoPath: string, input: string): string {
   } catch {
     throw invalid(`${trimmed} doesn't exist in the repo.`)
   }
+  if (full === root || !within(full, root)) throw invalid('The icon has to be inside the repo.')
   const path = relative(root, full)
-  if (!path || path.startsWith('..') || isAbsolute(path)) throw invalid('The icon has to be inside the repo.')
   if (!iconMime(path)) throw invalid('Use a PNG, SVG, ICO, GIF, WebP or JPEG image.')
   const info = statSync(full)
   if (!info.isFile()) throw invalid(`${path} isn't a file.`)
@@ -77,8 +77,7 @@ const realIcon = (repoPath: string, iconPath: string) => {
   try {
     const root = realpathSync(repoPath)
     const full = realpathSync(resolve(root, iconPath))
-    const path = relative(root, full)
-    return path && !path.startsWith('..') && !isAbsolute(path) ? full : null
+    return full !== root && within(full, root) ? full : null
   } catch {
     return null
   }
