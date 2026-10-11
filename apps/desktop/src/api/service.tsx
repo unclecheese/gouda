@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import type { QuitConcerns } from '@gouda/protocol/quit.ts'
 import { createContext, createSignal, onCleanup, onMount, useContext, type Accessor, type ParentProps } from 'solid-js'
 import { createApiClient, type ApiClient, type Endpoint } from './client.ts'
 import { confirmAction } from '../state/dialogs.ts'
@@ -30,6 +31,16 @@ export function StaticServiceProvider(props: ParentProps<{ client: ApiClient }>)
       {props.children}
     </ServiceContext.Provider>
   )
+}
+
+/** What quitting would stop, one line each, or null when it would stop nothing. */
+function quitMessage({ sessions, runs, schedules }: QuitConcerns): string | null {
+  const lines = [
+    sessions.length && `${sessions.length === 1 ? 'A session is' : `${sessions.length} sessions are`} still working: ${sessions.join(', ')}.`,
+    runs.length && `${runs.length === 1 ? 'A workflow run is' : `${runs.length} workflow runs are`} still going: ${runs.map((run) => run.name).join(', ')}.`,
+    schedules && `${schedules === 1 ? 'A schedule is' : `${schedules} schedules are`} on, and won’t run while Gouda is quit.`,
+  ].filter(Boolean)
+  return lines.length ? lines.join('\n') : null
 }
 
 export function ServiceProvider(props: ParentProps) {
@@ -70,14 +81,9 @@ export function ServiceProvider(props: ParentProps) {
     }
     unlisteners.push(await listen<Endpoint>('service-ready', (event) => adopt(event.payload)))
     unlisteners.push(await listen('quit-requested', async () => {
-      const running = await client()?.get<{ count: number }>('/v1/sessions/running').catch(() => null)
-      if (running?.count) {
-        const ok = await confirmAction(
-          `${running.count === 1 ? 'A session is' : `${running.count} sessions are`} still working. Quitting stops ${running.count === 1 ? 'it' : 'them'} mid-turn.`,
-          { title: 'Quit Gouda?', okLabel: 'Quit', danger: true },
-        )
-        if (!ok) return
-      }
+      const concerns = await client()?.get<QuitConcerns>('/v1/quit-concerns').catch(() => null)
+      const message = concerns && quitMessage(concerns)
+      if (message && !(await confirmAction(message, { title: 'Quit Gouda?', okLabel: 'Quit', danger: true }))) return
       await invoke('confirm_quit')
     }))
     unlisteners.push(await listen('service-lost', () => {
