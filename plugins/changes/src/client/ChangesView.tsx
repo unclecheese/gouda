@@ -200,6 +200,7 @@ export function ChangesView(props: {
         <HistoryView
           api={props.api}
           worktreeId={props.worktreeId}
+          git={props.git}
           githubRepo={props.githubRepo}
           onOpenUrl={props.onOpenUrl}
           onOpenInEditor={props.onOpenInEditor}

@@ -11,6 +11,7 @@ import type { OpenInEditor } from './OpenInEditor.tsx'
 export function HistoryView(props: {
   api: ChangesApi
   worktreeId: string
+  git?: GitStatus
   githubRepo?: string | null
   onOpenUrl?(url: string): void
   onOpenInEditor?: OpenInEditor
@@ -47,13 +48,21 @@ export function HistoryView(props: {
     }
   }
 
+  // A push, fetch or publish moves origin's branches without moving HEAD, changing what's pushed and on base.
+  const remote = (status?: GitStatus) => status && `${status.upstream} ${status.ahead} ${status.behind}`
+  let seen: string | undefined
+
   createEffect(on(() => props.worktreeId, () => {
     setLog(null)
     setSelected(null)
+    seen = remote(props.git)
     void load()
   }))
   const off = props.api.on('git:status', (payload: { worktreeId: string; status?: GitStatus }) => {
-    if (payload.worktreeId === props.worktreeId && log() && payload.status?.head !== log()?.head) void load()
+    if (payload.worktreeId !== props.worktreeId) return
+    const moved = remote(payload.status) !== seen
+    seen = remote(payload.status)
+    if (log() && (payload.status?.head !== log()?.head || moved)) void load()
   })
   onCleanup(off)
 

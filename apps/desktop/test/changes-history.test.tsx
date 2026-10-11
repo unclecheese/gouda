@@ -122,6 +122,24 @@ test('a status with a new head reloads the first page, and one with the same hea
   await waitFor(() => expect(loads()).toBe(2))
 })
 
+test('a push, fetch or publish reloads the first page though HEAD stays put', async () => {
+  const fake = setup({ [`${base}/log`]: page([commit(1, { pushed: false })]) })
+  await openHistory()
+  await screen.findByText('not pushed')
+  const loads = () => fake.calls.filter((c) => c.path === `${base}/log`).length
+
+  fake.routes[`${base}/log`] = page([commit(1)])
+  fake.emit('git:status', { worktreeId: 'w1', status: { ...clean, ahead: 0, behind: 2 } })
+  await waitFor(() => expect(screen.queryByText('not pushed')).toBeNull())
+  expect(loads()).toBe(2)
+
+  fake.emit('git:status', { worktreeId: 'w1', status: { ...clean, ahead: 0, behind: 2 } })
+  await Promise.resolve()
+  expect(loads()).toBe(2)
+  fake.emit('git:status', { worktreeId: 'w1', status: { ...clean, ahead: 0, behind: 2, upstream: null } })
+  await waitFor(() => expect(loads()).toBe(3))
+})
+
 test('a branch with no commits says so', async () => {
   setup({ [`${base}/log`]: { head: null, base: 'main', commits: [], more: false } })
   await openHistory()
