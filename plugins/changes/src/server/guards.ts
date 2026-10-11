@@ -1,4 +1,4 @@
-import type { Worktree } from '@gouda/protocol/domain.ts'
+import { isLive, type Worktree } from '@gouda/protocol/domain.ts'
 import { conflict } from '@gouda/server/http.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
 
@@ -8,7 +8,7 @@ export type WorktreeBusy = (worktreeId: string) => string | null
 /** The worktree, refusing one that's archived or still being created. */
 export function operable(ctx: ServiceContext, id: string): Worktree {
   const worktree = ctx.worktrees.get(id)
-  if (worktree.archivedAt != null || worktree.provisioning) throw conflict('worktree_unavailable', 'That worktree is archived or still being created.')
+  if (!isLive(worktree)) throw conflict('worktree_unavailable', 'That worktree is archived or still being created.')
   return worktree
 }
 
@@ -21,18 +21,21 @@ export function refuseBusy(worktree: Worktree, busy: WorktreeBusy[], force: bool
   }
 }
 
-/** Lets one git action at a time change each worktree, so a pull and a discard never interleave. */
-export class WorktreeLocks {
+/**
+ * Lets one git action at a time hold each key: a worktree, so a pull and a discard never interleave, or a project,
+ * whose worktrees share one stash list.
+ */
+export class GitLocks {
   readonly #held = new Set<string>()
 
-  /** Runs `work` holding the worktree's lock, refusing with `worktree_busy` while another action holds it. */
-  async hold<T>(worktreeId: string, work: () => Promise<T>): Promise<T> {
-    if (this.#held.has(worktreeId)) throw conflict('worktree_busy', 'Another git action is running.')
-    this.#held.add(worktreeId)
+  /** Runs `work` holding `key`'s lock, refusing with `worktree_busy` while another action holds it. */
+  async hold<T>(key: string, work: () => Promise<T>): Promise<T> {
+    if (this.#held.has(key)) throw conflict('worktree_busy', 'Another git action is running.')
+    this.#held.add(key)
     try {
       return await work()
     } finally {
-      this.#held.delete(worktreeId)
+      this.#held.delete(key)
     }
   }
 }

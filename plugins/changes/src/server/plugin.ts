@@ -9,7 +9,7 @@ import { branchesOf, branchInUse, switchRequest } from './branches.ts'
 import { cleanCommitMessage, COMMIT_MESSAGE_SYSTEM, commitFiles, commitPrompt, commitScope, readable, splitByBudget } from './commit-message.ts'
 import { failing } from './failures.ts'
 import { GitChanges, GitFailure, REFUSALS, type GitTimeouts } from './git-changes.ts'
-import { operable, refuseBusy, WorktreeLocks, type WorktreeBusy } from './guards.ts'
+import { GitLocks, operable, refuseBusy, type WorktreeBusy } from './guards.ts'
 import { Stashes } from './stashes.ts'
 
 const LOG_PAGE = 50
@@ -36,7 +36,7 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
     id: 'changes',
     init(ctx) {
       const git = new GitChanges(ctx.env, options.timeouts)
-      const locks = new WorktreeLocks()
+      const locks = new GitLocks()
       const stashes = new Stashes(git, ctx.events)
       const claude = options.claude ?? claudeGenerator(ctx.env, () => ctx.settings.get().claudePath)
       const { app } = ctx
