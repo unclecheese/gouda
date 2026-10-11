@@ -5,7 +5,7 @@ const ALLOWED_REMOTE_URL = [/^(https|ssh|git):\/\/[^\s]+$/i, /^[A-Za-z0-9._-]+@[
 const TRANSPORT_HELPER = /^[A-Za-z0-9+.-]+::/
 
 export function isAllowedRemoteUrl(url: string): boolean {
-  if (url.startsWith('-') || TRANSPORT_HELPER.test(url) || /[\x00-\x1f\x7f]/.test(url)) return false
+  if (url.startsWith('-') || TRANSPORT_HELPER.test(url) || /\p{Cc}/u.test(url)) return false
   return ALLOWED_REMOTE_URL.some((pattern) => pattern.test(url))
 }
 
