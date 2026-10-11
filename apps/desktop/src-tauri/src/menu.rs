@@ -2,7 +2,8 @@ use tauri::menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Emitter, Runtime};
 
 /// The macOS menu bar. It replaces Tauri's default, whose Close Window item would take ⌘W from the
-/// session tabs. Custom items reach the renderer as a `menu` event carrying the item id.
+/// session tabs. Custom items reach the renderer as a `menu` event carrying the item id. Quit is custom
+/// too, since the predefined one terminates without asking the renderer.
 pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let app_menu = Submenu::with_items(
         app,
@@ -19,7 +20,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &PredefinedMenuItem::hide_others(app, None)?,
             &PredefinedMenuItem::show_all(app, None)?,
             &PredefinedMenuItem::separator(app)?,
-            &PredefinedMenuItem::quit(app, None)?,
+            &MenuItem::with_id(app, "quit", "Quit Gouda", true, Some("CmdOrCtrl+Q"))?,
         ],
     )?;
     let file_menu = Submenu::with_items(
