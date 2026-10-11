@@ -67,6 +67,8 @@ type Started = {
   pullFor(worktree: Worktree): ContextPull | null
   markersFor(worktree: Worktree, path: string): Promise<LineRange[]>
   detailFor(worktreeId: string, options?: { force?: boolean }): Promise<WorktreePull<PullDetail> | null>
+  mirroredFor(worktreeId: string): WorktreePull<PullDetail> | null
+  mergeSettings: MergeSettingsCache
   filesFor(worktreeId: string): Promise<WorktreePull<PullFiles> | null>
 }
 
@@ -98,6 +100,9 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       pullDetail,
       pullFiles,
       lastRead: async (worktreeId) => (await started?.detailFor(worktreeId, { force: false })) ?? null,
+      mirrored: (worktreeId) => started?.mirroredFor(worktreeId) ?? null,
+      mergeSettings: (repo) => live().mergeSettings.get(repo),
+      heldMergeSettings: (repo) => started?.mergeSettings.held(repo) ?? null,
       writes: () => live().writes,
       createPull: (worktreeId, input) => createWorktreePull(live().creating, worktreeId, input),
       defaultBase: (worktreeId) => pullBase(live().creating.ctx, worktreeId),
@@ -170,6 +175,11 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         // A policy or Claude is only as good as its read, so GitHub is asked again, and a read that fails says so.
         return { ...(await pulls.detail(repo, link.number, { force })), repo, number: link.number, url: link.url }
       }
+      const mirroredFor = (worktreeId: string): WorktreePull<PullDetail> | null => {
+        const found = linkedTo(worktreeId)
+        const detail = found && mirror.read(found.repo, found.link.number)
+        return found && detail ? { ...detail, repo: found.repo, number: found.link.number, url: found.link.url } : null
+      }
       const filesFor = async (worktreeId: string): Promise<WorktreePull<PullFiles> | null> => {
         const found = linkedTo(worktreeId)
         if (!found) return null
@@ -177,7 +187,8 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         return { ...(await pulls.files(repo, link.number, { force: true })), repo, number: link.number, url: link.url }
       }
       const writes = new PullWrites(pulls, links)
-      started = { writes, mirror, creating, pullFor, markersFor, detailFor, filesFor }
+      const mergeSettings = new MergeSettingsCache(pulls, options.now ?? Date.now)
+      started = { writes, mirror, creating, pullFor, markersFor, detailFor, mirroredFor, filesFor, mergeSettings }
       const announce = () => ctx.events.publish('github:account', accounts.account())
 
       const disconnect = () => {
@@ -295,7 +306,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       })
       pullRoutes(ctx, pulls, writes, new PendingComments(db, accounts, options.now ?? Date.now))
       actionsRoutes(ctx, pulls)
-      repoRoutes(ctx, pulls, new MergeSettingsCache(pulls, options.now ?? Date.now))
+      repoRoutes(ctx, pulls, mergeSettings)
     },
   }
 }
