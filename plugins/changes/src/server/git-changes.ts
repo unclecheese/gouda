@@ -51,8 +51,11 @@ export type GitFailureCode =
   | 'conflicts_unresolved'
   | 'git_failed'
 
-/** What a failure's message names: the operation in progress, what to do once the tree is clean, or the worktree a branch is checked out in. */
-export type GitFailureDetail = { operation?: GitOperation; next?: 'pull' | 'rebase'; path?: string }
+/**
+ * What a failure's message names: the operation in progress, what to do once the tree is clean, the worktree a branch
+ * is checked out in, or the remote a pull went to.
+ */
+export type GitFailureDetail = { operation?: GitOperation; next?: 'pull' | 'rebase'; path?: string; remote?: string }
 
 export class GitFailure extends Error {
   readonly code: GitFailureCode
@@ -413,26 +416,38 @@ export class GitChanges {
     return (await this.#git(root, ['rev-parse', 'HEAD'])).stdout.trim()
   }
 
-  /** Brings `remote`'s branches up to date. */
-  async fetch(root: string, remote = 'origin'): Promise<void> {
-    if (!(await this.#hasRemote(root, remote))) throw new GitFailure('no_remote')
-    await this.#git(root, ['fetch', '--quiet', remote], { network: true })
+  /** Brings the branches of each of `remotes` the repo has up to date, refusing when it has none of them. */
+  async fetch(root: string, remotes: string[]): Promise<void> {
+    const known = []
+    for (const remote of new Set(remotes)) if (await this.#hasRemote(root, remote)) known.push(remote)
+    if (!known.length) throw new GitFailure('no_remote')
+    await this.#git(root, ['fetch', '--quiet', '--multiple', ...known], { network: true })
+  }
+
+  /** Brings every remote's branches up to date, dropping the ones a remote no longer has. */
+  async fetchAll(root: string): Promise<void> {
+    if (!(await this.#git(root, ['remote'])).stdout.trim()) throw new GitFailure('no_remote')
+    await this.#git(root, ['fetch', '--quiet', '--all', '--prune'], { network: true })
   }
 
   /**
-   * Fetches, then fast-forwards the branch to origin's copy of it, which is where a push sends it, whatever it tracks.
-   * `rebase` replays the branch's own commits on top of origin's instead, stopping at the first conflict.
+   * Fetches, then fast-forwards the branch to `remote`'s copy of it, where a push sends it, whatever it tracks.
+   * `rebase` replays the branch's own commits on top of that copy instead, stopping at the first conflict.
    */
-  async pull(root: string, rebase = false): Promise<void> {
+  async pull(root: string, options: { remote: string; rebase?: boolean }): Promise<void> {
+    const { remote, rebase = false } = options
     await this.#refuseOperation(root)
     const branch = await this.branch(root)
     if (!branch) throw new GitFailure('git_failed', 'HEAD is detached, so there is no branch to pull into.')
     if (rebase) await this.#refuseDirty(root, 'pull')
-    await this.fetch(root)
-    const theirs = `refs/remotes/origin/${branch}`
-    if (!(await this.#exists(root, theirs))) throw new GitFailure('no_upstream')
-    if (rebase) await this.#rebase(root, theirs)
-    else await this.#git(root, ['merge', '--ff-only', '--quiet', theirs])
+    await this.fetch(root, [remote])
+    const theirs = `refs/remotes/${remote}/${branch}`
+    if (!(await this.#exists(root, theirs))) throw new GitFailure('no_upstream', '', false, { remote })
+    if (rebase) return this.#rebase(root, theirs)
+    await this.#git(root, ['merge', '--ff-only', '--quiet', theirs]).catch((error: unknown) => {
+      if (error instanceof GitFailure && error.code === 'pull_not_fast_forward') throw new GitFailure(error.code, error.stderr, false, { remote })
+      throw error
+    })
   }
 
   /** Rebases onto `remote`'s copy of `base` after fetching it, or onto the local one when there's no such remote, stopping at the first conflict. */
@@ -440,7 +455,7 @@ export class GitChanges {
     await this.#refuseOperation(root)
     await this.#refuseDirty(root, 'rebase')
     const fetched = await this.#hasRemote(root, remote)
-    if (fetched) await this.fetch(root, remote)
+    if (fetched) await this.fetch(root, [remote])
     const theirs = `refs/remotes/${remote}/${base}`
     const onto = fetched && (await this.#exists(root, theirs)) ? theirs : `refs/heads/${base}`
     if (!(await this.#exists(root, onto))) throw new GitFailure('git_failed', `There's no ${base} branch to rebase onto.`)

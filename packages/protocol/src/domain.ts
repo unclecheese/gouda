@@ -133,14 +133,16 @@ export type GitStatus = {
   untracked: number
   ahead: number
   behind: number
-  /** origin's copy of the branch, which `ahead` and `behind` count against. Null until the branch is pushed. */
+  /** The push remote's copy of the branch, which `ahead` and `behind` count against. Null until the branch is pushed. */
   upstream: string | null
+  /** Where the branch pushes to: `branch.<b>.pushRemote`, then `remote.pushDefault`, then origin. Null when HEAD is detached. */
+  remote: string | null
   operation: GitOperation | null
   /** Files with unresolved conflicts, counted in `modified` too. */
   conflicted: number
 }
 
-/** Whether origin is missing any of the branch: it was never pushed, or has commits since. */
+/** Whether the push remote is missing any of the branch: it was never pushed, or has commits since. */
 export const needsPush = (status: GitStatus): boolean => status.upstream == null || status.ahead > 0
 
 export type PullRequestState = 'open' | 'draft' | 'merged' | 'closed'
