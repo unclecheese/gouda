@@ -152,7 +152,7 @@ test('a due slot makes a worktree off the default branch, named for the slot and
 
   const made = (await t.worktrees()).find((worktree) => worktree.id === run!.worktreeId)!
   expect(made).toMatchObject({ name: 'nightly-20261012-0900', branch: 'nightly-20261012-0900', isPrimary: false, provisioning: null })
-  expect(made.origin).toMatchObject({ kind: 'schedule', workflowId: 'user:nightly', slot: '2026-10-12T09:00:00.000Z', base: 'main' })
+  expect(made.origin).toMatchObject({ kind: 'schedule', workflowId: 'user:nightly', slot: '2026-10-12T09:00:00.000Z', base: 'main', branch: 'nightly-20261012-0900' })
   expect(git(t.worktree.path, 'rev-parse', made.branch)).toBe(git(t.worktree.path, 'rev-parse', 'main'))
   const notice = await events.next((m) => m.channel === 'workflows:notice' && (m.payload as WorkflowNotice).kind === 'triggered')
   expect(notice.payload).toEqual({ worktreeId: made.id, runId: run!.id, kind: 'triggered', message: 'Nightly started: Scheduled: every day at 09:00' })
@@ -511,7 +511,7 @@ test('a slot left making its worktree when Gouda stopped is recorded as couldnâ€
   const scheduleKey = { projectId: first.worktree.projectId, workflowId: 'user:nightly', triggerId }
   new WorktreeStore(db, new EventBus()).insert({
     projectId: first.worktree.projectId, name: 'nightly-20261012-0900', branch: 'nightly-20261012-0900', path, isPrimary: false,
-    provisioning: { status: 'running', log: '' }, origin: { kind: 'schedule', workflowId: 'user:nightly', triggerId, slot: subject, base: 'main' },
+    provisioning: { status: 'running', log: '' }, origin: { kind: 'schedule', workflowId: 'user:nightly', triggerId, slot: subject, base: 'main', branch: 'nightly-20261012-0900' },
   })
   db.close()
   const claims = new TriggerStore(first.dataDir)
@@ -526,6 +526,32 @@ test('a slot left making its worktree when Gouda stopped is recorded as couldnâ€
   await waitFor(async () => (await second.worktrees()).find((worktree) => worktree.path === path && worktree.archivedAt != null))
   expect(existsSync(path)).toBe(false)
   expect(git(first.worktree.path, 'branch', '--list', 'nightly-20261012-0900')).toBe('')
+})
+
+test('tidying a scheduled worktree deletes only the branch the schedule made, whatever its record says', async () => {
+  const first = await setup()
+  await first.switch(true)
+  const { triggerId } = await first.listed()
+  await first.svc.close()
+
+  const subject = '2026-10-12T09:00:00.000Z'
+  const path = join(tempFolder('gouda-orphan-'), 'nightly-20261012-0900')
+  git(first.worktree.path, 'branch', 'keep')
+  git(first.worktree.path, 'worktree', 'add', '-q', '-b', 'nightly-20261012-0900', path, 'main')
+  const db = openDatabase(first.dataDir)
+  new WorktreeStore(db, new EventBus()).insert({
+    projectId: first.worktree.projectId, name: 'nightly-20261012-0900', branch: 'keep', path, isPrimary: false,
+    provisioning: { status: 'running', log: '' }, origin: { kind: 'schedule', workflowId: 'user:nightly', triggerId, slot: subject, base: 'main', branch: 'nightly-20261012-0900' },
+  })
+  db.close()
+  const claims = new TriggerStore(first.dataDir)
+  claims.claimSlot({ projectId: first.worktree.projectId, workflowId: 'user:nightly', triggerId }, subject, MONDAY_8AM + HOUR)
+  claims.close()
+
+  const second = await setup({ dataDir: first.dataDir, home: first.home, worktree: first.worktree, at: MONDAY_8AM + HOUR + MINUTE })
+  await waitFor(async () => (await second.worktrees()).find((worktree) => worktree.path === path && worktree.archivedAt != null))
+  expect(git(first.worktree.path, 'branch', '--list', 'nightly-20261012-0900')).toBe('')
+  expect(git(first.worktree.path, 'branch', '--list', 'keep')).not.toBe('')
 })
 
 test('a scheduled run that finishes done after its worktreeâ€™s folder went is still archived', async () => {

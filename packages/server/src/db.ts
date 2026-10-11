@@ -50,6 +50,7 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE worktrees ADD COLUMN name_custom INTEGER NOT NULL DEFAULT 0;
   UPDATE worktrees SET name_custom = 1 WHERE is_primary = 0 AND name != branch;`,
   `ALTER TABLE worktrees ADD COLUMN origin TEXT;`,
+  `UPDATE worktrees SET origin = json_set(origin, '$.branch', branch) WHERE json_extract(origin, '$.kind') = 'schedule';`,
 ]
 
 const plain = <T>(row: unknown): T => (row && typeof row === 'object' ? { ...row } : row) as T

@@ -87,8 +87,8 @@ export class GitStatusObserver {
     if (this.#closed) return null
     // A refresh that started later has a newer reading; applying this one would roll it back.
     if (this.#seq.get(worktree.id) !== seq) return status
-    const current = worktree.isPrimary ? this.#worktrees.list(worktree.projectId).find((w) => w.id === worktree.id) : undefined
-    if (current && status.branch) this.#worktrees.followBranch(worktree.id, status.branch)
+    const current = this.#worktrees.list(worktree.projectId).find((w) => w.id === worktree.id)
+    if (current && current.archivedAt == null && !current.provisioning && status.branch) this.#worktrees.followBranch(worktree.id, status.branch)
     const previous = this.#statuses.get(worktree.id)
     this.#statuses.set(worktree.id, status)
     if (this.#forced.delete(worktree.id) || JSON.stringify(previous) !== JSON.stringify(status)) {
