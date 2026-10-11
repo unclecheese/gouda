@@ -33,7 +33,7 @@ export function resolveInRoot(root: string, relPath: string): string | null {
 }
 
 /** Where `abs` really is: its nearest existing ancestor with symlinks resolved, then the rest of the path. */
-const realLocation = (abs: string): string => {
+export const realLocation = (abs: string): string => {
   const rest: string[] = []
   for (let probe = abs; ; probe = dirname(probe)) {
     try {

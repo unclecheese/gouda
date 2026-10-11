@@ -4,14 +4,15 @@ import { lstat, mkdir, open, readdir, readFile, realpath, rename, writeFile } fr
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join, relative } from 'node:path'
 import { badRequest, conflict, HttpError, notFound } from '@gouda/server/http.ts'
+import { isSensitivePath } from '@gouda/server/sensitive-paths.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { Terminals } from '@gouda/plugin-terminal/server/terminals.ts'
 import type { EditorCreate, EditorCreated, EditorEntry, EditorFile, EditorFiles, EditorListing, EditorRename, EditorSaved, EditorWrite, LocalFile } from '../contract/editor.ts'
 import type { WorkingLine } from '../contract/markers.ts'
 import type { SearchQuery, SearchResult } from '../contract/search.ts'
-import { insideGit, resolveInRoot } from './confine.ts'
+import { insideGit, realLocation, resolveInRoot } from './confine.ts'
 import { previewType, readImage } from './image.ts'
-import { readLocalFile } from './local-file.ts'
+import { readLocalFile, sensitive } from './local-file.ts'
 import { lineMarkers, uncommittedMarkers, workingLine, type LineMarkerProvider } from './markers.ts'
 import { ripgrepArgs, runRipgrep, SearchFailure } from './search.ts'
 import { systemTrash, type Trash } from './trash.ts'
@@ -127,6 +128,13 @@ export function editorPlugin(options: EditorPluginOptions = {}): ServerPlugin {
         if (!abs) throw outside()
         return { worktree, abs }
       }
+      const home = () => ctx.env.HOME || homedir()
+      /** A confined file a route shows, refusing credential locations for when home itself is the project. */
+      const shown = (id: string, path: string | undefined) => {
+        const confined = confine(id, path)
+        if (isSensitivePath(realLocation(confined.abs), { home: home(), dataDir: ctx.dataDir, roots: [confined.worktree.path] })) throw sensitive()
+        return confined
+      }
       const changeable = (id: string) => {
         const worktree = ctx.worktrees.get(id)
         if (worktree.archivedAt != null || worktree.provisioning) throw conflict('worktree_unavailable', 'That worktree is archived or still being created.')
@@ -166,7 +174,7 @@ export function editorPlugin(options: EditorPluginOptions = {}): ServerPlugin {
       })
 
       app.get('/v1/worktrees/:id/editor/read', async (c) => {
-        const { abs } = confine(c.req.param('id'), c.req.query('path'))
+        const { abs } = shown(c.req.param('id'), c.req.query('path'))
         const bytes = await readFile(abs).catch((error) => {
           throw missing(error) ? notFound('File') : error
         })
@@ -176,13 +184,13 @@ export function editorPlugin(options: EditorPluginOptions = {}): ServerPlugin {
       app.get('/v1/worktrees/:id/editor/local-file', async (c) => {
         const { projectId } = ctx.worktrees.get(c.req.param('id'))
         const roots = await Promise.all(ctx.worktrees.list(projectId).map(async (w) => ({ id: w.id, path: await realpath(w.path).catch(() => '') })))
-        const file = await readLocalFile(c.req.query('path') ?? '', ctx.env.HOME || homedir(), roots.filter((r) => r.path))
+        const file = await readLocalFile(c.req.query('path') ?? '', { home: home(), dataDir: ctx.dataDir, roots: roots.filter((r) => r.path) })
         return c.json(file satisfies LocalFile)
       })
 
       app.get('/v1/worktrees/:id/editor/image', async (c) => {
         const type = previewType(c.req.query('path') ?? '')
-        const { abs } = confine(c.req.param('id'), c.req.query('path'))
+        const { abs } = shown(c.req.param('id'), c.req.query('path'))
         return c.body(await readImage(abs), 200, {
           'content-type': type,
           'x-content-type-options': 'nosniff',
@@ -194,7 +202,7 @@ export function editorPlugin(options: EditorPluginOptions = {}): ServerPlugin {
         const revision = c.req.query('revision') ?? ''
         if (!/^[a-f0-9]{64}$/.test(revision)) throw badRequest('invalid_revision', 'Line markers need the sha256 of the text they are for.')
         const resolve = () => {
-          const { worktree, abs } = confine(c.req.param('id'), c.req.query('path'))
+          const { worktree, abs } = shown(c.req.param('id'), c.req.query('path'))
           return { worktree, abs, path: relative(worktree.path, abs) }
         }
         return c.json(await lineMarkers(providers, resolve, revision))
@@ -205,7 +213,7 @@ export function editorPlugin(options: EditorPluginOptions = {}): ServerPlugin {
         const from = c.req.query('from') ?? ''
         if (!Number.isInteger(line) || line < 1) throw badRequest('invalid_line', 'Say which line, counting from 1.')
         if (from !== 'index' && !SHA.test(from)) throw badRequest('invalid_from', 'Say which commit the line is numbered at, or the index.')
-        const { worktree, abs } = confine(c.req.param('id'), c.req.query('path'))
+        const { worktree, abs } = shown(c.req.param('id'), c.req.query('path'))
         return c.json({ line: await workingLine(ctx.git, worktree, relative(worktree.path, abs), line, from) } satisfies WorkingLine)
       })
 

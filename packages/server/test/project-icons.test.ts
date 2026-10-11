@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -13,8 +13,8 @@ afterEach(async () => {
   for (const svc of services.splice(0)) await svc.close()
 })
 
-async function boot(dataDir?: string) {
-  const svc = await bootService({ dataDir })
+async function boot(dataDir?: string, env?: NodeJS.ProcessEnv) {
+  const svc = await bootService({ dataDir, ...(env && { env }) })
   services.push(svc)
   return svc
 }
@@ -96,6 +96,31 @@ test('icon paths must be a readable image inside the repo', async () => {
     expect(res.status, iconPath).toBe(400)
     expect(res.body.error).toBe('invalid_icon')
   }
+})
+
+test('an icon swapped for a symlink out of the repo after it was set is not served', async () => {
+  const svc = await boot()
+  const repo = await initRepo()
+  put(repo, 'icon.png', png(64))
+  const project = await addProject(svc, repo)
+  expect(project.iconPath).toBe('icon.png')
+  const outside = await mkdtemp(join(tmpdir(), 'gouda-outside-'))
+  writeFileSync(join(outside, 'logo.png'), png(64))
+  rmSync(join(repo, 'icon.png'))
+  symlinkSync(join(outside, 'logo.png'), join(repo, 'icon.png'))
+  expect(await svc.get(`/v1/projects/${project.id}/icon`)).toMatchObject({ status: 404, body: { error: 'not_found' } })
+})
+
+test('an icon in a credential folder is not served when home is the project', async () => {
+  const home = await initRepo()
+  const svc = await boot(undefined, { ...process.env, HOME: home })
+  const project = await addProject(svc, home)
+  put(home, '.ssh/qr.png', png(64))
+  put(home, 'logo.png', png(64))
+  expect((await svc.patch(`/v1/projects/${project.id}`, { iconPath: '.ssh/qr.png' })).status).toBe(200)
+  expect((await svc.get(`/v1/projects/${project.id}/icon`)).status).toBe(404)
+  expect((await svc.patch(`/v1/projects/${project.id}`, { iconPath: 'logo.png' })).status).toBe(200)
+  expect((await svc.get(`/v1/projects/${project.id}/icon`)).status).toBe(200)
 })
 
 test('colours must be hex and labels are short', async () => {
