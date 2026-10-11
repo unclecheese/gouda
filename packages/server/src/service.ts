@@ -8,6 +8,7 @@ import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { WebSocketServer, type WebSocket } from 'ws'
 import type { Health } from '@gouda/protocol/health.ts'
+import type { QuitConcerns } from '@gouda/protocol/quit.ts'
 import { EventBus } from './events.ts'
 import { openDatabase, type Database } from './db.ts'
 import { HttpError, notFound } from './http.ts'
@@ -40,7 +41,11 @@ export type ServiceContext = {
   onRemoveProject(hook: ProjectHook): void
   /** Serves authenticated WebSocket connections whose path matches `pattern`. */
   onSocket(pattern: RegExp, handler: SocketHandler): void
+  /** Adds what quitting would stop, which `GET /v1/quit-concerns` gathers from every plugin. */
+  onQuitConcerns(source: QuitConcernsSource): void
 }
+
+export type QuitConcernsSource = () => Partial<QuitConcerns> | Promise<Partial<QuitConcerns>>
 
 export type SocketHandler = (ws: WebSocket, match: RegExpExecArray, url: URL) => void
 
@@ -72,6 +77,7 @@ export function createService(options: ServiceOptions) {
   const db = openDatabase(options.dataDir)
   const closers: Array<() => void | Promise<void>> = []
   const sockets: Array<{ pattern: RegExp; handler: SocketHandler }> = []
+  const quitConcerns: QuitConcernsSource[] = []
   const app = new Hono()
 
   app.use('/v1/*', cors({ origin: (origin) => origin, allowHeaders: ['authorization', 'content-type'], allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] }))
@@ -141,6 +147,15 @@ export function createService(options: ServiceOptions) {
   })
 
   app.get('/v1/health', (c) => c.json({ ok: true, version: VERSION, dataDir: options.dataDir } satisfies Health))
+  app.get('/v1/quit-concerns', async (c) => {
+    const concerns: QuitConcerns = { sessions: [], runs: [], schedules: 0 }
+    for (const part of await Promise.all(quitConcerns.map((source) => source()))) {
+      concerns.sessions.push(...(part.sessions ?? []))
+      concerns.runs.push(...(part.runs ?? []))
+      concerns.schedules += part.schedules ?? 0
+    }
+    return c.json(concerns)
+  })
 
   const ctx: ServiceContext = {
     app,
@@ -164,6 +179,7 @@ export function createService(options: ServiceOptions) {
     onDelete: (hook) => worktreeOps.onDelete(hook),
     onRemoveProject: (hook) => worktreeOps.onRemoveProject(hook),
     onSocket: (pattern, handler) => void sockets.push({ pattern, handler }),
+    onQuitConcerns: (source) => void quitConcerns.push(source),
   }
   const ready = (async () => {
     for (const plugin of options.plugins ?? []) await plugin.init(ctx)
