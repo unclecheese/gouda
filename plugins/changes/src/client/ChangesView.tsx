@@ -5,7 +5,7 @@ import { ApiError } from '@gouda/ui/errors.ts'
 import { Button, ConfirmButton, EmptyState, IconButton, Label, Spinner, Tabs } from '@gouda/ui/kit.tsx'
 import type { ChangedFile, FileDiff, FileStatus, LinesRequest } from '../contract/changes.ts'
 import type { ChangesApi } from './api.ts'
-import { BranchBar } from './BranchBar.tsx'
+import { BranchBar, type BranchSwitching } from './BranchBar.tsx'
 import { BusyConfirm, createBusyHold } from './busy.tsx'
 import { CommitBox, type CommitRequest } from './CommitBox.tsx'
 import { DiffFrame } from './DiffFrame.tsx'
@@ -28,7 +28,7 @@ const TABS: Array<{ id: Tab; label: string }> = [
   { id: 'stashes', label: 'Stashes' },
 ]
 
-export function ChangesView(props: {
+export function ChangesView(props: BranchSwitching & {
   api: ChangesApi
   worktreeId: string
   /** The worktree's project, whose worktrees share one list of stashes. */
@@ -207,9 +207,16 @@ export function ChangesView(props: {
           <BranchBar
             api={props.api}
             worktreeId={props.worktreeId}
+            projectId={props.projectId}
             git={git()}
             defaultBranch={props.defaultBranch}
             actions={props.branchActions}
+            switchBlocked={props.switchBlocked}
+            beforeSwitch={props.beforeSwitch}
+            onSwitched={props.onSwitched}
+            onGoToWorktree={props.onGoToWorktree}
+            pickBranch={props.pickBranch}
+            onPickBranchOpened={props.onPickBranchOpened}
             onPushed={props.onPushed}
             onPulled={props.onPulled}
             onRebased={props.onRebased}

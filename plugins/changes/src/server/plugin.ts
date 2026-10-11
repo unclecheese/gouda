@@ -1,13 +1,14 @@
-import type { Worktree } from '@gouda/protocol/domain.ts'
+import { followsCheckout, type Worktree } from '@gouda/protocol/domain.ts'
 import { claudeGenerator, type ClaudeGenerator, type ClaudeReply } from '@gouda/server/claude.ts'
-import { badRequest, HttpError } from '@gouda/server/http.ts'
+import { badRequest, conflict, HttpError } from '@gouda/server/http.ts'
 import { pushWorktree } from '@gouda/server/push.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
-import type { CommitLog, CommitMessage, LinesRequest, StashApplied } from '../contract/changes.ts'
+import type { CommitLog, CommitMessage, LinesRequest, StashApplied, Switched } from '../contract/changes.ts'
+import { branchesOf, branchInUse, switchRequest } from './branches.ts'
 import { cleanCommitMessage, COMMIT_MESSAGE_SYSTEM, commitFiles, commitPrompt, commitScope, readable, splitByBudget } from './commit-message.ts'
 import { failing } from './failures.ts'
-import { GitChanges, REFUSALS, type GitTimeouts } from './git-changes.ts'
+import { GitChanges, GitFailure, REFUSALS, type GitTimeouts } from './git-changes.ts'
 import { operable, refuseBusy, WorktreeLocks, type WorktreeBusy } from './guards.ts'
 import { Stashes } from './stashes.ts'
 
@@ -200,6 +201,23 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
         const diff = await failing(git.stashDiff(rootOf(c.req.param('id')), c.req.param('sha'), c.req.query('path') ?? '', c.req.query('from')))
         return c.json({ diff })
       })
+      app.get('/v1/worktrees/:id/changes/branches', async (c) => c.json(await branchesOf(ctx, ctx.worktrees.get(c.req.param('id')))))
+      app.post('/v1/worktrees/:id/changes/switch', async (c) => {
+        const worktree = operable(ctx, c.req.param('id'))
+        if (!followsCheckout(worktree)) throw conflict('worktree_owned', 'A workflow or a schedule made this worktree, so it stays on its branch.')
+        const request = switchRequest(await c.req.json().catch(() => null))
+        return locks.hold(worktree.id, async () => {
+          refuseBusy(worktree, busy, request.force === true)
+          const args = await failing(git.switchArgs(worktree.path, request))
+          const stashed = request.stash ? await stashes.push(worktree, `before switching to ${request.branch}`).catch(nothingToStash) : null
+          await failing(git.switch(worktree.path, args).catch((error: unknown) => {
+            if (error instanceof GitFailure && error.code === 'branch_in_use' && error.detail.path) throw branchInUse(ctx, worktree, request.branch, error.detail.path)
+            throw error
+          }))
+          ctx.worktrees.followBranch(worktree.id, request.branch)
+          return c.json({ status: await changed(worktree), stashed } satisfies Switched)
+        })
+      })
       // Claude writes a message for what the next commit takes, read fresh rather than from the client's copy. Nothing is committed.
       app.post('/v1/worktrees/:id/changes/message', async (c) => {
         const worktree = operable(ctx, c.req.param('id'))
@@ -224,6 +242,12 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
       app.get('/v1/worktrees/:id/changes/head', async (c) => c.json(await failing(git.head(operable(ctx, c.req.param('id')).path))))
     },
   }
+}
+
+/** A stash that found nothing to save, as no stash at all. */
+function nothingToStash(error: unknown): null {
+  if (error instanceof HttpError && error.code === 'nothing_to_stash') return null
+  throw error
 }
 
 /** The body of a lines request, refusing an action on the wrong side or rows that aren't a list of numbers. */

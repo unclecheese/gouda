@@ -1,0 +1,227 @@
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { afterEach, expect, test } from 'vitest'
+import type { GitStatus, Worktree } from '@gouda/protocol/domain.ts'
+import { bootWithAgents, newSession, prompt, waitForState } from '@gouda/plugin-agents/test/support.ts'
+import { addProject, createWorktree } from '@gouda/server/test/helpers.ts'
+import { git, initRepo } from '@gouda/server/test/repos.ts'
+import { bootService, type TestService } from '@gouda/server/testkit'
+import type { Branches, Stash } from '../src/contract/changes.ts'
+import { changesPlugin } from '../src/server/plugin.ts'
+import { bareRepo, commit, otherClone } from './remote.ts'
+
+let svc: TestService
+afterEach(async () => svc?.close())
+
+const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' }
+
+async function setup(origin?: string) {
+  svc = await bootService({ plugins: [changesPlugin()], env })
+  const repo = await initRepo({ origin })
+  const project = await addProject(svc, repo)
+  const worktree = ((await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[])[0]!
+  if (origin) git(repo, 'push', '-q', '-u', 'origin', 'main')
+  return { repo, project, worktree }
+}
+
+const route = (id: string, path: string) => `/v1/worktrees/${id}/changes/${path}`
+const switchTo = (id: string, body: unknown) => svc.post(route(id, 'switch'), body)
+const branches = async (id: string) => (await svc.get(route(id, 'branches'))).body as Branches
+const record = async (worktree: Worktree) => ((await svc.get(`/v1/worktrees?projectId=${worktree.projectId}`)).body as Worktree[]).find((w) => w.id === worktree.id)!
+const head = (path: string) => git(path, 'rev-parse', '--abbrev-ref', 'HEAD')
+
+/** A branch `name` off main with one commit changing `file`, leaving main checked out. */
+async function sideBranch(repo: string, name: string, file = `${name}.txt`, text?: string) {
+  git(repo, 'checkout', '-q', '-b', name)
+  await commit(repo, file, text)
+  git(repo, 'checkout', '-q', 'main')
+}
+
+test('switching to a local branch checks it out, and the worktree follows it straight away', async () => {
+  const { repo, project } = await setup()
+  const linked = await createWorktree(svc, project, { kind: 'new', name: 'work', branch: 'work' })
+  await sideBranch(repo, 'feat')
+
+  const res = await switchTo(linked.id, { branch: 'feat' })
+
+  expect(res.status).toBe(200)
+  expect(res.body.status as GitStatus).toMatchObject({ branch: 'feat' })
+  expect(head(linked.path)).toBe('feat')
+  expect(await record(linked)).toMatchObject({ branch: 'feat' })
+})
+
+test('an origin-only branch becomes a local branch tracking origin’s copy', async () => {
+  const origin = await bareRepo()
+  const { repo, worktree } = await setup(origin)
+  const other = await otherClone(origin)
+  git(other, 'checkout', '-q', '-b', 'theirs')
+  await commit(other, 'theirs.txt')
+  git(other, 'push', '-q', 'origin', 'theirs')
+  git(repo, 'fetch', '-q', 'origin')
+
+  const res = await switchTo(worktree.id, { branch: 'theirs', remote: 'origin' })
+
+  expect(res.status).toBe(200)
+  expect(head(repo)).toBe('theirs')
+  expect(git(repo, 'rev-parse', '--abbrev-ref', 'theirs@{upstream}')).toBe('origin/theirs')
+  expect(git(repo, 'log', '-1', '--format=%s')).toBe('Add theirs.txt')
+  expect(await record(worktree)).toMatchObject({ branch: 'theirs' })
+})
+
+test('creating a branch starts it from here, or from the base given', async () => {
+  const { repo, worktree } = await setup()
+  await sideBranch(repo, 'side')
+
+  expect((await switchTo(worktree.id, { branch: 'from-here', create: {} })).status).toBe(200)
+  expect(head(repo)).toBe('from-here')
+  expect(git(repo, 'rev-parse', 'HEAD')).toBe(git(repo, 'rev-parse', 'main'))
+
+  expect((await switchTo(worktree.id, { branch: 'from-side', create: { base: 'side' } })).status).toBe(200)
+  expect(head(repo)).toBe('from-side')
+  expect(git(repo, 'rev-parse', 'HEAD')).toBe(git(repo, 'rev-parse', 'side'))
+  expect(await record(worktree)).toMatchObject({ branch: 'from-side' })
+
+  const exists = await switchTo(worktree.id, { branch: 'side', create: {} })
+  expect(exists.status).toBe(409)
+  expect(exists.body).toMatchObject({ error: 'branch_exists' })
+  expect(head(repo)).toBe('from-side')
+})
+
+test('names that aren’t safe, branches that don’t exist and remotes other than origin are refused as bad branches', async () => {
+  const { repo, worktree } = await setup()
+  for (const body of [
+    { branch: 'x;rm -rf ~' },
+    { branch: '-f' },
+    { branch: 'bad..name', create: {} },
+    { branch: 'ok', create: { base: '$(evil)' } },
+    { branch: 'ok', create: { base: 'missing' } },
+    { branch: 'missing' },
+    { branch: 'main', remote: 'upstream' },
+    {},
+  ]) {
+    const res = await switchTo(worktree.id, body)
+    expect(res.status, JSON.stringify(body)).toBe(400)
+    expect(res.body).toMatchObject({ error: 'bad_branch' })
+  }
+  expect(head(repo)).toBe('main')
+  expect(git(repo, 'branch', '--list', 'ok')).toBe('')
+})
+
+test('a branch checked out in another worktree is refused, naming that worktree', async () => {
+  const { repo, project, worktree } = await setup()
+  const feature = await createWorktree(svc, project, { kind: 'new', name: 'Feature work', branch: 'feature' })
+
+  const res = await switchTo(worktree.id, { branch: 'feature' })
+
+  expect(res.status).toBe(409)
+  expect(res.body).toMatchObject({ error: 'branch_in_use', worktreeId: feature.id, worktreeName: 'Feature work', message: expect.stringContaining('Feature work') })
+  expect(head(repo)).toBe('main')
+})
+
+test('changes a switch would overwrite are refused, then stashed and left stashed by Stash and switch', async () => {
+  const { repo, worktree } = await setup()
+  await sideBranch(repo, 'side', 'README.md', '# side\n')
+  await writeFile(join(repo, 'README.md'), '# mine\n')
+  await writeFile(join(repo, 'new.txt'), 'new\n')
+
+  const refused = await switchTo(worktree.id, { branch: 'side' })
+  expect(refused.status).toBe(409)
+  expect(refused.body).toMatchObject({ error: 'switch_dirty' })
+  expect(head(repo)).toBe('main')
+  expect(git(repo, 'status', '--porcelain')).toBe('M README.md\n?? new.txt')
+
+  const events = await svc.events()
+  const res = await switchTo(worktree.id, { branch: 'side', stash: true })
+
+  expect(res.status).toBe(200)
+  expect(head(repo)).toBe('side')
+  expect(git(repo, 'status', '--porcelain')).toBe('')
+  const stashes = (await svc.get(route(worktree.id, 'stashes'))).body as Stash[]
+  expect(stashes).toEqual([expect.objectContaining({ sha: res.body.stashed, branch: 'main', message: 'before switching to side' })])
+  await events.next((m) => m.channel === 'changes:stashes')
+  events.close()
+
+  expect((await switchTo(worktree.id, { branch: 'main' })).status).toBe(200)
+  expect(git(repo, 'status', '--porcelain')).toBe('')
+  expect((await svc.get(route(worktree.id, 'stashes'))).body).toHaveLength(1)
+})
+
+test('changes a switch doesn’t touch come along, as git carries them', async () => {
+  const { repo, worktree } = await setup()
+  await sideBranch(repo, 'side')
+  await writeFile(join(repo, 'README.md'), '# mine\n')
+
+  const res = await switchTo(worktree.id, { branch: 'side' })
+
+  expect(res.status).toBe(200)
+  expect(res.body.stashed).toBeNull()
+  expect(git(repo, 'status', '--porcelain')).toBe('M README.md')
+})
+
+test('a switch waits for a merge in progress, and a workflow’s worktree never switches', async () => {
+  const { repo, project, worktree } = await setup()
+  await sideBranch(repo, 'side', 'README.md', '# side\n')
+  await commit(repo, 'README.md', '# main\n')
+  expect(() => git(repo, 'merge', '-q', 'side')).toThrow()
+
+  const merging = await switchTo(worktree.id, { branch: 'side' })
+  expect(merging.status).toBe(409)
+  expect(merging.body).toEqual({ error: 'operation_in_progress', message: 'A merge is in progress. Continue or abort it first.' })
+
+  const { worktreeOps } = svc.service.ctx
+  const made = await worktreeOps.create(project.id, { kind: 'new', name: 'made', branch: 'made' }, { origin: { kind: 'workflow', runId: 'run', stepId: 'step' } })
+  await worktreeOps.provisioned(made.id)
+  const owned = await switchTo(made.id, { branch: 'other', create: {} })
+  expect(owned.status).toBe(409)
+  expect(owned.body).toMatchObject({ error: 'worktree_owned' })
+  expect(head(made.path)).toBe('made')
+})
+
+test('a switch while Claude is mid-turn in the worktree asks first, and goes ahead when forced', async () => {
+  const booted = await bootWithAgents({ plugins: (agents) => [changesPlugin({ busy: [agents.busy] })] })
+  svc = booted.svc
+  const repo = await initRepo()
+  const project = await addProject(svc, repo)
+  const worktree = ((await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[])[0]!
+  await sideBranch(repo, 'side')
+  const session = await newSession(svc, worktree)
+  await prompt(svc, session.id, 'wait')
+  await waitForState(svc, session.id, 'running')
+
+  const refused = await switchTo(worktree.id, { branch: 'side' })
+  expect(refused.status).toBe(409)
+  expect(refused.body).toEqual({ error: 'worktree_busy', message: 'Claude is working in this worktree.' })
+  expect(head(repo)).toBe('main')
+
+  expect((await switchTo(worktree.id, { branch: 'side', force: true })).status).toBe(200)
+  expect(head(repo)).toBe('side')
+})
+
+test('branches lists local ones newest first, then origin-only ones, naming the worktree each is checked out in', async () => {
+  const origin = await bareRepo()
+  const { repo, project, worktree } = await setup(origin)
+  await sideBranch(repo, 'older')
+  await new Promise((resolve) => setTimeout(resolve, 1100))
+  await sideBranch(repo, 'newer')
+  git(repo, 'push', '-q', 'origin', 'older')
+  const other = await otherClone(origin)
+  git(other, 'checkout', '-q', '-b', 'theirs')
+  await commit(other, 'theirs.txt')
+  git(other, 'push', '-q', 'origin', 'theirs')
+  git(repo, 'fetch', '-q', 'origin')
+  git(repo, 'remote', 'add', 'fork', origin)
+  git(repo, 'fetch', '-q', 'fork')
+  const feature = await createWorktree(svc, project, { kind: 'new', name: 'Feature work', branch: 'feature' })
+
+  const listed = await branches(worktree.id)
+
+  expect(listed.current).toBe('main')
+  const local = listed.branches.filter((b) => b.remote == null).map((b) => b.name)
+  expect(local.indexOf('newer')).toBeLessThan(local.indexOf('older'))
+  expect(listed.branches.filter((b) => b.remote != null)).toEqual([expect.objectContaining({ name: 'theirs', remote: 'origin', updatedAt: expect.any(Number) })])
+  expect(listed.branches.find((b) => b.name === 'feature')).toMatchObject({ remote: null, worktreeId: feature.id, worktreeName: 'Feature work' })
+  expect(listed.branches.find((b) => b.name === 'older')).not.toHaveProperty('worktreeId')
+  expect(listed.branches.find((b) => b.name === 'main')).not.toHaveProperty('worktreeId')
+
+  expect((await branches(feature.id)).branches.find((b) => b.name === 'main')).toMatchObject({ worktreeId: worktree.id })
+})

@@ -18,6 +18,11 @@ export function editorSession(api: object, worktreeId: string): EditorSession {
   return session
 }
 
+/** Saves the worktree's unsaved documents, as before a branch switch rewrites its files. */
+export function saveDocuments(api: object, worktreeId: string): Promise<void> {
+  return sessions.get(api)?.get(worktreeId)?.pool.flushAll() ?? Promise.resolve()
+}
+
 let closer: { root: HTMLElement; close(): void } | null = null
 
 /** The mounted Editor registers how ⌘W closes its active tab; the returned function unregisters it. */
