@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test } from 'vitest'
-import type { GitStatus, Worktree } from '@gouda/protocol/domain.ts'
+import type { GitStatus, Worktree, WorktreeOrigin } from '@gouda/protocol/domain.ts'
 import type { Branches, SwitchRequest } from '@gouda/plugin-changes/contract/changes.ts'
 import { ChangesView } from '@gouda/plugin-changes/client/ChangesView.tsx'
 import { editorSession } from '@gouda/plugin-editor/client/session.ts'
@@ -27,7 +27,7 @@ const listed: Branches = {
   ],
 }
 
-function setup(routes: Record<string, unknown> = {}, git: GitStatus = clean, switchBlocked: string | null = null) {
+function setup(routes: Record<string, unknown> = {}, git: GitStatus = clean, origin?: WorktreeOrigin) {
   const fake = fakeApi({ [base]: { files: [] }, [`${base}/branches`]: listed, [`POST ${base}/switch`]: { status: clean, stashed: null }, ...routes })
   const switched: Array<[string, string | null]> = []
   const shown: string[] = []
@@ -39,7 +39,7 @@ function setup(routes: Record<string, unknown> = {}, git: GitStatus = clean, swi
       git={git}
       defaultBranch="main"
       onError={(e) => { throw e }}
-      switchBlocked={switchBlocked}
+      origin={origin}
       onSwitched={(branch, stashed) => switched.push([branch, stashed])}
       onGoToWorktree={(id) => shown.push(id)}
     />
@@ -187,10 +187,10 @@ test('the branch name can’t switch mid-rebase, or in a worktree a workflow mad
   expect(rebasing.title).toMatch(/rebase is in progress/i)
   cleanup()
 
-  setup({}, clean, 'A workflow made this worktree.')
+  setup({}, clean, { kind: 'workflow', runId: 'r1', stepId: 's1' })
   const owned = await branchButton()
   expect(owned.disabled).toBe(true)
-  expect(owned.title).toBe('A workflow made this worktree.')
+  expect(owned.title).toBe('A workflow or a schedule made this worktree, so it stays on its branch.')
 })
 
 const worktree: Worktree = {

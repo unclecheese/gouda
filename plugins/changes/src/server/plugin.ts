@@ -1,4 +1,4 @@
-import { followsCheckout, type Worktree } from '@gouda/protocol/domain.ts'
+import { followsCheckout, WORKTREE_OWNED, type Worktree } from '@gouda/protocol/domain.ts'
 import { claudeGenerator, type ClaudeGenerator, type ClaudeReply } from '@gouda/server/claude.ts'
 import { badRequest, conflict, HttpError } from '@gouda/server/http.ts'
 import { pushWorktree } from '@gouda/server/push.ts'
@@ -210,7 +210,7 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
       }
       app.post('/v1/worktrees/:id/changes/switch', async (c) => {
         const worktree = operable(ctx, c.req.param('id'))
-        if (!followsCheckout(worktree)) throw conflict('worktree_owned', 'A workflow or a schedule made this worktree, so it stays on its branch.')
+        if (!followsCheckout(worktree)) throw conflict('worktree_owned', WORKTREE_OWNED)
         const request = switchRequest(await c.req.json().catch(() => null))
         return locks.hold(worktree.id, async () => {
           refuseBusy(worktree, busy, request.force === true)

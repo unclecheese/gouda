@@ -1,4 +1,4 @@
-import { followsCheckout, type Project, type Worktree } from '@gouda/protocol/domain.ts'
+import { isLive, switchBlocked, type Project, type Worktree } from '@gouda/protocol/domain.ts'
 import { agentCommands } from '@gouda/plugin-agents/client/commands.ts'
 import { editorCommands } from '@gouda/plugin-editor/client/commands.ts'
 import { githubCommands } from '@gouda/plugin-github/client/commands.ts'
@@ -71,7 +71,7 @@ export function coreCommands(): Command<ShellContext>[] {
       id: 'switch-branch',
       title: 'Switch branch…',
       keywords: ['checkout', 'git', 'create'],
-      when: (ctx) => ctx.worktree != null && ctx.worktree.archivedAt == null && ctx.worktree.provisioning == null && followsCheckout(ctx.worktree) && !ctx.app.data.git[ctx.worktree.id]?.operation,
+      when: (ctx) => ctx.worktree != null && isLive(ctx.worktree) && !switchBlocked(ctx.worktree, ctx.app.data.git[ctx.worktree.id]?.operation),
       run: (ctx) => ctx.app.setUi({ tool: 'changes', section: null, branchPickerWorktreeId: ctx.worktree!.id }),
     },
     {
@@ -79,7 +79,7 @@ export function coreCommands(): Command<ShellContext>[] {
       id: 'archive-worktree',
       title: 'Archive worktree',
       keywords: ['branch', 'remove'],
-      when: (ctx) => ctx.worktree != null && ctx.worktree.archivedAt == null && ctx.worktree.provisioning == null,
+      when: (ctx) => ctx.worktree != null && isLive(ctx.worktree),
       // The palette closes first: archiving may ask about containers or uncommitted work in its own dialogs.
       run: (ctx) => void archiveWorktree(ctx.app, ctx.worktree!),
     },

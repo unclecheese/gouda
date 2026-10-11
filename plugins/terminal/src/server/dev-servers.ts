@@ -1,4 +1,5 @@
 import type { WorkflowRunChanged, WorkflowRunStatus } from '@gouda/plugin-workflows/contract.ts'
+import { isLive } from '@gouda/protocol/domain.ts'
 import type { EventBus } from '@gouda/server/events.ts'
 import { conflict } from '@gouda/server/http.ts'
 import type { WorktreeStore } from '@gouda/server/worktrees.ts'
@@ -232,7 +233,7 @@ export class DevServers {
   async #start(worktreeId: string, entry: Entry, by: DevServerBy): Promise<DevServerStatus> {
     const { terminals, store, worktrees } = this.#deps
     const worktree = worktrees.get(worktreeId)
-    if (worktree.archivedAt != null || worktree.provisioning) throw conflict('worktree_unavailable', 'That worktree is archived or still being created.')
+    if (!isLive(worktree)) throw conflict('worktree_unavailable', 'That worktree is archived or still being created.')
     const settings = store.settings(worktree.projectId)
     if (!settings.command.trim()) throw conflict('no_dev_server', 'This project has no dev server command. Set one in Project settings.')
     const generation = ++entry.generation

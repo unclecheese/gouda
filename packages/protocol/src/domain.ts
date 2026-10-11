@@ -48,6 +48,11 @@ export type WorktreeOrigin =
 /** Whether a worktree's branch follows what is checked out in it. One a workflow or a schedule made keeps the branch it was made on. */
 export const followsCheckout = (worktree: Pick<Worktree, 'origin'>): boolean => worktree.origin?.kind !== 'workflow' && worktree.origin?.kind !== 'schedule'
 
+/** Whether a worktree can be worked in: neither archived nor still being created. */
+export const isLive = (worktree: Pick<Worktree, 'archivedAt' | 'provisioning'>): boolean => worktree.archivedAt == null && !worktree.provisioning
+
+export const WORKTREE_OWNED = 'A workflow or a schedule made this worktree, so it stays on its branch.'
+
 /** `worktrees:followed`, when a worktree's branch follows a checkout from the branch it was on. */
 export type WorktreeFollowed = { projectId: string; worktreeId: string; branch: string; from: string }
 
@@ -97,6 +102,12 @@ export const GIT_OPERATION_LABELS: Record<GitOperation, { title: string; tag: st
 
 /** Why nothing else can change the branch while `operation` is stopped partway. */
 export const operationInProgress = (operation: GitOperation): string => `A ${operation} is in progress. Continue or abort it first.`
+
+/** Why a worktree can't switch branches, or null when it can. `operation` is the rebase or merge in progress there. */
+export function switchBlocked(worktree: Pick<Worktree, 'origin'>, operation: GitOperation | null | undefined): string | null {
+  if (!followsCheckout(worktree)) return WORKTREE_OWNED
+  return operation ? operationInProgress(operation) : null
+}
 
 export type GitStatus = {
   /** The branch checked out, or the one being rebased while a rebase is in progress. */

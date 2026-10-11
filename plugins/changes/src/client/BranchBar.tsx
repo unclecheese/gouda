@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack, type JSX } from 'solid-js'
-import { operationInProgress, type GitStatus } from '@gouda/protocol/domain.ts'
+import { switchBlocked, type GitStatus, type WorktreeOrigin } from '@gouda/protocol/domain.ts'
 import { ApiError, messageOf } from '@gouda/ui/errors.ts'
 import { Button, ContextMenu, Icon, IconButton } from '@gouda/ui/kit.tsx'
 import type { Branch, SwitchRequest, Switched } from '../contract/changes.ts'
@@ -17,8 +17,8 @@ function syncLabel(git: GitStatus): string {
 
 /** Props for switching the worktree's branch from the branch bar. */
 export type BranchSwitching = {
-  /** Why the worktree can't switch branches, beyond a rebase or merge in progress. */
-  switchBlocked?: string | null
+  /** Where the worktree came from, since one a workflow or a schedule made stays on its branch. */
+  origin?: WorktreeOrigin
   /** Runs before a switch rewrites the worktree's files, such as saving the editor's unsaved files. A rejection stops the switch. */
   beforeSwitch?(): Promise<void>
   /** The worktree switched to `branch`, stashing its changes first as `stashed` when it did. */
@@ -64,7 +64,7 @@ export function BranchBar(props: BranchSwitching & {
   const occupied = () => switching() || (running() != null && running() !== 'fetch')
   const [dirty, setDirty] = createSignal<DirtyHold | null>(null)
   const [inUse, setInUse] = createSignal<{ id: string; name: string } | null>(null)
-  const switchBlocked = () => props.switchBlocked ?? (props.git.operation ? operationInProgress(props.git.operation) : null)
+  const blocked = () => switchBlocked({ origin: props.origin }, props.git.operation)
   let switcher!: HTMLDivElement
 
   const post = (worktreeId: string, action: RemoteAction, force: boolean) => {
@@ -171,7 +171,7 @@ export function BranchBar(props: BranchSwitching & {
   createEffect(() => {
     if (!props.pickBranch) return
     props.onPickBranchOpened?.()
-    if (!untrack(switchBlocked) && !untrack(occupied)) setPicking(true)
+    if (!untrack(blocked) && !untrack(occupied)) setPicking(true)
   })
 
   const branchButton = (label: string) => (
@@ -181,8 +181,8 @@ export function BranchBar(props: BranchSwitching & {
         class="changes-branch-name changes-branch-button"
         aria-haspopup="dialog"
         aria-expanded={picking()}
-        title={switchBlocked() ?? 'Switch branch'}
-        disabled={occupied() || switchBlocked() != null}
+        title={blocked() ?? 'Switch branch'}
+        disabled={occupied() || blocked() != null}
         onClick={() => setPicking(!picking())}
       >
         {switching() ? 'Switching…' : label}
