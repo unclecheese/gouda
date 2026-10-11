@@ -131,6 +131,7 @@ test.each([
   ['a binary', new ApiError(422, 'unsupported_text', 'This file is binary or not UTF-8 text.'), 'This file is binary or not UTF-8 text.'],
   ['an oversized', new ApiError(422, 'file_too_large', 'This file is over 1 MiB, too large to show.'), 'This file is over 1 MiB, too large to show.'],
   ['an unreadable', new ApiError(403, 'unreadable', "You don't have permission to read this file."), "You don't have permission to read this file."],
+  ['a credential', new ApiError(403, 'sensitive_path', "Gouda doesn't show files from credential folders like ~/.ssh."), "Gouda doesn't show files from credential folders like ~/.ssh."],
 ])('%s file shows why instead of its contents', async (_name, error, message) => {
   mount({ [peekPath('/private/tmp/scratch/query.sql')]: error })
   await waitFor(() => expect(fileLink('/private/tmp/scratch/query.sql')).toBeTruthy())
