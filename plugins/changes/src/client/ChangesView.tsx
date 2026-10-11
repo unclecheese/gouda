@@ -34,9 +34,9 @@ export function ChangesView(props: BranchSwitching & {
   /** The worktree's project, whose worktrees share one list of stashes. */
   projectId: string
   git?: GitStatus
-  /** The project's default branch, which Rebase on <default> rebases onto. */
+  /** The project's default branch, which Rebase on <default> rebases onto and Merge <default> merges in. */
   defaultBranch: string
-  /** The remote whose copy of the default branch Rebase on <default> rebases onto. */
+  /** The remote whose copy of the default branch Rebase on <default> and Merge <default> take in. */
   baseRemote?: string
   /** Further actions on the branch bar, before its remote actions. */
   branchActions?: JSX.Element
@@ -45,6 +45,7 @@ export function ChangesView(props: BranchSwitching & {
   onPushed?(): void
   onPulled?(): void
   onRebased?(): void
+  onMerged?(): void
   onStash?(event: StashEvent): void
   onOpenInEditor?: OpenInEditor
   /** The project's GitHub repo, as `owner/name`, which a commit's Open on GitHub opens it on. */
@@ -227,6 +228,7 @@ export function ChangesView(props: BranchSwitching & {
             onPushed={props.onPushed}
             onPulled={props.onPulled}
             onRebased={props.onRebased}
+            onMerged={props.onMerged}
           />
         )}
       </Show>

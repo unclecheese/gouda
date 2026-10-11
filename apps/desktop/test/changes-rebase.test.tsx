@@ -23,7 +23,7 @@ function setup(files: unknown[], git: Partial<GitStatus>, routes: Record<string,
     [`POST ${base}/fetch`]: { status: clean },
     ...routes,
   })
-  const handlers = { onPushed: vi.fn(), onPulled: vi.fn(), onRebased: vi.fn(), onOpenInEditor: vi.fn() }
+  const handlers = { onPushed: vi.fn(), onPulled: vi.fn(), onRebased: vi.fn(), onMerged: vi.fn(), onOpenInEditor: vi.fn() }
   render(() => (
     <ChangesView api={fake.api} worktreeId="w1" projectId="p1" git={{ ...clean, ...git }} defaultBranch="main" onError={(e) => { throw e }} {...handlers} />
   ))
@@ -48,6 +48,7 @@ test('the menu offers every remote action, with the git each runs', async () => 
     ['Pull', 'git fetch origin && git merge --ff-only origin/feature', false],
     ['Pull with rebase', 'git fetch origin && git rebase origin/feature', false],
     ['Rebase on main', 'git fetch origin && git rebase origin/main', false],
+    ['Merge main into this branch', 'git fetch origin && git merge --no-edit origin/main', false],
     ['Push', 'git push --set-upstream origin HEAD:feature', false],
     ['Force push', 'git push --force-with-lease --set-upstream origin HEAD:feature', false],
   ])
@@ -81,6 +82,20 @@ test('rebase on the default branch says so when it finishes, but not when it sto
   await waitFor(() => expect(posts(calls, 'rebase')).toHaveLength(2))
   await waitFor(() => expect(button('Remote actions').disabled).toBe(false))
   expect(onRebased).toHaveBeenCalledTimes(1)
+})
+
+test('merge <default> in says so when it finishes, but not when it stops at a conflict', async () => {
+  let result: Partial<GitStatus> = {}
+  const { calls, onMerged, onRebased } = setup([], {}, { [`POST ${base}/merge`]: () => ({ status: { ...clean, ...result } }) })
+  fireEvent.click(item(await menuItems(), 'Merge main into this branch'))
+  await waitFor(() => expect(onMerged).toHaveBeenCalledTimes(1))
+  expect(onRebased).not.toHaveBeenCalled()
+
+  result = { operation: 'merge', conflicted: 1, modified: 1, dirty: true }
+  fireEvent.click(item(await menuItems(), 'Merge main into this branch'))
+  await waitFor(() => expect(posts(calls, 'merge')).toHaveLength(2))
+  await waitFor(() => expect(button('Remote actions').disabled).toBe(false))
+  expect(onMerged).toHaveBeenCalledTimes(1)
 })
 
 test('force push arms first, then pushes with a lease', async () => {
