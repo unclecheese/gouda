@@ -36,6 +36,8 @@ export function ChangesView(props: BranchSwitching & {
   git?: GitStatus
   /** The project's default branch, which Rebase on <default> rebases onto. */
   defaultBranch: string
+  /** The remote whose copy of the default branch Rebase on <default> rebases onto. */
+  baseRemote?: string
   /** Further actions on the branch bar, before its remote actions. */
   branchActions?: JSX.Element
   onError(error: unknown): void
@@ -210,6 +212,7 @@ export function ChangesView(props: BranchSwitching & {
             projectId={props.projectId}
             git={git()}
             defaultBranch={props.defaultBranch}
+            baseRemote={props.baseRemote}
             actions={props.branchActions}
             origin={props.origin}
             beforeSwitch={props.beforeSwitch}

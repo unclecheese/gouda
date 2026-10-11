@@ -62,6 +62,24 @@ test('rebase on the default branch fetches, then rebases onto origin’s copy of
   expect(git(worktree.path, 'rev-parse', 'HEAD~1')).toBe(git(origin, 'rev-parse', 'main'))
 })
 
+test('rebase on the default branch fetches and uses the base remote, not origin', async () => {
+  const [origin, upstream] = [await bareRepo(), await bareRepo()]
+  const { repo, project } = await setup(origin)
+  git(repo, 'remote', 'add', 'upstream', upstream)
+  git(repo, 'push', '-q', 'upstream', 'main')
+  await svc.patch(`/v1/projects/${project.id}`, { baseRemote: 'upstream' })
+  const worktree = await createWorktree(svc, project, { name: 'feature', base: 'main' })
+  await commit(worktree.path, 'mine.txt')
+  await pushTheirs(upstream, 'upstream.txt')
+  await pushTheirs(origin, 'fork.txt')
+
+  const res = await post(worktree.id, 'rebase')
+
+  expect(res.status).toBe(200)
+  expect(subjects(worktree.path)).toEqual(['Add mine.txt', 'Add upstream.txt', 'init'])
+  expect(git(worktree.path, 'rev-parse', 'HEAD~1')).toBe(git(upstream, 'rev-parse', 'main'))
+})
+
 test('without an origin, rebase on the default branch uses the local one', async () => {
   const { repo, project } = await setup()
   const worktree = await createWorktree(svc, project, { name: 'feature', base: 'main' })
