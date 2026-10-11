@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
@@ -98,8 +98,28 @@ test.each([
 })
 
 test('a credential folder name away from home is fine', () => {
-  expect(denied(join(repo, '.ssh', 'config'))).toBe(false)
+  expect(denied(join(repo, '.aws', 'credentials'))).toBe(false)
   expect(denied(join(repo, 'Library', 'Keychains', 'a'))).toBe(false)
+})
+
+test.each(['.ssh/config', '.ssh/id_rsa', '.gnupg/pubring.kbx', 'nested/.ssh'])('%s is denied anywhere, as in a dotfiles repo, even inside a worktree', (path) => {
+  expect(denied(join(repo, path))).toBe(true)
+  expect(denied(join(repo, path), [repo])).toBe(true)
+})
+
+test('a credential location under home that links elsewhere, as stow sets up, is denied where it really is', () => {
+  const stowHome = join(scratch, 'stow-home')
+  const dotfiles = join(scratch, 'dotfiles')
+  mkdirSync(stowHome)
+  mkdirSync(join(dotfiles, 'aws'), { recursive: true })
+  mkdirSync(join(dotfiles, 'git'))
+  writeFileSync(join(dotfiles, 'git', 'credentials'), '')
+  symlinkSync(join(dotfiles, 'aws'), join(stowHome, '.aws'))
+  symlinkSync(join(dotfiles, 'git', 'credentials'), join(stowHome, '.git-credentials'))
+  const options = { home: stowHome, dataDir, roots: [dotfiles] }
+  expect(isSensitivePath(join(dotfiles, 'aws', 'credentials'), options)).toBe(true)
+  expect(isSensitivePath(join(dotfiles, 'git', 'credentials'), options)).toBe(true)
+  expect(isSensitivePath(join(dotfiles, 'git', 'config'), options)).toBe(false)
 })
 
 test.each([

@@ -182,6 +182,21 @@ test('home added as a project still refuses its credential folders', async () =>
   expect((await svc.get(`${base}/read?path=notes.md`)).status).toBe(200)
 })
 
+test('a dotfiles repo added as a project refuses its .ssh folder and what home links into it', async () => {
+  const { home, repo, peek, worktree } = await setup()
+  mkdirSync(join(repo, '.ssh'))
+  mkdirSync(join(repo, 'aws'))
+  writeFileSync(join(repo, '.ssh', 'id_rsa'), 'PRIVATE KEY')
+  writeFileSync(join(repo, 'aws', 'credentials'), 'SECRET')
+  symlinkSync(join(repo, 'aws'), join(home, '.aws'))
+  const base = `/v1/worktrees/${worktree.id}/editor`
+  expect(await peek(join(repo, '.ssh', 'id_rsa'))).toMatchObject(SENSITIVE)
+  expect(await peek(join(repo, 'aws', 'credentials'))).toMatchObject(SENSITIVE)
+  expect(await svc.get(`${base}/read?path=.ssh/id_rsa`)).toMatchObject(SENSITIVE)
+  expect(await svc.get(`${base}/read?path=aws/credentials`)).toMatchObject(SENSITIVE)
+  expect((await svc.get(`${base}/read?path=src/a.ts`)).status).toBe(200)
+})
+
 test('a file swapped for a link to a key just before it opens is refused', async () => {
   const { home, scratch, peek } = await setup()
   mkdirSync(join(home, '.ssh'))
