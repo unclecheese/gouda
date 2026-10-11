@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
 import type { PauseAllWorkflowTriggers, WorkflowsSummary } from '@gouda/plugin-workflows/contract.ts'
+import { startedByPerson } from '@gouda/protocol/domain.ts'
 import { useApp } from './app.tsx'
 
 const PUSH_MS = 1000
@@ -67,7 +68,7 @@ export function TrayStatus() {
   const status = createMemo<TrayStatus>(() => {
     const names = new Map(app.data.worktrees.map((worktree) => [worktree.id, worktree.name]))
     const claudeIn = app.data.sessions
-      .filter((session) => session.closedAt == null && session.state === 'running' && session.origin?.kind !== 'workflow')
+      .filter((session) => session.closedAt == null && session.state === 'running' && startedByPerson(session))
       .map((session) => names.get(session.worktreeId) ?? 'a worktree')
     const current = summary()
     return { status: statusLine(claudeIn, current?.runs.length ?? 0), next: nextLine(current?.next ?? null), paused: current?.paused ?? 'none' }
