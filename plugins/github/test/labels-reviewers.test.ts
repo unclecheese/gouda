@@ -49,7 +49,7 @@ test("labels are added and removed, and the mirror takes GitHub's answer", async
 test('reviewers are requested and removed', async () => {
   await mirrored()
   const requested = await synced(() => env.svc.post(`${PR}/7/requested-reviewers`, { login: 'bo' }))
-  expect(requested.body).toEqual(['ana', 'bo'])
+  expect(requested.body).toEqual({ reviewers: ['ana', 'bo'], teams: [] })
   expect(JSON.parse(env.gh.state.requests.at(-1)!.body)).toEqual({ reviewers: ['bo'] })
   expect((await read()).requestedReviewers).toEqual(['ana', 'bo'])
 

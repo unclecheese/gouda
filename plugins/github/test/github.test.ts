@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import type { Project, PullRequest, Worktree } from '@gouda/protocol/domain.ts'
-import { addProject, createWorktree, waitFor } from '@gouda/server/test/helpers.ts'
+import { addProject, createWorktree, followed, waitFor } from '@gouda/server/test/helpers.ts'
 import { git, initRepo } from '@gouda/server/test/repos.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
 import type { GitHubAccount } from '../src/contract.ts'
@@ -167,6 +167,7 @@ test('a worktree that had no pull request and gets an open one is announced once
   expect(linked.payload).toEqual({
     worktreeId: feature.id,
     pr: { number: 11, title: 'Now', url: 'https://github.com/acme/widgets/pull/11', base: 'develop', head: feature.branch, headSha: 'f00d' },
+    via: 'found',
   })
 
   gh!.state.pulls.set('acme/widgets', [])
@@ -175,6 +176,44 @@ test('a worktree that had no pull request and gets an open one is announced once
   await svc.post('/v1/github/sync', {})
   expect((await events.next((m) => m.channel === 'github:pr-linked')).payload).toMatchObject({ worktreeId: feature.id, pr: { number: 12 } })
   expect(events.received.filter((m) => m.channel === 'github:pr-linked')).toEqual([])
+  events.close()
+})
+
+test('a worktree that switches branch drops its pull request at once, and links one already open on the new branch as come with the switch', async () => {
+  await boot()
+  await connect()
+  const project = await projectWithRemote()
+  const feature = await createWorktree(svc, project, { name: 'feature' })
+  gh!.state.pulls.set('acme/widgets', [
+    { number: 11, title: 'Feature', state: 'open', head: feature.branch },
+    { number: 12, title: 'Theirs', state: 'open', head: 'theirs' },
+  ])
+  await svc.post('/v1/github/sync', {})
+  await waitFor(async () => (await prs())[feature.id]?.number === 11)
+  const events = await svc.events()
+
+  git(feature.path, 'switch', '-q', '-c', 'theirs')
+  await followed(svc, feature, 'theirs')
+  expect((await prs())[feature.id]).toBeUndefined()
+  await svc.post('/v1/github/sync', {})
+  expect((await events.next((m) => m.channel === 'github:pr-linked')).payload).toMatchObject({ worktreeId: feature.id, pr: { number: 12 }, via: 'follow' })
+  expect(((await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[]).find((w) => w.id === feature.id)!.prNumber).toBe(12)
+  events.close()
+})
+
+test('a pull request opened on a branch after a worktree switched to it is announced as found', async () => {
+  await boot()
+  await connect()
+  const project = await projectWithRemote()
+  const feature = await createWorktree(svc, project, { name: 'feature' })
+  git(feature.path, 'switch', '-q', '-c', 'theirs')
+  await followed(svc, feature, 'theirs')
+  await svc.post('/v1/github/sync', {})
+  const events = await svc.events()
+
+  gh!.state.pulls.set('acme/widgets', [{ number: 12, title: 'Theirs', state: 'open', head: 'theirs' }])
+  await svc.post('/v1/github/sync', {})
+  expect((await events.next((m) => m.channel === 'github:pr-linked')).payload).toMatchObject({ worktreeId: feature.id, pr: { number: 12 }, via: 'found' })
   events.close()
 })
 

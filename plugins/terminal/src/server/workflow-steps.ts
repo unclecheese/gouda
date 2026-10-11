@@ -1,6 +1,7 @@
 // `terminal:command`, the step kind this plugin adds to workflows. It runs a captured child process
 // rather than a PTY: a clean stdout can't be read back out of a terminal, and nobody may be watching.
 import { cancelledOutcome, type StepKindContribution, type StepValidator } from '@gouda/plugin-workflows/contract.ts'
+import { scrubbedEnv } from '@gouda/server/child-env.ts'
 import { runShell } from '@gouda/server/exec.ts'
 import type { WorktreeStore } from '@gouda/server/worktrees.ts'
 
@@ -89,7 +90,7 @@ export function commandStep(services: () => CommandStepServices | null): StepKin
       const started = Date.now()
       const result = await runShell(command, {
         cwd,
-        env: { ...ready.env, ...extra },
+        env: { ...scrubbedEnv(ready.env), ...extra },
         timeoutMs,
         signal: ctx.signal,
         onStdout: (text) => ctx.emit({ at: Date.now(), event: { type: 'stdout', text } }),

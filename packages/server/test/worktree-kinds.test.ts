@@ -2,8 +2,8 @@ import { existsSync, readFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
-import type { Project, Worktree } from '@gouda/protocol/domain.ts'
-import { addProject, createWorktree } from './helpers.ts'
+import type { Project, Worktree, WorktreeOrigin } from '@gouda/protocol/domain.ts'
+import { addProject, createWorktree, followed } from './helpers.ts'
 import { git, initRepo } from './repos.ts'
 import { bootService, type TestService } from './testkit.ts'
 
@@ -67,8 +67,7 @@ test('an archived project folder restores without touching git, and can be delet
 test("the project folder's branch follows what is checked out there", async () => {
   const { project, folder } = await setup()
   git(project.repoPath, 'checkout', '-q', '-b', 'spike')
-  expect((await svc.get(`/v1/worktrees/${folder.id}/status`)).body.branch).toBe('spike')
-  expect((await list(project)).find((w) => w.id === folder.id)).toMatchObject({ branch: 'spike', name: 'spike' })
+  expect(await followed(svc, folder, 'spike')).toMatchObject({ branch: 'spike', name: 'spike' })
 })
 
 test("a project folder you named keeps its name when the branch changes", async () => {
@@ -76,8 +75,58 @@ test("a project folder you named keeps its name when the branch changes", async 
   await svc.post(`/v1/worktrees/${folder.id}/archive`)
   const named = (await svc.post(`/v1/projects/${project.id}/worktrees`, { kind: 'folder', name: 'Hotfixes' })).body as Worktree
   git(project.repoPath, 'checkout', '-q', '-b', 'spike')
-  expect((await svc.get(`/v1/worktrees/${named.id}/status`)).body.branch).toBe('spike')
-  expect((await list(project)).find((w) => w.id === named.id)).toMatchObject({ branch: 'spike', name: 'Hotfixes' })
+  expect(await followed(svc, named, 'spike')).toMatchObject({ branch: 'spike', name: 'Hotfixes' })
+})
+
+test("a linked worktree's branch follows a switch made in a terminal, keeping a name you gave it", async () => {
+  const { project } = await setup()
+  git(project.repoPath, 'branch', 'loose')
+  const plain = await createWorktree(svc, project, { kind: 'branch', branch: 'loose' })
+  const named = await createWorktree(svc, project, { name: 'Named' })
+  const events = await svc.events()
+  git(plain.path, 'switch', '-q', '-c', 'spike')
+  git(named.path, 'switch', '-q', '-c', 'other')
+  expect(await followed(svc, plain, 'spike')).toMatchObject({ branch: 'spike', name: 'spike' })
+  expect(await followed(svc, named, 'other')).toMatchObject({ branch: 'other', name: 'Named' })
+  expect((await events.next((m) => m.channel === 'worktrees:followed' && (m.payload as { worktreeId: string }).worktreeId === plain.id)).payload)
+    .toEqual({ projectId: project.id, worktreeId: plain.id, branch: 'spike', from: 'loose' })
+  events.close()
+})
+
+test('a detached HEAD keeps the branch a worktree was last on', async () => {
+  const { project } = await setup()
+  const worktree = await createWorktree(svc, project, { name: 'feature' })
+  git(worktree.path, 'switch', '-q', '--detach')
+  expect((await svc.get(`/v1/worktrees/${worktree.id}/status`)).body.branch).toBeNull()
+  expect((await list(project)).find((w) => w.id === worktree.id)).toMatchObject({ branch: 'feature', name: 'feature' })
+})
+
+test('restoring a worktree restores the branch it was last on', async () => {
+  const { project } = await setup()
+  const worktree = await createWorktree(svc, project, { name: 'feature' })
+  git(worktree.path, 'switch', '-q', '-c', 'spike')
+  await followed(svc, worktree, 'spike')
+  expect((await svc.post(`/v1/worktrees/${worktree.id}/archive`)).status).toBe(200)
+  const restored = await svc.post(`/v1/worktrees/${worktree.id}/restore`)
+  expect(restored.status).toBe(200)
+  expect(restored.body).toMatchObject({ branch: 'spike', archivedAt: null })
+  expect(git(worktree.path, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('spike')
+})
+
+test('a worktree a workflow or a schedule made keeps its branch', async () => {
+  const { project } = await setup()
+  const { worktreeOps } = svc.service.ctx
+  const origins: WorktreeOrigin[] = [
+    { kind: 'workflow', runId: 'run', stepId: 'step' },
+    { kind: 'schedule', workflowId: 'project:nightly', triggerId: 'nightly', slot: 'slot', base: 'main', branch: 'made-1' },
+  ]
+  for (const [i, origin] of origins.entries()) {
+    const made = await worktreeOps.create(project.id, { kind: 'new', name: `made-${i}` }, { origin })
+    await worktreeOps.provisioned(made.id)
+    git(made.path, 'switch', '-q', '-c', `moved-${i}`)
+    expect((await svc.get(`/v1/worktrees/${made.id}/status`)).body.branch).toBe(`moved-${i}`)
+    expect((await list(project)).find((w) => w.id === made.id)).toMatchObject({ branch: `made-${i}` })
+  }
 })
 
 test('worktrees git already has can be adopted', async () => {

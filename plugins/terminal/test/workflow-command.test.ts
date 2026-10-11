@@ -17,11 +17,11 @@ afterEach(async () => {
   for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true })
 })
 
-async function boot() {
+async function boot(env: Record<string, string> = {}) {
   const home = mkdtempSync(join(tmpdir(), 'gouda-home-'))
   homes.push(home)
   const workflows = workflowsPlugin({ home })
-  const svc = await bootService({ plugins: [terminalPlugin({ workflows }), workflows], env: { ...process.env, SHELL: '/bin/sh' } })
+  const svc = await bootService({ plugins: [terminalPlugin({ workflows }), workflows], env: { ...process.env, SHELL: '/bin/sh', ...env } })
   running.push(svc)
   const project = await addProject(svc, await initRepo())
   const worktree = ((await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[])[0]!
@@ -151,6 +151,16 @@ test('KEY=value lines join the command’s environment', async () => {
 
   const detail = await run(svc, worktree, id)
   expect(detail.steps[0]!.structured).toMatchObject({ stdout: 'hi there, you' })
+})
+
+test('the service’s secrets stay out of a command’s environment', async () => {
+  const { svc, worktree } = await boot({ GITHUB_TOKEN: 'secret-github', GH_TOKEN: 'secret-gh', GOUDA_TOKEN: 'secret-gouda', GOUDA_DATA_KEY: 'secret-key', VISIBLE: 'shown' })
+  const id = workflow(worktree, 'env', [{ id: 'dump', with: 'command = "env"' }])
+
+  const detail = await run(svc, worktree, id)
+  const stdout = (detail.steps[0]!.structured as { stdout: string }).stdout
+  expect(stdout).toContain('VISIBLE=shown')
+  expect(stdout).not.toMatch(/secret-/)
 })
 
 test('a command that outlives its timeout fails the step', async () => {

@@ -15,6 +15,7 @@ import { Agent, createAgentTranscripts } from './Agent.tsx'
 import { Changes } from './Changes.tsx'
 import { Context } from './Context.tsx'
 import { Database } from './Database.tsx'
+import { DevServer } from './DevServer.tsx'
 import { Docker, DockerTool } from './Docker.tsx'
 import { Editor } from './Editor.tsx'
 import { Notes } from './Notes.tsx'
@@ -25,6 +26,7 @@ import { CreatePullDialog } from '@gouda/plugin-github/client/CreatePullDialog.t
 import { GitHubSettings } from '@gouda/plugin-github/client/GitHubSettings.tsx'
 import { DockerStatus } from '@gouda/plugin-docker/client/DockerStatus.tsx'
 import { DatabaseSettings } from '@gouda/plugin-database/client/DatabaseSettings.tsx'
+import { DevServerSettings } from '@gouda/plugin-terminal/client/DevServerSettings.tsx'
 import { openExternal } from '../state/dialogs.ts'
 import { Footer } from './Footer.tsx'
 import { MainPanel } from './MainPanel.tsx'
@@ -76,6 +78,7 @@ export function Shell() {
           docker={() => <Docker />}
           dockerTool={() => <DockerTool />}
           database={() => <Database />}
+          devServer={() => <DevServer />}
           workflows={() => <Workflows />}
           workflowsTool={() => <WorkflowsTool transcripts={transcripts} />}
           usage={() => <UsageMeter limits={app.limits()} />}
@@ -96,6 +99,7 @@ export function Shell() {
           <ProjectSettingsDialog
             project={project()}
             onClose={() => app.setUi('projectSettingsId', null)}
+            devServer={(register) => <DevServerSettings api={app.api} projectId={project().id} register={register} />}
             database={(register) => <DatabaseSettings api={app.api} projectId={project().id} register={register} />}
           />
         )}

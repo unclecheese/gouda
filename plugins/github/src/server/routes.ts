@@ -1,10 +1,12 @@
 import { exec } from '@gouda/server/exec.ts'
 import { badRequest } from '@gouda/server/http.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
-import type { Label, PullConflicts, RunJob } from '../contract.ts'
+import type { Label, MergeMethod, PullConflicts, PullText, RunJob, Team } from '../contract.ts'
 import { failure, ghError } from './errors.ts'
+import type { NewPendingComment, PendingComments } from './pending.ts'
 import type { PullService } from './pulls.ts'
-import type { MergeMethod, PullWrites } from './writes.ts'
+import { pullBranch, type MergeSettingsCache } from './merge-settings.ts'
+import type { PullWrites } from './writes.ts'
 
 type RouteContext = { req: { param(name: string): string | undefined; json(): Promise<unknown>; query(name: string): string | undefined } }
 
@@ -25,6 +27,41 @@ const mergeMethod = (body: Record<string, unknown>) => {
   return method as MergeMethod
 }
 
+/** What a PATCH writes, each field with the value its writer started from. */
+function pullEdit(body: Record<string, unknown>): { edit: Partial<PullText>; base: Partial<PullText> } {
+  const from = (body.base && typeof body.base === 'object' ? body.base : {}) as Record<string, unknown>
+  const edit: Partial<PullText> = {}
+  const base: Partial<PullText> = {}
+  const unstarted = () => badRequest('bad_request', 'Each field written needs the value it was edited from.')
+  if (body.title !== undefined) {
+    if (typeof body.title !== 'string' || !body.title.trim()) throw badRequest('empty_title', 'A title is required.')
+    if (typeof from.title !== 'string') throw unstarted()
+    edit.title = body.title.trim()
+    base.title = from.title
+  }
+  if (body.body !== undefined) {
+    if (typeof body.body !== 'string') throw badRequest('bad_request', 'A body is text.')
+    if (typeof from.body !== 'string' && from.body !== null) throw unstarted()
+    edit.body = body.body
+    base.body = from.body
+  }
+  if (edit.title === undefined && edit.body === undefined) throw badRequest('bad_request', 'Give a title, a body or both.')
+  return { edit, base }
+}
+
+const isSide = (side: unknown): side is 'LEFT' | 'RIGHT' => side === 'LEFT' || side === 'RIGHT'
+const isLine = (line: unknown): line is number => Number.isInteger(line) && (line as number) > 0
+
+/** A pending comment's place in the diff: a path, a line and a side, and for a span, a start line before it with its side. */
+function pendingPlace(body: Record<string, unknown>): Omit<NewPendingComment, 'body'> {
+  const { path, line, side = 'RIGHT', startLine = null, startSide = null } = body
+  const span = startLine == null || (isLine(startLine) && isLine(line) && startLine < line && (startSide == null || isSide(startSide)))
+  if (typeof path !== 'string' || !path || !isLine(line) || !isSide(side) || !span) {
+    throw badRequest('bad_request', 'A line comment needs a path, a line and a side.')
+  }
+  return { path, line, side, startLine: startLine as number | null, startSide: startLine == null ? null : (startSide as 'LEFT' | 'RIGHT' | null) ?? side }
+}
+
 /** git-legal ref characters only, and never a leading dash, so a ref can't be read as a flag. */
 const isValidRef = (ref: string) => !ref.startsWith('-') && /^[A-Za-z0-9._/-]+$/.test(ref)
 
@@ -36,7 +73,7 @@ export function conflictNames(stdout: string): string[] {
   return files
 }
 
-export function pullRoutes(ctx: ServiceContext, pulls: PullService, writes: PullWrites): void {
+export function pullRoutes(ctx: ServiceContext, pulls: PullService, writes: PullWrites, pending: PendingComments): void {
   const { app } = ctx
   const base = '/v1/github/repos/:owner/:repo/pulls/:number'
 
@@ -45,9 +82,25 @@ export function pullRoutes(ctx: ServiceContext, pulls: PullService, writes: Pull
     return c.json(await pulls.detail(repo, number, { force: c.req.query('force') === '1' }))
   })
 
+  app.patch(base, async (c) => {
+    const { edit, base: from } = pullEdit(await bodyOf(c))
+    return c.json(await writes.edit(pullOf(c), edit, from))
+  })
+
   app.post(`${base}/merge`, async (c) => {
     const method = mergeMethod(await bodyOf(c))
     return c.json(await writes.merge(pullOf(c), method))
+  })
+
+  app.post(`${base}/update-branch`, async (c) => {
+    await writes.updateBranch(pullOf(c))
+    return c.json({ ok: true })
+  })
+
+  app.get(`${base}/branch`, async (c) => c.json(await pullBranch(pulls, pullOf(c))))
+  app.delete(`${base}/branch`, async (c) => {
+    await writes.deleteBranch(pullOf(c))
+    return c.json({ ok: true })
   })
 
   app.post(`${base}/auto-merge`, async (c) => {
@@ -75,27 +128,49 @@ export function pullRoutes(ctx: ServiceContext, pulls: PullService, writes: Pull
   })
   app.post(`${base}/labels`, async (c) => {
     const name = await text(c, 'name')
-    return c.json(await writes.addLabel(pullOf(c), name))
+    return c.json(await writes.addLabels(pullOf(c), [name]))
   })
   app.delete(`${base}/labels/:name`, async (c) => c.json(await writes.removeLabel(pullOf(c), c.req.param('name'))))
 
   app.post(`${base}/requested-reviewers`, async (c) => {
     const login = await text(c, 'login')
-    return c.json(await writes.requestReviewer(pullOf(c), login))
+    return c.json(await writes.requestReviewers(pullOf(c), { logins: [login] }))
   })
-  app.delete(`${base}/requested-reviewers/:login`, async (c) => c.json(await writes.removeReviewer(pullOf(c), c.req.param('login'))))
+  app.delete(`${base}/requested-reviewers/:login`, async (c) => c.json(await writes.removeReviewers(pullOf(c), { logins: [c.req.param('login')] })))
+  app.post(`${base}/requested-teams`, async (c) => {
+    const slug = await text(c, 'slug')
+    return c.json(await writes.requestReviewers(pullOf(c), { teams: [slug] }))
+  })
+  app.delete(`${base}/requested-teams/:slug`, async (c) => c.json(await writes.removeReviewers(pullOf(c), { teams: [c.req.param('slug')] })))
 
   app.post(`${base}/comments`, async (c) => {
     const body = await comment(c)
     return c.json(await writes.comment(pullOf(c), body))
   })
 
+  app.get(`${base}/pending-comments`, (c) => c.json(pending.list(pullOf(c))))
+  app.post(`${base}/pending-comments`, async (c) => {
+    const body = await comment(c)
+    const place = pendingPlace(await bodyOf(c))
+    return c.json(pending.add(pullOf(c), { ...place, body }))
+  })
+  app.delete(`${base}/pending-comments/:id`, (c) => {
+    const id = Number(c.req.param('id'))
+    if (!Number.isInteger(id) || id <= 0) throw badRequest('bad_id', 'That is not a pending comment.')
+    pending.remove(pullOf(c), [id])
+    return c.json({ ok: true })
+  })
+
+  /** Submits a review with every pending comment, which are discarded once GitHub has them. */
   app.post(`${base}/reviews`, async (c) => {
     const { event, body } = await bodyOf(c)
     if (event !== 'APPROVE' && event !== 'REQUEST_CHANGES' && event !== 'COMMENT') throw badRequest('bad_request', 'Unknown review verdict.')
     const trimmed = typeof body === 'string' ? body.trim() : ''
-    if (event !== 'APPROVE' && !trimmed) throw badRequest('body_required', 'Say what needs to change.')
-    await writes.review(pullOf(c), event, trimmed)
+    const pull = pullOf(c)
+    const comments = pending.list(pull)
+    if (event !== 'APPROVE' && !trimmed && !comments.length) throw badRequest('body_required', 'Say what needs to change.')
+    await writes.review(pull, event, trimmed, comments)
+    pending.remove(pull, comments.map((comment) => comment.id))
     return c.json({ ok: true })
   })
 
@@ -201,10 +276,11 @@ export function actionsRoutes(ctx: ServiceContext, pulls: PullService): void {
 
 }
 
-/** Repo-wide lists the label, reviewer and base branch pickers choose from. */
-export function repoRoutes(ctx: ServiceContext, pulls: PullService): void {
+/** Repo-wide lists the label, reviewer and base branch pickers choose from, and how the repo merges. */
+export function repoRoutes(ctx: ServiceContext, pulls: PullService, mergeSettings: MergeSettingsCache): void {
   const { app } = ctx
   const base = '/v1/github/repos/:owner/:repo'
+  app.get(`${base}/merge-settings`, async (c) => c.json(await mergeSettings.get(`${c.req.param('owner')}/${c.req.param('repo')}`.toLowerCase())))
   app.get(`${base}/labels`, async (c) => {
     const res = await pulls.client.restOk(await pulls.token(), `/repos/${c.req.param('owner')}/${c.req.param('repo')}/labels?per_page=100`)
     const labels = ((await res.json()) as Label[]).map((l) => ({ name: l.name, color: l.color ?? null }))
@@ -218,6 +294,14 @@ export function repoRoutes(ctx: ServiceContext, pulls: PullService): void {
     const sha = c.req.param('sha')
     if (!/^[0-9a-f]{40,64}$/.test(sha)) throw badRequest('bad_sha', 'That is not a blob sha.')
     return c.json({ text: await pulls.blob(`${c.req.param('owner')}/${c.req.param('repo')}`, sha) })
+  })
+  app.get(`${base}/teams`, async (c) => {
+    const res = await pulls.client.rest(await pulls.token(), `/orgs/${c.req.param('owner')}/teams?per_page=100`)
+    if (res.status === 404) return c.json([])
+    const error = ghError(res)
+    if (error) throw error
+    const teams = ((await res.json()) as Team[]).map((t) => ({ slug: t.slug, name: t.name }))
+    return c.json(teams.sort((a, b) => a.name.localeCompare(b.name)))
   })
   app.get(`${base}/mentionable`, async (c) => {
     const data = await pulls.client.graphql<{ repository?: { mentionableUsers?: { nodes?: Array<{ login: string } | null> } } | null }>(

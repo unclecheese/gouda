@@ -360,8 +360,8 @@ export class Scheduler {
 
   /**
    * Archives a scheduled worktree that has nothing to show: no changes, and no commits ahead of the base
-   * it was cut from, along with its branch, which holds nothing of its own. One that's gone, or turns out
-   * dirty, is left alone.
+   * it was cut from, along with the branch the schedule made, which holds nothing of its own. One that's
+   * gone, or turns out dirty, is left alone.
    */
   async #archiveEmpty(worktreeId: string): Promise<void> {
     const { ctx } = this.#options
@@ -375,12 +375,11 @@ export class Scheduler {
     if (origin?.kind !== 'schedule' || worktree.archivedAt != null) return
     const { repoPath } = ctx.projects.get(worktree.projectId)
     if (existsSync(worktree.path) && (await ctx.git.status(worktree.path).catch(() => null))?.dirty !== false) return
-    const branch = `refs/heads/${worktree.branch}`
-    const ahead = await ctx.git.tryRun(repoPath, ['rev-list', '--count', `${origin.base}..${branch}`])
-    if (ahead !== '0' && (ahead != null || (await ctx.git.branchExists(repoPath, worktree.branch)))) return
+    const ahead = await ctx.git.tryRun(repoPath, ['rev-list', '--count', `${origin.base}..refs/heads/${origin.branch}`])
+    if (ahead !== '0' && (ahead != null || (await ctx.git.branchExists(repoPath, origin.branch)))) return
     if (worktree.provisioning) ctx.worktrees.update(worktree.id, { provisioning: null })
     await ctx.worktreeOps.archive(worktree.id)
-    await ctx.git.tryRun(repoPath, ['branch', '-D', worktree.branch])
+    await ctx.git.tryRun(repoPath, ['branch', '-D', origin.branch])
   }
 
   /** Whether a run this schedule started in its project, or a run below one, is still going. */
@@ -405,10 +404,10 @@ export class Scheduler {
     const { ctx } = this.#options
     const stem = `${slug(workflow.id.slice(workflow.id.indexOf(':') + 1))}-${stampInZone(slot.dueAt, timezone)}`
     const taken = new Set([...await ctx.git.localBranches(project.repoPath), ...ctx.worktrees.list(project.id).map((worktree) => worktree.branch)])
-    const origin: WorktreeOrigin = { kind: 'schedule', workflowId: key.workflowId, triggerId: key.triggerId, slot: slot.subject, base }
     for (let suffix = 1; suffix <= MAX_SUFFIX; suffix++) {
       const branch = suffix === 1 ? stem : `${stem}-${suffix}`
       if (taken.has(branch)) continue
+      const origin: WorktreeOrigin = { kind: 'schedule', workflowId: key.workflowId, triggerId: key.triggerId, slot: slot.subject, base, branch }
       try {
         return await ctx.worktreeOps.create(project.id, { kind: 'new', name: branch, branch, base }, { origin })
       } catch (error) {

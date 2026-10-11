@@ -3,7 +3,7 @@ import { relativeAge } from '@gouda/ui/age.ts'
 import { Badge, Button, IconButton } from '@gouda/ui/kit.tsx'
 import { diffLines, type DiffLine } from '@gouda/core/diff-lines.ts'
 import { withGaps, type DiffRow } from '@gouda/plugin-changes/client/model.ts'
-import type { PullFile, Thread } from '../../contract.ts'
+import type { PendingComment, PullFile, Thread } from '../../contract.ts'
 import { HtmlBody } from './HtmlBody.tsx'
 import { createDraft } from './lazy.ts'
 import { avatarUrl, hasRenderableBody, threadComments } from './model.ts'
@@ -101,6 +101,7 @@ export function createThreadExtras(pull: Pull, onOpen: (url: string) => void): (
     },
     below: (line) => {
       const threads = () => lineKeys(line).flatMap((key) => byFile().get(file.path)?.get(key) ?? [])
+      const pending = () => pull.pending().filter((c) => c.path === file.path && lineKeys(line).includes(`${c.side}:${c.line}`))
       const anchor = anchorOf(line)
       const open = () => {
         const c = composing()
@@ -111,6 +112,7 @@ export function createThreadExtras(pull: Pull, onOpen: (url: string) => void): (
           <For each={threads()}>
             {(thread) => <InlineThread pull={pull} thread={thread} resolved={resolved(thread)} onResolve={(next) => setResolved(thread, next)} onOpen={onOpen} />}
           </For>
+          <For each={pending()}>{(comment) => <PendingCard pull={pull} comment={comment} />}</For>
           <Show when={open()}>
             <LineComposer pull={pull} path={file.path} side={anchor!.side} line={anchor!.line} onDone={() => setComposing(null)} />
           </Show>
@@ -188,21 +190,44 @@ function InlineThread(props: { pull: Pull; thread: Thread; resolved: boolean; on
   )
 }
 
+/** A line comment held for the next review, where it will land. */
+function PendingCard(props: { pull: Pull; comment: PendingComment }) {
+  return (
+    <div class="pr-thread" data-pending="" aria-label={`Pending comment on line ${props.comment.line}`}>
+      <div class="pr-thread-head">
+        <Badge tone="accent">Pending</Badge>
+        <span class="pr-thread-actions">
+          <IconButton icon="trash" title="Discard" size={12} onClick={() => props.pull.discardPending(props.comment.id)} />
+        </span>
+      </div>
+      <div class="pr-pending-body">{props.comment.body}</div>
+    </div>
+  )
+}
+
 function LineComposer(props: { pull: Pull; path: string; side: Side; line: number; onDone(): void }) {
   const [body, setBody] = createSignal('')
-  const [adding, setAdding] = createSignal(false)
-  const add = async () => {
+  const [sending, setSending] = createSignal<'review' | 'now' | null>(null)
+  /** Holds the comment for the review, or posts it on its own straight away. */
+  const send = async (to: 'review' | 'now') => {
     const text = body().trim()
-    if (!text || adding()) return
-    setAdding(true)
+    if (!text || sending()) return
+    setSending(to)
     try {
-      await props.pull.post('/review-comments', { body: text, path: props.path, line: props.line, side: props.side })
-      props.onDone()
-      await props.pull.load()
+      const comment = { body: text, path: props.path, line: props.line, side: props.side }
+      if (to === 'review') {
+        await props.pull.post('/pending-comments', comment)
+        props.onDone()
+        await props.pull.loadPending()
+      } else {
+        await props.pull.post('/review-comments', comment)
+        props.onDone()
+        await props.pull.load()
+      }
     } catch (error) {
       props.pull.setActionFailure(error)
     } finally {
-      setAdding(false)
+      setSending(null)
     }
   }
   return (
@@ -218,14 +243,15 @@ function LineComposer(props: { pull: Pull; path: string; side: Side; line: numbe
         onKeyDown={(e) => {
           if (e.key === 'Enter' && e.metaKey) {
             e.preventDefault()
-            void add()
+            void send(props.pull.pending().length ? 'review' : 'now')
           }
           if (e.key === 'Escape') props.onDone()
         }}
       />
       <div class="pr-actions">
         <Button variant="quiet" onClick={() => props.onDone()}>Cancel</Button>
-        <Button variant="filled" disabled={adding() || !body().trim()} onClick={() => void add()}>{adding() ? 'Adding…' : 'Comment'}</Button>
+        <Button disabled={sending() != null || !body().trim()} onClick={() => void send('now')}>{sending() === 'now' ? 'Commenting…' : 'Comment now'}</Button>
+        <Button variant="filled" disabled={sending() != null || !body().trim()} onClick={() => void send('review')}>{sending() === 'review' ? 'Adding…' : 'Add to review'}</Button>
       </div>
     </div>
   )

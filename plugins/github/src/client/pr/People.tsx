@@ -1,6 +1,6 @@
 import { createResource, createSignal, For, Show } from 'solid-js'
 import { Avatar, Chip, Picker } from '@gouda/ui/kit.tsx'
-import type { Label } from '../../contract.ts'
+import type { Label, Team } from '../../contract.ts'
 import { avatarUrl } from './model.ts'
 import type { Pull } from './state.ts'
 
@@ -54,10 +54,30 @@ export function Labels(props: { pull: Pull }) {
 
 export function Reviewers(props: { pull: Pull }) {
   const reviewers = () => props.pull.detail()?.requestedReviewers ?? []
+  const teams = () => props.pull.detail()?.requestedTeams ?? []
   const people = lazyList<string>(props.pull, '/mentionable')
+  const orgTeams = lazyList<Team>(props.pull, '/teams')
   return (
     <>
-      <Show when={reviewers().length} fallback={<span class="muted">No reviewers</span>}>
+      <Show when={!reviewers().length && !teams().length}>
+        <span class="muted">No reviewers</span>
+      </Show>
+      <Show when={teams().length}>
+        <div class="pr-chips" aria-label="Requested teams">
+          <For each={teams()}>
+            {(team) => (
+              <Chip
+                title={team.slug}
+                removeLabel={`Remove ${team.name}`}
+                onRemove={() => void props.pull.run('reviewer', () => props.pull.del(`/requested-teams/${encodeURIComponent(team.slug)}`))}
+              >
+                {team.name}
+              </Chip>
+            )}
+          </For>
+        </div>
+      </Show>
+      <Show when={reviewers().length}>
         <div class="pr-chips" aria-label="Requested reviewers">
           <For each={reviewers()}>
             {(login) => (
@@ -81,6 +101,15 @@ export function Reviewers(props: { pull: Pull }) {
         rowLabel={(login) => login}
         leading={(login) => <Avatar src={avatarUrl(login)} alt="" />}
         onSelect={(login) => void props.pull.run('reviewer', () => props.pull.post('/requested-reviewers', { login }))}
+      />
+      <Picker<Team>
+        label="Request team…"
+        placeholder="Filter teams…"
+        emptyText={orgTeams.loading() ? 'Loading teams…' : 'No teams to request.'}
+        onOpen={orgTeams.want}
+        results={(query) => orgTeams.list().filter((team) => !teams().some((t) => t.slug === team.slug) && (matches(team.name, query) || matches(team.slug, query)))}
+        rowLabel={(team) => team.name}
+        onSelect={(team) => void props.pull.run('reviewer', () => props.pull.post('/requested-teams', { slug: team.slug }))}
       />
     </>
   )

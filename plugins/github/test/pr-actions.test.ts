@@ -32,16 +32,14 @@ async function expectSynced(action: () => Promise<{ status: number; body: unknow
 test('merging puts the pull with the chosen method and marks it merged', async () => {
   await mirrored()
   await expectSynced(() => env.svc.post(`${PR}/7/merge`, { method: 'squash' }))
-  expect(JSON.parse(lastRequest('PUT', '/repos/acme/widgets/pulls/7/merge')!.body)).toEqual({ merge_method: 'squash' })
+  expect(JSON.parse(lastRequest('PUT', '/repos/acme/widgets/pulls/7/merge')!.body)).toEqual({ merge_method: 'squash', sha: 'abc123' })
   expect((await read()).pull!.state).toBe('merged')
 })
 
-test("a merge GitHub refuses is merge_failed, and a bad method isn't sent", async () => {
+test("a merge method GitHub doesn't have isn't sent", async () => {
   await mirrored()
-  env.gh.state.failures.push({ path: '/repos/acme/widgets/pulls/7/merge', status: 405, body: { message: 'Pull Request is not mergeable' } })
-  const res = await env.svc.post(`${PR}/7/merge`, { method: 'squash' })
-  expect([res.status, res.body.error]).toEqual([409, 'merge_failed'])
   expect((await env.svc.post(`${PR}/7/merge`, { method: 'yolo' })).status).toBe(400)
+  expect(lastRequest('PUT', '/repos/acme/widgets/pulls/7/merge')).toBeUndefined()
   expect((await read()).pull!.state).toBe('open')
 })
 

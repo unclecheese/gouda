@@ -12,6 +12,8 @@ export function ProjectSettingsDialog(props: {
   onClose(): void
   /** The Database tool's section. Its save resolves false to keep the dialog open, having shown why. */
   database?: (register: (save: () => Promise<boolean>) => void) => JSX.Element
+  /** The Dev server tool's section, saved the same way. */
+  devServer?: (register: (save: () => Promise<boolean>) => void) => JSX.Element
 }) {
   const app = useApp()
   const [name, setName] = createSignal(props.project.name)
@@ -119,6 +121,7 @@ export function ProjectSettingsDialog(props: {
         <Field label="Post-create command" hint="Runs in each new worktree after it's created.">
           <TextInput placeholder="pnpm install" value={postCreate()} onInput={(e) => setPostCreate(e.currentTarget.value)} />
         </Field>
+        {props.devServer?.((save) => saves.push(save))}
         {props.database?.((save) => saves.push(save))}
         <button type="submit" hidden />
       </form>

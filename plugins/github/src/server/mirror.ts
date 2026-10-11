@@ -1,6 +1,6 @@
 import type { SQLInputValue } from 'node:sqlite'
 import type { Database, Row } from '@gouda/server/db.ts'
-import type { Comment, FilesCompleteness, Label, PullDetail, Thread } from '../contract.ts'
+import type { Comment, FilesCompleteness, Label, PullDetail, PullText, RequestedReviewers, Team, Thread } from '../contract.ts'
 import type { PullComposite } from './pr-fetch.ts'
 
 const ms = (s: string | null) => (s ? Date.parse(s) : null)
@@ -10,7 +10,7 @@ export type MirroredFile = { path: string; status: string | null; additions: num
 
 export type PullRef = { nodeId: string; headSha: string | null; state: string; draft: boolean; autoMergeEnabled: boolean }
 
-const CHILD_TABLES = ['pr_labels', 'pr_reviews', 'pr_review_requests', 'pr_comments', 'pr_commits', 'pr_threads', 'pr_checks'] as const
+const CHILD_TABLES = ['pr_labels', 'pr_reviews', 'pr_review_requests', 'pr_team_requests', 'pr_comments', 'pr_commits', 'pr_threads', 'pr_checks'] as const
 
 const checkSignature = (rows: Array<{ name: string; status: string | null }>) =>
   rows.map((r) => `${r.name}=${r.status ?? ''}`).sort().join('\n')
@@ -55,13 +55,13 @@ export class PrMirror {
     }
     this.#db.transaction(() => {
       this.#db.run(
-        `INSERT INTO pull_requests (repo, number, node_id, state, draft, title, body, head_sha, head_ref, base_ref, author, updated_at, mergeable, merge_state_status, review_decision, auto_merge_enabled)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO pull_requests (repo, number, node_id, state, draft, title, body, body_md, last_edited_at, head_sha, head_ref, base_ref, author, updated_at, mergeable, merge_state_status, review_decision, auto_merge_enabled)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (repo, number) DO UPDATE SET node_id = excluded.node_id, state = excluded.state, draft = excluded.draft, title = excluded.title,
-           body = excluded.body, head_sha = excluded.head_sha, head_ref = excluded.head_ref, base_ref = excluded.base_ref, author = excluded.author,
+           body = excluded.body, body_md = excluded.body_md, last_edited_at = excluded.last_edited_at, head_sha = excluded.head_sha, head_ref = excluded.head_ref, base_ref = excluded.base_ref, author = excluded.author,
            updated_at = excluded.updated_at, mergeable = excluded.mergeable, merge_state_status = excluded.merge_state_status, review_decision = excluded.review_decision,
            auto_merge_enabled = excluded.auto_merge_enabled`,
-        repo, number, pr.id, pr.state.toLowerCase(), pr.isDraft ? 1 : 0, pr.title, pr.bodyHTML, pr.headRefOid, pr.headRefName, pr.baseRefName,
+        repo, number, pr.id, pr.state.toLowerCase(), pr.isDraft ? 1 : 0, pr.title, pr.bodyHTML, pr.body ?? null, ms(pr.lastEditedAt ?? null), pr.headRefOid, pr.headRefName, pr.baseRefName,
         pr.author?.login ?? null, ms(pr.updatedAt), pr.mergeable ?? null, pr.mergeStateStatus ?? null, pr.reviewDecision ?? null, pr.autoMergeRequest ? 1 : 0,
       )
       for (const table of CHILD_TABLES) this.#db.run(`DELETE FROM ${table} WHERE repo = ? AND number = ?`, repo, number)
@@ -69,6 +69,8 @@ export class PrMirror {
       insert('pr_reviews', ['id', 'author', 'state', 'body', 'submitted_at'], pr.reviews.map((r) => [r.id, r.author?.login ?? null, r.state, r.bodyHTML, ms(r.submittedAt)]))
       const requested = [...new Set(pr.reviewRequests.map((r) => r.requestedReviewer?.login).filter((login): login is string => !!login))]
       insert('pr_review_requests', ['login'], requested.map((login) => [login]))
+      const teams = new Map(pr.reviewRequests.flatMap((r) => (r.requestedReviewer?.slug ? [[r.requestedReviewer.slug, r.requestedReviewer.name ?? null] as const] : [])))
+      insert('pr_team_requests', ['slug', 'name'], [...teams].map(([slug, name]) => [slug, name]))
       insert('pr_comments', ['id', 'author', 'body', 'created_at'], pr.comments.map((c) => [c.id, c.author?.login ?? null, c.bodyHTML, ms(c.createdAt)]))
       insert('pr_commits', ['sha', 'message', 'author', 'author_login', 'committed_at'], pr.commits.map(({ commit }) => [
         commit.oid, commit.messageHeadline, commit.author?.name ?? commit.author?.user?.login ?? null, commit.author?.user?.login ?? null, ms(commit.committedDate),
@@ -142,7 +144,9 @@ export class PrMirror {
       pull: {
         number,
         title: p.title as string,
-        body: str(p.body),
+        body: str(p.body_md),
+        bodyHtml: str(p.body),
+        lastEditedAt: num(p.last_edited_at),
         state: p.state as string,
         draft: p.draft === 1,
         author: str(p.author),
@@ -158,6 +162,7 @@ export class PrMirror {
       labels: rows('pr_labels').map((r) => ({ name: r.name as string, color: str(r.color) })),
       reviews: rows('pr_reviews').map((r) => ({ id: r.id as string, author: str(r.author), state: str(r.state), body: str(r.body), submittedAt: num(r.submitted_at) })),
       requestedReviewers: rows('pr_review_requests').map((r) => r.login as string),
+      requestedTeams: rows('pr_team_requests').map(toTeam),
       comments: rows('pr_comments').map(toComment),
       commits: rows('pr_commits').map((r) => ({ sha: r.sha as string, message: r.message as string, author: str(r.author), authorLogin: str(r.author_login), committedAt: num(r.committed_at) })),
       checks: rows('pr_checks').map((r) => ({ name: r.name as string, status: str(r.status), url: str(r.url), runId: num(r.run_id) })),
@@ -173,6 +178,11 @@ export class PrMirror {
     this.#db.run('UPDATE pull_requests SET state = ?, draft = ?, auto_merge_enabled = ? WHERE repo = ? AND number = ?',
       next.state, next.draft ? 1 : 0, next.autoMergeEnabled ? 1 : 0, repo, number)
     return next.state !== before.state || next.draft !== before.draft || next.autoMergeEnabled !== before.autoMergeEnabled
+  }
+
+  /** Applies a title and description GitHub has accepted. */
+  updateText(repo: string, number: number, text: PullText & { bodyHtml: string | null }): void {
+    this.#db.run('UPDATE pull_requests SET title = ?, body_md = ?, body = ? WHERE repo = ? AND number = ?', text.title, text.body, text.bodyHtml, repo, number)
   }
 
   setThreadResolved(repo: string, number: number, threadId: string, resolved: boolean): void {
@@ -202,14 +212,17 @@ export class PrMirror {
     return key(before) !== key(labels)
   }
 
-  /** Replaces the requested reviewers with GitHub's answer. Says whether they changed. */
-  replaceReviewers(repo: string, number: number, logins: string[]): boolean {
-    const before = this.read(repo, number)?.requestedReviewers ?? []
+  /** Replaces the requested reviewers and teams with GitHub's answer. Says whether they changed. */
+  replaceReviewers(repo: string, number: number, { reviewers, teams }: RequestedReviewers): boolean {
+    const before = this.read(repo, number)
+    const key = (logins: string[], slugs: Team[]) => [...logins, ...slugs.map((t) => `@${t.slug}`)].sort().join('\n')
     this.#db.transaction(() => {
       this.#db.run('DELETE FROM pr_review_requests WHERE repo = ? AND number = ?', repo, number)
-      logins.forEach((login, position) => this.#db.run('INSERT INTO pr_review_requests (repo, number, position, login) VALUES (?, ?, ?, ?)', repo, number, position, login))
+      this.#db.run('DELETE FROM pr_team_requests WHERE repo = ? AND number = ?', repo, number)
+      reviewers.forEach((login, position) => this.#db.run('INSERT INTO pr_review_requests (repo, number, position, login) VALUES (?, ?, ?, ?)', repo, number, position, login))
+      teams.forEach((team, position) => this.#db.run('INSERT INTO pr_team_requests (repo, number, position, slug, name) VALUES (?, ?, ?, ?, ?)', repo, number, position, team.slug, team.name))
     })
-    return [...before].sort().join('\n') !== [...logins].sort().join('\n')
+    return key(before?.requestedReviewers ?? [], before?.requestedTeams ?? []) !== key(reviewers, teams)
   }
 }
 
@@ -225,4 +238,5 @@ const toFile = (r: Row): MirroredFile => ({
 
 const str = (v: unknown) => (v == null ? null : String(v))
 const num = (v: unknown) => (v == null ? null : Number(v))
+const toTeam = (r: Row): Team => ({ slug: r.slug as string, name: str(r.name) ?? (r.slug as string) })
 const toComment = (r: Row): Comment => ({ id: r.id as string, author: str(r.author), body: str(r.body), createdAt: num(r.created_at) })

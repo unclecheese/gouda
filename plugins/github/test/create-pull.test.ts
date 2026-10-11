@@ -51,7 +51,7 @@ test('creating a pull request pushes the branch first, then opens it on GitHub a
   expect(pr).toMatchObject({ title: 'Add widgets', state: 'draft', headBranch: worktree.branch })
   expect(((await svc.get('/v1/github/prs')).body as Record<string, PullRequest>)[worktree.id]?.number).toBe(pr.number)
   const linked = (await events.next((m) => m.channel === 'github:pr-linked')).payload as PrLinked
-  expect(linked).toMatchObject({ worktreeId: worktree.id, pr: { number: pr.number, base: 'main', head: worktree.branch } })
+  expect(linked).toMatchObject({ worktreeId: worktree.id, pr: { number: pr.number, base: 'main', head: worktree.branch }, via: 'opened' })
   await events.next((m) => m.channel === 'github:prs')
   events.close()
 })
