@@ -103,6 +103,18 @@
   flex-direction: column;
   gap: 8px;
 }
+.pr-merge-reason {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.pr-merge-reason[data-tone='warn'] {
+  color: var(--warn-ink);
+}
+.pr-merge-reason[data-tone='danger'] {
+  color: var(--bad);
+}
 .pr-actions {
   display: flex;
   flex-wrap: wrap;

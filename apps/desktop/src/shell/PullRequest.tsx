@@ -4,6 +4,7 @@ import { PullRequestView } from '@gouda/plugin-github/client/pr/PullRequestView.
 import { openExternal } from '../state/dialogs.ts'
 import { useApp } from '../state/app.tsx'
 import { openInEditor } from '../state/editor.ts'
+import { archiveWorktree } from '../state/worktrees.ts'
 
 export function PullRequest() {
   const app = useApp()
@@ -11,7 +12,7 @@ export function PullRequest() {
     const worktree = app.worktree()
     const pr = worktree ? app.data.prs[worktree.id] : undefined
     const repo = app.project()?.githubRepo
-    return pr && repo ? { repo, number: pr.number, key: `${repo}#${pr.number}` } : null
+    return worktree && pr && repo ? { worktree, repo, number: pr.number, key: `${repo}#${pr.number}` } : null
   }
   return (
     <Show
@@ -37,6 +38,7 @@ export function PullRequest() {
           onOpen={(url) => void openExternal(url).catch(app.fail)}
           onReconnect={() => app.setUi('settingsOpen', true)}
           onOpenInEditor={(path, line, from) => openInEditor(app, { path, line }, from)}
+          onArchive={t.worktree.archivedAt == null ? () => void archiveWorktree(app, t.worktree) : undefined}
         />
       )}
     </Show>

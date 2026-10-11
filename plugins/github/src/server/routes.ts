@@ -1,10 +1,11 @@
 import { exec } from '@gouda/server/exec.ts'
 import { badRequest } from '@gouda/server/http.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
-import type { Label, PullConflicts, PullText, RunJob } from '../contract.ts'
+import type { Label, MergeMethod, PullConflicts, PullText, RunJob } from '../contract.ts'
 import { failure, ghError } from './errors.ts'
 import type { PullService } from './pulls.ts'
-import type { MergeMethod, PullWrites } from './writes.ts'
+import { pullBranch, type MergeSettingsCache } from './merge-settings.ts'
+import type { PullWrites } from './writes.ts'
 
 type RouteContext = { req: { param(name: string): string | undefined; json(): Promise<unknown>; query(name: string): string | undefined } }
 
@@ -75,6 +76,17 @@ export function pullRoutes(ctx: ServiceContext, pulls: PullService, writes: Pull
   app.post(`${base}/merge`, async (c) => {
     const method = mergeMethod(await bodyOf(c))
     return c.json(await writes.merge(pullOf(c), method))
+  })
+
+  app.post(`${base}/update-branch`, async (c) => {
+    await writes.updateBranch(pullOf(c))
+    return c.json({ ok: true })
+  })
+
+  app.get(`${base}/branch`, async (c) => c.json(await pullBranch(pulls, pullOf(c))))
+  app.delete(`${base}/branch`, async (c) => {
+    await writes.deleteBranch(pullOf(c))
+    return c.json({ ok: true })
   })
 
   app.post(`${base}/auto-merge`, async (c) => {
@@ -228,10 +240,11 @@ export function actionsRoutes(ctx: ServiceContext, pulls: PullService): void {
 
 }
 
-/** Repo-wide lists the label, reviewer and base branch pickers choose from. */
-export function repoRoutes(ctx: ServiceContext, pulls: PullService): void {
+/** Repo-wide lists the label, reviewer and base branch pickers choose from, and how the repo merges. */
+export function repoRoutes(ctx: ServiceContext, pulls: PullService, mergeSettings: MergeSettingsCache): void {
   const { app } = ctx
   const base = '/v1/github/repos/:owner/:repo'
+  app.get(`${base}/merge-settings`, async (c) => c.json(await mergeSettings.get(`${c.req.param('owner')}/${c.req.param('repo')}`.toLowerCase())))
   app.get(`${base}/labels`, async (c) => {
     const res = await pulls.client.restOk(await pulls.token(), `/repos/${c.req.param('owner')}/${c.req.param('repo')}/labels?per_page=100`)
     const labels = ((await res.json()) as Label[]).map((l) => ({ name: l.name, color: l.color ?? null }))
