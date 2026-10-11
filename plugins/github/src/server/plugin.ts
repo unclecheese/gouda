@@ -64,7 +64,7 @@ type Started = {
   creating: CreatePullDeps
   pullFor(worktree: Worktree): ContextPull | null
   markersFor(worktree: Worktree, path: string): Promise<LineRange[]>
-  detailFor(worktreeId: string): Promise<WorktreePull<PullDetail> | null>
+  detailFor(worktreeId: string, options?: { force?: boolean }): Promise<WorktreePull<PullDetail> | null>
   filesFor(worktreeId: string): Promise<WorktreePull<PullFiles> | null>
 }
 
@@ -95,6 +95,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
     agentTools: pullRequestTools({
       pullDetail,
       pullFiles,
+      lastRead: async (worktreeId) => (await started?.detailFor(worktreeId, { force: false })) ?? null,
       writes: () => live().writes,
       createPull: (worktreeId, input) => createWorktreePull(live().creating, worktreeId, input),
       defaultBase: (worktreeId) => pullBase(live().creating.ctx, worktreeId),
@@ -160,12 +161,12 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
           return null
         }
       }
-      const detailFor = async (worktreeId: string): Promise<WorktreePull<PullDetail> | null> => {
+      const detailFor = async (worktreeId: string, { force = true } = {}): Promise<WorktreePull<PullDetail> | null> => {
         const found = linkedTo(worktreeId)
         if (!found) return null
         const { link, repo } = found
         // A policy or Claude is only as good as its read, so GitHub is asked again, and a read that fails says so.
-        return { ...(await pulls.detail(repo, link.number, { force: true })), repo, number: link.number, url: link.url }
+        return { ...(await pulls.detail(repo, link.number, { force })), repo, number: link.number, url: link.url }
       }
       const filesFor = async (worktreeId: string): Promise<WorktreePull<PullFiles> | null> => {
         const found = linkedTo(worktreeId)
