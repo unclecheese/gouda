@@ -96,7 +96,7 @@ test('a linked pull request that is not mirrored yet still names its title, stat
   const section = await prSection(worktree)
   expect(section.items).toEqual([{ id: 'pr:9', kind: 'PR', label: '#9 Fresh', details: ['State: merged', 'Branch: main'] }])
   expect(section.compact).toBe('## Pull request #9 Fresh\nState: merged\nBranch: main')
-  expect(env.gh.state.requests.filter((r) => r.path === '/graphql' || r.path.includes('/files'))).toEqual([])
+  expect(env.gh.state.requests.filter((r) => r.body.includes('pullRequest(number') || r.path.includes('/files'))).toEqual([])
 })
 
 test('a worktree without a pull request has no items, so the section is hidden', async () => {

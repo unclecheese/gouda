@@ -15,6 +15,16 @@ export type StubPull = {
   /** The head's repository, when it isn't the base repo (a fork). */
   headRepo?: string
   updated_at?: string
+  /** Its author's login. Defaults to octocat. */
+  author?: string
+  reviewDecision?: string | null
+  mergeStateStatus?: string | null
+  /** Users asked to review, or teams by slug. */
+  reviewRequests?: Array<{ login: string } | { team: string }>
+  /** The head commit's checks rollup state, such as SUCCESS. */
+  checks?: string | null
+  /** Logins mentioned on it, for search. */
+  mentions?: string[]
 }
 
 type Actor = { login: string } | null
@@ -108,6 +118,28 @@ const rawPull = (repo: string, p: StubPull) => ({
   base: { ref: p.base ?? 'main', repo: { full_name: repo } },
 })
 
+/** A pull as the GraphQL list and search queries return it. */
+const pullNode = (repo: string, p: StubPull) => ({
+  number: p.number,
+  title: p.title,
+  url: `https://github.com/${repo}/pull/${p.number}`,
+  state: p.merged_at ? 'MERGED' : p.state === 'closed' ? 'CLOSED' : 'OPEN',
+  isDraft: p.draft ?? false,
+  updatedAt: p.updated_at ?? '2026-10-01T00:00:00Z',
+  author: { login: p.author ?? 'octocat' },
+  headRefName: p.head,
+  baseRefName: p.base ?? 'main',
+  headRefOid: p.sha ?? 'abc123',
+  headRepository: { nameWithOwner: p.headRepo ?? repo },
+  baseRepository: { nameWithOwner: repo },
+  reviewDecision: p.reviewDecision ?? null,
+  mergeStateStatus: p.mergeStateStatus ?? 'CLEAN',
+  reviewRequests: { nodes: (p.reviewRequests ?? []).map((r) => ({ requestedReviewer: 'login' in r ? { login: r.login } : { slug: r.team } })) },
+  commits: { nodes: [{ commit: { statusCheckRollup: p.checks ? { state: p.checks } : null } }] },
+})
+
+const stateOf = (p: StubPull) => (p.merged_at ? 'MERGED' : p.state === 'closed' ? 'CLOSED' : 'OPEN')
+
 /** `skip` lets that many matching requests through first. */
 type Failure = { path: string | RegExp; status: number; headers?: Record<string, string>; body?: unknown; skip?: number }
 
@@ -130,6 +162,8 @@ export async function stubGitHub() {
     blobs: new Map<string, string>(),
     labels: new Map<string, Array<{ name: string; color: string }>>(),
     mentionable: new Map<string, string[]>(),
+    /** The slugs of octocat's teams, whose review requests search counts as octocat's. */
+    myTeams: new Set<string>(),
     jobs: new Map<number, StubJob[]>(),
     logs: new Map<number, string>(),
     pageSize: 100,
@@ -152,6 +186,24 @@ export async function stubGitHub() {
     const end = start + state.pageSize
     return { pageInfo: { endCursor: String(end), hasNextPage: end < list.length }, nodes: list.slice(start, end) }
   }
+  /** One page of `first` from offset cursor `after`, as a GraphQL connection. */
+  const slice = <T>(list: T[], first: number, after: string | null) => {
+    const start = after ? Number(after) : 0
+    const end = start + first
+    return { pageInfo: { endCursor: String(end), hasNextPage: end < list.length }, nodes: list.slice(start, end) }
+  }
+  /** Whether a pull meets every term of a search query, answered as octocat. */
+  const meets = (p: StubPull, terms: string[]) => terms.every((term) => {
+    if (term.startsWith('repo:') || term === 'is:pr') return true
+    if (term === 'is:open') return p.state === 'open'
+    if (term === 'is:closed') return p.state === 'closed'
+    if (term === 'is:merged') return !!p.merged_at
+    if (term === 'is:unmerged') return !p.merged_at
+    if (term === 'author:@me') return (p.author ?? 'octocat') === 'octocat'
+    if (term === 'review-requested:@me') return (p.reviewRequests ?? []).some((r) => ('login' in r ? r.login === 'octocat' : state.myTeams.has(r.team)))
+    if (term === 'mentions:@me') return (p.mentions ?? []).includes('octocat')
+    return false
+  })
   const detailById = (id: string) => [...state.details.values()].find((d) => d.id === id)
   const threadById = (id: string) => {
     for (const detail of state.details.values()) for (const thread of detail.reviewThreads) if (thread.id === id) return thread
@@ -184,6 +236,26 @@ export async function stubGitHub() {
           },
         },
       })
+    }
+    if (query.startsWith('query PullList')) {
+      const repo = `${variables.owner}/${variables.repo}`
+      if (state.failingRepos.has(repo)) return send(res, 502, { message: 'Bad gateway' })
+      const pulls = state.pulls.get(repo) ?? []
+      const nodes = (wanted: string[]) => pulls.filter((p) => wanted.includes(stateOf(p))).map((p) => pullNode(repo, p))
+      return send(res, 200, { data: { repository: { open: { nodes: nodes(['OPEN']) }, done: { nodes: nodes(['CLOSED', 'MERGED']) } } } })
+    }
+    if (query.startsWith('query PullPage')) {
+      const repo = `${variables.owner}/${variables.repo}`
+      const pulls = (state.pulls.get(repo) ?? []).filter((p) => (variables.states as string[]).includes(stateOf(p)))
+      const { pageInfo, nodes } = slice(pulls, variables.first, variables.after ?? null)
+      return send(res, 200, { data: { repository: { pullRequests: { pageInfo, nodes: nodes.map((p) => pullNode(repo, p)) } } } })
+    }
+    if (query.startsWith('query PullSearch')) {
+      const terms = String(variables.q).split(/\s+/).filter(Boolean)
+      const repo = terms.find((t) => t.startsWith('repo:'))?.slice(5) ?? ''
+      const found = (state.pulls.get(repo) ?? []).filter((p) => meets(p, terms))
+      const { pageInfo, nodes } = slice(found, variables.first, variables.after ?? null)
+      return send(res, 200, { data: { search: { pageInfo, nodes: nodes.map((p) => pullNode(repo, p)) } } })
     }
     if (query.includes('mentionableUsers')) {
       const logins = state.mentionable.get(`${variables.owner}/${variables.repo}`) ?? []

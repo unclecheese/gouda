@@ -3,7 +3,7 @@ import { needsPush, type Worktree } from '@gouda/protocol/domain.ts'
 import type { ContextSection } from '@gouda/plugin-agents/server/context.ts'
 import type { LineRange } from '@gouda/plugin-editor/contract/markers.ts'
 import type { LineMarkerProvider } from '@gouda/plugin-editor/server/plugin.ts'
-import { HttpError } from '@gouda/server/http.ts'
+import { conflict, HttpError } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { AgentTool } from '@gouda/plugin-agents/server/tools.ts'
 import type { ChecksSettled, CreatePullInput, DevicePoll, PullDetail, PullFiles } from '../contract.ts'
@@ -17,6 +17,7 @@ import { pullRequestSection, type ContextPull } from './context.ts'
 import { openGitHubDatabase } from './db.ts'
 import { pullRequestRanges, type PullPatch } from './line-markers.ts'
 import { PrMirror } from './mirror.ts'
+import { listQuery, PullLists } from './pull-list.ts'
 import { filesResource, PullService, type WorktreePull } from './pulls.ts'
 import { actionsRoutes, bodyOf, pullRoutes, repoRoutes } from './routes.ts'
 import { discoveredPull, linkPulls, PrLinks, pullRequestRef } from './pr-sync.ts'
@@ -125,6 +126,17 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       const mirror = new PrMirror(db)
       const pulls = new PullService({ client, accounts, mirror, blobs: new BlobStore(join(ctx.dataDir, 'github-blobs')), events: ctx.events, now: options.now ?? Date.now })
       const links = new PrLinks(ctx)
+      const lists = new PullLists({
+        client,
+        db,
+        events: ctx.events,
+        token: () => pulls.token(),
+        login: () => {
+          const account = accounts.account()
+          return account.connected ? account.login : null
+        },
+        now: options.now ?? Date.now,
+      })
       const creating: CreatePullDeps = { ctx, client, token: () => pulls.token(), links }
       const linked = (worktree: Worktree) => {
         const link = links.all()[worktree.id]
@@ -194,9 +206,10 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
           for (const project of projects) {
             const worktrees = ctx.worktrees.list(project.id)
             try {
-              Object.assign(next, linkPulls(worktrees, await client.pulls(token, project.githubRepo!), project.githubRepo!))
+              Object.assign(next, linkPulls(worktrees, await lists.refresh(project.githubRepo!), project.githubRepo!))
             } catch (error) {
               if (error instanceof GitHubUnauthorized) throw error
+              if (error instanceof HttpError && error.code === 'reauth') throw new GitHubUnauthorized(error.message)
               const previous = links.pulls()
               for (const worktree of worktrees) if (previous[worktree.id]) next[worktree.id] = previous[worktree.id]!
             }
@@ -251,7 +264,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         if (timer) clearInterval(timer)
         if (relink) clearTimeout(relink)
         offWorktrees()
-        await Promise.all([syncing, ...discovering, pulls.drain()])
+        await Promise.all([syncing, ...discovering, pulls.drain(), lists.drain()])
         started = null
         db.close()
       })
@@ -279,6 +292,11 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         return c.body(null, 204)
       })
       app.get('/v1/github/prs', (c) => c.json(links.all()))
+      app.get('/v1/projects/:id/pulls', async (c) => {
+        const project = ctx.projects.get(c.req.param('id'))
+        if (!project.githubRepo) throw conflict('no_github_repo', "This project's origin isn't on GitHub.")
+        return c.json(await lists.page(project.githubRepo, ctx.worktrees.list(project.id), listQuery((name) => c.req.query(name))))
+      })
       app.get('/v1/worktrees/:id/pull-request/new', async (c) => c.json(await pullCandidate(ctx, c.req.param('id'), c.req.query('base'))))
       app.post('/v1/worktrees/:id/pull-request', async (c) => {
         const input = (await bodyOf(c)) as CreatePullInput
