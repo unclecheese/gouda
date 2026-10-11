@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { conflictKind, conflictMarkers, conflictSides } from './conflicts.ts'
+import { conflictBlocks, conflictKind, conflictMarkers, conflictSides } from './conflicts.ts'
 
 const head = '1'.repeat(40)
 const other = '2'.repeat(40)
@@ -90,4 +90,29 @@ test('marker-like text that never closes a block, or is longer than a marker, do
   expect(conflictMarkers('<<<<<<<< x\n=======\n>>>>>>>> y\n')).toEqual({ count: 0, line: null })
   expect(conflictMarkers('=======\n>>>>>>> side\n')).toEqual({ count: 0, line: null })
   expect(conflictMarkers('<<<<<<< a\n<<<<<<< b\nx\n=======\ny\n>>>>>>> c\n')).toEqual({ count: 1, line: 2 })
+})
+
+test('a two-way block gives its marker lines and the text after each marker, with no base', () => {
+  expect(conflictBlocks(['a', '<<<<<<< HEAD', 'x', '=======', 'y', '>>>>>>> 9bf09c2 (feat)', 'b'])).toEqual([
+    { open: 2, base: null, separator: 4, close: 6, ours: 'HEAD', theirs: '9bf09c2 (feat)' },
+  ])
+})
+
+test('a three-way block gives its base line, and a bare marker has an empty label', () => {
+  const lines = ['<<<<<<<', 'x', '||||||| parent of 9bf09c2 (feat)', 'o', '=======', 'y', '>>>>>>>', '<<<<<<< a', '=======', '>>>>>>> b']
+  expect(conflictBlocks(lines)).toEqual([
+    { open: 1, base: 3, separator: 5, close: 7, ours: '', theirs: '' },
+    { open: 8, base: null, separator: 9, close: 10, ours: 'a', theirs: 'b' },
+  ])
+})
+
+test('CRLF lines parse like LF ones', () => {
+  expect(conflictBlocks('<<<<<<< HEAD\r\nx\r\n||||||| base\r\no\r\n=======\r\ny\r\n>>>>>>> side\r\n'.split('\n'))).toEqual([
+    { open: 1, base: 3, separator: 5, close: 7, ours: 'HEAD', theirs: 'side' },
+  ])
+})
+
+test('marker-like text inside a block stays text, and indented or longer markers are never markers', () => {
+  const lines = ['  <<<<<<< a', '<<<<<<< a', '|||||||x', '=======', '||||||| late', '=======', '>>>>>>>> long', '>>>>>>> b']
+  expect(conflictBlocks(lines)).toEqual([{ open: 2, base: null, separator: 4, close: 8, ours: 'a', theirs: 'b' }])
 })

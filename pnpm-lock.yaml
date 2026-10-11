@@ -240,6 +240,9 @@ importers:
       '@codemirror/view':
         specifier: 'catalog:'
         version: 6.43.13
+      '@gouda/core':
+        specifier: workspace:*
+        version: link:../core
       '@gouda/protocol':
         specifier: workspace:*
         version: link:../protocol
