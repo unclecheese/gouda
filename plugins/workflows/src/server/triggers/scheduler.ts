@@ -140,6 +140,24 @@ export class Scheduler {
     }
   }
 
+  /** How many schedules are switched on in projects that aren't paused, as each project's default branch has them. */
+  async armed(): Promise<number> {
+    const { ctx, store } = this.#options
+    let count = 0
+    for (const project of ctx.projects.list()) {
+      const enabled = store.enabled(project.id)
+      if (!enabled.size || store.paused(project.id)) continue
+      try {
+        for (const workflow of (await this.listing(project)).workflows) {
+          count += (workflow.triggers ?? []).filter((trigger) => trigger.on === 'schedule' && triggerCadence(trigger) && enabled.has(triggerKey(workflow.id, triggerId(trigger)))).length
+        }
+      } catch (error) {
+        console.error(error)
+      }
+    }
+    return count
+  }
+
   /** The workflows the project's default branch has committed, as the scheduler runs them now, with the personal ones. */
   async listing(project: Project): Promise<WorkflowListing> {
     return this.#options.committed(project, await this.#ref(project))
