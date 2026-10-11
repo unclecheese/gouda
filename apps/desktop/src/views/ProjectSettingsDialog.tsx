@@ -4,6 +4,7 @@ import { PROJECT_PALETTE } from '@gouda/core/colour.ts'
 import { Button, Dialog, Field, SegmentedControl, TextInput } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
 import { initials, ProjectBadge } from '../shell/ProjectBadge.tsx'
+import { RemotesSection } from './RemotesSection.tsx'
 
 type Mode = 'icon' | 'colour'
 
@@ -125,6 +126,7 @@ export function ProjectSettingsDialog(props: {
         {props.database?.((save) => saves.push(save))}
         <button type="submit" hidden />
       </form>
+      <RemotesSection project={props.project} />
     </Dialog>
   )
 }

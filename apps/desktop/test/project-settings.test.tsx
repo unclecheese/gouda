@@ -1,9 +1,12 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
-import { afterEach, beforeEach, expect, test } from 'vitest'
-import type { Project } from '@gouda/protocol/domain.ts'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import type { Project, ProjectRemotes } from '@gouda/protocol/domain.ts'
+import { ApiError } from '@gouda/ui/errors.ts'
 import { StaticServiceProvider } from '../src/api/service.tsx'
 import { AppProvider } from '../src/state/app.tsx'
 import { ProjectBadge } from '../src/shell/ProjectBadge.tsx'
+import type { App } from '../src/state/app.tsx'
+import { offerParentRemote } from '../src/state/projects.ts'
 import { ProjectSettingsDialog } from '../src/views/ProjectSettingsDialog.tsx'
 import { fakeApi } from './fake-api.ts'
 
@@ -12,11 +15,11 @@ afterEach(cleanup)
 
 const project = (extra: Partial<Project> = {}): Project => ({
   id: 'p1', name: 'Runn CLI', slug: 'runn-cli', repoPath: '/code/runn-cli', colour: '#4fc3f7', label: null, iconPath: null, iconBackground: false,
-  githubRepo: null, defaultBranch: 'main', postCreateCommand: null, order: 0, createdAt: 0, ...extra,
+  githubRepo: null, baseRemote: 'origin', defaultBranch: 'main', postCreateCommand: null, order: 0, createdAt: 0, ...extra,
 })
 
 function mount(ui: () => any, routes: Record<string, unknown> = {}) {
-  const fake = fakeApi({ '/v1/projects': [], '/v1/worktrees': [], '/v1/git/status': {}, '/v1/github/prs': {}, '/v1/sessions': [], ...routes })
+  const fake = fakeApi({ '/v1/projects': [], '/v1/worktrees': [], '/v1/git/status': {}, '/v1/github/prs': {}, '/v1/sessions': [], '/v1/projects/p1/remotes': { base: 'origin', remotes: [] }, ...routes })
   render(() => (
     <StaticServiceProvider client={fake.api}>
       <AppProvider api={fake.api}>{ui()}</AppProvider>
@@ -75,4 +78,118 @@ test('an icon can be given a background colour', async () => {
     method: 'PATCH',
     body: expect.objectContaining({ iconPath: 'mark.svg', iconBackground: true, colour: '#7ee787' }),
   })))
+})
+
+const forkRemotes: ProjectRemotes = {
+  base: 'origin',
+  remotes: [
+    { name: 'origin', url: 'https://***@github.com/me/runn-cli.git', githubRepo: 'me/runn-cli' },
+    { name: 'upstream', url: 'git@github.com:runn/runn-cli.git', githubRepo: 'runn/runn-cli' },
+  ],
+}
+
+const settings = (routes: Record<string, unknown> = {}) =>
+  mount(() => <ProjectSettingsDialog project={project()} onClose={() => {}} />, { '/v1/projects/p1/icon-suggestion': { path: null }, '/v1/projects/p1/remotes': forkRemotes, ...routes })
+
+const rowOf = (name: string) => screen.getByText(name, { selector: '.project-remote-name' }).closest('.project-remote') as HTMLElement
+
+test('the Remotes section lists each remote with its masked URL and GitHub repo, and marks where pull requests go', async () => {
+  settings()
+  await screen.findByText('upstream')
+  const origin = rowOf('origin')
+  expect(origin.textContent).toContain('https://***@github.com/me/runn-cli.git')
+  expect(origin.textContent).toContain('me/runn-cli')
+  expect(origin.textContent).toContain('Pull requests')
+  expect(origin.textContent).not.toContain('Use for pull requests')
+  expect(origin.textContent).not.toContain('Remove')
+  const upstream = rowOf('upstream')
+  expect(upstream.textContent).toContain('runn/runn-cli')
+  expect(upstream.textContent).toContain('Use for pull requests')
+})
+
+test('Use for pull requests makes a remote the base remote', async () => {
+  const fake = settings()
+  await screen.findByText('upstream')
+  fake.routes['/v1/projects/p1/remotes'] = { ...forkRemotes, base: 'upstream' }
+
+  fireEvent.click(screen.getByText('Use for pull requests'))
+
+  await waitFor(() => expect(fake.calls).toContainEqual({ method: 'PATCH', path: '/v1/projects/p1', body: { baseRemote: 'upstream' } }))
+  await waitFor(() => expect(rowOf('upstream').textContent).toContain('Pull requests'))
+  expect(rowOf('origin').textContent).toContain('Use for pull requests')
+})
+
+test('a remote is added by name and URL', async () => {
+  const added: ProjectRemotes = { ...forkRemotes, remotes: [...forkRemotes.remotes, { name: 'jane', url: 'git@github.com:jane/runn-cli.git', githubRepo: 'jane/runn-cli' }] }
+  const fake = settings({ 'POST /v1/projects/p1/remotes': added })
+  await screen.findByText('upstream')
+
+  fireEvent.click(screen.getByText('Add remote'))
+  fireEvent.input(screen.getByLabelText('Remote name'), { target: { value: 'jane' } })
+  fireEvent.input(screen.getByLabelText('Remote URL'), { target: { value: 'git@github.com:jane/runn-cli.git' } })
+  fireEvent.click(screen.getByText('add'))
+
+  await waitFor(() => expect(fake.calls).toContainEqual({ method: 'POST', path: '/v1/projects/p1/remotes', body: { name: 'jane', url: 'git@github.com:jane/runn-cli.git' } }))
+  expect(await screen.findByText('jane')).toBeTruthy()
+  expect(screen.queryByLabelText('Remote name')).toBeNull()
+})
+
+test('a refused remote says why and keeps what was typed', async () => {
+  const refusal = new ApiError(400, 'bad_remote_url', 'Remote URLs start with https://, ssh:// or git://, look like user@host:path, or are absolute paths.')
+  settings({ 'POST /v1/projects/p1/remotes': refusal })
+  await screen.findByText('upstream')
+
+  fireEvent.click(screen.getByText('Add remote'))
+  fireEvent.input(screen.getByLabelText('Remote name'), { target: { value: 'evil' } })
+  fireEvent.input(screen.getByLabelText('Remote URL'), { target: { value: 'ext::sh -c x' } })
+  fireEvent.click(screen.getByText('add'))
+
+  expect(await screen.findByText(/Remote URLs start with https/)).toBeTruthy()
+  expect((screen.getByLabelText('Remote URL') as HTMLInputElement).value).toBe('ext::sh -c x')
+})
+
+test('Remove is armed first, and removes on the second press', async () => {
+  const fake = settings({ 'DELETE /v1/projects/p1/remotes/upstream': { base: 'origin', remotes: [forkRemotes.remotes[0]] } })
+  await screen.findByText('upstream')
+
+  fireEvent.click(screen.getByText('Remove'))
+  expect(fake.calls.some((c) => c.method === 'DELETE')).toBe(false)
+  fireEvent.click(screen.getByText('Remove upstream?'))
+
+  await waitFor(() => expect(fake.calls).toContainEqual({ method: 'DELETE', path: '/v1/projects/p1/remotes/upstream' }))
+  await waitFor(() => expect(screen.queryByText('upstream')).toBeNull())
+})
+
+test('the section reads the remotes again when they change', async () => {
+  const fake = settings()
+  await screen.findByText('upstream')
+  fake.routes['/v1/projects/p1/remotes'] = { base: 'origin', remotes: [forkRemotes.remotes[0]] }
+
+  fake.emit('git:remotes', { projectId: 'p1' })
+
+  await waitFor(() => expect(screen.queryByText('upstream')).toBeNull())
+})
+
+test('a new project whose origin is a fork asks once whether to use the parent for pull requests', async () => {
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+  const fake = fakeApi({ '/v1/projects/p1/parent-remote': { remote: 'upstream' } })
+
+  await offerParentRemote({ api: fake.api } as unknown as App, project())
+
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining("upstream looks like origin's parent. Use it for pull requests?"))
+  expect(fake.calls).toContainEqual({ method: 'PATCH', path: '/v1/projects/p1', body: { baseRemote: 'upstream' } })
+  confirm.mockRestore()
+})
+
+test('declining the parent leaves the base remote alone, and nothing is asked without one', async () => {
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  const fake = fakeApi({ '/v1/projects/p1/parent-remote': { remote: 'upstream' } })
+  await offerParentRemote({ api: fake.api } as unknown as App, project())
+  expect(fake.calls.some((c) => c.method === 'PATCH')).toBe(false)
+
+  confirm.mockClear()
+  fake.routes['/v1/projects/p1/parent-remote'] = { remote: null }
+  await offerParentRemote({ api: fake.api } as unknown as App, project())
+  expect(confirm).not.toHaveBeenCalled()
+  confirm.mockRestore()
 })

@@ -45,6 +45,8 @@ export function BranchBar(props: BranchSwitching & {
   git: GitStatus
   /** The branch Rebase on <default> rebases onto. */
   defaultBranch: string
+  /** The remote whose copy of the default branch Rebase on <default> rebases onto. Origin unless the project says otherwise. */
+  baseRemote?: string
   actions?: JSX.Element
   onPushed?(): void
   onPulled?(): void
@@ -56,7 +58,7 @@ export function BranchBar(props: BranchSwitching & {
   const [fetchFailed, setFetchFailed] = createSignal<string | null>(null)
   const busy = createBusyHold()
   const [menu, setMenu] = createSignal<{ x: number; y: number } | null>(null)
-  const actions = createMemo(() => remoteActions(props.git, props.defaultBranch))
+  const actions = createMemo(() => remoteActions(props.git, props.defaultBranch, props.baseRemote))
   const main = () => actions()[primaryRemote(props.git)]
   const [picking, setPicking] = createSignal(false)
   const [switching, setSwitching] = createSignal(false)

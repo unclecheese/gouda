@@ -8,6 +8,7 @@ import type { WorktreeStore } from '@gouda/server/worktrees.ts'
 import { connectionUrl } from './connection-url.ts'
 import { errorMessage, SYNTAX_ERROR, type DatabaseEngine } from './engine.ts'
 import { stripSqlFences, systemPrompt } from './generate.ts'
+import { connectRefusal } from './refusal.ts'
 import { readSchema } from './schema.ts'
 import type { DatabaseStore } from './store.ts'
 
@@ -57,9 +58,10 @@ function ready(services: () => DatabaseStepServices | null, ctx: StepHandlerCont
 /** A step has no tool to have pressed Connect in, so it opens the worktree's pool when there isn't one. */
 async function connect({ services, worktree }: Ready): Promise<void> {
   if (services.engine.connected(worktree.id)) return
-  const url = await connectionUrl(worktree, services.env, services.store.settings(worktree.projectId).urlCommand)
-  if (!url) throw new Error("No database found. Set a connection URL command in Project settings, or add DATABASE_URL to the worktree's .env.")
-  await services.engine.connect(worktree.id, url)
+  const target = await connectionUrl(worktree, services.env, services.store.settings(worktree.projectId).urlCommand)
+  await services.engine.connect(worktree.id, target.url).catch((error: unknown) => {
+    throw connectRefusal(error, target)
+  })
 }
 
 /** Runs `sql` read-only and hands on at most the step's row cap. A failure keeps the SQL, so the step shows what it tried. */

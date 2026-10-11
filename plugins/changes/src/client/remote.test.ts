@@ -34,6 +34,10 @@ test('rebasing names the git it runs against origin’s copy of the branch, or o
   expect(actions['force-push']).toMatchObject({ command: 'git push --force-with-lease --set-upstream origin HEAD:feature', confirm: 'Force push?' })
 })
 
+test('Rebase on <default> names the base remote', () => {
+  expect(remoteActions(git({}), 'main', 'upstream').rebase.command).toBe('git fetch upstream && git rebase upstream/main')
+})
+
 test('a rebase needs a tree with nothing uncommitted, and a force push needs something to replace', () => {
   expect(remoteActions(git({ modified: 1 }), 'main')['pull-rebase'].blocked).toMatch(/Commit or discard/)
   expect(remoteActions(git({ modified: 1 }), 'main').rebase.blocked).toMatch(/Commit or discard/)

@@ -1,6 +1,6 @@
 import { Prec } from '@codemirror/state'
 import { keymap } from '@codemirror/view'
-import { batch, createSignal, onCleanup, onMount, Show } from 'solid-js'
+import { batch, createEffect, createSignal, on, onCleanup, onMount, Show } from 'solid-js'
 import { CodeEditor } from '@gouda/ui/code-editor/CodeEditor.tsx'
 import { CodeDocument } from '@gouda/ui/code-editor/document.ts'
 import { Alert, Button, EmptyState } from '@gouda/ui/kit.tsx'
@@ -31,6 +31,7 @@ import type { DatabaseApi } from './api.ts'
 import { sqlCompletions } from './completions.ts'
 import { DatabaseToolbar, type ConnectionStatus } from './DatabaseToolbar.tsx'
 import { GenerateSqlDialog } from './GenerateSqlDialog.tsx'
+import { connectFailure, NotConnected, type ConnectFailure } from './NotConnected.tsx'
 import { ResultGrid } from './ResultGrid.tsx'
 import { RowDetail } from './RowDetail.tsx'
 import { SaveQueryDialog } from './SaveQueryDialog.tsx'
@@ -60,17 +61,40 @@ const queryResult = (result: DatabaseQueryResult): Result => {
   return { columns: result.columns, rows: result.rows, footer: `${result.command || 'OK'} · ${outcome} · ${ms}` }
 }
 
+/** The worktree's Docker containers, where the app has them: how many run and how many are stopped, and a way to start the stopped ones. */
+export type DatabaseContainers = { readonly running: number; readonly stopped: number; start(): Promise<void> }
+
+// Containers take a moment to accept connections once they start, so an unreachable database is tried a few more times.
+const START_ATTEMPTS = 5
+const START_RETRY_MS = 1000
+
 /**
  * A worktree's Database tool: connects on open, keeps the worktree's scratch query in a SQL editor
  * that runs on ⌘↵, lists the tables, and shows the chosen table's first rows to edit or the query's result.
  * The project's saved queries load into the editor from a picker, and Save adds the editor's query to them.
  * Generate has Claude write the editor's query from a description.
+ *
+ * While it can't connect it says why instead, offers the next steps, and tries again on window focus and when the
+ * worktree's containers start.
  */
-export function DatabaseView(props: { api: DatabaseApi; worktreeId: string; projectId: string }) {
+export function DatabaseView(props: {
+  api: DatabaseApi
+  worktreeId: string
+  projectId: string
+  containers?: DatabaseContainers
+  /** Opens Project settings at the Database section. */
+  onOpenSettings?(): void
+  /** Puts `text` in the worktree's message to Claude, without sending it. */
+  onAskClaude?(text: string): void
+}) {
   const base = `/v1/worktrees/${props.worktreeId}/database`
   const [status, setStatus] = createSignal<ConnectionStatus>('connecting')
   const [database, setDatabase] = createSignal('')
   const [error, setError] = createSignal<string | null>(null)
+  /** Why the last connect failed, kept while trying again so the screen doesn't flicker. */
+  const [failure, setFailure] = createSignal<ConnectFailure | null>(null)
+  const [starting, setStarting] = createSignal(false)
+  const [startError, setStartError] = createSignal<string | null>(null)
   const [tables, setTables] = createSignal<DatabaseTable[]>([])
   const [selected, setSelected] = createSignal<DatabaseTable | null>(null)
   const [result, setResult] = createSignal<Result | null>(null)
@@ -115,14 +139,47 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string; proj
       if (mine !== connection) return
       batch(() => {
         setDatabase(result.database)
+        setFailure(null)
+        setStartError(null)
         setStatus('connected')
       })
       await loadTables()
     } catch (e) {
       if (mine !== connection) return
-      setError(messageOf(e))
-      if (status() === 'connecting') setStatus('failed')
+      if (status() === 'connected') return setError(messageOf(e))
+      batch(() => {
+        setFailure(connectFailure(e))
+        setStatus('failed')
+      })
     }
+  }
+
+  let disposed = false
+  /** Connects, trying again while nothing answers yet, for a database whose containers just started. */
+  const connectOnceUp = async () => {
+    for (let attempt = 0; attempt < START_ATTEMPTS; attempt++) {
+      if (attempt) await new Promise((resolve) => setTimeout(resolve, START_RETRY_MS))
+      if (disposed || status() === 'connected') return
+      await connect()
+      if (failure()?.error !== 'database_unreachable' || status() === 'connected') return
+    }
+  }
+
+  const startContainers = async () => {
+    const containers = props.containers
+    if (!containers || starting()) return
+    batch(() => {
+      setStarting(true)
+      setStartError(null)
+    })
+    try {
+      await containers.start()
+    } catch (e) {
+      return setStartError(messageOf(e))
+    } finally {
+      setStarting(false)
+    }
+    await connectOnceUp()
   }
 
   const loadScratch = async () => {
@@ -297,7 +354,16 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string; proj
   onCleanup(props.api.on('database:schema-changed', (payload: DatabaseSchemaChanged) => {
     if (payload.worktreeId === props.worktreeId && status() === 'connected') void loadTables().catch((e: unknown) => setError(messageOf(e)))
   }))
+  const retryOnFocus = () => {
+    if (status() === 'failed') void connect()
+  }
+  window.addEventListener('focus', retryOnFocus)
+  onCleanup(() => window.removeEventListener('focus', retryOnFocus))
+  createEffect(on(() => props.containers?.running ?? 0, (running, before) => {
+    if (before !== undefined && running > before && status() === 'failed') void connectOnceUp()
+  }))
   onCleanup(() => {
+    disposed = true
     connection++
     selection++
     void props.api.post(`${base}/disconnect`).catch(() => {})
@@ -333,61 +399,78 @@ export function DatabaseView(props: { api: DatabaseApi; worktreeId: string; proj
       <Show when={generating()}>
         <GenerateSqlDialog queries={savedQueries()} generate={generate} onClose={() => setGenerating(false)} />
       </Show>
-      <div class="database-console">
-        <Show when={scratch()} fallback={<Show when={scratchError()}>{(message) => <div class="database-alert"><Alert>{message()}</Alert></div>}</Show>}>
-          {(editor) => (
-            <>
-              <CodeEditor document={editor()} label="SQL query" extensions={editorExtensions} />
-              <Show when={editor().error()}>{(message) => <div class="database-console-error" role="alert">{`Couldn't save the query: ${message()}`}</div>}</Show>
-            </>
-          )}
-        </Show>
-      </div>
-      <div class="database-body">
-        <div class="database-list">
-          <Show when={status() === 'connected'}>
-            <TableList tables={tables()} selected={selected()} onOpen={(table) => void openTable(table)} />
-          </Show>
-        </div>
-        <div class="database-detail">
-          <Show when={error()}>{(message) => <div class="database-alert"><Alert>{message()}</Alert></div>}</Show>
-          <Show when={result()} fallback={<Show when={!error()}><EmptyState icon="database" title="Choose a table, or run a query" /></Show>}>
-            {(page) => (
+      <Show
+        when={status() === 'connected' || !failure()}
+        fallback={
+          <NotConnected
+            failure={failure()!}
+            retrying={status() === 'connecting'}
+            stoppedContainers={(props.containers?.stopped ?? 0) > 0}
+            starting={starting()}
+            startError={startError()}
+            onRetry={() => void connect()}
+            onStartContainers={() => void startContainers()}
+            onOpenSettings={props.onOpenSettings}
+            onAskClaude={props.onAskClaude}
+          />
+        }
+      >
+        <div class="database-console">
+          <Show when={scratch()} fallback={<Show when={scratchError()}>{(message) => <div class="database-alert"><Alert>{message()}</Alert></div>}</Show>}>
+            {(editor) => (
               <>
-                <div class="database-footer">
-                  <span>{page().footer}</span>
-                  <span class="spacer" />
-                  <Show when={hasKey()}>
-                    <Button variant="quiet" icon="plus" disabled={busy()} onClick={() => batch(() => { setActive(null); setInserting(true) })}>Add row</Button>
-                  </Show>
-                </div>
-                <div class="database-result">
-                  <ResultGrid columns={page().columns} rows={page().rows} active={active()} onSelect={(index) => batch(() => { setInserting(false); setActive(index) })} />
-                  <Show when={inserting() && source()}>
-                    {(from) => (
-                      <RowDetail insert table={from().table} columns={page().columns} meta={from().columns} row={[]} busy={busy()} onClose={() => setInserting(false)} onInsert={(values) => void insert(values)} />
-                    )}
-                  </Show>
-                  <Show when={!inserting() && activeRow()} keyed>
-                    {(row) => (
-                      <RowDetail
-                        table={source()?.table ?? null}
-                        columns={page().columns}
-                        meta={source()?.columns ?? []}
-                        row={row}
-                        busy={busy()}
-                        onClose={() => setActive(null)}
-                        onSave={(edits) => void save(row, edits)}
-                        onDelete={() => void remove(row)}
-                      />
-                    )}
-                  </Show>
-                </div>
+                <CodeEditor document={editor()} label="SQL query" extensions={editorExtensions} />
+                <Show when={editor().error()}>{(message) => <div class="database-console-error" role="alert">{`Couldn't save the query: ${message()}`}</div>}</Show>
               </>
             )}
           </Show>
         </div>
-      </div>
+        <div class="database-body">
+          <div class="database-list">
+            <Show when={status() === 'connected'}>
+              <TableList tables={tables()} selected={selected()} onOpen={(table) => void openTable(table)} />
+            </Show>
+          </div>
+          <div class="database-detail">
+            <Show when={error()}>{(message) => <div class="database-alert"><Alert>{message()}</Alert></div>}</Show>
+            <Show when={result()} fallback={<Show when={!error()}><EmptyState icon="database" title="Choose a table, or run a query" /></Show>}>
+              {(page) => (
+                <>
+                  <div class="database-footer">
+                    <span>{page().footer}</span>
+                    <span class="spacer" />
+                    <Show when={hasKey()}>
+                      <Button variant="quiet" icon="plus" disabled={busy()} onClick={() => batch(() => { setActive(null); setInserting(true) })}>Add row</Button>
+                    </Show>
+                  </div>
+                  <div class="database-result">
+                    <ResultGrid columns={page().columns} rows={page().rows} active={active()} onSelect={(index) => batch(() => { setInserting(false); setActive(index) })} />
+                    <Show when={inserting() && source()}>
+                      {(from) => (
+                        <RowDetail insert table={from().table} columns={page().columns} meta={from().columns} row={[]} busy={busy()} onClose={() => setInserting(false)} onInsert={(values) => void insert(values)} />
+                      )}
+                    </Show>
+                    <Show when={!inserting() && activeRow()} keyed>
+                      {(row) => (
+                        <RowDetail
+                          table={source()?.table ?? null}
+                          columns={page().columns}
+                          meta={source()?.columns ?? []}
+                          row={row}
+                          busy={busy()}
+                          onClose={() => setActive(null)}
+                          onSave={(edits) => void save(row, edits)}
+                          onDelete={() => void remove(row)}
+                        />
+                      )}
+                    </Show>
+                  </div>
+                </>
+              )}
+            </Show>
+          </div>
+        </div>
+      </Show>
     </div>
   )
 }

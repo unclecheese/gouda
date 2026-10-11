@@ -102,9 +102,9 @@ export function Shell() {
         {(project) => (
           <ProjectSettingsDialog
             project={project()}
-            onClose={() => app.setUi('projectSettingsId', null)}
+            onClose={() => app.setUi({ projectSettingsId: null, projectSettingsSection: null })}
             devServer={(register) => <DevServerSettings api={app.api} projectId={project().id} register={register} />}
-            database={(register) => <DatabaseSettings api={app.api} projectId={project().id} register={register} />}
+            database={(register) => <DatabaseSettings api={app.api} projectId={project().id} register={register} focus={app.ui.projectSettingsSection === 'database'} />}
           />
         )}
       </Show>

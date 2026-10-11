@@ -5,7 +5,7 @@ import { isSafeBranchName } from '@gouda/core/command/ref-safety.ts'
 import { conflictKind, conflictMarkers, conflictSides, type ConflictFacts, type ConflictKind, type ConflictSides, type NamedCommit } from '@gouda/core/conflicts.ts'
 import { buildPatch, diffLines, isChange, type PatchRefusal } from '@gouda/core/diff-lines.ts'
 import { exec } from '@gouda/server/exec.ts'
-import { operationIn, remoteFailure } from '@gouda/server/git.ts'
+import { NO_EXT_TRANSPORT, operationIn, remoteFailure } from '@gouda/server/git.ts'
 import { badRequest, conflict, HttpError } from '@gouda/server/http.ts'
 import type { GitOperation } from '@gouda/protocol/domain.ts'
 import type {
@@ -444,10 +444,10 @@ export class GitChanges {
     return (await this.#git(root, ['rev-parse', 'HEAD'])).stdout.trim()
   }
 
-  /** Brings origin's branches up to date. */
-  async fetch(root: string): Promise<void> {
-    if ((await this.#git(root, ['remote', 'get-url', 'origin'], { ok: null })).code !== 0) throw new GitFailure('no_remote')
-    await this.#git(root, ['fetch', '--quiet', 'origin'], { network: true })
+  /** Brings `remote`'s branches up to date. */
+  async fetch(root: string, remote = 'origin'): Promise<void> {
+    if (!(await this.#hasRemote(root, remote))) throw new GitFailure('no_remote')
+    await this.#git(root, ['fetch', '--quiet', remote], { network: true })
   }
 
   /**
@@ -466,13 +466,14 @@ export class GitChanges {
     else await this.#git(root, ['merge', '--ff-only', '--quiet', theirs])
   }
 
-  /** Rebases onto origin's copy of `base` after fetching it, or onto the local one when there's no origin, stopping at the first conflict. */
-  async rebaseOn(root: string, base: string): Promise<void> {
+  /** Rebases onto `remote`'s copy of `base` after fetching it, or onto the local one when there's no such remote, stopping at the first conflict. */
+  async rebaseOn(root: string, base: string, remote = 'origin'): Promise<void> {
     await this.#refuseOperation(root)
     await this.#refuseDirty(root, 'rebase')
-    const remote = (await this.#git(root, ['remote', 'get-url', 'origin'], { ok: null })).code === 0
-    if (remote) await this.fetch(root)
-    const onto = remote && (await this.#exists(root, `refs/remotes/origin/${base}`)) ? `refs/remotes/origin/${base}` : `refs/heads/${base}`
+    const fetched = await this.#hasRemote(root, remote)
+    if (fetched) await this.fetch(root, remote)
+    const theirs = `refs/remotes/${remote}/${base}`
+    const onto = fetched && (await this.#exists(root, theirs)) ? theirs : `refs/heads/${base}`
     if (!(await this.#exists(root, onto))) throw new GitFailure('git_failed', `There's no ${base} branch to rebase onto.`)
     await this.#rebase(root, onto)
   }
@@ -688,8 +689,12 @@ export class GitChanges {
   }
 
   /** Runs git, failing with a `GitFailure` on a timeout or an exit code outside `ok`. */
+  async #hasRemote(root: string, remote: string): Promise<boolean> {
+    return (await this.#git(root, ['remote', 'get-url', remote], { ok: null })).code === 0
+  }
+
   async #git(root: string, args: string[], options: GitOptions = {}) {
-    return this.#checked(args, options, await exec('git', args, { cwd: root, env: this.#env, timeoutMs: this.#timeoutOf(options), input: options.input }))
+    return this.#checked(args, options, await exec('git', options.network ? [...NO_EXT_TRANSPORT, ...args] : args, { cwd: root, env: this.#env, timeoutMs: this.#timeoutOf(options), input: options.input }))
   }
 
   /** Runs git like `#git`, keeping its output as bytes. */
