@@ -25,6 +25,7 @@ import { Terminal } from './Terminal.tsx'
 import { Workflows, WorkflowsCommands, WorkflowsTool } from './Workflows.tsx'
 import { CreatePullDialog } from '@gouda/plugin-github/client/CreatePullDialog.tsx'
 import { GitHubSettings } from '@gouda/plugin-github/client/GitHubSettings.tsx'
+import { ServicesSettings } from '@gouda/plugin-sources/client/ServicesSettings.tsx'
 import { DockerStatus } from '@gouda/plugin-docker/client/DockerStatus.tsx'
 import { DatabaseSettings } from '@gouda/plugin-database/client/DatabaseSettings.tsx'
 import { DevServerSettings } from '@gouda/plugin-terminal/client/DevServerSettings.tsx'
@@ -123,6 +124,7 @@ export function Shell() {
       <Show when={app.ui.settingsOpen}>
         <SettingsDialog
           github={() => <GitHubSettings api={app.api} onOpen={(url) => void openExternal(url).catch(app.fail)} onError={app.fail} />}
+          services={() => <ServicesSettings api={app.api} onError={app.fail} />}
           docker={() => <DockerStatus api={app.api} />}
         />
       </Show>
