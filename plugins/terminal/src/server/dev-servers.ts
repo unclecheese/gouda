@@ -118,6 +118,7 @@ export class DevServers {
   async stop(worktreeId: string): Promise<DevServerStatus> {
     const entry = this.#entries.get(worktreeId)
     if (!entry) return stopped(worktreeId)
+    if (entry.status.state === 'stopped' && !entry.starting) return entry.status
     entry.generation++
     const terminalId = entry.status.terminalId
     const stopping = (async () => {
