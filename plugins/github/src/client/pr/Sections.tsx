@@ -35,7 +35,7 @@ export function Sections(props: { pull: Pull; onOpen(url: string): void }) {
           <Checks pull={props.pull} onOpen={props.onOpen} />
         </Fold>
       </Show>
-      <Fold title="Reviewers" count={props.pull.detail()?.requestedReviewers.length ?? 0}>
+      <Fold title="Reviewers" count={(props.pull.detail()?.requestedReviewers.length ?? 0) + (props.pull.detail()?.requestedTeams.length ?? 0)}>
         <Reviewers pull={props.pull} />
       </Fold>
       <Fold title="Files" count={props.pull.files().length}>

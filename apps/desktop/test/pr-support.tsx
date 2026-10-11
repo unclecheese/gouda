@@ -48,6 +48,7 @@ export function mountShell(routes: Record<string, unknown> = {}, options: { tool
     '/v1/github/account': { connected: false },
     [PR_PATH]: pullDetail(),
     [`${PR_PATH}/files`]: { files: [], completeness: { kind: 'complete' } },
+    [`${PR_PATH}/pending-comments`]: [],
     ...routes,
   })
   render(() => (

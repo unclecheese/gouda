@@ -277,6 +277,47 @@
 .pr-textarea::placeholder {
   color: var(--faint);
 }
+.pr-review {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pr-pending {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.pr-pending-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pr-pending-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 11.5px;
+}
+.pr-pending-row .pr-link {
+  flex: none;
+}
+.pr-pending-row .pr-pending-body {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-2);
+}
+.pr-pending-body {
+  white-space: pre-wrap;
+}
+.pr-thread[data-pending] {
+  border-style: dashed;
+}
 .pr-composer-row {
   display: flex;
   align-items: center;
