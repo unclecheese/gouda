@@ -142,7 +142,7 @@ export function ChangesView(props: BranchSwitching & {
     }
   }
   // Sends `body` to `route`, and when `hold` holds the refusal, asks again before sending it with `force`.
-  const send = (hold: BusyHold, verb: string, route: string, body: object = {}, done?: () => void) => {
+  const send = (hold: BusyHold, verb: string, route: string, body?: object, done?: () => void) => {
     hold.clear()
     const post = (force: boolean): Promise<void> =>
       act(async () => {
