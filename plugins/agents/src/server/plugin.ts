@@ -71,6 +71,8 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
         askTool: (title, rawInput, caller) => tools.ask(title, rawInput, caller),
       })
       started = runtime
+      // A workflow step's session goes unlisted: its run is listed instead.
+      ctx.onQuitConcerns(() => ({ sessions: runtime.list().filter((s) => (s.state === 'running' || s.state === 'needs_input') && !s.origin).map((s) => s.title) }))
       ctx.onArchive((worktree) => runtime.stopWorktree(worktree.id))
       ctx.onDelete((worktree) => runtime.deleteWorktree(worktree.id))
       ctx.onClose(async () => {
