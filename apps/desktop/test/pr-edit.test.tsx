@@ -77,6 +77,23 @@ test('a description being written outlives a remount', async () => {
   expect(descriptionBox().value).toBe('Half written')
 })
 
+test('a description draft keeps the body it began from, so GitHub changing it meanwhile still asks Keep mine or Use theirs', async () => {
+  await openPr({ [PR_PATH]: pullDetail({ pull: { body: 'Old.', bodyHtml: '<p>Old.</p>' } }) })
+  fireEvent.click(within(section('Description')!).getByLabelText('Edit description'))
+  fireEvent.input(descriptionBox(), { target: { value: 'Mine.' } })
+  cleanup()
+
+  const fake = await openPr({
+    [PR_PATH]: pullDetail({ pull: { body: 'Theirs.', bodyHtml: '<p>Theirs.</p>' } }),
+    [`PATCH ${PR_PATH}`]: edited({ body: 'Theirs.' }),
+  })
+  fireEvent.click(within(section('Description')!).getByRole('button', { name: 'Save' }))
+
+  const alert = await within(section('Description')!).findByRole('alert')
+  expect(alert.textContent).toContain('Theirs.')
+  expect(patches(fake)).toEqual([{ body: 'Mine.', base: { body: 'Old.' } }])
+})
+
 test('a title changed on GitHub meanwhile asks Keep mine or Use theirs, and Keep mine saves over theirs', async () => {
   const fake = await openPr({ [`PATCH ${PR_PATH}`]: edited({ title: 'Theirs' }) })
   fireEvent.click(screen.getByRole('button', { name: 'Add widgets' }))

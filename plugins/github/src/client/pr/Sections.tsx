@@ -9,7 +9,7 @@ import { Labels, Reviewers } from './People.tsx'
 import { ThreadSnippet } from './Threads.tsx'
 import { checksDot, checksSummary, conversationEntries, hasRenderableBody } from './model.ts'
 import { HtmlBody, htmlText } from './HtmlBody.tsx'
-import { createDraft } from './lazy.ts'
+import { createDraft, createKept } from './lazy.ts'
 import type { Pull } from './state.ts'
 
 /** The folds under the overview. A section with nothing to say is left out. */
@@ -45,7 +45,8 @@ export function Sections(props: { pull: Pull; onOpen(url: string): void }) {
 
 /** The description as GitHub renders it, rewritten as Markdown in a text box kept across remounts. */
 function Description(props: { pull: Pull; onOpen(url: string): void }) {
-  const edit = createTextEdit(props.pull, 'body', createDraft(`pr-description:${props.pull.repo}/${props.pull.number}`))
+  const key = `${props.pull.repo}/${props.pull.number}`
+  const edit = createTextEdit(props.pull, 'body', createDraft(`pr-description:${key}`), createKept(`pr-description-base:${key}`))
   const html = () => props.pull.pull()?.bodyHtml ?? null
   const described = () => hasRenderableBody(html())
   return (

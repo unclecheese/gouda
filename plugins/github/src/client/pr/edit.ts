@@ -6,24 +6,30 @@ import type { Pull } from './state.ts'
 /**
  * One of a pull request's text fields, edited in place. A save sends the value the edit began from,
  * and when GitHub's value has moved on since, `theirs` holds it until the user takes theirs or saves
- * theirs over. `text` holds what's typed, so a draft helper can keep it across remounts; an edit with
- * text left over from one opens again.
+ * theirs over. `text` holds what's typed and `base` the value it began from, so a draft helper can keep
+ * both across remounts; an edit with text left over from one opens again.
  */
-export function createTextEdit(pull: Pull, field: keyof PullText, text: [Accessor<string>, (value: string) => void]) {
+export function createTextEdit(
+  pull: Pull,
+  field: keyof PullText,
+  text: [Accessor<string>, (value: string) => void],
+  base: [Accessor<string | null | undefined>, (value: string | null | undefined) => void] = createSignal<string | null | undefined>(),
+) {
   const [value, setValue] = text
+  const [began, setBegan] = base
   const current = () => pull.pull()?.[field] ?? null
   const [editing, setEditing] = createSignal(value() !== '')
   const [theirs, setTheirs] = createSignal<{ value: string | null } | null>(null)
   const [saving, setSaving] = createSignal(false)
-  let began: string | null | undefined
+  if (!editing()) setBegan(undefined)
 
   const close = () => {
     setEditing(false)
     setTheirs(null)
     setValue('')
-    began = undefined
+    setBegan(undefined)
   }
-  const save = async (from = began === undefined ? current() : began) => {
+  const save = async (from = began() ?? null) => {
     if (saving() || (field === 'title' && !value().trim())) return
     if (value() === (from ?? '')) return close()
     setSaving(true)
@@ -47,8 +53,8 @@ export function createTextEdit(pull: Pull, field: keyof PullText, text: [Accesso
     saving,
     theirs,
     start: () => {
-      began = current()
-      if (!editing() || !value()) setValue(began ?? '')
+      if (began() === undefined) setBegan(current())
+      if (!editing() || !value()) setValue(began() ?? '')
       setEditing(true)
     },
     save: () => save(),
