@@ -1,15 +1,18 @@
+import type { AgentTool } from '@gouda/plugin-agents/server/tools.ts'
+import type { WorkflowRunChanged } from '@gouda/plugin-workflows/contract.ts'
 import type { WorkflowsPlugin } from '@gouda/plugin-workflows/server/plugin.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { DevServerConfigured, DevServerLogs, DevServerSettings, DevServerStatus } from '../contract.ts'
+import { devServerTools } from './agent-tools.ts'
 import { DevServerStore, patchDevServerSettings } from './dev-server-store.ts'
 import { DevServers } from './dev-servers.ts'
 import { Terminals } from './terminals.ts'
-import { commandStep, type CommandStepServices } from './workflow-steps.ts'
+import { commandStep, devServerStep, type CommandStepServices, type DevServerStepServices } from './workflow-steps.ts'
 
 export type TerminalPluginOptions = {
   /** Overrides the login shell, for tests. */
   shell?: string
-  /** Where `terminal:command` is offered as a workflow step. */
+  /** Where `terminal:command` and `terminal:dev-server` are offered as workflow steps. */
   workflows?: Pick<WorkflowsPlugin, 'register'>
   /** How long a stopping dev server gets after SIGTERM before SIGKILL, for tests. */
   stopGraceMs?: number
@@ -20,6 +23,10 @@ export type TerminalPlugin = ServerPlugin & {
   terminals(): Terminals | null
   /** Each worktree's dev server; null until init. */
   devServers(): DevServers | null
+  /** Offers this plugin's step kinds on `workflows`, for a service that makes the workflows plugin after this one. */
+  offerSteps(workflows: Pick<WorkflowsPlugin, 'register'>): void
+  /** Claude's `dev_server` tool. */
+  agentTools: AgentTool[]
 }
 
 const USER = { by: { kind: 'user' } } as const
@@ -28,11 +35,18 @@ export function terminalPlugin(options: TerminalPluginOptions = {}): TerminalPlu
   let shared: Terminals | null = null
   let servers: DevServers | null = null
   let stepServices: CommandStepServices | null = null
-  options.workflows?.register('terminal:command', commandStep(() => stepServices))
+  let devServerServices: DevServerStepServices | null = null
+  const offerSteps = (workflows: Pick<WorkflowsPlugin, 'register'>) => {
+    workflows.register('terminal:command', commandStep(() => stepServices))
+    workflows.register('terminal:dev-server', devServerStep(() => devServerServices))
+  }
+  if (options.workflows) offerSteps(options.workflows)
   return {
     id: 'terminal',
     terminals: () => shared,
     devServers: () => servers,
+    offerSteps,
+    agentTools: devServerTools(() => servers),
     init(ctx) {
       stepServices = { worktrees: ctx.worktrees, env: ctx.env }
       const store = new DevServerStore(ctx.dataDir)
@@ -40,6 +54,10 @@ export function terminalPlugin(options: TerminalPluginOptions = {}): TerminalPlu
       const devServers = new DevServers({ terminals, store, worktrees: ctx.worktrees, events: ctx.events, graceMs: options.stopGraceMs })
       shared = terminals
       servers = devServers
+      devServerServices = { devServers, events: ctx.events }
+      const stopHearingRuns = ctx.events.subscribe((channel, payload) => {
+        if (channel === 'workflows:run-changed') devServers.runChanged(payload as WorkflowRunChanged)
+      })
       ctx.onArchive(async (worktree) => {
         await devServers.stop(worktree.id)
         terminals.closeWorktree(worktree.id)
@@ -53,6 +71,7 @@ export function terminalPlugin(options: TerminalPluginOptions = {}): TerminalPlu
       ctx.onClose(() => store.close())
       ctx.onClose(() => terminals.shutdown())
       ctx.onClose(() => devServers.close())
+      ctx.onClose(stopHearingRuns)
 
       let configured = JSON.stringify(store.configured())
       const publishConfigured = () => {
