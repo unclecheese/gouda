@@ -5,7 +5,7 @@ import { GitFailure, type GitFailureCode } from './git-changes.ts'
 
 const STDERR_LIMIT = 400
 
-const MESSAGES: Record<Exclude<GitFailureCode, 'git_failed' | 'timeout' | 'rebase_dirty' | 'operation_in_progress'>, string> = {
+const MESSAGES: Record<Exclude<GitFailureCode, 'git_failed' | 'timeout' | 'rebase_dirty' | 'operation_in_progress' | 'conflict_markers'>, string> = {
   pull_not_fast_forward: "This branch and origin's copy of it have both moved on, so it can't fast-forward. Use Pull with rebase.",
   pull_conflict: 'Pulling would overwrite uncommitted changes. Commit or discard them, then pull again.',
   rebase_conflict: 'Some files are still conflicted. Resolve them and mark them resolved, then continue.',
@@ -20,12 +20,18 @@ const MESSAGES: Record<Exclude<GitFailureCode, 'git_failed' | 'timeout' | 'rebas
   branch_in_use: 'That branch is checked out in another worktree.',
   branch_exists: 'A branch with that name already exists.',
   conflicts_unresolved: 'Resolve the conflicted files first.',
+  not_conflicted: 'That file isn’t conflicted.',
+  no_stage: 'Only one side has this file, so there’s nothing to merge. Keep a side instead.',
   ...REMOTE_MESSAGES,
 }
 
 function message(failure: GitFailure): string {
   if (failure.code === 'git_failed') return failure.stderr.trim().slice(0, STDERR_LIMIT)
   if (failure.code === 'rebase_dirty') return `Commit or discard your changes first, then ${failure.detail.next ?? 'rebase'}.`
+  if (failure.code === 'conflict_markers') {
+    const count = failure.detail.markers ?? 0
+    return `${failure.detail.path} still has ${count} conflict marker${count === 1 ? '' : 's'}.`
+  }
   if (failure.code === 'operation_in_progress') return operationInProgress(failure.detail.operation ?? 'rebase')
   if (failure.code === 'timeout') {
     return failure.network ? "The remote didn't answer in time. Check your connection and git credentials, then try again." : "Git didn't finish in time, so it was stopped."
