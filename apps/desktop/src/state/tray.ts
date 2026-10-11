@@ -53,7 +53,7 @@ export function throttle(fn: () => void, ms: number): { (): void; cancel(): void
  * Keeps the menu-bar menu up to date: pushes what's working, the next schedule and the pause state into Rust
  * whenever they change, about once a second at most, and pauses every project when the menu's switch asks.
  */
-export function TrayStatus() {
+export function TraySync() {
   const app = useApp()
   const [summary, setSummary] = createSignal<WorkflowsSummary | null>(null)
   // The answer to the request made last wins, so one that was slow to come back can't undo a newer one.

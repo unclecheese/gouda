@@ -5,10 +5,11 @@ import { Button, EmptyState, Spinner } from '@gouda/ui/kit.tsx'
 import { useService } from './api/service.tsx'
 import { AppProvider, useApp } from './state/app.tsx'
 import { Shell } from './shell/Shell.tsx'
+import { inTauri } from './state/dialogs.ts'
 import { findInFiles } from './state/editor.ts'
 import { runCommand } from './state/commands.ts'
 import { shortcutCommand, shortcutOf, type Shortcut } from './state/shortcuts.ts'
-import { TrayStatus } from './state/tray.ts'
+import { TraySync } from './state/tray.ts'
 
 export function App() {
   const service = useService()
@@ -33,7 +34,7 @@ export function App() {
       {(api) => (
         <AppProvider api={api}>
           <Shortcuts />
-          <Show when={'__TAURI_INTERNALS__' in window}><TrayStatus /></Show>
+          <Show when={inTauri()}><TraySync /></Show>
           <Shell />
         </AppProvider>
       )}
@@ -60,7 +61,7 @@ function Shortcuts() {
   let unlisten: (() => void) | undefined
   let disposed = false
   onMount(() => {
-    if (!('__TAURI_INTERNALS__' in window)) return window.addEventListener('keydown', onKey)
+    if (!inTauri()) return window.addEventListener('keydown', onKey)
     void listen<Shortcut>('menu', (event) => run(event.payload)).then((off) => (disposed ? off() : (unlisten = off)))
   })
   onCleanup(() => {

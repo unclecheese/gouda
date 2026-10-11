@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { Project, Session, Worktree } from '@gouda/protocol/domain.ts'
 import type { WorkflowsSummary } from '@gouda/plugin-workflows/contract.ts'
 import { AppProvider } from '../src/state/app.tsx'
-import { nextLine, statusLine, throttle, TrayStatus } from '../src/state/tray.ts'
+import { nextLine, statusLine, throttle, TraySync } from '../src/state/tray.ts'
 import { fakeApi } from './fake-api.ts'
 
 const tauri = vi.hoisted(() => ({
@@ -45,7 +45,7 @@ function mount(sessions: Session[], summary: WorkflowsSummary = idle) {
     '/v1/workflow-runs/worktrees': [],
     '/v1/workflows/summary': summary,
   })
-  render(() => <AppProvider api={fake.api}><TrayStatus /></AppProvider>)
+  render(() => <AppProvider api={fake.api}><TraySync /></AppProvider>)
   return fake
 }
 
