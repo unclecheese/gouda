@@ -1,5 +1,6 @@
 import { Show } from 'solid-js'
 import { EmptyState } from '@gouda/ui/kit.tsx'
+import { CheckoutAction } from '@gouda/plugin-github/client/list/CheckoutAction.tsx'
 import { GitHubSection } from '@gouda/plugin-github/client/list/GitHubSection.tsx'
 import { ReviewQueue } from '@gouda/plugin-github/client/list/ReviewQueue.tsx'
 import { useApp, type App } from '../state/app.tsx'
@@ -33,6 +34,18 @@ export function GitHub() {
           selected={app.ui.pullByProject[project.id] ?? null}
           onSelect={(number) => app.setUi('pullByProject', project.id, number)}
           onGoToWorktree={(id) => goToWorktree(app, id)}
+          rowActions={(pull) => (
+            <CheckoutAction
+              api={app.api}
+              projectId={project.id}
+              pull={pull}
+              onCheckedOut={(worktree) => {
+                app.setUi('worktreeByProject', project.id, worktree.id)
+                app.setUi({ tool: 'pr', section: null })
+              }}
+              onFail={(failure) => app.fail(new Error(failure.text))}
+            />
+          )}
           onReconnect={() => app.setUi('settingsOpen', true)}
           onOpen={(url) => void openExternal(url).catch(app.fail)}
           onOpenInEditor={(path, line, from) => openInEditor(app, { path, line }, from)}

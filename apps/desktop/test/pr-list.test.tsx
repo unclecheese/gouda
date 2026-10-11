@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test } from 'vitest'
+import type { Worktree } from '@gouda/protocol/domain.ts'
 import type { ListedPull, PullListPage } from '@gouda/plugin-github/contract.ts'
 import { coded, mountShell } from './pr-support.tsx'
 
@@ -156,4 +157,46 @@ test('the sidebar Reviews segment lists pull requests waiting on my review and o
   fireEvent.click(within(queue).getAllByRole('listitem')[0]!.querySelector('button[aria-label="Go to worktree"]')!)
   await waitFor(() => expect(document.querySelector('.main-title')?.textContent).toContain('lonely'))
   expect(fake.calls.filter((c) => c.path === `${LIST}?state=open&filter=review`)).toHaveLength(1)
+})
+
+const CHECKOUT = `${LIST}/8/checkout`
+
+test('a row with no worktree offers Check out in a new worktree, which takes you to the worktree it makes; a fork’s says why it is view only', async () => {
+  const fake = mountShell({
+    [`${LIST}?state=open&filter=all`]: page([listed(7, { worktreeId: 'feature' }), listed(8, { title: 'Review me' }), listed(9, { title: 'From a fork', fork: true })]),
+  })
+  const made: Worktree = {
+    id: 'pr-8', projectId: 'p1', name: 'branch-8', branch: 'branch-8', path: '/code/branch-8', isPrimary: false, archivedAt: null, prNumber: 8,
+    provisioning: { status: 'running', log: '' }, origin: { kind: 'pull', number: 8 }, order: 1, createdAt: 0,
+  }
+  fake.routes[`POST ${CHECKOUT}`] = () => {
+    fake.routes['/v1/worktrees'] = [...(fake.routes['/v1/worktrees'] as Worktree[]), made]
+    fake.emit('worktrees:changed', {})
+    return made
+  }
+  await openGitHub()
+  await waitFor(() => expect(rows()).toHaveLength(3))
+  const checkout = (row: HTMLElement) => within(row).queryByRole('button', { name: 'Check out in a new worktree' })
+  const [linked, own, fork] = rows()
+  expect(checkout(linked!)).toBeNull()
+  expect(checkout(fork!)).toBeNull()
+  expect(within(fork!).getByText('Fork').title).toBe("This comes from a fork, so Gouda can only show it here: origin can't push to the fork's branch.")
+
+  fireEvent.click(checkout(own!)!)
+  await waitFor(() => expect(document.querySelector('.main-title')?.textContent).toContain('branch-8'))
+  expect(fake.calls.filter((c) => c.method === 'POST').map((c) => c.path)).toEqual([CHECKOUT])
+  expect(screen.queryByRole('list', { name: 'Pull requests' })).toBeNull()
+})
+
+test('a checkout that fails says why and leaves the list where it was', async () => {
+  const fake = mountShell({
+    [`${LIST}?state=open&filter=all`]: page([listed(8)]),
+    [`POST ${CHECKOUT}`]: coded('fetch_failed', 409, "Couldn't fetch branch-8 from origin."),
+  })
+  await openGitHub()
+  await waitFor(() => expect(rows()).toHaveLength(1))
+  fireEvent.click(within(rows()[0]!).getByRole('button', { name: 'Check out in a new worktree' }))
+  expect(await screen.findByText("Couldn't fetch branch-8 from origin.")).toBeTruthy()
+  expect(fake.calls.filter((c) => c.method === 'POST')).toHaveLength(1)
+  expect(within(rows()[0]!).getByRole('button', { name: 'Check out in a new worktree' }).hasAttribute('disabled')).toBe(false)
 })
