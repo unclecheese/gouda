@@ -17,6 +17,18 @@ pnpm typecheck
 
 `GOUDA_DATA_DIR` overrides the data folder (`~/Library/Application Support/Gouda`).
 
+## Letting Claude use a browser
+
+Gouda's Claude sessions load your own MCP servers, from your user and project config, beside Gouda's. To let Claude open a worktree's dev server in a browser, add one once:
+
+```sh
+claude mcp add --scope user playwright -- npx @playwright/mcp@latest
+# or
+claude mcp add --scope user chrome-devtools -- npx chrome-devtools-mcp@latest
+```
+
+Claude gets the server's URL from its `dev_server` tool, or from a workflow's Dev server step.
+
 ## Layout
 
 ```

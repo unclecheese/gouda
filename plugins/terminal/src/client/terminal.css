@@ -68,3 +68,19 @@
   white-space: pre-wrap;
   user-select: text;
 }
+
+.dev-server-pill {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.dev-server-pill:hover .strong {
+  color: var(--ink);
+}

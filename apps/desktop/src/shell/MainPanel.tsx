@@ -1,6 +1,6 @@
 import { createSignal, Match, Show, Switch, type JSX } from 'solid-js'
 import { openExternal } from '../state/dialogs.ts'
-import { Button, ComingSoon, ContextMenu, EmptyState, Icon, Pill, PillAction, PillSegment } from '@gouda/ui/kit.tsx'
+import { Button, ComingSoon, ContextMenu, EmptyState, Icon } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
 import { shownTool } from './ToolsRail.tsx'
 import { Provisioning } from '../views/Provisioning.tsx'
@@ -20,6 +20,7 @@ export type MainSlots = {
   dockerTool: () => JSX.Element
   database: () => JSX.Element
   devServer: () => JSX.Element
+  devServerPill: () => JSX.Element
   workflows: () => JSX.Element
   workflowsTool: () => JSX.Element
   usage: () => JSX.Element
@@ -82,14 +83,9 @@ export function MainPanel(props: MainSlots) {
                   )}
                 </Show>
                 <div class="main-header-right">
-                  <Pill title="Dev server (coming soon)">
-                    <PillSegment>
-                      <span class="dev-dot" />
-                      <span class="muted">dev</span>
-                      <span class="strong">stopped</span>
-                    </PillSegment>
-                    <PillAction icon="refresh" title="Restart (coming soon)" disabled />
-                  </Pill>
+                  <Show when={app.devServer(worktree().projectId) && worktree().archivedAt == null && !worktree().provisioning}>
+                    {props.devServerPill()}
+                  </Show>
                   {props.usage()}
                 </div>
               </div>

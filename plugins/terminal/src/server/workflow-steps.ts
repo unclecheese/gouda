@@ -1,9 +1,12 @@
-// `terminal:command`, the step kind this plugin adds to workflows. It runs a captured child process
-// rather than a PTY: a clean stdout can't be read back out of a terminal, and nobody may be watching.
+// The step kinds this plugin adds to workflows. `terminal:command` runs a captured child process rather
+// than a PTY: a clean stdout can't be read back out of a terminal, and nobody may be watching.
 import { cancelledOutcome, type StepKindContribution, type StepValidator } from '@gouda/plugin-workflows/contract.ts'
 import { scrubbedEnv } from '@gouda/server/child-env.ts'
+import type { EventBus } from '@gouda/server/events.ts'
 import { runShell } from '@gouda/server/exec.ts'
 import type { WorktreeStore } from '@gouda/server/worktrees.ts'
+import type { DevServerStatus } from '../contract.ts'
+import type { DevServers } from './dev-servers.ts'
 
 export const COMMAND_TIMEOUT_MS = 120_000
 export const MIN_COMMAND_TIMEOUT_MS = 1_000
@@ -106,6 +109,76 @@ export function commandStep(services: () => CommandStepServices | null): StepKin
         return { status: 'failed', error: `The command exited ${result.code}${tail ? `: ${tail}` : '.'}`, ...data }
       }
       return { status: 'done', ...data, handoff: result.stdout.trim() || undefined }
+    },
+  }
+}
+
+const DEV_SERVER_OUTPUT_SCHEMA = {
+  type: 'object',
+  properties: { url: { type: 'string' }, port: { type: 'integer' } },
+  required: ['url', 'port'],
+}
+
+export type DevServerStepServices = { devServers: DevServers; events: EventBus }
+
+/** What a step says as the server comes up. */
+const progressOf = (status: DevServerStatus): string | null => {
+  if (status.state === 'starting') return status.url ? `Waiting for ${status.url} to answer…` : `Starting the dev server on port ${status.port}…`
+  if (status.state === 'ready') return `Ready at ${status.url}`
+  return null
+}
+
+/**
+ * `terminal:dev-server`: makes sure the step's worktree's dev server is up, and hands on its URL. Asking again finds
+ * it running, so a step picked back up after a restart, or retried, just reads it. `services` is null until the
+ * plugin inits.
+ */
+export function devServerStep(services: () => DevServerStepServices | null): StepKindContribution {
+  return {
+    describe: {
+      label: 'Dev server',
+      description: "Make sure the worktree's dev server is up, and hand its URL to the next step.",
+      icon: 'server',
+      fields: [
+        { id: 'path', label: 'Path', type: 'text', placeholder: '/admin', hint: 'Added to the URL handed on, to point the next step at one page.' },
+      ],
+      output: {
+        description: 'The URL the server answers on, with the path, and its port. It stops when the run finishes or is cancelled, and stays up when the run fails, so a retry finds it.',
+        schema: DEV_SERVER_OUTPUT_SCHEMA,
+      },
+    },
+    handler: async (ctx) => {
+      const ready = services()
+      if (!ready) return { status: 'failed', error: 'The terminal plugin has not started.' }
+      const { devServers, events } = ready
+      const say = (text: string) => ctx.emit({ at: Date.now(), event: { type: 'progress', text } })
+      const now = devServers.status(ctx.worktreeId)
+      if (now.state === 'ready') say(`The dev server is already running at ${now.url}`)
+      let said: string | null = null
+      const stopListening = events.subscribe((channel, payload) => {
+        const status = payload as DevServerStatus
+        if (channel !== 'dev-server:changed' || status.worktreeId !== ctx.worktreeId) return
+        const text = progressOf(status)
+        if (text && text !== said) say((said = text))
+      })
+      let aborted!: () => void
+      const abort = new Promise<null>((resolve) => (aborted = () => resolve(null)))
+      ctx.signal.addEventListener('abort', aborted, { once: true })
+      let status: DevServerStatus | null
+      try {
+        status = await Promise.race([devServers.ensure(ctx.worktreeId, { by: { kind: 'run', runId: ctx.run.id } }), abort])
+      } catch (error) {
+        return { status: 'failed', error: error instanceof Error ? error.message : String(error) }
+      } finally {
+        stopListening()
+        ctx.signal.removeEventListener('abort', aborted)
+      }
+      if (!status || ctx.signal.aborted) return cancelledOutcome
+      if (status.state !== 'ready' || !status.url || status.port == null) return { status: 'failed', error: status.error ?? "The dev server didn't start." }
+      const config = (ctx.def.with ?? {}) as { path?: unknown }
+      const path = typeof config.path === 'string' ? config.path.trim() : ''
+      const url = path ? status.url.replace(/\/$/, '') + (path.startsWith('/') ? path : `/${path}`) : status.url
+      return { status: 'done', structured: { url, port: status.port }, handoff: url }
     },
   }
 }
