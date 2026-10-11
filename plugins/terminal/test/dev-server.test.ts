@@ -227,6 +227,20 @@ test('at most six run at once: a seventh stops the least recently used one nobod
   expect(await states()).toEqual(['ready', 'ready', 'stopped', 'ready', 'ready', 'ready', 'ready'])
 })
 
+test('a server stopped while it waits for room at the cap stays stopped', async () => {
+  const { svc, project, worktree } = await setup({ command: serve('--slow-stop=1000') })
+  const trees = [worktree]
+  for (let i = 1; i < 7; i++) trees.push(await createWorktree(svc, project, { name: `w${i}` }))
+  for (const tree of trees.slice(0, 6)) await start(svc, tree)
+
+  const seventh = svc.post(`/v1/worktrees/${trees[6]!.id}/dev-server/start`)
+  await new Promise((r) => setTimeout(r, 300))
+  expect(await stop(svc, trees[6]!)).toMatchObject({ state: 'stopped' })
+
+  expect((await seventh).body).toMatchObject({ state: 'stopped', terminalId: null })
+  expect(await status(svc, trees[6]!)).toMatchObject({ state: 'stopped', terminalId: null })
+})
+
 test('a project without a command refuses to start one', async () => {
   const { svc, worktree } = await setup()
 

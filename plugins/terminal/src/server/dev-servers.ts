@@ -227,10 +227,11 @@ export class DevServers {
     if (worktree.archivedAt != null || worktree.provisioning) throw conflict('worktree_unavailable', 'That worktree is archived or still being created.')
     const settings = store.settings(worktree.projectId)
     if (!settings.command.trim()) throw conflict('no_dev_server', 'This project has no dev server command. Set one in Project settings.')
-    await this.#makeRoom(worktreeId)
-    entry.by = by
     const generation = ++entry.generation
     const current = () => entry.generation === generation
+    await this.#makeRoom(worktreeId)
+    if (!current()) return entry.status
+    entry.by = by
     const leftover = entry.status.terminalId
     if (leftover) await this.#release(leftover)
     const allocated = await pickPort(worktreeId, store.port(worktreeId), store.heldPorts(worktreeId), this.#deps.isFree ?? portIsFree)
