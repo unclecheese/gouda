@@ -3,6 +3,7 @@ import type { Worktree } from '@gouda/protocol/domain.ts'
 import { createWorktree } from '@gouda/server/test/helpers.ts'
 import { bootWithAgents, callTool, newSession } from '@gouda/plugin-agents/test/support.ts'
 import { githubPlugin } from '../src/server/plugin.ts'
+import { textVersion } from '../src/server/writes.ts'
 import { connectGitHub, widgetsProject, type StubGitHub } from './support.ts'
 import { stubDetail, stubGitHub, type StubContext, type StubDetail, type StubPull, type StubThread } from './stub-github.ts'
 
@@ -99,6 +100,8 @@ test('the overview has title, number, URL, state, branches, author, review decis
     'Branch: main into trunk',
     'Author: octocat',
     'Review decision: changes requested',
+    'Merge state: clean',
+    `Edit version: ${textVersion({ title: 'Add widgets', body: 'Adds #3 & **tidies** up.\r\n\r\nThen more.' })}`,
     '',
     'Adds #3 & **tidies** up.\n\nThen more.',
   ].join('\n'))
@@ -116,6 +119,8 @@ test('the overview reads GitHub afresh, and says when there is no description or
     'State: merged',
     'Branch: main into main',
     'Author: octocat',
+    'Merge state: clean',
+    `Edit version: ${textVersion({ title: 'Add widgets', body: null })}`,
     '',
     'No description.',
   ].join('\n'))

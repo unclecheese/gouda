@@ -128,7 +128,7 @@ export function pullRoutes(ctx: ServiceContext, pulls: PullService, writes: Pull
   })
   app.post(`${base}/labels`, async (c) => {
     const name = await text(c, 'name')
-    return c.json(await writes.addLabel(pullOf(c), name))
+    return c.json(await writes.addLabels(pullOf(c), [name]))
   })
   app.delete(`${base}/labels/:name`, async (c) => c.json(await writes.removeLabel(pullOf(c), c.req.param('name'))))
 

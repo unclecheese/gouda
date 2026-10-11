@@ -24,7 +24,7 @@ const ownerAndName = (repo: string) => {
 export class MergeSettingsCache {
   readonly #pulls: PullService
   readonly #now: () => number
-  readonly #held = new Map<string, { at: number; settings: Promise<MergeSettings> }>()
+  readonly #held = new Map<string, { at: number; settings: Promise<MergeSettings>; read?: MergeSettings }>()
 
   constructor(pulls: PullService, now: () => number) {
     this.#pulls = pulls
@@ -35,9 +35,16 @@ export class MergeSettingsCache {
     const held = this.#held.get(repo)
     if (held && this.#now() - held.at < SETTINGS_TTL_MS) return held.settings
     const settings = this.#read(repo)
-    this.#held.set(repo, { at: this.#now(), settings })
-    settings.catch(() => this.#held.delete(repo))
+    const entry: { at: number; settings: Promise<MergeSettings>; read?: MergeSettings } = { at: this.#now(), settings }
+    this.#held.set(repo, entry)
+    settings.then((read) => (entry.read = read), () => this.#held.delete(repo))
     return settings
+  }
+
+  /** The repo's settings when they're held and still fresh, without asking GitHub. */
+  held(repo: string): MergeSettings | null {
+    const held = this.#held.get(repo)
+    return held?.read && this.#now() - held.at < SETTINGS_TTL_MS ? held.read : null
   }
 
   async #read(repo: string): Promise<MergeSettings> {
