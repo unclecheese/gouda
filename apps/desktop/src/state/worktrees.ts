@@ -1,7 +1,8 @@
 import { createSignal } from 'solid-js'
-import type { Worktree } from '@gouda/protocol/domain.ts'
+import type { GitStatus, Worktree } from '@gouda/protocol/domain.ts'
 import { dockerArchiveConcern, type ArchiveConcern } from '@gouda/plugin-docker/client/archive.ts'
 import { forgetWorktree } from '@gouda/plugin-docker/client/view-state.ts'
+import type { ResolveWay } from '@gouda/plugin-github/client/pr/ResolveInWorktree.tsx'
 import type { ContextMenuItem } from '@gouda/ui/kit.tsx'
 import { ApiError } from '../api/client.ts'
 import type { App } from './app.tsx'
@@ -31,6 +32,15 @@ export async function archiveWorktree(app: App, worktree: Worktree): Promise<voi
     const ok = await confirmAction(`${error.message} Archiving deletes them.`, { title: `Archive ${worktree.name}?`, okLabel: 'Archive anyway', danger: true })
     if (ok) await app.api.post(`/v1/worktrees/${worktree.id}/archive`, { ...request, force: true }).then(() => forgetWorktree(worktree.id), app.fail)
   }
+}
+
+/** Rebases `worktree` on `base` or merges `base` into it, then shows its Changes, where a conflict that stopped it waits. */
+export async function resolveInWorktree(app: App, worktree: Worktree, way: ResolveWay, base: string, force: boolean): Promise<void> {
+  const res = await app.api.post<{ status?: GitStatus } | null>(`/v1/worktrees/${worktree.id}/changes/${way}`, force ? { base, force } : { base })
+  app.setUi('projectId', worktree.projectId)
+  app.setUi('worktreeByProject', worktree.projectId, worktree.id)
+  app.setUi({ tool: 'changes', section: null })
+  if (!res?.status?.operation) app.notify('info', way === 'rebase' ? `Rebased on ${base}.` : `Merged ${base} in.`)
 }
 
 export async function restoreWorktree(app: App, worktree: Worktree): Promise<void> {
