@@ -9,6 +9,9 @@
   min-height: 0;
   display: flex;
 }
+.changes-body[hidden] {
+  display: none;
+}
 .changes-bar {
   border-bottom: 1px solid var(--stroke-soft);
 }
@@ -432,4 +435,109 @@
 .diff-line[data-current] .diff-match {
   background: var(--warn);
   color: var(--on-accent);
+}
+.history {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.history-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px 0 24px;
+}
+.history-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 14px;
+  font-size: 12px;
+}
+.history-row:hover {
+  background: var(--surface-low);
+}
+.history-sha {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--faint);
+}
+.history-subject {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.history-on-base .history-subject {
+  color: var(--ink-2);
+}
+.history-ref {
+  flex: none;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 6px;
+  border-radius: 9px;
+  font-size: 10.5px;
+  line-height: 17px;
+  border: 1px solid var(--stroke);
+  color: var(--accent);
+}
+.history-ref[data-kind='remote'] {
+  color: var(--muted);
+}
+.history-ref[data-kind='tag'] {
+  color: var(--warn-ink);
+}
+.history-unpushed {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--warn-ink);
+  white-space: nowrap;
+}
+.history-author {
+  margin-left: auto;
+  flex: none;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.history-age {
+  flex: none;
+  width: 56px;
+  text-align: right;
+  font-size: 11px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+.history-divider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px 4px;
+  font-size: 10.5px;
+  color: var(--faint);
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+.history-divider::before,
+.history-divider::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--stroke-soft);
+}
+.history-divider::before {
+  flex: none;
+  width: 12px;
+}
+.history-more {
+  display: flex;
+  justify-content: center;
+  padding: 10px;
 }

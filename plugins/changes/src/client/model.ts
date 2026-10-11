@@ -100,3 +100,12 @@ export function expandGap(gap: DiffGap, text: string): DiffLine[] {
   for (let n = gap.from; n <= last; n++) lines.push({ kind: 'context', old: gap.oldFrom + (n - gap.from), new: n, text: all[n - 1]! })
   return lines
 }
+
+export type RefKind = 'branch' | 'remote' | 'tag'
+
+/** A full ref name as history shows it: `main`, `origin/main` or a tag's name. */
+export function refLabel(ref: string): { name: string; kind: RefKind } {
+  if (ref.startsWith('refs/heads/')) return { name: ref.slice(11), kind: 'branch' }
+  if (ref.startsWith('refs/remotes/')) return { name: ref.slice(13), kind: 'remote' }
+  return { name: ref.replace(/^refs\/tags\//, ''), kind: 'tag' }
+}

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { ChangedFile } from '../contract/changes.ts'
-import { diffLines, expandGap, firstChangedLine, sections, splitPath, statusLetter, withGaps } from './model.ts'
+import { diffLines, expandGap, firstChangedLine, refLabel, sections, splitPath, statusLetter, withGaps } from './model.ts'
 
 const file = (path: string, staged: ChangedFile['staged'], unstaged: ChangedFile['unstaged']): ChangedFile => ({ path, staged, unstaged, additions: 0, deletions: 0 })
 
@@ -69,4 +69,10 @@ test('the first changed line is the first added line, or where the first deletio
   expect(firstChangedLine(diffLines(['@@ -3,3 +3,2 @@', ' three', '-four', ' five', '@@ -9 +8,2 @@', '+eight'].join('\n')))).toBe(4)
   expect(firstChangedLine(diffLines(['@@ -1,2 +0,0 @@', '-one', '-two'].join('\n')))).toBe(1)
   expect(firstChangedLine(diffLines(''))).toBeUndefined()
+})
+
+test('refs read as branch, origin branch and tag names', () => {
+  expect(refLabel('refs/heads/feature/x')).toEqual({ name: 'feature/x', kind: 'branch' })
+  expect(refLabel('refs/remotes/origin/main')).toEqual({ name: 'origin/main', kind: 'remote' })
+  expect(refLabel('refs/tags/v1.2')).toEqual({ name: 'v1.2', kind: 'tag' })
 })
