@@ -344,6 +344,22 @@
   margin-left: auto;
   align-self: center;
 }
+.diff-line-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  align-self: center;
+}
+.diff-line-actions .g-button {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 500;
+}
+.diff-line-actions + .g-icon-button {
+  margin-left: 0;
+}
 .diff-side {
   color: var(--faint);
   font-size: 10.5px;
@@ -441,6 +457,26 @@
   border-bottom: 1px solid var(--stroke-soft);
   font-size: 11.5px;
   color: var(--warn);
+}
+.diff-select {
+  width: 20px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.diff-select input {
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.diff-line:hover .diff-select input,
+.diff-select input:checked,
+.diff-select input:focus-visible {
+  opacity: 1;
+}
+.diff-line[data-picked] {
+  box-shadow: inset 2px 0 var(--accent);
 }
 .diff-gutter {
   width: 20px;

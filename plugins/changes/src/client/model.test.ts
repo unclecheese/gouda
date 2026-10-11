@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import { diffLines } from '@gouda/core/diff-lines.ts'
 import type { ChangedFile } from '../contract/changes.ts'
-import { expandGap, firstChangedLine, refLabel, sections, splitPath, statusLetter, withGaps } from './model.ts'
+import { expandGap, firstChangedLine, pickLines, refLabel, sections, splitPath, statusLetter, withGaps } from './model.ts'
 
 const file = (path: string, staged: ChangedFile['staged'], unstaged: ChangedFile['unstaged']): ChangedFile => ({ path, staged, unstaged, additions: 0, deletions: 0 })
 
@@ -49,4 +49,13 @@ test('refs read as branch, origin branch and tag names', () => {
   expect(refLabel('refs/heads/feature/x')).toEqual({ name: 'feature/x', kind: 'branch' })
   expect(refLabel('refs/remotes/origin/main')).toEqual({ name: 'origin/main', kind: 'remote' })
   expect(refLabel('refs/tags/v1.2')).toEqual({ name: 'v1.2', kind: 'tag' })
+})
+
+test('picking a line ticks or unticks it, and a range sets every added or removed line between to the same', () => {
+  // Rows: 0 hunk, 1 context, 2 -two, 3 +2, 4 hunk, 5 context, 6 -nine, 7 +9.
+  const rows = diffLines('@@ -1,2 +1,2 @@\n one\n-two\n+2\n@@ -8,2 +8,2 @@\n eight\n-nine\n+9\n')
+  expect([...pickLines(rows, new Set(), 3, true)]).toEqual([3])
+  expect([...pickLines(rows, new Set([3, 6]), 3, false)]).toEqual([6])
+  expect([...pickLines(rows, new Set(), 7, true, 2)].sort()).toEqual([2, 3, 6, 7])
+  expect([...pickLines(rows, new Set([2, 3, 6, 7]), 3, false, 7)]).toEqual([2])
 })

@@ -69,6 +69,22 @@ export function expandGap(gap: DiffGap, text: string): DiffLine[] {
   return lines
 }
 
+/**
+ * The rows picked once row `index` is ticked (`on`) or unticked. With an `anchor`, every added or removed row from the
+ * anchor to `index` goes the same way.
+ */
+export function pickLines(rows: DiffRow[], picked: ReadonlySet<number>, index: number, on: boolean, anchor?: number): Set<number> {
+  const next = new Set(picked)
+  const [from, to] = anchor == null ? [index, index] : [Math.min(anchor, index), Math.max(anchor, index)]
+  for (let i = from; i <= to; i++) {
+    const kind = rows[i]?.kind
+    if (kind !== 'add' && kind !== 'del') continue
+    if (on) next.add(i)
+    else next.delete(i)
+  }
+  return next
+}
+
 export type RefKind = 'branch' | 'remote' | 'tag'
 
 /** A full ref name as history shows it: `main`, `origin/main` or a tag's name. */

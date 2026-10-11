@@ -10,7 +10,7 @@ import { CommitBox, type CommitRequest } from './CommitBox.tsx'
 import { DiffLines } from './DiffLines.tsx'
 import { diffLines } from '@gouda/core/diff-lines.ts'
 import { HistoryView } from './HistoryView.tsx'
-import { sections, splitPath, statusLetter, type Entry, type Side } from './model.ts'
+import { pickLines, sections, splitPath, statusLetter, type Entry, type Side } from './model.ts'
 import { OpenInEditorButton, type OpenInEditor } from './OpenInEditor.tsx'
 import { OperationBanner } from './OperationBanner.tsx'
 import './changes.css'
@@ -332,6 +332,19 @@ function DiffView(props: {
 }) {
   const lines = createMemo(() => diffLines(props.diff?.diff ?? ''))
   const deleted = () => props.status === 'deleted'
+  const [picked, setPicked] = createSignal<ReadonlySet<number>>(new Set())
+  // Where a shift-click's range starts: the last line ticked or unticked without shift.
+  let anchor: number | undefined
+  createEffect(on(() => props.diff, () => {
+    setPicked(new Set<number>())
+    anchor = undefined
+  }))
+  const onPick = (index: number, ticked: boolean, range: boolean) => {
+    setPicked(pickLines(lines(), picked(), index, ticked, range ? anchor : undefined))
+    if (!range || anchor == null) anchor = index
+  }
+  const pickedRows = () => [...picked()].sort((a, b) => a - b)
+  const count = () => `${picked().size} line${picked().size === 1 ? '' : 's'}`
   const changeRows = (hunk: number) => {
     const rows: number[] = []
     for (let i = hunk + 1; i < lines().length && lines()[i]!.kind !== 'hunk'; i++) {
@@ -356,13 +369,30 @@ function DiffView(props: {
       <div class="diff-head">
         <span class="diff-path">{props.path}</span>
         <span class="diff-side">{props.side === 'staged' ? 'staged' : 'working tree'}</span>
+        <Show when={picked().size}>
+          <span class="diff-line-actions">
+            <Button variant="quiet" disabled={props.busy} onClick={() => props.onLines(props.side === 'staged' ? 'unstage' : 'stage', pickedRows())}>
+              {`${props.side === 'staged' ? 'Unstage' : 'Stage'} ${count()}`}
+            </Button>
+            <Show when={props.discardable}>
+              <ConfirmButton variant="quiet" confirmLabel={`Discard ${count()}?`} disabled={props.busy} onConfirm={() => props.onLines('discard', pickedRows())}>
+                {`Discard ${count()}`}
+              </ConfirmButton>
+            </Show>
+          </span>
+        </Show>
         <OpenInEditorButton rows={lines()} deleted={deleted()} onOpen={props.onOpen} />
       </div>
       <Show when={props.notice}>{(text) => <div class="diff-notice" role="status">{text()}</div>}</Show>
       <Show when={props.diff != null} fallback={<div class="changes-loading"><Spinner /></div>}>
         <Show when={lines().length} fallback={<div class="diff-empty">No textual changes.</div>}>
           <div class="diff-body">
-            <DiffLines rows={lines()} onOpen={deleted() ? undefined : props.onOpen} hunkAction={props.diff?.lineControls ? hunkAction : undefined} />
+            <DiffLines
+              rows={lines()}
+              onOpen={deleted() ? undefined : props.onOpen}
+              hunkAction={props.diff?.lineControls ? hunkAction : undefined}
+              selection={props.diff?.lineControls ? { picked: picked(), onPick } : undefined}
+            />
           </div>
         </Show>
       </Show>
