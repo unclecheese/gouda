@@ -8,7 +8,7 @@ export type PullScope = { api: GitHubApi; repo: string; number: number }
 
 const ALL_METHODS: MergeMethod[] = ['merge', 'squash', 'rebase']
 /** How often a pull whose mergeability GitHub is still working out is read again. */
-export const UNKNOWN_REPOLL_MS = 3_000
+const UNKNOWN_REPOLL_MS = 3_000
 
 /** One pull request as the tool reads it: the detail, re-read on `pr-synced` and window focus, and every action's outcome. */
 export function createPull(scope: PullScope) {
