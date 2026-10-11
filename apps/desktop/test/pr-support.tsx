@@ -16,7 +16,7 @@ export function pullDetail(extra: { pull?: Partial<NonNullable<PullDetail['pull'
   const { pull, ...rest } = extra
   return {
     pull: {
-      number: 7, title: 'Add widgets', body: null, state: 'open', draft: false, author: 'octocat', headSha: 'abc123', headRef: 'feature', baseRef: 'main',
+      number: 7, title: 'Add widgets', body: null, bodyHtml: null, lastEditedAt: null, state: 'open', draft: false, author: 'octocat', headSha: 'abc123', headRef: 'feature', baseRef: 'main',
       updatedAt: Date.now() - 3 * 3_600_000, mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN', reviewDecision: null, autoMergeEnabled: false, ...pull,
     },
     labels: [], reviews: [], requestedReviewers: [], comments: [], commits: [], checks: [], threads: [],
