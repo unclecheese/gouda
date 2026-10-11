@@ -91,6 +91,11 @@
   color: var(--ink-2);
   white-space: nowrap;
 }
+.changes-operation-note {
+  padding: 0 14px 8px 35px;
+  font-size: 11px;
+  color: var(--warn-ink);
+}
 .changes-operation-actions {
   margin-left: auto;
   display: flex;

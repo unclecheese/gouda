@@ -92,18 +92,20 @@ export type Session = {
 export const startedByPerson = (session: Session): boolean => !session.origin
 
 /** A git operation that stopped partway and waits to be continued or aborted. */
-export type GitOperation = 'rebase' | 'merge'
+export type GitOperation = 'rebase' | 'merge' | 'cherry-pick' | 'revert'
 
 /** How each operation reads: as a title, "Rebase in progress", and as a tag, "rebasing". */
 export const GIT_OPERATION_LABELS: Record<GitOperation, { title: string; tag: string }> = {
   rebase: { title: 'Rebase in progress', tag: 'rebasing' },
   merge: { title: 'Merge in progress', tag: 'merging' },
+  'cherry-pick': { title: 'Cherry-pick in progress', tag: 'cherry-picking' },
+  revert: { title: 'Revert in progress', tag: 'reverting' },
 }
 
 /** Why nothing else can change the branch while `operation` is stopped partway. */
 export const operationInProgress = (operation: GitOperation): string => `A ${operation} is in progress. Continue or abort it first.`
 
-/** Why a worktree can't switch branches, or null when it can. `operation` is the rebase or merge in progress there. */
+/** Why a worktree can't switch branches, or null when it can. `operation` is the operation in progress there. */
 export function switchBlocked(worktree: Pick<Worktree, 'origin'>, operation: GitOperation | null | undefined): string | null {
   if (!followsCheckout(worktree)) return WORKTREE_OWNED
   return operation ? operationInProgress(operation) : null

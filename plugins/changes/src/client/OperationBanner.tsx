@@ -8,24 +8,27 @@ import { splitPath } from './model.ts'
 type Verb = 'continue' | 'skip' | 'abort'
 
 /**
- * A rebase or merge that stopped partway: the files still conflicted, each opening in the editor, Continue once
- * none are, Skip for a commit the resolution left empty, and Abort to go back to where it started.
+ * An operation that stopped partway: the files still conflicted, each opening in the editor, Continue once none are,
+ * Skip for a commit the resolution left empty, and Abort to go back to where it started. With no operation, as a
+ * stash that conflicted leaves them, it's only the files to resolve.
  */
 export function OperationBanner(props: {
   api: ChangesApi
   worktreeId: string
-  operation: GitOperation
+  operation: GitOperation | null
   /** How many files git counts as conflicted. */
   conflicted: number
   /** The conflicted files' paths. */
   files: string[]
+  /** Whether the conflicts came from popping a stash, which git keeps until they're resolved. */
+  stashKept?: boolean
   onOpen?(path: string): void
   onDone?(): void
 }) {
   const [running, setRunning] = createSignal<Verb | null>(null)
   const [error, setError] = createSignal<string | null>(null)
   const [empty, setEmpty] = createSignal(false)
-  const title = () => GIT_OPERATION_LABELS[props.operation].title
+  const title = () => (props.operation ? GIT_OPERATION_LABELS[props.operation].title : 'Conflicts')
 
   const run = async (verb: Verb) => {
     if (running()) return
@@ -49,27 +52,34 @@ export function OperationBanner(props: {
         <Icon name="alert" size={13} />
         <span class="changes-operation-title">{title()}</span>
         <span class="changes-operation-hint">
-          {props.conflicted ? `${props.conflicted} conflicted` : 'Nothing is conflicted.'}
+          {!props.operation ? 'Resolve them, then mark them resolved' : props.conflicted ? `${props.conflicted} conflicted` : 'Nothing is conflicted.'}
         </span>
-        <div class="changes-operation-actions">
-          <Button
-            variant="filled"
-            title={props.conflicted ? 'Resolve every conflict first.' : `git ${props.operation} --continue`}
-            disabled={running() != null || props.conflicted > 0}
-            onClick={() => void run('continue')}
-          >
-            {running() === 'continue' ? 'Continuing…' : 'Continue'}
-          </Button>
-          <Show when={empty()}>
-            <Button title="git rebase --skip" disabled={running() != null} onClick={() => void run('skip')}>
-              {running() === 'skip' ? 'Skipping…' : 'Skip'}
-            </Button>
-          </Show>
-          <ConfirmButton variant="quiet" confirmLabel={`Abort ${props.operation}?`} title={`git ${props.operation} --abort`} disabled={running() != null} onConfirm={() => void run('abort')}>
-            {running() === 'abort' ? 'Aborting…' : 'Abort'}
-          </ConfirmButton>
-        </div>
+        <Show when={props.operation}>
+          {(operation) => (
+            <div class="changes-operation-actions">
+              <Button
+                variant="filled"
+                title={props.conflicted ? 'Resolve every conflict first.' : `git ${operation()} --continue`}
+                disabled={running() != null || props.conflicted > 0}
+                onClick={() => void run('continue')}
+              >
+                {running() === 'continue' ? 'Continuing…' : 'Continue'}
+              </Button>
+              <Show when={empty()}>
+                <Button title={`git ${operation()} --skip`} disabled={running() != null} onClick={() => void run('skip')}>
+                  {running() === 'skip' ? 'Skipping…' : 'Skip'}
+                </Button>
+              </Show>
+              <ConfirmButton variant="quiet" confirmLabel={`Abort ${operation()}?`} title={`git ${operation()} --abort`} disabled={running() != null} onConfirm={() => void run('abort')}>
+                {running() === 'abort' ? 'Aborting…' : 'Abort'}
+              </ConfirmButton>
+            </div>
+          )}
+        </Show>
       </div>
+      <Show when={!props.operation && props.stashKept}>
+        <div class="changes-operation-note">The stash is kept; drop it once resolved.</div>
+      </Show>
       <Show when={props.files.length}>
         <div class="changes-operation-files">
           <For each={props.files}>

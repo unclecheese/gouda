@@ -23,6 +23,8 @@ export function StashesView(props: {
   onOpenInEditor?: OpenInEditor
   onError(error: unknown): void
   onStash?(event: StashEvent): void
+  /** An apply or pop that left files conflicted, keeping the stash. */
+  onConflicted?(action: 'apply' | 'pop'): void
 }) {
   const [stashes, setStashes] = createSignal<Stash[] | null>(null)
   const [selected, setSelected] = createSignal<string | null>(null)
@@ -77,8 +79,10 @@ export function StashesView(props: {
       setBusy(true)
       try {
         const done = await props.api.post<StashApplied | null>(`${base()}/${sha}/${action}`, force ? { force: true } : undefined)
-        if (done?.conflicted) setNotice('Applied with conflicts. The stash is kept; drop it once resolved.')
-        else props.onStash?.(DONE[action])
+        if (done?.conflicted) {
+          setNotice('Applied with conflicts. The stash is kept; drop it once resolved.')
+          if (action !== 'drop') props.onConflicted?.(action)
+        } else props.onStash?.(DONE[action])
       } catch (error) {
         const verb = action === 'pop' ? 'Pop' : 'Apply'
         if (action === 'drop' || !held.hold(error, verb, () => void send(true))) props.onError(error)
