@@ -45,6 +45,10 @@ export function SettingsDialog(props: { github: () => JSX.Element; docker: () =>
               <input type="checkbox" checked={s().needsInputSound !== false} onChange={(e) => save('needsInputSound', e.currentTarget.checked)} />
               Chime when a session needs you
             </label>
+            <label class="g-check">
+              <input type="checkbox" checked={s().keepAwake !== false} onChange={(e) => save('keepAwake', e.currentTarget.checked)} />
+              Keep the Mac awake while runs are working
+            </label>
             <section style={{ display: 'flex', 'flex-direction': 'column', gap: '10px' }}>
               <Label>Docker</Label>
               {props.docker()}
