@@ -134,3 +134,63 @@ test('a file swapped for a pipe just before it opens is refused rather than wait
     await read
   }
 })
+
+const SENSITIVE = { status: 403, body: { error: 'sensitive_path', message: "Gouda doesn't show files from credential folders like ~/.ssh." } }
+
+test('a key in ~/.ssh is refused directly, by ~/ and through a symlink elsewhere', async () => {
+  const { home, scratch, peek } = await setup()
+  mkdirSync(join(home, '.ssh'))
+  writeFileSync(join(home, '.ssh', 'id_ed25519'), 'PRIVATE KEY')
+  symlinkSync(join(home, '.ssh', 'id_ed25519'), join(scratch, 'harmless.txt'))
+  for (const path of [join(home, '.ssh', 'id_ed25519'), '~/.ssh/id_ed25519', join(scratch, 'harmless.txt')]) {
+    expect(await peek(path), path).toMatchObject(SENSITIVE)
+  }
+})
+
+test('Gouda’s data folder is refused', async () => {
+  const { peek } = await setup()
+  writeFileSync(join(svc.dataDir, 'data.key'), 'KEY')
+  expect(await peek(join(svc.dataDir, 'data.key'))).toMatchObject(SENSITIVE)
+})
+
+test('a .env file is refused outside the worktrees and shown inside one', async () => {
+  const { repo, scratch, peek } = await setup()
+  writeFileSync(join(scratch, '.env'), 'TOKEN=1\n')
+  writeFileSync(join(scratch, '.env.example'), 'TOKEN=\n')
+  writeFileSync(join(repo, '.env'), 'TOKEN=2\n')
+  expect(await peek(join(scratch, '.env'))).toMatchObject(SENSITIVE)
+  expect(await peek(join(scratch, '.env.example'))).toMatchObject({ status: 200, body: { text: 'TOKEN=\n' } })
+  expect(await peek(join(repo, '.env'))).toMatchObject({ status: 200, body: { text: 'TOKEN=2\n' } })
+})
+
+test('home added as a project still refuses its credential folders', async () => {
+  const home = await initRepo()
+  svc = await bootService({ plugins: [editorPlugin()], env: { ...process.env, HOME: home } })
+  mkdirSync(join(home, '.ssh'))
+  writeFileSync(join(home, '.ssh', 'id_rsa'), 'PRIVATE KEY')
+  writeFileSync(join(home, '.ssh', 'qr.png'), 'PNG')
+  writeFileSync(join(home, 'notes.md'), '# hi\n')
+  const project = await addProject(svc, home)
+  const worktree = ((await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[])[0]!
+  const base = `/v1/worktrees/${worktree.id}/editor`
+  expect(await svc.get(`${base}/local-file?path=${encodeURIComponent('~/.ssh/id_rsa')}`)).toMatchObject(SENSITIVE)
+  expect((await svc.get(`${base}/local-file?path=${encodeURIComponent('~/notes.md')}`)).status).toBe(200)
+  expect(await svc.get(`${base}/read?path=.ssh/id_rsa`)).toMatchObject(SENSITIVE)
+  expect(await svc.get(`${base}/image?path=.ssh/qr.png`)).toMatchObject(SENSITIVE)
+  expect(await svc.get(`${base}/working-line?path=.ssh/id_rsa&line=1&from=index`)).toMatchObject(SENSITIVE)
+  expect(await svc.get(`${base}/line-markers?path=.ssh/id_rsa&revision=${'0'.repeat(64)}`)).toMatchObject(SENSITIVE)
+  expect((await svc.get(`${base}/read?path=notes.md`)).status).toBe(200)
+})
+
+test('a file swapped for a link to a key just before it opens is refused', async () => {
+  const { home, scratch, peek } = await setup()
+  mkdirSync(join(home, '.ssh'))
+  writeFileSync(join(home, '.ssh', 'id_ed25519'), 'PRIVATE KEY')
+  const path = join(scratch, 'query.sql')
+  beforeOpen = (opened) => {
+    if (opened !== path) return
+    rmSync(path)
+    symlinkSync(join(home, '.ssh', 'id_ed25519'), path)
+  }
+  expect(await peek(path)).toMatchObject(SENSITIVE)
+})

@@ -57,6 +57,7 @@ export type EditorSaved = { revision: string }
  * - `not_a_file` (422): `local-file` was given a folder, device or socket.
  * - `file_too_large` (422): `local-file` was given a file over `MAX_LOCAL_FILE_BYTES`.
  * - `unreadable` (403): `local-file` isn't allowed to read the file.
+ * - `sensitive_path` (403): the file is in a credential location, such as `~/.ssh` or Gouda's data folder, or is a `.env` or private-key file outside the project's worktrees. `read`, `image`, `line-markers` and `working-line` refuse the credential locations too, for when home itself is a project.
  * - `exists` (409): something is already where a new or renamed file or folder, or a folder on the way to it, would go.
  * - `invalid_name` (400): a name in the path is empty, `.` or `..`, or holds a NUL, or a rename's new name holds a slash.
  * - `protected_path` (403): the path is the worktree itself, or is at or inside a `.git`.
@@ -74,6 +75,7 @@ export type EditorErrorCode =
   | 'not_a_file'
   | 'file_too_large'
   | 'unreadable'
+  | 'sensitive_path'
   | 'exists'
   | 'invalid_name'
   | 'protected_path'
