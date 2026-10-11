@@ -1,10 +1,11 @@
 import { Show } from 'solid-js'
+import { isLive } from '@gouda/protocol/domain.ts'
 import { Button, EmptyState } from '@gouda/ui/kit.tsx'
 import { PullRequestView } from '@gouda/plugin-github/client/pr/PullRequestView.tsx'
 import { openExternal } from '../state/dialogs.ts'
 import { useApp } from '../state/app.tsx'
 import { openInEditor } from '../state/editor.ts'
-import { archiveWorktree } from '../state/worktrees.ts'
+import { archiveWorktree, resolveInWorktree } from '../state/worktrees.ts'
 
 export function PullRequest() {
   const app = useApp()
@@ -39,6 +40,7 @@ export function PullRequest() {
           onReconnect={() => app.setUi('settingsOpen', true)}
           onOpenInEditor={(path, line, from) => openInEditor(app, { path, line }, from)}
           onArchive={t.worktree.archivedAt == null ? () => void archiveWorktree(app, t.worktree) : undefined}
+          onResolve={isLive(t.worktree) ? (way, base, force) => resolveInWorktree(app, t.worktree, way, base, force) : undefined}
         />
       )}
     </Show>

@@ -4,6 +4,7 @@ import type { OpenInEditor } from '@gouda/plugin-changes/client/OpenInEditor.tsx
 import type { GitHubApi } from '../api.ts'
 import { Overview } from './Overview.tsx'
 import { PrDiff } from './PrDiff.tsx'
+import type { ResolveInWorktreeHandler } from './ResolveInWorktree.tsx'
 import { Sections } from './Sections.tsx'
 import { createPull } from './state.ts'
 import { createThreadExtras } from './Threads.tsx'
@@ -32,6 +33,8 @@ export type PullRequestViewProps = {
   onOpenInEditor?: OpenInEditor
   /** Archives the pull request's worktree, offered once it has merged. */
   onArchive?(): void
+  /** Rebases its worktree on the base or merges the base in, offered while it has conflicts. */
+  onResolve?: ResolveInWorktreeHandler
 }
 
 /** The Pull request tool: the overview and sections in a column beside the diff. */
@@ -78,7 +81,7 @@ export function PullRequestView(props: PullRequestViewProps) {
               ref={(el) => requestAnimationFrame(() => (el.scrollTop = scrollMemory.get(memory) ?? 0))}
               onScroll={(e) => scrollMemory.set(memory, e.currentTarget.scrollTop)}
             >
-              <Overview pull={pull} onReconnect={props.onReconnect} onArchive={props.onArchive} />
+              <Overview pull={pull} onReconnect={props.onReconnect} onArchive={props.onArchive} onResolve={props.onResolve} />
               <Sections pull={pull} onOpen={props.onOpen} />
             </div>
           </Show>

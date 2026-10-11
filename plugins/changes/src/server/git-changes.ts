@@ -513,7 +513,7 @@ export class GitChanges {
     if (operation) throw new GitFailure('operation_in_progress', '', false, { operation })
   }
 
-  async #refuseDirty(root: string, next: 'pull' | 'rebase'): Promise<void> {
+  async #refuseDirty(root: string, next: NonNullable<GitFailureDetail['next']>): Promise<void> {
     if ((await this.#git(root, ['status', '--porcelain', '--untracked-files=no'])).stdout.trim()) throw new GitFailure('rebase_dirty', '', false, { next })
   }
 
