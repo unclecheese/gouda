@@ -1,7 +1,7 @@
 import { createTwoFilesPatch } from 'diff'
 import { createMemo, createSignal, For, Match, Show, Switch } from 'solid-js'
 import { DiffLines } from '@gouda/plugin-changes/client/DiffLines.tsx'
-import { diffLines } from '@gouda/plugin-changes/client/model.ts'
+import { diffLines } from '@gouda/core/diff-lines.ts'
 import { Alert, Button, Dialog, Field, Spinner } from '@gouda/ui/kit.tsx'
 import { UsageLine } from '@gouda/ui/usage.tsx'
 import type { WrittenByClaude } from '../../contract.ts'

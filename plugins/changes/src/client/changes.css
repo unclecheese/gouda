@@ -420,6 +420,28 @@
 .diff-gap:hover {
   background: var(--surface-container);
 }
+.diff-hunk-action {
+  position: sticky;
+  right: 0;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 10px;
+  background: var(--surface-low);
+}
+.diff-hunk-action .g-button {
+  height: 20px;
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 500;
+}
+.diff-notice {
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--stroke-soft);
+  font-size: 11.5px;
+  color: var(--warn);
+}
 .diff-gutter {
   width: 20px;
   flex-shrink: 0;

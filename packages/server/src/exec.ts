@@ -1,20 +1,43 @@
 import { execFile, spawn } from 'node:child_process'
 
-export type ExecResult = {
-  stdout: string
+export type ExecResult<Output = string> = {
+  stdout: Output
   stderr: string
   code: number
   /** The command ran past `timeoutMs` and was stopped. */
   timedOut: boolean
 }
 
-export function exec(file: string, args: string[], options: { cwd: string; env?: NodeJS.ProcessEnv; timeoutMs?: number }): Promise<ExecResult> {
+export type ExecOptions = {
+  cwd: string
+  env?: NodeJS.ProcessEnv
+  timeoutMs?: number
+  /** Written to the command's stdin, which is then closed. */
+  input?: string | Buffer
+  /** Keeps stdout as bytes, for output that may not be UTF-8. */
+  raw?: boolean
+}
+
+export function exec(file: string, args: string[], options: ExecOptions & { raw: true }): Promise<ExecResult<Buffer>>
+export function exec(file: string, args: string[], options: ExecOptions & { raw?: false }): Promise<ExecResult>
+export function exec(file: string, args: string[], options: ExecOptions): Promise<ExecResult<string | Buffer>> {
   return new Promise((resolve) => {
-    execFile(file, args, { cwd: options.cwd, env: options.env, timeout: options.timeoutMs ?? 60_000, maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) => {
-      const code = error ? (typeof (error as { code?: unknown }).code === 'number' ? (error as { code: number }).code : 1) : 0
-      const timedOut = error?.killed === true && typeof (error as { code?: unknown }).code !== 'string'
-      resolve({ stdout: String(stdout), stderr: String(stderr) || (error && !stderr ? error.message : ''), code, timedOut })
-    })
+    const child = execFile(
+      file,
+      args,
+      { cwd: options.cwd, env: options.env, timeout: options.timeoutMs ?? 60_000, maxBuffer: 64 * 1024 * 1024, encoding: 'buffer' },
+      (error, stdout, stderr) => {
+        const code = error ? (typeof (error as { code?: unknown }).code === 'number' ? (error as { code: number }).code : 1) : 0
+        const timedOut = error?.killed === true && typeof (error as { code?: unknown }).code !== 'string'
+        const err = stderr.toString()
+        resolve({ stdout: options.raw ? stdout : stdout.toString(), stderr: err || (error && !err ? error.message : ''), code, timedOut })
+      },
+    )
+    if (options.input != null) {
+      // A command that exits without reading all of it closes the pipe, which isn't the caller's failure.
+      child.stdin?.on('error', () => {})
+      child.stdin?.end(options.input)
+    }
   })
 }
 
