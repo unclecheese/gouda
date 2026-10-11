@@ -77,8 +77,6 @@ export type DevServersDeps = {
   events: EventBus
   graceMs?: number
   isFree?: (port: number) => Promise<boolean>
-  /** How many may run at once. */
-  max?: number
 }
 
 /**
@@ -293,7 +291,7 @@ export class DevServers {
    * has open, and refuses when every one is in use. Counted before any wait, so starts at the same moment queue up.
    */
   async #makeRoom(worktreeId: string): Promise<void> {
-    const max = this.#deps.max ?? MAX_DEV_SERVERS
+    const max = MAX_DEV_SERVERS
     const live = [...this.#entries.entries()].filter(([id, entry]) =>
       id !== worktreeId && !entry.stopping && (entry.starting || entry.status.state === 'starting' || entry.status.state === 'ready'))
     if (live.length < max) return
