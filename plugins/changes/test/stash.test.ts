@@ -1,4 +1,6 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { chmod, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import type { Worktree } from '@gouda/protocol/domain.ts'
@@ -113,6 +115,45 @@ test('apply, pop and drop act on the stash named by its SHA after another worktr
   expect(gone.status).toBe(409)
   expect(gone.body).toMatchObject({ error: 'stash_gone' })
   expect((await act(worktree.id, b, 'drop')).body).toMatchObject({ error: 'stash_gone' })
+})
+
+/**
+ * A git on PATH that, once `shift` names a worktree, stashes a file there straight after the next `git stash list`,
+ * so the indices move between finding a stash and acting on it, as a terminal's `git stash` would.
+ */
+async function shiftingGit() {
+  const dir = await mkdtemp(join(tmpdir(), 'gouda-git-'))
+  const flag = join(dir, 'shift')
+  const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
+  await writeFile(
+    join(dir, 'git'),
+    `#!/bin/sh\n"${real}" "$@"; code=$?\nif [ "$1 $2" = "stash list" ] && [ -f "${flag}" ]; then at=$(cat "${flag}"); rm "${flag}"; echo $$ > "$at/shifted.txt"; "${real}" -C "$at" stash push -q -u -m shifted; fi\nexit $code\n`,
+  )
+  await chmod(join(dir, 'git'), 0o755)
+  return { env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', PATH: `${dir}:${process.env.PATH}` }, shift: (path: string) => writeFile(flag, path) }
+}
+
+test('drop and pop still act on the stash named by its SHA when a terminal stashes in another worktree mid-way', async () => {
+  const shifting = await shiftingGit()
+  svc = await bootService({ plugins: [changesPlugin()], env: shifting.env })
+  const repo = await initRepo()
+  const project = await addProject(svc, repo)
+  const worktree = ((await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[])[0]!
+  const other = await createWorktree(svc, project, { name: 'feature', base: 'main' })
+  for (const name of ['a', 'b']) {
+    await writeFile(join(repo, `${name}.txt`), `${name}\n`)
+    await stash(worktree.id, { message: name })
+  }
+  const [b, a] = (await stashes(worktree.id)).map((s) => s.sha)
+
+  await shifting.shift(other.path)
+  expect((await act(worktree.id, b!, 'drop')).status).toBe(204)
+  expect((await stashes(worktree.id)).map((s) => s.message)).toEqual(['shifted', 'a'])
+
+  await shifting.shift(other.path)
+  expect((await act(worktree.id, a!, 'pop')).status).toBe(200)
+  expect(porcelain(repo)).toBe('?? a.txt')
+  expect((await stashes(worktree.id)).map((s) => s.message)).toEqual(['shifted', 'shifted'])
 })
 
 test('apply and pop refuse while the tree has changes, so a stash is never applied over them', async () => {
