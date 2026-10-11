@@ -77,6 +77,13 @@ test('a row shows its short SHA, subject, author, age and refs, and marks unpush
   expect(third.getByText('v1.2').closest('[data-kind]')?.getAttribute('data-kind')).toBe('tag')
 })
 
+test('without an origin no row is marked unpushed', async () => {
+  setup({ [`${base}/log`]: page([commit(1, { pushed: null }), commit(2, { pushed: null })]) })
+  await openHistory()
+  await screen.findByText('Commit 1')
+  expect(screen.queryByText('not pushed')).toBeNull()
+})
+
 test('a divider marks where the default branch begins', async () => {
   setup({ [`${base}/log`]: page([commit(1), commit(2), commit(3, { onBase: true }), commit(4, { onBase: true })]) })
   await openHistory()

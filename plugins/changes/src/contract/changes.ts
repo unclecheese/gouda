@@ -50,8 +50,8 @@ export type LogCommit = {
   at: number
   /** Full names of the local branches, origin branches and tags pointing at it. */
   refs: string[]
-  /** origin's copy of the branch has it. Without one, the commits origin's default branch has count as pushed. */
-  pushed: boolean
+  /** One of origin's branches has it, or null when there's no origin to push to. */
+  pushed: boolean | null
   /** The default branch has it: origin's copy, or the local one without an origin. */
   onBase: boolean
 }

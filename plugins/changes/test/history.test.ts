@@ -94,14 +94,36 @@ test("onBase reads origin's copy of the default branch rather than the local one
   ])
 })
 
-test('without an origin, onBase reads the local default branch', async () => {
+test('without an origin, onBase reads the local default branch and nothing says whether it is pushed', async () => {
   const { repo, worktree } = await setup()
   git(repo, 'checkout', '-q', '-b', 'feature')
   await commit(repo, 'mine.txt')
   expect((await log(worktree.id)).commits.map(({ subject, onBase, pushed }) => ({ subject, onBase, pushed }))).toEqual([
-    { subject: 'Add mine.txt', onBase: false, pushed: false },
-    { subject: 'init', onBase: true, pushed: false },
+    { subject: 'Add mine.txt', onBase: false, pushed: null },
+    { subject: 'init', onBase: true, pushed: null },
   ])
+})
+
+test('a commit any origin branch has counts as pushed, as on a branch cut from a pushed feature branch', async () => {
+  const origin = await bareRepo()
+  const { repo, worktree } = await setup(origin)
+  git(repo, 'push', '-q', 'origin', 'main')
+  git(repo, 'checkout', '-q', '-b', 'feature')
+  await commit(repo, 'one.txt')
+  git(repo, 'push', '-q', 'origin', 'feature')
+  git(repo, 'checkout', '-q', '-b', 'follow-up')
+  await commit(repo, 'two.txt')
+  expect((await log(worktree.id)).commits.map(({ subject, pushed }) => ({ subject, pushed }))).toEqual([
+    { subject: 'Add two.txt', pushed: false },
+    { subject: 'Add one.txt', pushed: true },
+    { subject: 'init', pushed: true },
+  ])
+})
+
+test('an origin that has never been fetched leaves every commit unpushed', async () => {
+  const origin = await bareRepo()
+  const { worktree } = await setup(origin)
+  expect((await log(worktree.id)).commits.map(({ subject, pushed }) => ({ subject, pushed }))).toEqual([{ subject: 'init', pushed: false }])
 })
 
 test('refs name local branches, origin branches and tags, and nothing else', async () => {

@@ -189,21 +189,17 @@ export class GitChanges {
     return { sha: out.slice(0, cut), message: out.slice(cut + 1).trimEnd() }
   }
 
-  /**
-   * A page of history from `head`, or from HEAD when it's left out. `baseRef` is what `onBase` is measured
-   * against, and stands in for origin's copy of the branch when origin has none and it's origin's too.
-   */
+  /** A page of history from `head`, or from HEAD when it's left out. `baseRef` is what `onBase` is measured against. */
   async log(root: string, options: { head?: string; skip: number; limit: number; baseRef: string | null }): Promise<Omit<CommitLog, 'base'>> {
     const head = options.head ? await this.#commit(root, options.head) : (await this.#git(root, ['rev-parse', '--verify', '--quiet', 'HEAD'], { ok: null })).stdout.trim() || null
     if (!head) return { head: null, commits: [], more: false }
     const format = '--format=%H%x1f%P%x1f%an%x1f%at%x1f%D%x1f%s%x1e'
     const args = ['log', '--no-color', format, ...DECORATED, `--skip=${options.skip}`, `--max-count=${options.limit + 1}`, head]
-    const branch = await this.branch(root)
-    const theirs = branch && (await this.#exists(root, `refs/remotes/origin/${branch}`)) ? `refs/remotes/origin/${branch}` : options.baseRef?.startsWith('refs/remotes/origin/') ? options.baseRef : null
+    const hasOrigin = (await this.#git(root, ['remote', 'get-url', 'origin'], { ok: null })).code === 0
     const [out, offBase, unpushed] = await Promise.all([
       this.#git(root, args),
       options.baseRef ? this.#notOn(root, head, options.baseRef) : null,
-      theirs ? this.#notOn(root, head, theirs) : null,
+      hasOrigin ? this.#notOn(root, head, '--remotes=origin') : null,
     ])
     const commits = out.stdout.split('\x1e').map((record) => record.replace(/^\n/, '')).filter(Boolean).map((record): LogCommit => {
       const [sha = '', parents = '', author = '', at = '', refs = '', subject = ''] = record.split('\x1f')
@@ -214,7 +210,7 @@ export class GitChanges {
         author,
         at: Number(at) * 1000,
         refs: decorations(refs),
-        pushed: unpushed ? !unpushed.has(sha) : false,
+        pushed: unpushed ? !unpushed.has(sha) : null,
         onBase: offBase ? !offBase.has(sha) : false,
       }
     })

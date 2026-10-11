@@ -115,7 +115,7 @@ function CommitRow(props: { commit: LogCommit; selected: boolean; onSelect(): vo
       <Show when={props.commit.parents.length > 1}>
         <Badge tone="muted">merge</Badge>
       </Show>
-      <Show when={!props.commit.pushed}>
+      <Show when={props.commit.pushed === false}>
         <span class="history-unpushed" title="origin doesn't have this commit yet">not pushed</span>
       </Show>
       <span class="history-author">{props.commit.author}</span>
