@@ -1,6 +1,6 @@
 import { isSafeBranchName } from '@gouda/core/command/ref-safety.ts'
 import type { Worktree } from '@gouda/protocol/domain.ts'
-import { GitError, remoteFailure } from '@gouda/server/git.ts'
+import { GitError, remoteFailure, type Git } from '@gouda/server/git.ts'
 import { badRequest, conflict } from '@gouda/server/http.ts'
 import { REMOTE_MESSAGES } from '@gouda/server/push.ts'
 import type { CreatePullDeps } from './create-pull.ts'
@@ -32,7 +32,19 @@ export async function checkoutPull(deps: CreatePullDeps, projectId: string, numb
       ? conflict(`fetch_${reason}`, REMOTE_MESSAGES[reason])
       : conflict('fetch_failed', `Couldn't fetch ${branch} from origin. ${error.stderr.trim()}`.trim())
   }
+  await catchUp(ctx.git, project.repoPath, branch, number)
   const worktree = await ctx.worktreeOps.create(project.id, { kind: 'branch', branch }, { origin: { kind: 'pull', number } })
   links.link(worktree.id, pr, 'checkout')
   return ctx.worktrees.get(worktree.id)
+}
+
+/** Brings a local `branch` that's behind origin's fetched copy up to it, refusing one with commits of its own. */
+async function catchUp(git: Git, repoPath: string, branch: string, number: number): Promise<void> {
+  const local = await git.tryRun(repoPath, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])
+  if (local == null) return
+  const fetched = `refs/remotes/origin/${branch}`
+  if ((await git.tryRun(repoPath, ['merge-base', '--is-ancestor', local, fetched])) == null) {
+    throw conflict('branch_diverged', `Your ${branch} branch has commits origin’s doesn’t, so #${number} can’t be checked out over it. Rename or reset it first.`)
+  }
+  await git.run(repoPath, ['update-ref', `refs/heads/${branch}`, fetched, local])
 }

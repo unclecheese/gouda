@@ -66,6 +66,33 @@ test('checking out a pull request fetches its branch into a new worktree, linked
   expect((await env.svc.get('/v1/github/prs')).body[made.id]).toMatchObject({ number: 7 })
 })
 
+test('a local branch of the same name that’s behind origin’s is brought up to it before the worktree is made', async () => {
+  const t = await setup()
+  git(t.repo, 'branch', '-q', 'feature', 'main')
+
+  const res = await t.checkout(7)
+
+  expect(res.status).toBe(201)
+  const worktree = await waitFor(async () => (await t.worktrees()).find((w) => w.id === (res.body as Worktree).id && !w.provisioning))
+  expect(git(worktree.path, 'rev-parse', 'HEAD')).toBe(t.sha)
+  expect(git(t.repo, 'rev-parse', 'feature')).toBe(t.sha)
+})
+
+test('a local branch of the same name with commits of its own is refused, and nothing is made', async () => {
+  const t = await setup()
+  git(t.repo, 'switch', '-q', '-c', 'feature')
+  git(t.repo, 'commit', '-q', '--allow-empty', '-m', 'Mine')
+  const mine = git(t.repo, 'rev-parse', 'HEAD')
+  git(t.repo, 'switch', '-q', 'main')
+
+  const res = await t.checkout(7)
+
+  expect(res.status).toBe(409)
+  expect(res.body).toEqual({ error: 'branch_diverged', message: 'Your feature branch has commits origin’s doesn’t, so #7 can’t be checked out over it. Rename or reset it first.' })
+  expect(await t.worktrees()).toHaveLength(1)
+  expect(git(t.repo, 'rev-parse', 'feature')).toBe(mine)
+})
+
 test('a pull request already checked out is refused, naming its worktree', async () => {
   const t = await setup()
   const made = (await t.checkout(7)).body as Worktree
