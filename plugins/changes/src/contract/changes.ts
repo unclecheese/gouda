@@ -66,3 +66,27 @@ export type CommitLog = {
   /** There are older commits past this page. */
   more: boolean
 }
+
+/** A file a commit changed, against its first parent. */
+export type CommitFileChange = {
+  path: string
+  /** For a rename, where it came from. */
+  from?: string
+  status: Exclude<FileStatus, 'untracked' | 'conflicted'>
+  additions: number
+  deletions: number
+  /** The worktree has the file now, so Open in editor can reach it. */
+  onDisk: boolean
+}
+
+/** A commit's message, author and the files it changed, a merge's against its first parent. */
+export type CommitDetail = {
+  sha: string
+  parents: string[]
+  author: string
+  email: string
+  /** When it was authored, in milliseconds. */
+  at: number
+  message: string
+  files: CommitFileChange[]
+}
