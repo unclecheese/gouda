@@ -83,7 +83,11 @@ export function ServiceProvider(props: ParentProps) {
     unlisteners.push(await listen('quit-requested', async () => {
       const concerns = await client()?.get<QuitConcerns>('/v1/quit-concerns').catch(() => null)
       const message = concerns && quitMessage(concerns)
-      if (message && !(await confirmAction(message, { title: 'Quit Gouda?', okLabel: 'Quit', danger: true }))) return
+      if (message) {
+        // The menu bar's Quit can ask while the window is hidden, and the question needs the window to show on.
+        await invoke('show_window')
+        if (!(await confirmAction(message, { title: 'Quit Gouda?', okLabel: 'Quit', danger: true }))) return
+      }
       await invoke('confirm_quit')
     }))
     unlisteners.push(await listen('service-lost', () => {

@@ -40,11 +40,12 @@ async function quitWith(concerns: QuitConcerns) {
   tauri.listeners.get('quit-requested')!({ payload: null })
 }
 
-test('quitting lists the sessions, runs and schedules it would stop, and quits once confirmed', async () => {
+test('quitting brings the window back and lists the sessions, runs and schedules it would stop, and quits once confirmed', async () => {
   tauri.confirm.mockResolvedValue(true)
   await quitWith({ sessions: ['Fix the header', 'Tidy CSS'], runs: [{ id: 'r1', name: 'Nightly' }], schedules: 3 })
 
   await waitFor(() => expect(tauri.invoke).toHaveBeenCalledWith('confirm_quit'))
+  expect(tauri.invoke.mock.calls.map(([command]) => command)).toEqual(['service_endpoint', 'show_window', 'confirm_quit'])
   const [message, options] = tauri.confirm.mock.calls[0]!
   expect(options).toMatchObject({ title: 'Quit Gouda?', okLabel: 'Quit' })
   expect(message).toContain('2 sessions are still working: Fix the header, Tidy CSS.')
@@ -66,4 +67,5 @@ test('quitting with nothing running and no schedules on goes without asking', as
 
   await waitFor(() => expect(tauri.invoke).toHaveBeenCalledWith('confirm_quit'))
   expect(tauri.confirm).not.toHaveBeenCalled()
+  expect(tauri.invoke).not.toHaveBeenCalledWith('show_window')
 })
