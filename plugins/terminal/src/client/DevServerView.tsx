@@ -1,36 +1,16 @@
-import { createEffect, createSignal, on, onCleanup, Show } from 'solid-js'
-import { Alert, Button, EmptyState, StatusDot, type Tone } from '@gouda/ui/kit.tsx'
-import type { DevServerState, DevServerStatus } from '../contract.ts'
+import { createEffect, createSignal, on, Show } from 'solid-js'
+import { Alert, Button, EmptyState, StatusDot } from '@gouda/ui/kit.tsx'
 import type { TerminalApi } from './api.ts'
+import { DEV_SERVER_LABELS, DEV_SERVER_TONES, devServerStatus } from './dev-server-status.ts'
 import { XtermPane } from './XtermPane.tsx'
 import './terminal.css'
 
-const LABELS: Record<DevServerState, string> = { stopped: 'Stopped', starting: 'Starting…', ready: 'Running', failed: 'Failed', crashed: 'Crashed' }
-const TONES: Record<DevServerState, Tone> = { stopped: 'muted', starting: 'warn', ready: 'ok', failed: 'danger', crashed: 'danger' }
-
 /** A worktree's Dev server tool: its state and URL, start, stop and restart, and its output in a terminal. */
 export function DevServerView(props: { api: TerminalApi; worktreeId: string; onOpen(url: string): void; onError(error: unknown): void }) {
-  const [status, setStatus] = createSignal<DevServerStatus | null>(null)
+  const { status, state, running, act } = devServerStatus(props.api, () => props.worktreeId, (error) => props.onError(error))
   const [showLogs, setShowLogs] = createSignal(false)
-  const path = () => `/v1/worktrees/${props.worktreeId}/dev-server`
+  createEffect(on(() => props.worktreeId, () => setShowLogs(false)))
 
-  createEffect(on(() => props.worktreeId, (worktreeId) => {
-    setStatus(null)
-    setShowLogs(false)
-    props.api.get<DevServerStatus>(path()).then((next) => worktreeId === props.worktreeId && setStatus(next), props.onError)
-  }))
-  onCleanup(props.api.on('dev-server:changed', (next: DevServerStatus) => {
-    if (next.worktreeId === props.worktreeId) setStatus(next)
-  }))
-
-  const act = async (action: 'start' | 'stop' | 'restart' | 'adopt') => {
-    try {
-      const next = await props.api.post<DevServerStatus>(`${path()}/${action}`)
-      if (next?.worktreeId === props.worktreeId) setStatus(next)
-    } catch (error) {
-      props.onError(error)
-    }
-  }
   const open = (url: string) => {
     void act('adopt')
     props.onOpen(url)
@@ -40,15 +20,13 @@ export function DevServerView(props: { api: TerminalApi; worktreeId: string; onO
     setShowLogs(!showLogs())
   }
 
-  const state = () => status()?.state ?? 'stopped'
-  const running = () => state() === 'starting' || state() === 'ready'
   const reason = () => status()?.error?.split('\n\n') ?? []
 
   return (
     <div class="dev-server">
       <div class="dev-server-head">
-        <StatusDot tone={TONES[state()]} title={LABELS[state()]} />
-        <span class="dev-server-state">{LABELS[state()]}</span>
+        <StatusDot tone={DEV_SERVER_TONES[state()]} title={DEV_SERVER_LABELS[state()]} />
+        <span class="dev-server-state">{DEV_SERVER_LABELS[state()]}</span>
         <Show when={status()?.url}>
           {(url) => (
             <a class="dev-server-url" href={url()} onClick={(e) => { e.preventDefault(); open(url()) }}>{url()}</a>

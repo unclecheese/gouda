@@ -11,6 +11,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@gouda/plugin-agents": "workspace:*",
     "@gouda/plugin-workflows": "workspace:*",
     "@gouda/protocol": "workspace:*",
     "@gouda/server": "workspace:*",
@@ -19,7 +20,8 @@
     "@xterm/xterm": "^6.0.0",
     "node-pty": "^1.1.0",
     "solid-js": "catalog:",
-    "ws": "^8.22.0"
+    "ws": "^8.22.0",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@types/ws": "^8.18.2"

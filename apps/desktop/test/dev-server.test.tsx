@@ -81,6 +81,34 @@ test('the Dev server tool shows only for a project with a command', async () => 
   await waitFor(() => expect(tool()).toBeNull())
 })
 
+const pill = () => document.querySelector<HTMLButtonElement>('.dev-server-pill')
+
+test('the header shows the server’s state for a project with a command, opens the Dev server tool, and starts or restarts it', async () => {
+  const fake = mount({ '/v1/dev-server/configured': [], [`POST ${STATUS}/start`]: { ...ready, state: 'starting' } })
+  fireEvent.click(await find(row))
+  await waitFor(() => expect(document.querySelector('.main-title')).toBeTruthy())
+  expect(pill()).toBeNull()
+
+  fake.emit('dev-server:configured', ['p1'])
+  expect((await find(pill)).textContent).toBe('devstopped')
+  fireEvent.click(await screen.findByLabelText('Start'))
+  await waitFor(() => expect(pill()!.textContent).toBe('devstarting…'))
+  expect(posts(fake)).toEqual(['/start'])
+  expect(pill()!.querySelector('.g-status-dot')!.getAttribute('data-tone')).toBe('warn')
+
+  fake.emit('dev-server:changed', ready)
+  await waitFor(() => expect(pill()!.textContent).toBe('devrunning'))
+  expect(document.querySelector('.g-pill')!.getAttribute('title')).toBe('http://127.0.0.1:41234')
+  fireEvent.click(screen.getByLabelText('Restart'))
+  await waitFor(() => expect(posts(fake)).toEqual(['/start', '/restart']))
+
+  fireEvent.click(pill()!)
+  await find(() => document.querySelector('.dev-server-head'))
+  expect(tool()!.getAttribute('aria-pressed')).toBe('true')
+  fake.emit('dev-server:configured', [])
+  await waitFor(() => expect(pill()).toBeNull())
+})
+
 test('a stopped server offers Start, and shows the state and URL as it comes up', async () => {
   const fake = mount({ [`POST ${STATUS}/start`]: { ...stopped, state: 'starting', port: 41234, url: 'http://127.0.0.1:41234', terminalId: 't7' } })
   await openTool(fake)

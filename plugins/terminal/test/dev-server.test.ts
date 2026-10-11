@@ -1,68 +1,21 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { createServer, type Server } from 'node:net'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { afterEach, expect, test } from 'vitest'
+import { createServer } from 'node:net'
+import { expect, test } from 'vitest'
+import WebSocket from 'ws'
 import type { Worktree } from '@gouda/protocol/domain.ts'
-import { addProject, createWorktree, waitFor } from '@gouda/server/test/helpers.ts'
+import { addProject, createWorktree } from '@gouda/server/test/helpers.ts'
 import { initRepo } from '@gouda/server/test/repos.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
 import { DEFAULT_DEV_SERVER_SETTINGS, type DevServerSettings, type DevServerStatus } from '../src/contract.ts'
 import { PORT_BAND_SIZE, PORT_BAND_START } from '../src/server/ports.ts'
 import { terminalPlugin } from '../src/server/plugin.ts'
-
-const FIXTURE = fileURLToPath(new URL('./fixtures/dev-server.mjs', import.meta.url))
-const serve = (flags = '') => `'${process.execPath}' '${FIXTURE}' ${flags}`
-
-const running: TestService[] = []
-const scratch: string[] = []
-const pids: number[] = []
-const listeners: Server[] = []
-afterEach(async () => {
-  await Promise.all(running.splice(0).map((svc) => svc.close()))
-  for (const pid of pids.splice(0)) if (alive(pid)) process.kill(pid, 'SIGKILL')
-  for (const server of listeners.splice(0)) server.close()
-  for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true })
-})
-
-const alive = (pid: number) => {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
-  }
-}
-
-/** Whether `pid` is gone, allowing a killed process a moment to be reaped. */
-const gone = (pid: number) => waitFor(async () => !alive(pid), 1_000).then(() => true, () => false)
-
-/** A path for the fixture to write a pid to, a reader that waits for it, and a wait for a grandchild to be running. */
-function pidFile(name: string) {
-  const dir = mkdtempSync(join(tmpdir(), 'gouda-dev-'))
-  scratch.push(dir)
-  const path = join(dir, `${name}.pid`)
-  const read = () =>
-    waitFor(async () => {
-      try {
-        const pid = Number(readFileSync(path, 'utf8'))
-        if (pid) pids.push(pid)
-        return pid || null
-      } catch {
-        return null
-      }
-    }, 5_000)
-  const up = () => waitFor(async () => existsSync(`${path}.up`), 5_000)
-  return { path, read, up }
-}
+import { alive, closeAfter, closeNow, closeServerAfter, gone, pidFile, serve } from './dev-server-support.ts'
 
 async function setup(settings: Partial<DevServerSettings> = {}, options: { stopGraceMs?: number } = {}) {
   const svc = await bootService({
     plugins: [terminalPlugin({ shell: '/bin/sh', stopGraceMs: options.stopGraceMs })],
     env: { ...process.env, SHELL: '/bin/sh', GITHUB_TOKEN: 'secret-github' },
   })
-  running.push(svc)
+  closeAfter(svc)
   const project = await addProject(svc, await initRepo())
   const worktree = ((await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[])[0]!
   if (Object.keys(settings).length) expect((await svc.patch(`/v1/projects/${project.id}/dev-server/settings`, settings)).status).toBe(200)
@@ -221,7 +174,7 @@ test('closing the service stops every server, grandchildren too', async () => {
   await start(svc, worktree)
   const pid = await grandchild.read()
 
-  await running.splice(running.indexOf(svc), 1)[0]!.close()
+  await closeNow(svc)
   expect(await gone(pid)).toBe(true)
 })
 
@@ -239,12 +192,39 @@ test('each worktree keeps its own port, and gets another when something else tak
 
   await stop(svc, worktree)
   const squatter = createServer()
-  listeners.push(squatter)
+  closeServerAfter(squatter)
   await new Promise<void>((resolve) => squatter.listen(a.port!, '127.0.0.1', resolve))
   const moved = await start(svc, worktree)
   expect(moved.state).toBe('ready')
   expect(moved.port).not.toBe(a.port)
   expect(moved.port).not.toBe(b.port)
+})
+
+/** Opens the server's terminal in a view, the way its Logs pane does, until the service closes. */
+async function view(svc: TestService, terminalId: string | null) {
+  const ws = new WebSocket(`${svc.url.replace('http', 'ws')}/v1/terminals/${terminalId}/stream?token=${svc.token}`)
+  await new Promise((resolve, reject) => ws.once('open', resolve).once('error', reject))
+}
+
+test('at most six run at once: a seventh stops the least recently used one nobody has open, and is refused while each one is open', async () => {
+  const { svc, project, worktree } = await setup({ command: serve() })
+  const trees = [worktree]
+  for (let i = 1; i < 7; i++) trees.push(await createWorktree(svc, project, { name: `w${i}` }))
+  const started: DevServerStatus[] = []
+  for (const tree of trees.slice(0, 6)) started.push(await start(svc, tree))
+  await logs(svc, trees[0]!)
+  await view(svc, started[1]!.terminalId)
+
+  const seventh = await start(svc, trees[6]!)
+  expect(seventh.state).toBe('ready')
+  const states = async () => (await Promise.all(trees.map((tree) => status(svc, tree)))).map((s) => s.state)
+  expect(await states()).toEqual(['ready', 'ready', 'stopped', 'ready', 'ready', 'ready', 'ready'])
+
+  for (const open of [started[0]!, started[3]!, started[4]!, started[5]!, seventh]) await view(svc, open.terminalId)
+  const refused = await svc.post(`/v1/worktrees/${trees[2]!.id}/dev-server/start`)
+  expect(refused.status).toBe(409)
+  expect(refused.body).toMatchObject({ error: 'dev_servers_busy', message: '6 dev servers are already running, and each one is in use. Stop one, then try again.' })
+  expect(await states()).toEqual(['ready', 'ready', 'stopped', 'ready', 'ready', 'ready', 'ready'])
 })
 
 test('a project without a command refuses to start one', async () => {
