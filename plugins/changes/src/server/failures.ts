@@ -19,6 +19,7 @@ const MESSAGES: Record<Exclude<GitFailureCode, 'git_failed' | 'timeout' | 'rebas
   switch_dirty: 'Switching would overwrite uncommitted changes. Stash them and switch, or commit or discard them first.',
   branch_in_use: 'That branch is checked out in another worktree.',
   branch_exists: 'A branch with that name already exists.',
+  conflicts_unresolved: 'Resolve the conflicted files first.',
   ...REMOTE_MESSAGES,
 }
 

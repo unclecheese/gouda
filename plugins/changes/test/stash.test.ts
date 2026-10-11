@@ -188,6 +188,23 @@ test('a pop that conflicts keeps the stash and says so', async () => {
   expect((await stashes(worktree.id)).map((s) => s.sha)).toEqual([sha])
 })
 
+test('stash and switch refuse while a pop left files conflicted, asking for them resolved', async () => {
+  const { repo, worktree } = await setup()
+  git(repo, 'branch', 'side')
+  await writeFile(join(repo, 'README.md'), '# stashed\n')
+  await stash(worktree.id)
+  const sha = (await stashes(worktree.id))[0]!.sha
+  await writeFile(join(repo, 'README.md'), '# committed\n')
+  git(repo, 'commit', '-qam', 'Clash')
+  await act(worktree.id, sha, 'pop')
+
+  const unresolved = { error: 'conflicts_unresolved', message: 'Resolve the conflicted files first.' }
+  expect((await stash(worktree.id)).body).toEqual(unresolved)
+  expect((await svc.post(route(worktree.id, 'switch'), { branch: 'side' })).body).toEqual(unresolved)
+  expect((await svc.post(route(worktree.id, 'switch'), { branch: 'side', stash: true })).body).toEqual(unresolved)
+  expect(porcelain(repo)).toBe('UU README.md')
+})
+
 test('every stash write tells the project’s Stashes tabs', async () => {
   const { repo, project, worktree } = await setup()
   const events = await svc.events()

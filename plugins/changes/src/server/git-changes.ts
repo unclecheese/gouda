@@ -42,6 +42,7 @@ export type GitFailureCode =
   | 'switch_dirty'
   | 'branch_in_use'
   | 'branch_exists'
+  | 'conflicts_unresolved'
   | 'git_failed'
 
 /** What a failure's message names: the operation in progress, what to do once the tree is clean, or the worktree a branch is checked out in. */
@@ -264,6 +265,7 @@ export class GitChanges {
    */
   async stash(root: string, message?: string): Promise<string> {
     await this.#refuseOperation(root)
+    await this.#refuseConflicts(root)
     const before = await this.#stashRef(root)
     await this.#git(root, ['stash', 'push', '-q', '-u', ...(message ? ['-m', message] : [])], { slow: true })
     const after = await this.#stashRef(root)
@@ -363,6 +365,7 @@ export class GitChanges {
    */
   async switch(root: string, args: string[]): Promise<void> {
     await this.#refuseOperation(root)
+    await this.#refuseConflicts(root)
     const result = await this.#git(root, ['switch', '-q', ...args], { ok: null, slow: true })
     if (result.code === 0) return
     const inUse = /already (?:used by worktree|checked out) at '([^']+)'/.exec(result.stderr)
@@ -487,6 +490,11 @@ export class GitChanges {
 
   async #refuseDirty(root: string, next: 'pull' | 'rebase'): Promise<void> {
     if ((await this.#git(root, ['status', '--porcelain', '--untracked-files=no'])).stdout.trim()) throw new GitFailure('rebase_dirty', '', false, { next })
+  }
+
+  /** Refuses while files are conflicted outside a rebase or merge, as a stash that conflicted leaves them. */
+  async #refuseConflicts(root: string): Promise<void> {
+    if (await this.#conflicted(root)) throw new GitFailure('conflicts_unresolved')
   }
 
   async #conflicted(root: string): Promise<number> {
