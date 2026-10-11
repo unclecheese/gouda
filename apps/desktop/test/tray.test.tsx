@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { Project, Session, Worktree } from '@gouda/protocol/domain.ts'
 import type { WorkflowsSummary } from '@gouda/plugin-workflows/contract.ts'
 import { AppProvider } from '../src/state/app.tsx'
-import { nextLine, statusLine, TrayStatus } from '../src/state/tray.ts'
+import { nextLine, statusLine, throttle, TrayStatus } from '../src/state/tray.ts'
 import { fakeApi } from './fake-api.ts'
 
 const tauri = vi.hoisted(() => ({
@@ -88,6 +88,23 @@ test('changes push again at most about once a second, ending on the latest', asy
 
   await waitFor(() => expect(lastPush()).toMatchObject({ status: 'Claude is working in api-fix · 1 run working' }), { timeout: 3_000 })
   expect(pushes().length - before).toBeLessThanOrEqual(2)
+})
+
+test('a throttle cancelled with a call waiting still runs later calls', () => {
+  vi.useFakeTimers()
+  try {
+    const fn = vi.fn()
+    const throttled = throttle(fn, 1000)
+    throttled()
+    throttled.cancel()
+    vi.advanceTimersByTime(2000)
+    expect(fn).not.toHaveBeenCalled()
+    throttled()
+    vi.advanceTimersByTime(2000)
+    expect(fn).toHaveBeenCalledTimes(1)
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 test('Pause schedules in the menu pauses every project, and the menu follows', async () => {
