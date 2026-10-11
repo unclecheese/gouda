@@ -20,9 +20,9 @@ const listed: Branches = {
   branches: [
     { name: 'feature', remote: null, updatedAt: Date.now() - hour },
     { name: 'newer', remote: null, updatedAt: Date.now() - 2 * hour },
-    { name: 'main', remote: null, updatedAt: Date.now() - 3 * hour, worktreePath: '/code/alpha', worktreeId: 'w2', worktreeName: 'Main' },
+    { name: 'main', remote: null, updatedAt: Date.now() - 3 * hour, worktree: { path: '/code/alpha', id: 'w2', name: 'Main' } },
     { name: 'older', remote: null, updatedAt: Date.now() - 4 * hour },
-    { name: 'stray', remote: null, updatedAt: Date.now() - 5 * hour, worktreePath: '/elsewhere/stray' },
+    { name: 'stray', remote: null, updatedAt: Date.now() - 5 * hour, worktree: { path: '/elsewhere/stray' } },
     { name: 'theirs', remote: 'origin', updatedAt: Date.now() - 6 * hour },
   ],
 }
@@ -172,7 +172,7 @@ test('a switch while Claude works asks first, and a forced one keeps its force t
 })
 
 test('a branch checked out elsewhere since the picker loaded says where, with Go to', async () => {
-  const { shown } = setup({ [`POST ${base}/switch`]: new ApiError(409, 'branch_in_use', 'older is checked out in Other.', { worktreeId: 'w9', worktreeName: 'Other' }) })
+  const { shown } = setup({ [`POST ${base}/switch`]: new ApiError(409, 'branch_in_use', 'older is checked out in Other.', { worktree: { path: '/code/other', id: 'w9', name: 'Other' } }) })
   fireEvent.click(rowButton(await openPicker(), 'older'))
   const alert = await screen.findByRole('alert')
   expect(alert.textContent).toContain('older is checked out in Other.')

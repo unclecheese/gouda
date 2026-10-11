@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack, t
 import { switchBlocked, type GitStatus, type WorktreeOrigin } from '@gouda/protocol/domain.ts'
 import { ApiError, messageOf } from '@gouda/ui/errors.ts'
 import { Button, ContextMenu, Icon, IconButton } from '@gouda/ui/kit.tsx'
-import type { Branch, SwitchRequest, Switched } from '../contract/changes.ts'
+import type { Branch, BranchWorktree, SwitchRequest, Switched } from '../contract/changes.ts'
 import type { ChangesApi } from './api.ts'
 import { BranchPicker, type BranchChoice } from './BranchPicker.tsx'
 import { BusyConfirm, createBusyHold } from './busy.tsx'
@@ -63,7 +63,7 @@ export function BranchBar(props: BranchSwitching & {
   // A fetch in the background doesn't hold up a switch, but any other git action does, and a switch holds them all.
   const occupied = () => switching() || (running() != null && running() !== 'fetch')
   const [dirty, setDirty] = createSignal<DirtyHold | null>(null)
-  const [inUse, setInUse] = createSignal<{ id: string; name: string } | null>(null)
+  const [inUse, setInUse] = createSignal<BranchWorktree | null>(null)
   const blocked = () => switchBlocked({ origin: props.origin }, props.git.operation)
   let switcher!: HTMLDivElement
 
@@ -117,7 +117,7 @@ export function BranchBar(props: BranchSwitching & {
       if (e instanceof ApiError && e.code === 'switch_dirty') return void setDirty({ choice, force: options.force === true, message: e.message })
       if (busy.hold(e, 'Switch', () => void switchTo(choice, { ...options, force: true }))) return
       setError(messageOf(e))
-      if (e instanceof ApiError && typeof e.details.worktreeId === 'string') setInUse({ id: e.details.worktreeId, name: String(e.details.worktreeName) })
+      if (e instanceof ApiError && e.code === 'branch_in_use') setInUse((e.details.worktree as BranchWorktree | undefined) ?? null)
     } finally {
       setSwitching(false)
     }
@@ -243,7 +243,7 @@ export function BranchBar(props: BranchSwitching & {
         {(text) => (
           <div class="changes-branch-error" role="alert">
             {text()}
-            <Show when={props.onGoToWorktree && inUse()}>{(other) => <Button variant="quiet" onClick={() => goTo(other().id)}>Go to {other().name}</Button>}</Show>
+            <Show when={props.onGoToWorktree && inUse()?.id}>{(id) => <Button variant="quiet" onClick={() => goTo(id())}>Go to {inUse()?.name}</Button>}</Show>
           </div>
         )}
       </Show>

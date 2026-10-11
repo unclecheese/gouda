@@ -10,7 +10,7 @@ const LIMIT = 50
 /** What the picker asks for: a branch to switch to, or a new one from `base`, or from here when it's left out. */
 export type BranchChoice = { branch: string; remote?: string; create?: { base?: string } }
 
-const matches = (terms: string[], branch: Branch) => terms.every((term) => `${branch.name} ${branch.worktreeName ?? ''}`.toLowerCase().includes(term))
+const matches = (terms: string[], branch: Branch) => terms.every((term) => `${branch.name} ${branch.worktree?.name ?? ''}`.toLowerCase().includes(term))
 
 /**
  * The branches the worktree can switch to, filtered as you type: local ones newest first, ones only origin has, and
@@ -38,9 +38,9 @@ export function BranchPicker(props: {
     const terms = query().toLowerCase().split(/\s+/).filter(Boolean)
     const branches = (listed?.branches ?? []).filter((branch) => branch.name !== listed?.current && matches(terms, branch))
     return {
-      local: branches.filter((branch) => branch.remote == null && !branch.worktreePath).slice(0, LIMIT),
+      local: branches.filter((branch) => branch.remote == null && !branch.worktree).slice(0, LIMIT),
       origin: branches.filter((branch) => branch.remote != null).slice(0, LIMIT),
-      elsewhere: branches.filter((branch) => branch.worktreePath).slice(0, LIMIT),
+      elsewhere: branches.filter((branch) => branch.worktree).slice(0, LIMIT),
     }
   })
   const bases = () => (loaded.error ? [] : (loaded()?.branches ?? [])).map((branch) => (branch.remote ? `${branch.remote}/${branch.name}` : branch.name))
@@ -108,12 +108,12 @@ export function BranchPicker(props: {
                 <button
                   type="button"
                   class="g-menu-item changes-branch-row"
-                  disabled={!branch.worktreeId || !props.onGoTo}
-                  title={branch.worktreeId ? `${branch.name} is checked out in ${branch.worktreeName}` : `${branch.name} is checked out at ${branch.worktreePath}`}
-                  onClick={() => branch.worktreeId && props.onGoTo?.(branch.worktreeId)}
+                  disabled={!branch.worktree?.id || !props.onGoTo}
+                  title={branch.worktree?.name ? `${branch.name} is checked out in ${branch.worktree.name}` : `${branch.name} is checked out at ${branch.worktree?.path}`}
+                  onClick={() => branch.worktree?.id && props.onGoTo?.(branch.worktree.id)}
                 >
                   <span class="changes-branch-row-name">{branch.name}</span>
-                  <span class="changes-branch-row-age">{branch.worktreeId ? `Go to ${branch.worktreeName}` : 'Outside Gouda'}</span>
+                  <span class="changes-branch-row-age">{branch.worktree?.id ? `Go to ${branch.worktree.name}` : 'Outside Gouda'}</span>
                 </button>
               </div>
             ))}

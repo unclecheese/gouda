@@ -114,7 +114,7 @@ test('a branch checked out in another worktree is refused, naming that worktree'
   const res = await switchTo(worktree.id, { branch: 'feature' })
 
   expect(res.status).toBe(409)
-  expect(res.body).toMatchObject({ error: 'branch_in_use', worktreeId: feature.id, worktreeName: 'Feature work', message: 'feature is checked out in another worktree, “Feature work”. Go there to work on it.' })
+  expect(res.body).toMatchObject({ error: 'branch_in_use', worktree: { path: feature.path, id: feature.id, name: 'Feature work' }, message: 'feature is checked out in another worktree, “Feature work”. Go there to work on it.' })
   expect(head(repo)).toBe('main')
   expect((await switchTo(feature.id, { branch: 'main' })).body).toMatchObject({ message: 'main is checked out in another worktree, “main”. Go there to work on it.' })
 })
@@ -236,9 +236,9 @@ test('branches lists local ones newest first, then origin-only ones, naming the 
   const local = listed.branches.filter((b) => b.remote == null).map((b) => b.name)
   expect(local.indexOf('newer')).toBeLessThan(local.indexOf('older'))
   expect(listed.branches.filter((b) => b.remote != null)).toEqual([expect.objectContaining({ name: 'theirs', remote: 'origin', updatedAt: expect.any(Number) })])
-  expect(listed.branches.find((b) => b.name === 'feature')).toMatchObject({ remote: null, worktreeId: feature.id, worktreeName: 'Feature work' })
-  expect(listed.branches.find((b) => b.name === 'older')).not.toHaveProperty('worktreeId')
-  expect(listed.branches.find((b) => b.name === 'main')).not.toHaveProperty('worktreeId')
+  expect(listed.branches.find((b) => b.name === 'feature')).toMatchObject({ remote: null, worktree: { path: feature.path, id: feature.id, name: 'Feature work' } })
+  expect(listed.branches.find((b) => b.name === 'older')).not.toHaveProperty('worktree')
+  expect(listed.branches.find((b) => b.name === 'main')).not.toHaveProperty('worktree')
 
-  expect((await branches(feature.id)).branches.find((b) => b.name === 'main')).toMatchObject({ worktreeId: worktree.id })
+  expect((await branches(feature.id)).branches.find((b) => b.name === 'main')).toMatchObject({ worktree: { id: worktree.id } })
 })
