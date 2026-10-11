@@ -100,7 +100,7 @@ export function listQuery(query: (name: string) => string | undefined): ListQuer
   const filter = query('filter') || 'all'
   const page = Number(query('page') || 1)
   if (state !== 'open' && state !== 'closed' && state !== 'merged') throw badRequest('bad_state', 'State is open, closed or merged.')
-  if (filter !== 'all' && !(filter in FILTER_TERMS)) throw badRequest('bad_filter', 'Filter is all, mine, review or mentioned.')
+  if (filter !== 'all' && !Object.hasOwn(FILTER_TERMS, filter)) throw badRequest('bad_filter', 'Filter is all, mine, review or mentioned.')
   if (!Number.isInteger(page) || page < 1) throw badRequest('bad_page', 'Page is a whole number from 1.')
   return { state, filter: filter as PullListFilter, page }
 }
