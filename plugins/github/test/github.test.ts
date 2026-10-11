@@ -127,7 +127,7 @@ test('worktrees, and the project folder, are linked to pull requests by head bra
   expect(linked[primary.id]).toMatchObject({ number: 9, state: 'draft' })
   expect(primary.prNumber).toBe(9)
   expect(rows.find((w) => w.id === feature.id)!.prNumber).toBe(7)
-  expect(gh!.state.requests.find((r) => r.path.startsWith('/repos/acme/widgets/pulls'))!.auth).toBe('Bearer gho_test')
+  expect(gh!.state.requests.find((r) => r.body.includes('query PullList'))!.auth).toBe('Bearer gho_test')
 })
 
 test('without a connection nothing is fetched', async () => {

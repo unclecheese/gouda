@@ -1,0 +1,65 @@
+import { Show } from 'solid-js'
+import { EmptyState } from '@gouda/ui/kit.tsx'
+import { GitHubSection } from '@gouda/plugin-github/client/list/GitHubSection.tsx'
+import { ReviewQueue } from '@gouda/plugin-github/client/list/ReviewQueue.tsx'
+import { useApp, type App } from '../state/app.tsx'
+import { openExternal } from '../state/dialogs.ts'
+import { openInEditor } from '../state/editor.ts'
+
+/** Takes you to a pull request's worktree, with its Pull request tool in front. */
+function goToWorktree(app: App, worktreeId: string): void {
+  const worktree = app.data.worktrees.find((w) => w.id === worktreeId)
+  if (!worktree) return
+  app.setUi('projectId', worktree.projectId)
+  app.setUi('worktreeByProject', worktree.projectId, worktree.id)
+  app.setUi({ tool: 'pr', section: null })
+}
+
+const githubProject = (app: App) => {
+  const project = app.project()
+  return project?.githubRepo ? { id: project.id, repo: project.githubRepo } : null
+}
+
+/** The GitHub section, on the selected project. */
+export function GitHub() {
+  const app = useApp()
+  return (
+    <Show when={githubProject(app)} keyed fallback={<EmptyState icon="github" title="Not on GitHub" body="This project's origin isn't a GitHub repository." />}>
+      {(project) => (
+        <GitHubSection
+          api={app.api}
+          projectId={project.id}
+          repo={project.repo}
+          selected={app.ui.pullByProject[project.id] ?? null}
+          onSelect={(number) => app.setUi('pullByProject', project.id, number)}
+          onGoToWorktree={(id) => goToWorktree(app, id)}
+          onReconnect={() => app.setUi('settingsOpen', true)}
+          onOpen={(url) => void openExternal(url).catch(app.fail)}
+          onOpenInEditor={(path, line, from) => openInEditor(app, { path, line }, from)}
+        />
+      )}
+    </Show>
+  )
+}
+
+/** The sidebar's Reviews segment. Picking a pull request opens it in the GitHub section. */
+export function Reviews() {
+  const app = useApp()
+  return (
+    <Show when={githubProject(app)} keyed fallback={<EmptyState icon="pr" title="Not on GitHub" body="Reviews come from the project's GitHub repository." />}>
+      {(project) => (
+        <ReviewQueue
+          api={app.api}
+          projectId={project.id}
+          repo={project.repo}
+          selected={app.ui.section === 'github' ? app.ui.pullByProject[project.id] ?? null : null}
+          onSelect={(number) => {
+            app.setUi('pullByProject', project.id, number)
+            app.setUi('section', 'github')
+          }}
+          onGoToWorktree={(id) => goToWorktree(app, id)}
+        />
+      )}
+    </Show>
+  )
+}

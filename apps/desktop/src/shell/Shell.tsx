@@ -18,6 +18,7 @@ import { Database } from './Database.tsx'
 import { DevServer } from './DevServer.tsx'
 import { Docker, DockerTool } from './Docker.tsx'
 import { Editor } from './Editor.tsx'
+import { GitHub } from './GitHub.tsx'
 import { Notes } from './Notes.tsx'
 import { PullRequest } from './PullRequest.tsx'
 import { Terminal } from './Terminal.tsx'
@@ -71,6 +72,7 @@ export function Shell() {
           changes={() => <Changes />}
           context={() => <Context />}
           editor={() => <Editor />}
+          github={() => <GitHub />}
           notes={() => <Notes />}
           pullRequest={() => <PullRequest />}
           terminal={() => <Terminal />}
