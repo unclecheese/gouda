@@ -492,9 +492,18 @@ importers:
       '@gouda/plugin-sources':
         specifier: workspace:*
         version: link:../sources
+      '@gouda/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
       '@gouda/server':
         specifier: workspace:*
         version: link:../../packages/server
+      '@gouda/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      solid-js:
+        specifier: 'catalog:'
+        version: 1.9.15
 
   plugins/notes:
     dependencies:

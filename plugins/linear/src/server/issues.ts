@@ -1,0 +1,105 @@
+import type { SourceItem, SourceScope } from '@gouda/plugin-sources/contract.ts'
+import type { LinearIssueSummary, LinearStateType } from '../contract.ts'
+
+/** Teams are mapped beside projects, told apart by this prefix on their ids. */
+export const TEAM_PREFIX = 'team:'
+
+export const SCOPES_QUERY = 'query Scopes { teams(first: 250) { nodes { id name } } projects(first: 250) { nodes { id name } } }'
+
+// Labels stay capped at 10: 250 issues with 50 labels each goes over Linear's 10,000-point complexity limit.
+export const ISSUES_QUERY = `query Issues($filter: IssueFilter) {
+  issues(filter: $filter, first: 250) {
+    nodes {
+      id identifier title url branchName priority priorityLabel updatedAt
+      state { name type color } assignee { name } labels(first: 10) { nodes { name color } }
+    }
+  }
+}`
+
+export type ScopesData = { teams: { nodes: Array<{ id: string; name: string }> }; projects: { nodes: Array<{ id: string; name: string }> } }
+
+export type IssueNode = {
+  id: string
+  identifier: string
+  title: string
+  url: string
+  branchName: string
+  priority: number
+  priorityLabel: string
+  updatedAt: string
+  state: { name: string; type: string; color: string }
+  assignee: { name: string } | null
+  labels: { nodes: Array<{ name: string; color: string }> }
+}
+
+export type IssuesData = { issues: { nodes: IssueNode[] } }
+
+const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name)
+
+export const scopesOf = (data: ScopesData): SourceScope[] => [
+  ...[...data.teams.nodes].sort(byName).map((team) => ({ id: `${TEAM_PREFIX}${team.id}`, label: `${team.name} (team)` })),
+  ...[...data.projects.nodes].sort(byName).map((project) => ({ id: project.id, label: project.name })),
+]
+
+const ACTIVE = { state: { type: { nin: ['completed', 'canceled'] } } }
+const IDENTIFIER = /^([a-z][a-z0-9]*)-(\d+)$/i
+const NUMBER = /^#?(\d+)$/
+
+/** Issues in any of the mapped teams or projects. */
+function scopeFilter(scopes: string[]) {
+  const teams = scopes.filter((id) => id.startsWith(TEAM_PREFIX)).map((id) => id.slice(TEAM_PREFIX.length))
+  const projects = scopes.filter((id) => !id.startsWith(TEAM_PREFIX))
+  return {
+    or: [
+      ...(teams.length ? [{ team: { id: { in: teams } } }] : []),
+      ...(projects.length ? [{ project: { id: { in: projects } } }] : []),
+    ],
+  }
+}
+
+/** A title match, or a team key and number (`ENG-42`), or a number alone (`#42`). */
+function searchFilter(query: string) {
+  const identifier = IDENTIFIER.exec(query)
+  const number = NUMBER.exec(query)
+  return {
+    or: [
+      { title: { containsIgnoreCase: query } },
+      ...(identifier ? [{ team: { key: { eqIgnoreCase: identifier[1] } }, number: { eq: Number(identifier[2]) } }] : []),
+      ...(number ? [{ number: { eq: Number(number[1]) } }] : []),
+    ],
+  }
+}
+
+/** The active issues in `scopes`, or with `query`, any issue in them that matches it. */
+export const issuesFilter = (scopes: string[], query?: string) => ({ and: [scopeFilter(scopes), query ? searchFilter(query) : ACTIVE] })
+
+export function issueItem(connectionId: string, node: IssueNode): SourceItem<LinearIssueSummary> {
+  return {
+    provider: 'linear',
+    connectionId,
+    identifier: node.identifier,
+    title: node.title,
+    url: node.url,
+    summary: {
+      id: node.id,
+      identifier: node.identifier,
+      title: node.title,
+      url: node.url,
+      branchName: node.branchName,
+      priority: node.priority,
+      priorityLabel: node.priorityLabel,
+      updatedAt: Date.parse(node.updatedAt),
+      state: { ...node.state, type: node.state.type as LinearStateType },
+      assignee: node.assignee?.name ?? null,
+      labels: node.labels.nodes,
+    },
+  }
+}
+
+/** Urgent to low, then no priority, then the most recently updated first. */
+export function compareIssues(a: SourceItem, b: SourceItem): number {
+  const left = a.summary as LinearIssueSummary
+  const right = b.summary as LinearIssueSummary
+  const rank = (priority: number) => (priority === 0 ? 5 : priority)
+  return rank(left.priority) - rank(right.priority) || right.updatedAt - left.updatedAt
+}

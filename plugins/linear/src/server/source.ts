@@ -1,6 +1,7 @@
 import { HttpError } from '@gouda/server/http.ts'
-import type { SourceConnector } from '@gouda/plugin-sources/server/provider.ts'
+import type { SourceProvider } from '@gouda/plugin-sources/server/provider.ts'
 import { linearQuery } from './client.ts'
+import { compareIssues, issueItem, issuesFilter, ISSUES_QUERY, scopesOf, SCOPES_QUERY, type IssuesData, type ScopesData } from './issues.ts'
 
 const VIEWER_QUERY = 'query Viewer { viewer { name organization { name } } }'
 
@@ -10,7 +11,7 @@ export type LinearSourceOptions = {
   apiBase?: string
 }
 
-export function linearSource(options: LinearSourceOptions = {}): SourceConnector {
+export function linearSource(options: LinearSourceOptions = {}): SourceProvider {
   const apiBase = options.apiBase ?? 'https://api.linear.app'
   return {
     id: 'linear',
@@ -23,5 +24,13 @@ export function linearSource(options: LinearSourceOptions = {}): SourceConnector
       if (!viewer) throw new HttpError(422, 'not_personal_key', "That key isn't a person's. Use a personal API key.")
       return { secret: key!, label: `Linear · ${viewer.organization.name}`, account: viewer.name }
     },
+    async scopes(conn) {
+      return scopesOf(await linearQuery<ScopesData>(apiBase, conn.secret, SCOPES_QUERY))
+    },
+    async list(conn, scopes, query) {
+      const { issues } = await linearQuery<IssuesData>(apiBase, conn.secret, ISSUES_QUERY, { filter: issuesFilter(scopes, query) })
+      return issues.nodes.map((node) => issueItem(conn.id, node))
+    },
+    compare: compareIssues,
   }
 }

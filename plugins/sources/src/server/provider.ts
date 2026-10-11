@@ -1,6 +1,5 @@
-import type { ContextItem } from '@gouda/plugin-agents/contract/context.ts'
 import { HttpError } from '@gouda/server/http.ts'
-import type { SourceDetail, SourceItem, SourceProviderInfo, SourceScope } from '../contract.ts'
+import type { SourceItem, SourceProviderInfo, SourceScope } from '../contract.ts'
 
 /** A connection's key, lent to a provider for one call. */
 export type OpenConnection = { id: string; secret: string }
@@ -17,24 +16,19 @@ export type SourceConnector = SourceProviderInfo & {
   validate(fields: Record<string, string>): Promise<ValidatedKey>
 }
 
-/** What starting a worktree from an item begins with. */
-export type WorktreeSeed = { name: string; branch: string; prompt: string }
-
 /**
  * A source of issues or errors. Every call is made with one connection; one that the source turns down
  * throws `needsAuth`, which marks the connection.
  */
 export type SourceProvider = SourceConnector & {
-  /** How long a read detail is served before it's read again. */
-  detailTtlMs: number
+  /** The teams or projects a Gouda project can show items from. */
   scopes(conn: OpenConnection): Promise<SourceScope[]>
+  /** The active items in `scopes`, or with `query`, the items in them that match it. */
   list(conn: OpenConnection, scopes: string[], query?: string): Promise<SourceItem[]>
+  /** How a list from several connections is ordered. */
+  compare(a: SourceItem, b: SourceItem): number
   /** The items assigned to whoever connected, for sources that have them. */
   mine?(conn: OpenConnection, scopes: string[]): Promise<SourceItem[]>
-  /** Null when the connection has no such item. */
-  detail(conn: OpenConnection, identifier: string): Promise<SourceDetail | null>
-  summarize(detail: SourceDetail): ContextItem
-  seed(item: SourceItem): WorktreeSeed
   /** Retrying with the same `idempotencyKey` posts once. */
   comment?(conn: OpenConnection, identifier: string, body: string, idempotencyKey: string): Promise<void>
 }

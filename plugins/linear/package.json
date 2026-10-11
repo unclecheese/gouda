@@ -12,6 +12,9 @@
   },
   "dependencies": {
     "@gouda/plugin-sources": "workspace:*",
-    "@gouda/server": "workspace:*"
+    "@gouda/protocol": "workspace:*",
+    "@gouda/server": "workspace:*",
+    "@gouda/ui": "workspace:*",
+    "solid-js": "catalog:"
   }
 }

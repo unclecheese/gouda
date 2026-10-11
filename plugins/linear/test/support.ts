@@ -1,3 +1,6 @@
+import type { Project } from '@gouda/protocol/domain.ts'
+import { addProject } from '@gouda/server/test/helpers.ts'
+import { initRepo } from '@gouda/server/test/repos.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
 import type { SourceConnection } from '@gouda/plugin-sources/contract.ts'
 import { sourcesPlugin } from '@gouda/plugin-sources/server/plugin.ts'
@@ -25,4 +28,14 @@ export async function connectLinear(svc: TestService, key = 'lin_api_acme'): Pro
   const res = await svc.post('/v1/sources/connections', { provider: 'linear', fields: { key } })
   if (res.status !== 201) throw new Error(JSON.stringify(res.body))
   return res.body as SourceConnection
+}
+
+/** A project on a fresh repo, which maps nothing yet. */
+export const linearProject = async (svc: TestService): Promise<Project> => addProject(svc, await initRepo())
+
+/** Maps `project` to `scopes` of `conn`, beside whatever else it maps. */
+export async function mapScopes(svc: TestService, project: Project, conn: SourceConnection, scopes: string[]): Promise<void> {
+  const current = (await svc.get(`/v1/projects/${project.id}/sources`)).body as Array<{ connectionId: string; scopeId: string }>
+  const res = await svc.put(`/v1/projects/${project.id}/sources`, { sources: [...current, ...scopes.map((scopeId) => ({ connectionId: conn.id, scopeId }))] })
+  if (res.status !== 200) throw new Error(JSON.stringify(res.body))
 }

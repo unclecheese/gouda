@@ -43,3 +43,15 @@ export type SourceItem<Summary = unknown> = {
 
 /** One item read in full, in the provider's own shape. */
 export type SourceDetail<Detail = unknown> = Omit<SourceItem, 'summary'> & { detail: Detail }
+
+/** One team or project of a connection's that a Gouda project shows items from. */
+export type ProjectSource = { connectionId: string; scopeId: string }
+
+/** Published on `sources:projects` when a project's mapping changes. */
+export type ProjectSourcesChanged = { projectId: string; sources: ProjectSource[] }
+
+/** A connection that couldn't list its items, and why. */
+export type SourceFailure = { connectionId: string; error: string; message: string }
+
+/** A project's items from one source, from every connection it maps that answered. */
+export type SourceItemList = { items: SourceItem[]; failures: SourceFailure[] }
