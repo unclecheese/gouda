@@ -3,6 +3,7 @@ import { realpathSync, statSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { iconMime, imageSize, looksLikeIcon, pickIcon, type IconCandidate } from '@gouda/core/icons.ts'
 import { badRequest } from './http.ts'
+import { isSensitivePath } from './sensitive-paths.ts'
 
 const MAX_DEPTH = 7
 const MAX_ENTRIES = 25_000
@@ -71,11 +72,28 @@ export function validIconPath(repoPath: string, input: string): string {
   return path
 }
 
-/** The icon as a data URL, or null when it's gone or unreadable. */
-export async function iconDataUrl(repoPath: string, iconPath: string): Promise<string | null> {
+/** Where the icon really is, or null when it's gone or a symlink leads out of the repo. */
+const realIcon = (repoPath: string, iconPath: string) => {
+  try {
+    const root = realpathSync(repoPath)
+    const full = realpathSync(resolve(root, iconPath))
+    const path = relative(root, full)
+    return path && !path.startsWith('..') && !isAbsolute(path) ? full : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The icon as a data URL, or null when it's gone, unreadable, led out of the repo by a symlink or in a
+ * credential location. It's found again on every read, since a checkout can change what the path is.
+ */
+export async function iconDataUrl(repoPath: string, iconPath: string, where: { home: string; dataDir: string }): Promise<string | null> {
   const mime = iconMime(iconPath)
   if (!mime) return null
-  const bytes = await readFile(join(repoPath, iconPath)).catch(() => null)
+  const full = realIcon(repoPath, iconPath)
+  if (!full || isSensitivePath(full, { ...where, roots: [repoPath] })) return null
+  const bytes = await readFile(full).catch(() => null)
   if (!bytes || bytes.length > MAX_ICON_BYTES) return null
   return `data:${mime};base64,${bytes.toString('base64')}`
 }

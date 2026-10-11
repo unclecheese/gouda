@@ -2,6 +2,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { homedir } from 'node:os'
 import { serve } from '@hono/node-server'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
@@ -103,7 +104,8 @@ export function createService(options: ServiceOptions) {
   app.patch('/v1/projects/:id', async (c) => c.json(projects.update(c.req.param('id'), await c.req.json())))
   app.get('/v1/projects/:id/icon', async (c) => {
     const project = projects.get(c.req.param('id'))
-    const dataUrl = project.iconPath ? await iconDataUrl(project.repoPath, project.iconPath) : null
+    const where = { home: options.env.HOME || homedir(), dataDir: options.dataDir }
+    const dataUrl = project.iconPath ? await iconDataUrl(project.repoPath, project.iconPath, where) : null
     if (!dataUrl) throw notFound('Icon')
     return c.json({ dataUrl })
   })
