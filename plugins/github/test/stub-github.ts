@@ -294,8 +294,12 @@ export async function stubGitHub() {
       const repo = `${variables.owner}/${variables.repo}`
       if (state.failingRepos.has(repo)) return send(res, 502, { message: 'Bad gateway' })
       const pulls = state.pulls.get(repo) ?? []
-      const nodes = (wanted: string[]) => pulls.filter((p) => wanted.includes(stateOf(p))).map((p) => pullNode(repo, p))
-      return send(res, 200, { data: { repository: { open: { nodes: nodes(['OPEN']) }, done: { nodes: nodes(['CLOSED', 'MERGED']) } } } })
+      const connection = (wanted: string[], first: number) => {
+        const { pageInfo, nodes } = slice(pulls.filter((p) => wanted.includes(stateOf(p))), first, null)
+        return { pageInfo, nodes: nodes.map((p) => pullNode(repo, p)) }
+      }
+      const firstOf = (name: string) => Number(new RegExp(`${name}: pullRequests\\([^)]*first: (\\d+)`).exec(query)![1])
+      return send(res, 200, { data: { repository: { open: connection(['OPEN'], firstOf('open')), done: connection(['CLOSED', 'MERGED'], firstOf('done')) } } })
     }
     if (query.startsWith('query PullPage')) {
       const repo = `${variables.owner}/${variables.repo}`

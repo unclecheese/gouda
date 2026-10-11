@@ -102,6 +102,7 @@ const MIGRATIONS = [
   );
   CREATE INDEX pending_comments_pull ON pending_comments(repo, number, login);`,
   `CREATE TABLE pr_list (repo TEXT PRIMARY KEY, pulls TEXT NOT NULL);`,
+  `ALTER TABLE pr_list ADD COLUMN open_after TEXT;`,
 ]
 
 export const openGitHubDatabase = (dataDir: string): Database => openDatabase(dataDir, 'github.sqlite', MIGRATIONS)

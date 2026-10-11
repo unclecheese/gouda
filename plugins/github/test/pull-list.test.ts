@@ -136,6 +136,27 @@ test('closed and merged pull requests load page by page, unmirrored, and filters
   expect(searches().at(-1)).toBe('repo:acme/widgets is:pr is:closed is:unmerged review-requested:@me')
 })
 
+test('past the hundred open pull requests the mirror holds, Load more pages through the rest, mine searched for', async () => {
+  const open = Array.from({ length: 128 }, (_, i): StubPull => ({ number: 1000 + i, title: `Open ${i}`, state: 'open', head: `o${i}`, author: i % 2 ? 'ana' : 'octocat' }))
+  const t = await setup(open)
+
+  const first = await t.list()
+  expect(first.pulls.map((p) => p.number)).toEqual(open.slice(0, 100).map((p) => p.number))
+  expect(first.more).toBe(true)
+  const second = await t.list('state=open&filter=all&page=2')
+  expect(second.pulls.map((p) => p.number)).toEqual(open.slice(100, 125).map((p) => p.number))
+  expect(second.more).toBe(true)
+  const third = await t.list('state=open&filter=all&page=3')
+  expect(third.pulls.map((p) => p.number)).toEqual(open.slice(125).map((p) => p.number))
+  expect(third.more).toBe(false)
+
+  const mine = open.filter((p) => p.author === 'octocat').map((p) => p.number)
+  const minePage = await t.list('state=open&filter=mine')
+  expect(minePage.pulls.map((p) => p.number)).toEqual(mine.slice(0, 25))
+  expect(minePage.more).toBe(true)
+  expect(searches().at(-1)).toBe('repo:acme/widgets is:pr is:open author:@me')
+})
+
 test('a bad state, filter or page is refused, and so is a project not on GitHub', async () => {
   const t = await setup([])
   for (const query of ['state=draft', 'filter=everyone', 'page=0']) {
