@@ -254,7 +254,17 @@ export async function operationIn(gitDir: string): Promise<{ operation: GitOpera
     const head = await readFile(join(gitDir, dir, 'head-name'), 'utf8').catch(() => '')
     return { operation: 'rebase', branch: head.trim().startsWith('refs/heads/') ? head.trim().slice(11) : null }
   }
-  return { operation: (await exists(join(gitDir, 'MERGE_HEAD'))) ? 'merge' : null, branch: null }
+  for (const [file, operation] of HEADS) {
+    if (await exists(join(gitDir, file))) return { operation, branch: null }
+  }
+  return { operation: null, branch: null }
 }
+
+/** The file each operation that isn't a rebase leaves in the git dir while it's stopped. */
+const HEADS: Array<[string, GitOperation]> = [
+  ['MERGE_HEAD', 'merge'],
+  ['CHERRY_PICK_HEAD', 'cherry-pick'],
+  ['REVERT_HEAD', 'revert'],
+]
 
 const exists = (path: string) => stat(path).then(() => true, () => false)

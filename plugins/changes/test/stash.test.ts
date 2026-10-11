@@ -188,6 +188,18 @@ test('a pop that conflicts keeps the stash and says so', async () => {
   expect((await stashes(worktree.id)).map((s) => s.sha)).toEqual([sha])
 })
 
+test('a stash that conflicts carries the base in its markers', async () => {
+  const { repo, worktree } = await setup()
+  await writeFile(join(repo, 'README.md'), '# stashed\n')
+  await stash(worktree.id)
+  const sha = (await stashes(worktree.id))[0]!.sha
+  await writeFile(join(repo, 'README.md'), '# committed\n')
+  git(repo, 'commit', '-qam', 'Clash')
+
+  expect((await act(worktree.id, sha, 'apply')).body).toMatchObject({ conflicted: true })
+  expect(await readFile(join(repo, 'README.md'), 'utf8')).toMatch(/^\|{7} .*\n# test\n=======$/m)
+})
+
 test('stash and switch refuse while a pop left files conflicted, asking for them resolved', async () => {
   const { repo, worktree } = await setup()
   git(repo, 'branch', 'side')

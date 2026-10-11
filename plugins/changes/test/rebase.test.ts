@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import type { GitStatus, Worktree } from '@gouda/protocol/domain.ts'
@@ -25,6 +25,13 @@ async function setup(origin?: string, options: ChangesPluginOptions = {}) {
 const status = async (id: string) => (await svc.get(`/v1/worktrees/${id}/status`)).body as GitStatus
 const post = (id: string, route: string, body?: unknown) => svc.post(`/v1/worktrees/${id}/changes/${route}`, body)
 const subjects = (cwd: string) => git(cwd, 'log', '--format=%s').split('\n')
+
+/** Runs a git command that stops on a conflict, which git exits non-zero for. */
+const attempt = (cwd: string, ...args: string[]) => {
+  try {
+    git(cwd, ...args)
+  } catch {}
+}
 
 /** Commits `text` to `file` from another clone and pushes it to origin's `branch`. */
 async function pushTheirsTo(origin: string, branch: string, file: string, text: string) {
@@ -163,7 +170,7 @@ test('continue and abort refuse when nothing is in progress', async () => {
   for (const route of ['continue', 'abort']) {
     const res = await post(worktree.id, route)
     expect(res.status).toBe(409)
-    expect(res.body).toEqual({ error: 'no_operation', message: expect.stringMatching(/No rebase or merge/) })
+    expect(res.body).toEqual({ error: 'no_operation', message: 'No rebase, merge, cherry-pick or revert is in progress.' })
   }
 })
 
@@ -174,11 +181,7 @@ test('a merge stopped on a conflict reads as one, and continue and abort act on 
   git(repo, 'checkout', '-q', 'main')
   await commit(repo, 'README.md', 'main\n')
   const head = git(repo, 'rev-parse', 'HEAD')
-  const merge = () => {
-    try {
-      git(repo, 'merge', '-q', 'side')
-    } catch {}
-  }
+  const merge = () => attempt(repo, 'merge', '-q', 'side')
 
   merge()
   expect(await status(worktree.id)).toMatchObject({ branch: 'main', operation: 'merge', conflicted: 1 })
@@ -192,6 +195,88 @@ test('a merge stopped on a conflict reads as one, and continue and abort act on 
   expect(done.status).toBe(200)
   expect(done.body.status).toMatchObject({ operation: null, dirty: false })
   expect(git(repo, 'rev-list', '--parents', '-n', '1', 'HEAD').split(' ')).toHaveLength(3)
+})
+
+test('a cherry-pick stopped on a conflict reads as one, and continue and abort act on it', async () => {
+  const { repo, worktree } = await setup()
+  git(repo, 'checkout', '-q', '-b', 'side')
+  await commit(repo, 'README.md', 'side\n')
+  git(repo, 'checkout', '-q', 'main')
+  await commit(repo, 'notes.txt')
+  await commit(repo, 'README.md', 'main\n')
+  const head = git(repo, 'rev-parse', 'HEAD')
+
+  attempt(repo, 'cherry-pick', 'side')
+  expect(await status(worktree.id)).toMatchObject({ branch: 'main', operation: 'cherry-pick', conflicted: 1 })
+  expect((await post(worktree.id, 'continue')).body).toMatchObject({ error: 'rebase_conflict' })
+  expect((await post(worktree.id, 'abort')).body.status).toMatchObject({ operation: null, conflicted: 0 })
+  expect(git(repo, 'rev-parse', 'HEAD')).toBe(head)
+
+  attempt(repo, 'cherry-pick', 'side')
+  await writeFile(join(repo, 'README.md'), 'both\n')
+  git(repo, 'add', 'README.md')
+  const done = await post(worktree.id, 'continue')
+  expect(done.status).toBe(200)
+  expect(done.body.status).toMatchObject({ operation: null, dirty: false })
+  expect(git(repo, 'rev-parse', 'HEAD~1')).toBe(head)
+  expect(git(repo, 'show', 'HEAD:README.md')).toBe('both')
+})
+
+test('a cherry-pick the resolution left empty says so, and Skip moves past it', async () => {
+  const { repo, worktree } = await setup()
+  git(repo, 'checkout', '-q', '-b', 'side')
+  await commit(repo, 'README.md', 'side\n')
+  git(repo, 'checkout', '-q', 'main')
+  await commit(repo, 'README.md', 'main\n')
+  const head = git(repo, 'rev-parse', 'HEAD')
+  attempt(repo, 'cherry-pick', 'side')
+  await writeFile(join(repo, 'README.md'), 'main\n')
+  git(repo, 'add', 'README.md')
+
+  const empty = await post(worktree.id, 'continue')
+  expect(empty.status).toBe(409)
+  expect(empty.body).toEqual({ error: 'rebase_empty', message: expect.stringMatching(/Skip/) })
+
+  const skipped = await post(worktree.id, 'skip')
+  expect(skipped.status).toBe(200)
+  expect(skipped.body.status).toMatchObject({ operation: null, dirty: false })
+  expect(git(repo, 'rev-parse', 'HEAD')).toBe(head)
+})
+
+test('a revert stopped on a conflict reads as one, and continue and abort act on it', async () => {
+  const { repo, worktree } = await setup()
+  await commit(repo, 'README.md', 'one\n')
+  await commit(repo, 'README.md', 'two\n')
+  const head = git(repo, 'rev-parse', 'HEAD')
+
+  attempt(repo, 'revert', '--no-edit', 'HEAD~1')
+  expect(await status(worktree.id)).toMatchObject({ branch: 'main', operation: 'revert', conflicted: 1 })
+  expect((await post(worktree.id, 'abort')).body.status).toMatchObject({ operation: null, conflicted: 0 })
+  expect(git(repo, 'rev-parse', 'HEAD')).toBe(head)
+
+  attempt(repo, 'revert', '--no-edit', 'HEAD~1')
+  await writeFile(join(repo, 'README.md'), 'reverted\n')
+  git(repo, 'add', 'README.md')
+  const done = await post(worktree.id, 'continue')
+  expect(done.status).toBe(200)
+  expect(done.body.status).toMatchObject({ operation: null, dirty: false })
+  expect(subjects(repo)[0]).toBe('Revert "Add README.md"')
+})
+
+test('the conflicts pull with rebase and rebase on the default branch stop on carry the base in their markers', async () => {
+  const origin = await bareRepo()
+  const { repo, project, worktree } = await setup(origin)
+  const feature = await createWorktree(svc, project, { name: 'feature', base: 'main' })
+  await commit(repo, 'README.md', 'mine\n')
+  await commit(feature.path, 'README.md', 'feature\n')
+  await pushTheirs(origin, 'README.md', 'theirs\n')
+
+  expect((await post(worktree.id, 'pull', { rebase: true })).body.status).toMatchObject({ operation: 'rebase', conflicted: 1 })
+  expect((await post(feature.id, 'rebase')).body.status).toMatchObject({ operation: 'rebase', conflicted: 1 })
+
+  for (const cwd of [repo, feature.path]) {
+    expect(await readFile(join(cwd, 'README.md'), 'utf8')).toMatch(/^\|{7} .*\n# test\n=======$/m)
+  }
 })
 
 test('a rebase refuses a tree with uncommitted changes', async () => {

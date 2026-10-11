@@ -10,7 +10,7 @@ const MESSAGES: Record<Exclude<GitFailureCode, 'git_failed' | 'timeout' | 'rebas
   pull_conflict: 'Pulling would overwrite uncommitted changes. Commit or discard them, then pull again.',
   rebase_conflict: 'Some files are still conflicted. Resolve them and mark them resolved, then continue.',
   rebase_empty: 'Resolving the conflict left this commit with no changes. Skip it to carry on with the rest.',
-  no_operation: 'No rebase or merge is in progress.',
+  no_operation: 'No rebase, merge, cherry-pick or revert is in progress.',
   no_upstream: 'origin has no copy of this branch yet. Publish it first.',
   worktree_busy: 'Another git process is using this repo. Try again in a moment.',
   diff_stale: 'This file changed since its diff was shown.',

@@ -90,7 +90,7 @@ export function remoteActions(git: GitStatus, defaultBranch: string, baseRemote 
 
 /**
  * The branch bar's main action: Publish an unpushed branch, else Pull when behind (a push would be refused), else Push when ahead, else Fetch.
- * While a rebase or merge is in progress it's Fetch, and blocked like every other.
+ * While an operation is in progress it's Fetch, and blocked like every other.
  */
 export function primaryRemote(git: GitStatus): RemoteActionId {
   if (git.operation) return 'fetch'

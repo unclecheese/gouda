@@ -17,6 +17,12 @@ const EMPTY_COMMIT = /No changes - did you forget to use 'git add'|nothing to co
 
 const SHA = /^[0-9a-f]{7,64}$/i
 
+/** For the conflicts Gouda starts itself, markers that carry the base too. */
+const ZDIFF3 = ['-c', 'merge.conflictStyle=zdiff3']
+
+/** The operations whose stopped commit Skip can drop. */
+const SKIPPABLE: ReadonlySet<GitOperation> = new Set(['rebase', 'cherry-pick'])
+
 /** The refs history names: local branches, origin's branches and tags. */
 const DECORATED = ['--decorate=full', '--decorate-refs=refs/heads', '--decorate-refs=refs/remotes/origin', '--decorate-refs=refs/tags']
 
@@ -99,7 +105,7 @@ export class GitChanges {
   readonly #timeouts: GitTimeouts
 
   constructor(env: NodeJS.ProcessEnv, timeouts: Partial<GitTimeouts> = {}) {
-    // Continuing a rebase or merge would otherwise open an editor for the commit message, and wait on it.
+    // Continuing an operation would otherwise open an editor for the commit message, and wait on it.
     this.#env = { ...env, GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 'true', LC_ALL: 'C' }
     this.#timeouts = { ...TIMEOUTS, ...timeouts }
   }
@@ -281,7 +287,7 @@ export class GitChanges {
     await this.#refuseOperation(root)
     if ((await this.#git(root, ['status', '--porcelain'])).stdout.trim()) throw new GitFailure('stash_dirty')
     await this.#stashAt(root, sha)
-    const result = await this.#git(root, ['stash', 'apply', '-q', sha], { ok: null, slow: true })
+    const result = await this.#git(root, [...ZDIFF3, 'stash', 'apply', '-q', sha], { ok: null, slow: true })
     if (result.code === 0) {
       if (pop) await this.dropStash(root, sha)
       return { conflicted: false }
@@ -441,15 +447,15 @@ export class GitChanges {
     await this.#rebase(root, onto)
   }
 
-  /** The rebase or merge stopped partway in the worktree, read from its git dir. */
+  /** The operation stopped partway in the worktree, read from its git dir. */
   async operation(root: string): Promise<GitOperation | null> {
     const gitDir = (await this.#git(root, ['rev-parse', '--absolute-git-dir'])).stdout.trim()
     return (await operationIn(gitDir)).operation
   }
 
   /**
-   * Carries on with the rebase or merge in progress once nothing is conflicted. A rebase may stop again at a later
-   * commit's conflict, or refuse a commit the resolution left empty, which Skip moves past.
+   * Carries on with the operation in progress once nothing is conflicted. A rebase or cherry-pick may stop again at a
+   * later commit's conflict, or refuse a commit the resolution left empty, which Skip moves past.
    */
   async continue(root: string): Promise<void> {
     const operation = await this.operation(root)
@@ -458,19 +464,20 @@ export class GitChanges {
     const result = await this.#git(root, [operation, '--continue'], { ok: null, slow: true })
     if (result.code === 0 || ((await this.operation(root)) && (await this.#conflicted(root)))) return
     const output = `${result.stderr}\n${result.stdout}`
-    if (operation === 'rebase' && EMPTY_COMMIT.test(output)) throw new GitFailure('rebase_empty', output.trim())
+    if (SKIPPABLE.has(operation) && EMPTY_COMMIT.test(output)) throw new GitFailure('rebase_empty', output.trim())
     throw new GitFailure('git_failed', result.stderr.trim() || result.stdout.trim() || `git ${operation} --continue failed.`)
   }
 
-  /** Drops the commit the rebase in progress stopped at, and carries on with the rest. */
+  /** Drops the commit the rebase or cherry-pick in progress stopped at, and carries on with the rest. */
   async skip(root: string): Promise<void> {
-    if ((await this.operation(root)) !== 'rebase') throw new GitFailure('no_operation')
-    const result = await this.#git(root, ['rebase', '--skip'], { ok: null, slow: true })
+    const operation = await this.operation(root)
+    if (!operation || !SKIPPABLE.has(operation)) throw new GitFailure('no_operation')
+    const result = await this.#git(root, [operation, '--skip'], { ok: null, slow: true })
     if (result.code === 0 || ((await this.operation(root)) && (await this.#conflicted(root)))) return
-    throw new GitFailure('git_failed', result.stderr.trim() || result.stdout.trim() || 'git rebase --skip failed.')
+    throw new GitFailure('git_failed', result.stderr.trim() || result.stdout.trim() || `git ${operation} --skip failed.`)
   }
 
-  /** Abandons the rebase or merge in progress, putting the branch back where it started. */
+  /** Abandons the operation in progress, putting the branch back where it started. */
   async abort(root: string): Promise<void> {
     const operation = await this.operation(root)
     if (!operation) throw new GitFailure('no_operation')
@@ -479,7 +486,7 @@ export class GitChanges {
 
   /** Rebases onto `onto`. Stopping at a conflict isn't a failure: the rebase waits in progress to be continued or aborted. */
   async #rebase(root: string, onto: string): Promise<void> {
-    const result = await this.#git(root, ['rebase', onto], { ok: null, slow: true })
+    const result = await this.#git(root, [...ZDIFF3, 'rebase', onto], { ok: null, slow: true })
     if (result.code === 0 || (await this.operation(root))) return
     throw new GitFailure(failureCode(result.stderr, false), result.stderr.trim() || 'git rebase failed.')
   }
@@ -493,7 +500,7 @@ export class GitChanges {
     if ((await this.#git(root, ['status', '--porcelain', '--untracked-files=no'])).stdout.trim()) throw new GitFailure('rebase_dirty', '', false, { next })
   }
 
-  /** Refuses while files are conflicted outside a rebase or merge, as a stash that conflicted leaves them. */
+  /** Refuses while files are conflicted outside an operation, as a stash that conflicted leaves them. */
   async #refuseConflicts(root: string): Promise<void> {
     if (await this.#conflicted(root)) throw new GitFailure('conflicts_unresolved')
   }

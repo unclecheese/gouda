@@ -57,6 +57,7 @@ export function ChangesView(props: BranchSwitching & {
   const [notice, setNotice] = createSignal<string | null>(null)
   const [busy, setBusy] = createSignal(false)
   const [tab, setTab] = createSignal<Tab>('changes')
+  const [stashKept, setStashKept] = createSignal(false)
   const held = createBusyHold()
   const base = () => `/v1/worktrees/${props.worktreeId}/changes`
   const grouped = createMemo(() => sections(files() ?? []))
@@ -97,9 +98,13 @@ export function ChangesView(props: BranchSwitching & {
   createEffect(on(() => props.worktreeId, () => {
     setFiles(null)
     setSelected(null)
+    setStashKept(false)
     held.clear()
     void load()
   }))
+  createEffect(on(() => props.git?.conflicted ?? 0, (count) => {
+    if (!count) setStashKept(false)
+  }, { defer: true }))
   createEffect(on(selected, () => {
     setNotice(null)
     void loadDiff()
@@ -191,18 +196,17 @@ export function ChangesView(props: BranchSwitching & {
 
   return (
     <div class="changes">
-      <Show when={props.git?.operation}>
-        {(operation) => (
-          <OperationBanner
-            api={props.api}
-            worktreeId={props.worktreeId}
-            operation={operation()}
-            conflicted={props.git?.conflicted ?? 0}
-            files={conflicted()}
-            onOpen={props.onOpenInEditor && ((path) => props.onOpenInEditor?.(path))}
-            onDone={() => void load()}
-          />
-        )}
+      <Show when={props.git?.operation || props.git?.conflicted}>
+        <OperationBanner
+          api={props.api}
+          worktreeId={props.worktreeId}
+          operation={props.git?.operation ?? null}
+          conflicted={props.git?.conflicted ?? 0}
+          files={conflicted()}
+          stashKept={stashKept()}
+          onOpen={props.onOpenInEditor && ((path) => props.onOpenInEditor?.(path))}
+          onDone={() => void load()}
+        />
       </Show>
       <Show when={props.git}>
         {(git) => (
@@ -237,6 +241,7 @@ export function ChangesView(props: BranchSwitching & {
           onOpenInEditor={props.onOpenInEditor}
           onError={props.onError}
           onStash={props.onStash}
+          onConflicted={(action) => setStashKept(action === 'pop')}
         />
       </Show>
       <Show when={tab() === 'history'}>
@@ -419,7 +424,7 @@ function DiffView(props: {
   diff: FileDiff | null
   notice: string | null
   busy: boolean
-  /** Whether hunks can be discarded: the working tree's side, outside a rebase or merge, of a file git tracks. */
+  /** Whether hunks can be discarded: the working tree's side, outside an operation, of a file git tracks. */
   discardable: boolean
   onLines(action: LinesAction, lines: number[]): void
   onOpen?(line?: number): void
