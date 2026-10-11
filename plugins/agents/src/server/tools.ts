@@ -50,6 +50,8 @@ export type AgentTool<Input = any> = {
    * the handler would fill in for what Claude left out, or what it would act on. The handler gets it as `allowed`.
    */
   asked?(input: Input, caller: AgentToolCaller): object
+  /** Reads what `asked` needs before the user is asked. Throws a `ToolError` to fail the call unasked. */
+  beforeAsk?(input: Input, caller: AgentToolCaller): Promise<void>
   /** Returns text, or a value Claude reads as JSON. Throws a `ToolError` to tell Claude what went wrong. */
   handler(input: Input, context: AgentToolContext): unknown
 }

@@ -183,7 +183,7 @@ function checksLine(checks: readonly Check[]): string {
 }
 
 /** The fields a pr_merge card shows. `commitId`, the full head commit, stays off the card, and the merge insists on it. */
-type MergeAsked = { pullRequest?: string; mergeMethod: string; commit?: string; checks?: string; review?: string; commitId?: string }
+type MergeAsked = { pullRequest?: string; mergeMethod?: MergeMethod; commit?: string; checks?: string; review?: string; commitId?: string }
 
 const pullLine = (pull: WorktreePull<PullDetail> | null) => (pull?.pull ? `#${pull.number} ${pull.pull.title}` : undefined)
 
@@ -465,13 +465,17 @@ export const pullRequestTools = (github: PullAccess): AgentTool[] => [
     input: z.object({ method: z.enum(['merge', 'squash', 'rebase']).optional().describe("How to merge (default: the user's default for the repository).") }),
     risk: 'write',
     approval: 'ask',
+    beforeAsk: async ({ method }, { worktreeId }) => {
+      const pull = github.mirrored(worktreeId)
+      if (pull && !method) await reading(() => github.mergeSettings(pull.repo))
+    },
     asked: ({ method }, { worktreeId }): MergeAsked => {
       const pull = github.mirrored(worktreeId)
       const detail = pull?.pull
       const held = pull ? github.heldMergeSettings(pull.repo) : null
       return {
         pullRequest: pullLine(pull),
-        mergeMethod: method ?? held?.defaultMethod ?? "the repository's default",
+        mergeMethod: method ?? held?.defaultMethod,
         commit: detail?.headSha ? short(detail.headSha) : undefined,
         checks: pull ? checksLine(pull.checks) : undefined,
         review: detail ? (detail.reviewDecision ? words(detail.reviewDecision) : 'none required') : undefined,
@@ -484,14 +488,14 @@ export const pullRequestTools = (github: PullAccess): AgentTool[] => [
       if (!pull) return NO_PULL
       const detail = pull.pull
       if (detail && detail.state !== 'open') return `Pull request #${pull.number} is already ${detail.state}.`
-      const shown = (allowed as MergeAsked | undefined)?.commitId
+      const { commitId: shown, mergeMethod } = (allowed ?? {}) as MergeAsked
       if (!shown || !detail?.headSha) throw new ToolError("Gouda hadn't read the pull request's head commit when it asked. Read it with pr_overview, then try again.")
       if (detail.headSha !== shown) {
         throw new ToolError(`New commits arrived on pull request #${pull.number} since the user was asked: its head is ${short(detail.headSha)}, not ${short(shown)}. Check them before merging.`)
       }
       if (!MERGEABLE.has(detail.mergeStateStatus ?? '')) throw new ToolError(`Pull request #${pull.number} can't merge: ${unmergeable(detail.mergeStateStatus, detail.baseRef)}`)
       const settings = await reading(() => github.mergeSettings(pull.repo))
-      const how = method ?? settings.defaultMethod
+      const how = mergeMethod ?? method ?? settings.defaultMethod
       if (!settings.methods.includes(how)) throw new ToolError(`This repository doesn't allow ${how} merges. It allows ${settings.methods.join(', ')}.`)
       await merging(() => github.writes().merge(pull, how, shown))
       return `Merged pull request #${pull.number} at ${short(shown)} ${MERGED_BY[how]}.`

@@ -163,16 +163,13 @@ test("pr_merge's card shows the method, the short head commit, the checks and th
   expect(detailOf(gh).state).toBe('MERGED')
 })
 
-test("pr_merge merges with the user's default method for the repository when Claude names none", async () => {
+test("pr_merge asks to merge with, and merges with, the user's default method for the repository when Claude names none", async () => {
   const { svc, gh, session } = await setup()
   gh.state.repoSettings.set('acme/widgets', { viewerDefaultMergeMethod: 'SQUASH' })
   await callTool(svc, session.id, 'pr_overview')
 
-  const before = await callAskedTool(svc, session.id, 'pr_merge', {}, 'reject')
-  await svc.get('/v1/github/repos/acme/widgets/merge-settings')
   const { request, call } = await callAskedTool(svc, session.id, 'pr_merge', {}, 'allow')
 
-  expect(before.request.body).toContain("Merge method: the repository's default")
   expect(request.body).toContain('Merge method: squash')
   expect(call).toMatchObject({ status: 'completed', output: 'Merged pull request #7 at f00dfee by squashing.' })
   expect(sent(gh, 'PUT', /\/pulls\/7\/merge$/)).toEqual([{ merge_method: 'squash', sha: HEAD }])
