@@ -30,7 +30,7 @@ const page = (commits: LogCommit[], more = false, at = head): CommitLog => ({ he
 
 function setup(routes: Record<string, unknown>) {
   const fake = fakeApi({ [base]: { files: [] }, ...routes })
-  render(() => <ChangesView api={fake.api} worktreeId="w1" git={clean} defaultBranch="main" onError={(e) => { throw e }} />)
+  render(() => <ChangesView api={fake.api} worktreeId="w1" projectId="p1" git={clean} defaultBranch="main" onError={(e) => { throw e }} />)
   return fake
 }
 
@@ -176,6 +176,7 @@ function setupDetail(props: { githubRepo?: string | null } = {}) {
     <ChangesView
       api={fake.api}
       worktreeId="w1"
+      projectId="p1"
       git={clean}
       defaultBranch="main"
       githubRepo={props.githubRepo ?? null}
