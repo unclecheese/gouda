@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { lstat, readFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
-import { buildPatch, diffLines } from '@gouda/core/diff-lines.ts'
+import { buildPatch, diffLines, isChange, type PatchRefusal } from '@gouda/core/diff-lines.ts'
 import { exec } from '@gouda/server/exec.ts'
 import { operationIn, remoteFailure } from '@gouda/server/git.ts'
 import { badRequest, conflict, HttpError } from '@gouda/server/http.ts'
@@ -73,14 +73,16 @@ type GitOptions = { ok?: number[] | null; network?: boolean; slow?: boolean; inp
  * external diff or textconv, three lines of context, a/ and b/ prefixes, and blank context lines kept as a space.
  */
 const FIXED_FLAGS = ['--no-color', '--no-ext-diff', '--no-textconv', '-U3', '--src-prefix=a/', '--dst-prefix=b/', '--no-relative']
-const FIXED_DIFF = ['-c', 'diff.suppressBlankEmpty=false', 'diff', ...FIXED_FLAGS]
+const KEEP_BLANK_CONTEXT = ['-c', 'diff.suppressBlankEmpty=false']
+const FIXED_DIFF = [...KEEP_BLANK_CONTEXT, 'diff', ...FIXED_FLAGS]
 
 /** How `git show` reads a commit's changes: renames found, a merge against its first parent, and the root commit as a creation. */
 const SHOW = ['show', '--format=', '--no-show-signature', '-M', '--diff-merges=first-parent', '--root']
 
 const APPLY: Record<LinesRequest['action'], string[]> = { stage: ['--cached'], unstage: ['--cached', '-R'], discard: ['-R'] }
 
-const REFUSALS = {
+/** What a refused patch of selected lines says. */
+export const REFUSALS: Record<PatchRefusal, string> = {
   bad_lines: 'Select at least one added or removed line.',
   whole_hunk_only: 'Lines next to a missing final newline go with their whole hunk.',
 }
@@ -112,7 +114,13 @@ export class GitChanges {
 
   /** The file's diff, staged or in the working tree. A staged rename passes its old path `from`, so it diffs as a rename. */
   async diff(root: string, path: string, staged: boolean, from?: string): Promise<FileDiff> {
-    return fileDiff(await this.#fixedDiff(root, path, staged, from), staged && from != null)
+    const safe = safePath(root, path)
+    if (!staged && (await this.#isUntracked(root, safe))) {
+      return fileDiff((await this.#bytes(root, [...FIXED_DIFF, '--no-index', '--', '/dev/null', safe], { ok: [0, 1] })).stdout, false)
+    }
+    const renamed = staged && from != null
+    const paths = renamed ? [safe, safePath(root, from)] : [safe]
+    return fileDiff((await this.#bytes(root, [...FIXED_DIFF, ...(staged ? ['--cached'] : []), renamed ? '-M' : '--no-renames', '--', ...literal(paths)])).stdout, renamed)
   }
 
   /**
@@ -120,9 +128,8 @@ export class GitChanges {
    * the file's diff no longer matches its digest, or when the patch no longer applies.
    */
   async lines(root: string, request: LinesRequest): Promise<void> {
-    const staged = request.side === 'staged'
     if (request.action === 'discard') await this.#refuseOperation(root)
-    const current = fileDiff(await this.#fixedDiff(root, request.path, staged, request.from), staged && request.from != null)
+    const current = await this.diff(root, request.path, request.side === 'staged', request.from)
     if (current.digest !== request.digest) throw new GitFailure('diff_stale')
     // Discarding part of a new file would leave the rest of it as a file git still doesn't track.
     if (!current.lineControls || (request.action === 'discard' && /^new file mode /m.test(current.diff))) {
@@ -135,16 +142,6 @@ export class GitChanges {
     }
     const result = await this.#git(root, ['apply', ...APPLY[request.action], '--recount', '--whitespace=nowarn', '-'], { ok: null, input: built.patch })
     if (result.code !== 0) throw new GitFailure(INDEX_LOCKED.test(result.stderr) ? 'worktree_busy' : 'diff_stale', result.stderr)
-  }
-
-  async #fixedDiff(root: string, path: string, staged: boolean, from?: string): Promise<Buffer> {
-    const safe = safePath(root, path)
-    if (!staged && (await this.#isUntracked(root, safe))) {
-      return (await this.#bytes(root, [...FIXED_DIFF, '--no-index', '--', '/dev/null', safe], { ok: [0, 1] })).stdout
-    }
-    const renamed = staged && from != null
-    const paths = renamed ? [safe, safePath(root, from)] : [safe]
-    return (await this.#bytes(root, [...FIXED_DIFF, ...(staged ? ['--cached'] : []), renamed ? '-M' : '--no-renames', '--', ...literal(paths)])).stdout
   }
 
   async stage(root: string, paths: string[]): Promise<void> {
@@ -235,7 +232,7 @@ export class GitChanges {
   async commitDiff(root: string, sha: string, path: string, from?: string): Promise<string> {
     const commit = await this.#commit(root, sha)
     const paths = from == null ? [safePath(root, path)] : [safePath(root, path), safePath(root, from)]
-    return (await this.#git(root, ['-c', 'diff.suppressBlankEmpty=false', ...SHOW, ...FIXED_FLAGS, commit, '--', ...literal(paths)])).stdout
+    return (await this.#git(root, [...KEEP_BLANK_CONTEXT, ...SHOW, ...FIXED_FLAGS, commit, '--', ...literal(paths)])).stdout
   }
 
   /** The commits `head` has that `ref` doesn't. */
@@ -439,7 +436,7 @@ function fileDiff(bytes: Buffer, stagedRename: boolean): FileDiff {
   } catch {
     return { diff: bytes.toString(), digest, lineControls: false }
   }
-  const changes = diffLines(diff).some((row) => row.kind === 'add' || row.kind === 'del')
+  const changes = diffLines(diff).some(isChange)
   const wholeFile = stagedRename || /^(deleted file mode |rename from |copy from |diff --cc |Binary files |GIT binary patch)/m.test(diff)
   return { diff, digest, lineControls: changes && !wholeFile }
 }

@@ -7,14 +7,14 @@ import { messageOf } from '@gouda/ui/errors.ts'
 import type { CommitLog, CommitMessage, LinesRequest } from '../contract/changes.ts'
 import { cleanCommitMessage, COMMIT_MESSAGE_SYSTEM, commitFiles, commitPrompt, commitScope, readable, splitByBudget } from './commit-message.ts'
 import { failing } from './failures.ts'
-import { GitChanges, type GitTimeouts } from './git-changes.ts'
+import { GitChanges, REFUSALS, type GitTimeouts } from './git-changes.ts'
 import { operable, refuseBusy, WorktreeLocks, type WorktreeBusy } from './guards.ts'
 
 const LOG_PAGE = 50
 const MAX_LOG_PAGE = 200
 
 /** A whole number from a query string, kept within `min` and `max`, or `fallback` when it isn't one. */
-function count(text: string | undefined, min: number, max: number, fallback: number): number {
+function queryInt(text: string | undefined, min: number, max: number, fallback: number): number {
   const value = Number(text)
   return text && Number.isInteger(value) ? Math.min(max, Math.max(min, value)) : fallback
 }
@@ -54,8 +54,8 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
         const worktree = ctx.worktrees.get(c.req.param('id'))
         const base = ctx.projects.get(worktree.projectId).defaultBranch
         const baseRef = await ctx.git.baseRef(worktree.path, base)
-        const skip = count(c.req.query('skip'), 0, Number.MAX_SAFE_INTEGER, 0)
-        const limit = count(c.req.query('limit'), 1, MAX_LOG_PAGE, LOG_PAGE)
+        const skip = queryInt(c.req.query('skip'), 0, Number.MAX_SAFE_INTEGER, 0)
+        const limit = queryInt(c.req.query('limit'), 1, MAX_LOG_PAGE, LOG_PAGE)
         const page = await failing(git.log(worktree.path, { head: c.req.query('head') || undefined, skip, limit, baseRef }))
         return c.json({ ...page, base } satisfies CommitLog)
       })
@@ -197,6 +197,6 @@ function linesRequest(body: unknown): LinesRequest {
   const { path, from, side, action, digest, lines, force } = (body ?? {}) as Record<string, unknown>
   const valid = (side === 'staged' && action === 'unstage') || (side === 'unstaged' && (action === 'stage' || action === 'discard'))
   if (!valid) throw badRequest('bad_action', 'Stage or discard from the working tree, and unstage from what’s staged.')
-  if (!Array.isArray(lines) || !lines.every((line) => typeof line === 'number')) throw badRequest('bad_lines', 'Select at least one added or removed line.')
+  if (!Array.isArray(lines) || !lines.every((line) => typeof line === 'number')) throw badRequest('bad_lines', REFUSALS.bad_lines)
   return { path: String(path ?? ''), from: from == null ? undefined : String(from), side, action, digest: String(digest ?? ''), lines, force: force === true }
 }

@@ -1,5 +1,5 @@
 import { For, Show, type JSX } from 'solid-js'
-import type { DiffLine } from '@gouda/core/diff-lines.ts'
+import { isChange, type DiffLine } from '@gouda/core/diff-lines.ts'
 import type { DiffGap, DiffRow } from './model.ts'
 import './changes.css'
 
@@ -78,7 +78,7 @@ export function DiffLines(props: {
               <Show when={props.selection}>
                 {(selection) => (
                   <span class="diff-select">
-                    <Show when={row.kind === 'add' || row.kind === 'del'}>
+                    <Show when={isChange(row)}>
                       <input
                         type="checkbox"
                         aria-label={row.kind === 'add' ? `Select added line ${row.new}` : row.kind === 'del' ? `Select removed line ${row.old}` : undefined}
