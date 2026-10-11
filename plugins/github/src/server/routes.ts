@@ -161,7 +161,7 @@ export function pullRoutes(ctx: ServiceContext, pulls: PullService, writes: Pull
     return c.json({ ok: true })
   })
 
-  /** Submits a review with every pending comment, which are discarded once GitHub has them. */
+  // The review takes every pending comment, which are discarded once GitHub has them.
   app.post(`${base}/reviews`, async (c) => {
     const { event, body } = await bodyOf(c)
     if (!REVIEW_EVENTS.includes(event as ReviewEvent)) throw badRequest('bad_request', 'Unknown review verdict.')

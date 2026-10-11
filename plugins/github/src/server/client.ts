@@ -103,7 +103,6 @@ export class GitHubClient {
     return ((await res.json()) as RawPull[]).map(toPull)
   }
 
-  /** One pull request, read fresh. */
   async pull(token: string, repo: string, number: number): Promise<RepoPull> {
     const res = await this.rest(token, `/repos/${repo}/pulls/${number}`)
     if (res.status === 404) throw failure(404, 'pull_not_found')

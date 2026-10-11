@@ -161,7 +161,6 @@ export class PullWrites {
     return this.#flip(pull, mutation, { draft })
   }
 
-  /** Closes or reopens the pull. */
   async setState(pull: PullKey, state: 'closed' | 'open'): Promise<{ state: 'closed' | 'open' }> {
     const { repo, number, token } = await mirroredTarget(this.#pulls, pull)
     await this.#pulls.client.restOk(token, `/repos/${repo}/pulls/${number}`, { method: 'PATCH', body: { state } })
