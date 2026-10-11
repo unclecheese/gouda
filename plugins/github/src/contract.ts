@@ -48,6 +48,12 @@ export type FilesCompleteness = { kind: 'complete' } | { kind: 'incomplete'; rec
 export type PullFiles = { files: PullFile[]; completeness: FilesCompleteness }
 export type PullConflicts = { available: boolean; files: string[] }
 
+export type MergeMethod = 'merge' | 'squash' | 'rebase'
+/** What the repo lets a pull merge with, the method the viewer merges with by default, and what it does after. */
+export type MergeSettings = { methods: MergeMethod[]; defaultMethod: MergeMethod; autoMergeAllowed: boolean; deleteBranchOnMerge: boolean; defaultBranch: string | null }
+/** A pull's head branch, and whether Gouda offers to delete it: merged, from the repo itself, not its default branch, still there, and not deleted by GitHub on merge. */
+export type PullBranch = { name: string; deletable: boolean }
+
 export type JobStep = { number: number; name: string; status: string | null; conclusion: string | null }
 export type RunJob = { id: number; name: string; status: string | null; conclusion: string | null; steps: JobStep[] }
 

@@ -1,9 +1,16 @@
-import type { Comment } from '../contract.ts'
-import { notLoaded } from './errors.ts'
+import { HttpError } from '@gouda/server/http.ts'
+import type { Comment, Label, MergeMethod } from '../contract.ts'
+import { validationMessage } from './client.ts'
+import { failure, ghError, notLoaded } from './errors.ts'
+import { branchFacts, branchRefusal } from './merge-settings.ts'
+import type { PrLinks } from './pr-sync.ts'
 import type { PullService } from './pulls.ts'
 
 /** A pull request as the mirror keys it: lower-case `owner/name` and a number. */
 export type PullKey = { repo: string; number: number }
+
+export type ReviewEvent = 'APPROVE' | 'REQUEST_CHANGES' | 'COMMENT'
+export type LineComment = { path: string; line: number; side: 'LEFT' | 'RIGHT'; body: string }
 
 /** The mirrored pull a write acts on, with the token to act as. */
 export async function mirroredTarget(pulls: PullService, { repo, number }: PullKey) {
@@ -12,15 +19,139 @@ export async function mirroredTarget(pulls: PullService, { repo, number }: PullK
   return { repo, number, ref, token: await pulls.token() }
 }
 
+/** The mirrored pull a write acts on, with the head commit Gouda last read, which the write insists on. */
+async function headTarget(pulls: PullService, pull: PullKey) {
+  const target = await mirroredTarget(pulls, pull)
+  if (!target.ref.headSha) throw notLoaded('head_sha_unknown')
+  return { ...target, headSha: target.ref.headSha }
+}
+
 /**
  * What Gouda posts to a pull request as the user, for the PR tool's routes and Claude's tools alike.
- * Each write keeps the mirror in step and announces the pull as synced.
+ * Each write keeps the mirror and the worktree links in step and announces the pull as synced.
  */
 export class PullWrites {
   readonly #pulls: PullService
+  readonly #links: PrLinks
 
-  constructor(pulls: PullService) {
+  constructor(pulls: PullService, links: PrLinks) {
     this.#pulls = pulls
+    this.#links = links
+  }
+
+  /** Merges the head commit Gouda last read, never a newer one. */
+  async merge(pull: PullKey, method: MergeMethod): Promise<{ state: 'merged' }> {
+    const { repo, number, token, headSha } = await headTarget(this.#pulls, pull)
+    const res = await this.#pulls.client.rest(token, `/repos/${repo}/pulls/${number}/merge`, { method: 'PUT', body: { merge_method: method, sha: headSha } })
+    if (res.status === 409) {
+      await this.#reread(repo, number)
+      throw failure(409, 'head_moved')
+    }
+    if (res.status === 405) throw new HttpError(409, 'not_mergeable', await validationMessage(res))
+    const error = ghError(res)
+    if (error) throw error
+    return this.#patched(repo, number, { state: 'merged' as const })
+  }
+
+  /** Brings the head branch up to date with its base, as long as its head is still the commit Gouda last read. */
+  async updateBranch(pull: PullKey): Promise<void> {
+    const { repo, number, token, headSha } = await headTarget(this.#pulls, pull)
+    const res = await this.#pulls.client.rest(token, `/repos/${repo}/pulls/${number}/update-branch`, { method: 'PUT', body: { expected_head_sha: headSha } })
+    if (res.status === 422) {
+      const message = await validationMessage(res)
+      await this.#reread(repo, number)
+      if (this.#pulls.mirror.ref(repo, number)?.headSha !== headSha) throw failure(409, 'head_moved')
+      throw new HttpError(409, 'update_refused', message)
+    }
+    const error = ghError(res)
+    if (error) throw error
+    this.#pulls.written(repo, number)
+  }
+
+  /** Deletes a merged pull's head branch on GitHub, when it's the repo's own and not its default branch. A branch already gone is fine. */
+  async deleteBranch(pull: PullKey): Promise<void> {
+    const { repo, number } = pull
+    const facts = await branchFacts(this.#pulls, pull)
+    const refused = branchRefusal(facts)
+    if (refused) throw failure(409, refused)
+    if (facts.headRef) {
+      const ref = facts.headRefName.split('/').map(encodeURIComponent).join('/')
+      const res = await this.#pulls.client.rest(await this.#pulls.token(), `/repos/${repo}/git/refs/heads/${ref}`, { method: 'DELETE' })
+      const error = res.status === 422 ? null : ghError(res)
+      if (error) throw error
+    }
+    this.#pulls.synced(repo, number)
+  }
+
+  async enableAutoMerge(pull: PullKey, method: MergeMethod): Promise<{ autoMergeEnabled: true }> {
+    const { repo, number, ref, token } = await mirroredTarget(this.#pulls, pull)
+    await this.#pulls.client.graphql(
+      token,
+      'mutation($id:ID!,$m:PullRequestMergeMethod!){ enablePullRequestAutoMerge(input:{pullRequestId:$id, mergeMethod:$m}){ clientMutationId } }',
+      { id: ref.nodeId, m: method.toUpperCase() },
+      () => failure(422, 'auto_merge_not_allowed'),
+    )
+    return this.#patched(repo, number, { autoMergeEnabled: true })
+  }
+
+  disableAutoMerge(pull: PullKey): Promise<{ autoMergeEnabled: false }> {
+    return this.#flip(pull, 'mutation($id:ID!){ disablePullRequestAutoMerge(input:{pullRequestId:$id}){ clientMutationId } }', { autoMergeEnabled: false })
+  }
+
+  /** Converts the pull to a draft, or marks it ready for review. */
+  setDraft(pull: PullKey, draft: boolean): Promise<{ draft: boolean }> {
+    const mutation = draft
+      ? 'mutation($id:ID!){ convertPullRequestToDraft(input:{pullRequestId:$id}){ clientMutationId } }'
+      : 'mutation($id:ID!){ markPullRequestReadyForReview(input:{pullRequestId:$id}){ clientMutationId } }'
+    return this.#flip(pull, mutation, { draft })
+  }
+
+  /** Closes or reopens the pull. */
+  async setState(pull: PullKey, state: 'closed' | 'open'): Promise<{ state: 'closed' | 'open' }> {
+    const { repo, number, token } = await mirroredTarget(this.#pulls, pull)
+    await this.#pulls.client.restOk(token, `/repos/${repo}/pulls/${number}`, { method: 'PATCH', body: { state } })
+    return this.#patched(repo, number, { state })
+  }
+
+  async addLabel(pull: PullKey, name: string): Promise<Label[]> {
+    const { repo, number, token } = await mirroredTarget(this.#pulls, pull)
+    return this.#labels(repo, number, await this.#pulls.client.restOk(token, `/repos/${repo}/issues/${number}/labels`, { method: 'POST', body: { labels: [name] } }))
+  }
+
+  async removeLabel(pull: PullKey, name: string): Promise<Label[]> {
+    const { repo, number, token } = await mirroredTarget(this.#pulls, pull)
+    return this.#labels(repo, number, await this.#pulls.client.restOk(token, `/repos/${repo}/issues/${number}/labels/${encodeURIComponent(name)}`, { method: 'DELETE' }))
+  }
+
+  async requestReviewer(pull: PullKey, login: string): Promise<string[]> {
+    const { repo, number, token } = await mirroredTarget(this.#pulls, pull)
+    return this.#reviewers(repo, number, await this.#pulls.client.restOk(token, `/repos/${repo}/pulls/${number}/requested_reviewers`, { method: 'POST', body: { reviewers: [login] } }))
+  }
+
+  async removeReviewer(pull: PullKey, login: string): Promise<string[]> {
+    const { repo, number, token } = await mirroredTarget(this.#pulls, pull)
+    return this.#reviewers(repo, number, await this.#pulls.client.restOk(token, `/repos/${repo}/pulls/${number}/requested_reviewers`, { method: 'DELETE', body: { reviewers: [login] } }))
+  }
+
+  async review(pull: PullKey, event: ReviewEvent, body: string): Promise<void> {
+    const { repo, number, token } = await mirroredTarget(this.#pulls, pull)
+    await this.#pulls.client.restOk(token, `/repos/${repo}/pulls/${number}/reviews`, { method: 'POST', body: { event, body } })
+    this.#pulls.written(repo, number)
+  }
+
+  /** Re-runs a workflow run's failed jobs. */
+  async rerun(pull: PullKey, runId: number): Promise<void> {
+    const { repo, number, token } = await mirroredTarget(this.#pulls, pull)
+    await this.#pulls.client.restOk(token, `/repos/${repo}/actions/runs/${runId}/rerun-failed-jobs`, { method: 'POST' })
+    this.#pulls.written(repo, number)
+  }
+
+  /** Comments on one line of the pull's head commit. */
+  async lineComment(pull: PullKey, { path, line, side, body }: LineComment): Promise<void> {
+    const { repo, number, ref, token } = await mirroredTarget(this.#pulls, pull)
+    if (!ref.headSha) throw notLoaded('head_sha_unknown')
+    await this.#pulls.client.restOk(token, `/repos/${repo}/pulls/${number}/comments`, { method: 'POST', body: { body, commit_id: ref.headSha, path, line, side } })
+    this.#pulls.written(repo, number)
   }
 
   /** Comments on the pull request's conversation. */
@@ -47,5 +178,38 @@ export class PullWrites {
     await this.#pulls.client.graphql(token, `mutation($id:ID!){ ${field}(input:{threadId:$id}){ thread { id } } }`, { id: threadId })
     this.#pulls.mirror.setThreadResolved(repo, number, threadId, resolved)
     this.#pulls.synced(repo, number)
+  }
+
+  async #flip<P extends { draft?: boolean; autoMergeEnabled?: boolean }>(pull: PullKey, mutation: string, patch: P): Promise<P> {
+    const { repo, number, ref, token } = await mirroredTarget(this.#pulls, pull)
+    await this.#pulls.client.graphql(token, mutation, { id: ref.nodeId })
+    return this.#patched(repo, number, patch)
+  }
+
+  #patched<P extends { state?: string; draft?: boolean; autoMergeEnabled?: boolean }>(repo: string, number: number, patch: P): P {
+    this.#pulls.mirror.update(repo, number, patch)
+    const ref = this.#pulls.mirror.ref(repo, number)
+    if (ref) this.#links.setState(repo, number, ref.state === 'merged' || ref.state === 'closed' ? ref.state : ref.draft ? 'draft' : 'open')
+    this.#pulls.synced(repo, number)
+    return patch
+  }
+
+  /** Reads the pull again after GitHub turned a write down over its head, or marks it stale when that read fails. */
+  async #reread(repo: string, number: number): Promise<void> {
+    await this.#pulls.refresh(repo, number).catch(() => this.#pulls.written(repo, number))
+  }
+
+  async #labels(repo: string, number: number, res: Response): Promise<Label[]> {
+    const labels = ((await res.json()) as Label[]).map((l) => ({ name: l.name, color: l.color ?? null }))
+    this.#pulls.mirror.replaceLabels(repo, number, labels)
+    this.#pulls.synced(repo, number)
+    return labels
+  }
+
+  async #reviewers(repo: string, number: number, res: Response): Promise<string[]> {
+    const logins = ((await res.json()) as { requested_reviewers?: Array<{ login: string }> }).requested_reviewers?.map((u) => u.login) ?? []
+    this.#pulls.mirror.replaceReviewers(repo, number, logins)
+    this.#pulls.synced(repo, number)
+    return logins
   }
 }
