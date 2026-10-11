@@ -15,7 +15,7 @@ import { Agent, createAgentTranscripts } from './Agent.tsx'
 import { Changes } from './Changes.tsx'
 import { Context } from './Context.tsx'
 import { Database } from './Database.tsx'
-import { DevServer } from './DevServer.tsx'
+import { DevServer, DevServerHeaderPill } from './DevServer.tsx'
 import { Docker, DockerTool } from './Docker.tsx'
 import { Editor } from './Editor.tsx'
 import { Notes } from './Notes.tsx'
@@ -79,6 +79,7 @@ export function Shell() {
           dockerTool={() => <DockerTool />}
           database={() => <Database />}
           devServer={() => <DevServer />}
+          devServerPill={() => <DevServerHeaderPill />}
           workflows={() => <Workflows />}
           workflowsTool={() => <WorkflowsTool transcripts={transcripts} />}
           usage={() => <UsageMeter limits={app.limits()} />}
