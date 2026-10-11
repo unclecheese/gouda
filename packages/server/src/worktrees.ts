@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { Project, ProvisioningState, Worktree, WorktreeCreated, WorktreeOrigin } from '@gouda/protocol/domain.ts'
+import { followsCheckout, type Project, type ProvisioningState, type Worktree, type WorktreeCreated, type WorktreeFollowed, type WorktreeOrigin } from '@gouda/protocol/domain.ts'
 import type { Database, Row } from './db.ts'
 import type { EventBus } from './events.ts'
 import { notFound } from './http.ts'
@@ -60,15 +60,22 @@ export class WorktreeStore {
     return this.get(id)
   }
 
-  /** Moves a worktree to the branch now checked out in it, renaming it too unless the user named it. */
+  /**
+   * Moves a worktree to the branch now checked out in it, renaming it too unless the user named it. One a
+   * workflow or a schedule made stays on its branch.
+   */
   followBranch(id: string, branch: string): Worktree {
-    const row = this.#db.get<{ name: string; branch: string; name_custom: number }>('SELECT name, branch, name_custom FROM worktrees WHERE id = ?', id)
-    if (!row) throw notFound('Worktree')
-    const name = row.name_custom ? row.name : branch
-    if (row.branch === branch && row.name === name) return this.get(id)
+    const current = this.get(id)
+    if (!followsCheckout(current)) return current
+    const row = this.#db.get<{ name_custom: number }>('SELECT name_custom FROM worktrees WHERE id = ?', id)!
+    const name = row.name_custom ? current.name : branch
+    if (current.branch === branch && current.name === name) return current
     this.#db.run('UPDATE worktrees SET branch = ?, name = ? WHERE id = ?', branch, name, id)
     const worktree = this.get(id)
     this.changed(worktree.projectId)
+    if (current.branch !== branch) {
+      this.#events.publish('worktrees:followed', { projectId: worktree.projectId, worktreeId: id, branch, from: current.branch } satisfies WorktreeFollowed)
+    }
     return worktree
   }
 

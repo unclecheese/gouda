@@ -30,6 +30,15 @@ export async function createWorktree(svc: TestService, project: Project, body: R
   })
 }
 
+/** Waits for a worktree's record to follow a checkout onto `branch`, asking for its status to look sooner than the watcher would. */
+export async function followed(svc: TestService, worktree: Worktree, branch: string): Promise<Worktree> {
+  return waitFor(async () => {
+    await svc.get(`/v1/worktrees/${worktree.id}/status`)
+    const worktrees = (await svc.get(`/v1/worktrees?projectId=${worktree.projectId}`)).body as Worktree[]
+    return worktrees.find((w) => w.id === worktree.id && w.branch === branch)
+  })
+}
+
 /** Stands in for spawning `caffeinate`: records each spawn's argv and whether it has been killed. */
 export function fakeKeepAwake() {
   const spawned: Array<{ argv: string[]; killed: boolean }> = []

@@ -73,6 +73,6 @@ export async function createWorktreePull(deps: CreatePullDeps, worktreeId: strin
     }
     throw error
   })
-  links.link(worktree.id, pr)
+  links.link(worktree.id, pr, 'opened')
   return publicPull(pr)
 }

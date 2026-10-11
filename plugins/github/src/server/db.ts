@@ -83,6 +83,24 @@ const MIGRATIONS = [
     PRIMARY KEY (repo, number, path)
   );`,
   `ALTER TABLE pull_requests ADD COLUMN review_decision TEXT;`,
+  `ALTER TABLE pull_requests ADD COLUMN body_md TEXT;
+  ALTER TABLE pull_requests ADD COLUMN last_edited_at INTEGER;`,
+  `CREATE TABLE pr_team_requests (repo TEXT NOT NULL, number INTEGER NOT NULL, position INTEGER NOT NULL, slug TEXT NOT NULL, name TEXT);
+  CREATE INDEX pr_team_requests_pull ON pr_team_requests(repo, number);
+  CREATE TABLE pending_comments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    login TEXT NOT NULL,
+    path TEXT NOT NULL,
+    line INTEGER NOT NULL,
+    side TEXT NOT NULL,
+    start_line INTEGER,
+    start_side TEXT,
+    body TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX pending_comments_pull ON pending_comments(repo, number, login);`,
   `CREATE TABLE pr_list (repo TEXT PRIMARY KEY, pulls TEXT NOT NULL);`,
 ]
 

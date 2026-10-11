@@ -1,0 +1,49 @@
+// A stand-in dev server. It listens on PORT and answers 200, and its flags make it misbehave:
+// --delay=ms before listening, --busy=n answers 503 n times first, --exit=code exits before listening,
+// --crash-after=ms exits 4 once up, --port=n or --own-port listen elsewhere, --pidfile=path records its pid,
+// --grandchild=path starts a child and records its pid, the child touching path.up once it runs, and --stubborn
+// makes that child ignore SIGTERM.
+import { spawn } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+
+const flags = Object.fromEntries(process.argv.slice(2).map((arg) => {
+  const [name, value] = arg.replace(/^--/, '').split('=')
+  return [name, value ?? 'true']
+}))
+
+console.log(`booting with PORT=${process.env.PORT} GOUDA_DEV_PORT=${process.env.GOUDA_DEV_PORT} GITHUB_TOKEN=${process.env.GITHUB_TOKEN ?? ''}`)
+if (flags.pidfile) writeFileSync(flags.pidfile, String(process.pid))
+if (flags.grandchild) {
+  const trap = flags.stubborn ? "process.on('SIGTERM', () => {});" : ''
+  const child = spawn(process.execPath, ['-e', `${trap} require('node:fs').writeFileSync(${JSON.stringify(`${flags.grandchild}.up`)}, ''); setInterval(() => {}, 1000)`], { stdio: 'ignore' })
+  writeFileSync(flags.grandchild, String(child.pid))
+}
+if (flags.exit) {
+  console.error('could not start: config is broken')
+  process.exit(Number(flags.exit))
+}
+
+let busy = Number(flags.busy ?? 0)
+let hits = 0
+const server = createServer((req, res) => {
+  hits++
+  if (busy > 0) {
+    busy--
+    res.writeHead(503).end('warming up')
+    return
+  }
+  res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ path: req.url, hits }))
+})
+
+setTimeout(() => {
+  const port = flags['own-port'] ? 0 : Number(flags.port ?? process.env.PORT)
+  server.listen(port, '127.0.0.1', () => {
+    const { port: bound } = server.address()
+    console.log(`  \x1b[32m➜\x1b[39m  \x1b[1mLocal\x1b[22m:   \x1b[36mhttp://localhost:\x1b[1m${bound}\x1b[22m/\x1b[39m`)
+    if (flags['crash-after']) setTimeout(() => {
+      console.error('fatal: out of cheese')
+      process.exit(4)
+    }, Number(flags['crash-after']))
+  })
+}, Number(flags.delay ?? 0))

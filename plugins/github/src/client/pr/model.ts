@@ -1,4 +1,4 @@
-import type { Check, Comment, PullCommit, PullDetail, Review, Thread } from '../../contract.ts'
+import type { Check, Comment, PendingComment, PullCommit, PullDetail, Review, Thread } from '../../contract.ts'
 
 // The pull request tool's rules: the review decision, the checks rollup, and the
 // sentences action failures read as.
@@ -111,10 +111,21 @@ export function checksSummary(checks: readonly Pick<Check, 'status'>[]): string 
   return 'All checks passed'
 }
 
+/** Where a pending comment will land: the file's name and its line, or its span of lines. */
+export function pendingPlace(comment: PendingComment): string {
+  const name = comment.path.split('/').pop() || comment.path
+  return comment.startLine != null ? `${name}, lines ${comment.startLine}–${comment.line}` : `${name}, line ${comment.line}`
+}
+
 export const avatarUrl = (login: string, size = 40) => `https://github.com/${encodeURIComponent(login)}.png?size=${size}`
 
 const SENTENCES: Record<string, string> = {
-  merge_failed: "GitHub wouldn't merge this pull request. Check its reviews and checks.",
+  head_moved: 'New commits arrived since you looked. Review them, then merge.',
+  not_mergeable: "GitHub won't merge this pull request yet. Check its reviews and checks.",
+  update_refused: "GitHub couldn't update this branch.",
+  pull_not_merged: 'Gouda only deletes the branch once the pull request has merged.',
+  fork_branch: "Gouda doesn't delete branches in forks.",
+  default_branch: "That's the repository's default branch, so Gouda won't delete it.",
   reauth: "GitHub turned down Gouda's sign-in. Reconnect GitHub.",
   auto_merge_not_allowed: "This repository doesn't allow auto-merge.",
   node_id_unknown: "Gouda hasn't finished loading this pull request. Refresh it and try again.",
@@ -124,6 +135,31 @@ const SENTENCES: Record<string, string> = {
   sso: "GitHub needs you to authorise this token for your organisation's single sign-on.",
   github_unavailable: "GitHub didn't answer. Try again.",
 }
+
+export type MergeReason = { tone: 'warn' | 'danger' | 'neutral'; text: string }
+
+/** What GitHub's merge state means for merging now, or null when nothing stands in the way. */
+export function mergeReason(status: string | null, base: string | null): MergeReason | null {
+  switch (status) {
+    case 'BLOCKED':
+      return { tone: 'warn', text: "Required reviews or checks haven't passed." }
+    case 'BEHIND':
+      return { tone: 'warn', text: `This branch is behind ${base ?? 'its base'}. Update it before merging.` }
+    case 'DIRTY':
+      return { tone: 'danger', text: 'This branch has conflicts to resolve before it can merge.' }
+    case 'DRAFT':
+      return { tone: 'neutral', text: "Drafts can't merge. Mark it ready for review first." }
+    case 'UNSTABLE':
+      return { tone: 'warn', text: "Some checks are failing, but they aren't required. It can still merge." }
+    case 'UNKNOWN':
+      return { tone: 'neutral', text: 'GitHub is still working out whether this can merge.' }
+    default:
+      return null
+  }
+}
+
+/** Merge states GitHub will merge from. A pull read before GitHub reported one is let through, and GitHub decides. */
+export const canMerge = (status: string | null) => status == null || status === 'CLEAN' || status === 'UNSTABLE' || status === 'HAS_HOOKS'
 
 export type ActionFailure = { text: string; code?: string }
 

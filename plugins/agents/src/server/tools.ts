@@ -10,7 +10,11 @@ const PREFIX = `mcp__${GOUDA_SERVER}__`
 /** Who is calling: the session whose MCP token came with the call. */
 export type AgentToolCaller = { sessionId: string; worktreeId: string; origin: SessionOrigin | null }
 
-export type AgentToolContext = AgentToolCaller & { signal: AbortSignal }
+export type AgentToolContext = AgentToolCaller & {
+  signal: AbortSignal
+  /** For a tool that asks, what the user allowed: what `asked` made of this call's input, or the input itself. */
+  allowed?: unknown
+}
 
 /**
  * How the call reads in the transcript, such as `read` and `note plan`. `action` is the verb as the user
@@ -41,8 +45,11 @@ export type AgentTool<Input = any> = {
   approval?: 'auto' | 'ask'
   /** The call's row, from its input and, once it has finished, what it told Claude. */
   row(input: Input, output?: string): AgentToolRow
-  /** What the user is asked to allow: the input with whatever the handler would fill in for what Claude left out. */
-  asked?(input: Input, caller: AgentToolCaller): Input
+  /**
+   * What the user is asked to allow, as the fields the card shows: the input by default, or it with whatever
+   * the handler would fill in for what Claude left out, or what it would act on. The handler gets it as `allowed`.
+   */
+  asked?(input: Input, caller: AgentToolCaller): object
   /** Returns text, or a value Claude reads as JSON. Throws a `ToolError` to tell Claude what went wrong. */
   handler(input: Input, context: AgentToolContext): unknown
 }
@@ -92,8 +99,12 @@ export class AgentTools {
 
   /** What the user is asked about a call to the tool, reading like "Reply on src/a.ts:4", with what it would post. */
   request(tool: AgentTool, input: unknown, caller: AgentToolCaller): AgentToolAsk {
-    const asked = tool.asked?.(input, caller) ?? input
-    const row = tool.row(asked)
+    return this.card(tool, input, tool.asked?.(input, caller) ?? input)
+  }
+
+  /** What the user is asked about a call, from its input and what `asked` made of it. */
+  card(tool: AgentTool, input: unknown, asked: unknown): AgentToolAsk {
+    const row = tool.row(input)
     const body = posted(asked)
     return { title: `${capital(row.action ?? row.verb)} ${row.subject}`, ...(body ? { body } : {}) }
   }

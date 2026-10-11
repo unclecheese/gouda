@@ -29,24 +29,59 @@ export type Comment = { id: string; author: string | null; body: string | null; 
 export type PullCommit = { sha: string; message: string; author: string | null; authorLogin: string | null; committedAt: number | null }
 export type Check = { name: string; status: string | null; url: string | null; runId: number | null }
 export type Label = { name: string; color: string | null }
+/** An org team, as a reviewer request names it. */
+export type Team = { slug: string; name: string }
+/** The people and teams a pull request waits on for review. */
+export type RequestedReviewers = { reviewers: string[]; teams: Team[] }
 export type ThreadComment = { id: string; databaseId: number | null; author: string | null; body: string | null; createdAt: number | null }
 export type Thread = { threadId: string; path: string | null; line: number | null; side: string | null; resolved: boolean; comments: ThreadComment[] }
 
 export type PullDetail = {
-  pull: (Pull & { body: string | null; headSha: string | null }) | null
+  /** `body` is the description in Markdown, as written, and `bodyHtml` as GitHub renders it. */
+  pull: (Pull & { body: string | null; bodyHtml: string | null; lastEditedAt: number | null; headSha: string | null }) | null
   labels: Label[]
   reviews: Review[]
   requestedReviewers: string[]
+  requestedTeams: Team[]
   comments: Comment[]
   commits: PullCommit[]
   checks: Check[]
   threads: Thread[]
 }
 
+/** A pull request's title and description, the description in Markdown. */
+export type PullText = { title: string; body: string | null }
+/**
+ * `PATCH …/pulls/:number`: the fields to write, and each one's value when the writer started. A field
+ * GitHub has changed since comes back as 409 `pull_edited`, with `current` holding GitHub's value of each.
+ */
+export type PullEdit = { title?: string; body?: string; base: Partial<PullText> }
+
 export type PullFile = { path: string; status: string | null; additions: number | null; deletions: number | null; sha: string | null; viewed: boolean; patch: string | null }
 export type FilesCompleteness = { kind: 'complete' } | { kind: 'incomplete'; received: number; reportedTotal: number | null; limit: number }
 export type PullFiles = { files: PullFile[]; completeness: FilesCompleteness }
 export type PullConflicts = { available: boolean; files: string[] }
+
+export type MergeMethod = 'merge' | 'squash' | 'rebase'
+/** What the repo lets a pull merge with, the method the viewer merges with by default, and what it does after. */
+export type MergeSettings = { methods: MergeMethod[]; defaultMethod: MergeMethod; autoMergeAllowed: boolean; deleteBranchOnMerge: boolean; defaultBranch: string | null }
+/** A pull's head branch, and whether Gouda offers to delete it: merged, from the repo itself, not its default branch, still there, and not deleted by GitHub on merge. */
+export type PullBranch = { name: string; deletable: boolean }
+
+/**
+ * A line comment Gouda holds for the user's next review of a pull request, until it's submitted or
+ * discarded. With `startLine` and `startSide` it spans the lines from there to `line`.
+ */
+export type PendingComment = {
+  id: number
+  path: string
+  line: number
+  side: 'LEFT' | 'RIGHT'
+  startLine: number | null
+  startSide: 'LEFT' | 'RIGHT' | null
+  body: string
+  createdAt: number
+}
 
 export type JobStep = { number: number; name: string; status: string | null; conclusion: string | null }
 export type RunJob = { id: number; name: string; status: string | null; conclusion: string | null; steps: JobStep[] }
@@ -90,8 +125,13 @@ export type PrSynced = { repo: string; number: number; headSha: string | null }
 
 /** A pull request as a trigger reads it: where it goes from and to, and the commit it is at. */
 export type PullRequestRef = { number: number; title: string; url: string; base: string | null; head: string | null; headSha: string | null }
+/**
+ * How a worktree came to have its pull request: `opened` from Gouda, `found` open on the worktree's branch,
+ * `follow` already open on a branch the worktree switched to, or `checkout` of the pull request into a worktree.
+ */
+export type PrLinkVia = 'opened' | 'found' | 'follow' | 'checkout'
 /** `github:pr-linked`, when a worktree that had no pull request gets an open one. */
-export type PrLinked = { worktreeId: string; pr: PullRequestRef }
+export type PrLinked = { worktreeId: string; pr: PullRequestRef; via: PrLinkVia }
 
 /** A commit on a worktree's branch that its pull request's base doesn't have. */
 export type CandidateCommit = { sha: string; subject: string; body: string }

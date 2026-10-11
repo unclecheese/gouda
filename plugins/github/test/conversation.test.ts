@@ -34,7 +34,7 @@ test('a review posts its verdict, and the next read refreshes the mirror', async
   expect((await env.svc.post(`${PR}/7/reviews`, { event: 'APPROVE', body: '' })).status).toBe(200)
   await events.next((m) => m.channel === 'github:pr-synced')
   const asked = env.gh.state.requests.filter((r) => r.path === '/repos/acme/widgets/pulls/7/reviews').at(-1)!
-  expect(JSON.parse(asked.body)).toEqual({ event: 'APPROVE', body: '' })
+  expect(JSON.parse(asked.body)).toEqual({ event: 'APPROVE', body: '', commit_id: 'abc123', comments: [] })
   const before = graphqlCalls(env.gh).length
   await read()
   await waitFor(async () => (await read()).reviews.some((r) => r.state === 'APPROVED'))

@@ -20,3 +20,51 @@
 .xterm-host .xterm-viewport {
   background: transparent !important;
 }
+.dev-server {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+}
+.dev-server-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--stroke-soft);
+  font-size: 12px;
+}
+.dev-server-head .spacer {
+  flex: 1;
+}
+.dev-server-state {
+  color: var(--ink);
+  font-weight: 600;
+}
+.dev-server-url {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--accent);
+}
+.dev-server-head .g-button {
+  height: 26px;
+}
+.dev-server-alert {
+  flex: none;
+  padding: 10px 14px 0;
+}
+.dev-server-tail {
+  margin: 6px 0 0;
+  max-height: 180px;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  white-space: pre-wrap;
+  user-select: text;
+}

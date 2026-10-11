@@ -12,6 +12,7 @@ const at = (day: number) => `2026-10-0${day}T00:00:00Z`
 function richDetail(extra: Partial<StubDetail> = {}): StubDetail {
   return stubDetail(7, {
     title: 'Add widgets',
+    body: 'Adds #3',
     bodyHTML: '<p>Adds <a href="https://github.com/acme/widgets/issues/3">#3</a></p>',
     headRefName: 'feature',
     labels: [{ name: 'bug', color: 'd73a4a' }, { name: 'ui', color: '0e8a16' }, { name: 'a', color: null }, { name: 'b', color: null }, { name: 'c', color: null }],
@@ -47,7 +48,8 @@ test('a cold read fetches the pull and answers from the mirror', async () => {
   const { status, body } = await detail()
   expect(status).toBe(200)
   expect(body.pull).toEqual({
-    number: 7, title: 'Add widgets', body: '<p>Adds <a href="https://github.com/acme/widgets/issues/3">#3</a></p>', state: 'open', draft: false,
+    number: 7, title: 'Add widgets', body: 'Adds #3', bodyHtml: '<p>Adds <a href="https://github.com/acme/widgets/issues/3">#3</a></p>', lastEditedAt: null,
+    state: 'open', draft: false,
     author: 'octocat', headSha: 'abc123', headRef: 'feature', baseRef: 'main', updatedAt: Date.parse(at(1)), mergeable: 'MERGEABLE',
     mergeStateStatus: 'CLEAN', reviewDecision: null, autoMergeEnabled: false,
   })

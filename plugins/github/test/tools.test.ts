@@ -3,6 +3,7 @@ import type { Worktree } from '@gouda/protocol/domain.ts'
 import { createWorktree } from '@gouda/server/test/helpers.ts'
 import { bootWithAgents, callTool, newSession } from '@gouda/plugin-agents/test/support.ts'
 import { githubPlugin } from '../src/server/plugin.ts'
+import { textVersion } from '../src/server/writes.ts'
 import { connectGitHub, widgetsProject, type StubGitHub } from './support.ts'
 import { stubDetail, stubGitHub, type StubContext, type StubDetail, type StubPull, type StubThread } from './stub-github.ts'
 
@@ -80,13 +81,14 @@ test('another worktree’s pull request is out of reach', async () => {
   expect((await callTool(svc, session.id, 'pr_overview')).output).toBe('No pull request is linked to this worktree.')
 })
 
-test('the overview has title, number, URL, state, branches, author, review decision and body', async () => {
+test('the overview has title, number, URL, state, branches, author, review decision and the markdown body', async () => {
   const { svc, gh, session } = await setup()
   pull(gh, {
     isDraft: true,
     baseRefName: 'trunk',
     reviewDecision: 'CHANGES_REQUESTED',
-    bodyHTML: '<p>Adds <a href="https://github.com/acme/widgets/issues/3">#3</a> &amp; tidies up.</p>\n<p>Then more.</p>',
+    body: 'Adds #3 & **tidies** up.\r\n\r\nThen more.',
+    bodyHTML: '<p>Adds <a href="https://github.com/acme/widgets/issues/3">#3</a> &amp; <strong>tidies</strong> up.</p>\n<p>Then more.</p>',
   })
 
   const call = await callTool(svc, session.id, 'pr_overview')
@@ -98,8 +100,10 @@ test('the overview has title, number, URL, state, branches, author, review decis
     'Branch: main into trunk',
     'Author: octocat',
     'Review decision: changes requested',
+    'Merge state: clean',
+    `Edit version: ${textVersion({ title: 'Add widgets', body: 'Adds #3 & **tidies** up.\r\n\r\nThen more.' })}`,
     '',
-    'Adds #3 & tidies up.\n\nThen more.',
+    'Adds #3 & **tidies** up.\n\nThen more.',
   ].join('\n'))
 })
 
@@ -115,6 +119,8 @@ test('the overview reads GitHub afresh, and says when there is no description or
     'State: merged',
     'Branch: main into main',
     'Author: octocat',
+    'Merge state: clean',
+    `Edit version: ${textVersion({ title: 'Add widgets', body: null })}`,
     '',
     'No description.',
   ].join('\n'))

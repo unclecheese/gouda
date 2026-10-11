@@ -37,11 +37,17 @@ export type Worktree = {
 
 /**
  * What made a worktree other than a person: a workflow step that runs in a worktree of its own, `key`
- * naming the For-each item, or a workflow's schedule, for the slot it ran, cut from `base`.
+ * naming the For-each item, or a workflow's schedule, for the slot it ran, on the `branch` it cut from `base`.
  */
 export type WorktreeOrigin =
   | { kind: 'workflow'; runId: string; stepId: string; key?: string }
-  | { kind: 'schedule'; workflowId: string; triggerId: string; slot: string; base: string }
+  | { kind: 'schedule'; workflowId: string; triggerId: string; slot: string; base: string; branch: string }
+
+/** Whether a worktree's branch follows what is checked out in it. One a workflow or a schedule made keeps the branch it was made on. */
+export const followsCheckout = (worktree: Pick<Worktree, 'origin'>): boolean => worktree.origin?.kind !== 'workflow' && worktree.origin?.kind !== 'schedule'
+
+/** `worktrees:followed`, when a worktree's branch follows a checkout from the branch it was on. */
+export type WorktreeFollowed = { projectId: string; worktreeId: string; branch: string; from: string }
 
 /** `worktrees:created`, once a new worktree is ready to work in. `base` is the branch its new branch was cut from. */
 export type WorktreeCreated = { projectId: string; worktreeId: string; origin: WorktreeOrigin | null; base: string | null }
