@@ -90,6 +90,8 @@ export const operationInProgress = (operation: GitOperation): string => `A ${ope
 export type GitStatus = {
   /** The branch checked out, or the one being rebased while a rebase is in progress. */
   branch: string | null
+  /** The commit HEAD points at, or null before the first commit. */
+  head: string | null
   dirty: boolean
   modified: number
   untracked: number
@@ -128,4 +130,6 @@ export type Settings = {
   dockerConfirmDestructive: boolean | null
   /** The Docker section lists stopped containers. Null means the default, on. */
   dockerShowStopped: boolean | null
+  /** Keep the Mac from idle-sleeping while a workflow run or Claude turn is working. Null means the default, on. */
+  keepAwake: boolean | null
 }

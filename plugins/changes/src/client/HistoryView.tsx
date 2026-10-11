@@ -1,0 +1,96 @@
+import { createEffect, createSignal, For, on, onCleanup, Show } from 'solid-js'
+import type { GitStatus } from '@gouda/protocol/domain.ts'
+import { relativeAge } from '@gouda/ui/age.ts'
+import { Badge, Button, EmptyState, Spinner } from '@gouda/ui/kit.tsx'
+import type { CommitLog, LogCommit } from '../contract/changes.ts'
+import type { ChangesApi } from './api.ts'
+import { refLabel } from './model.ts'
+
+export function HistoryView(props: { api: ChangesApi; worktreeId: string; onError(error: unknown): void }) {
+  const [log, setLog] = createSignal<CommitLog | null>(null)
+  const [loadingMore, setLoadingMore] = createSignal(false)
+  const route = () => `/v1/worktrees/${props.worktreeId}/changes/log`
+  const firstOnBase = () => log()?.commits.findIndex((commit) => commit.onBase) ?? -1
+
+  const load = async () => {
+    const worktreeId = props.worktreeId
+    try {
+      const next = await props.api.get<CommitLog>(route())
+      if (worktreeId === props.worktreeId) setLog(next)
+    } catch (error) {
+      props.onError(error)
+    }
+  }
+
+  const loadMore = async () => {
+    const current = log()
+    if (!current?.head) return
+    setLoadingMore(true)
+    try {
+      const next = await props.api.get<CommitLog>(`${route()}?head=${current.head}&skip=${current.commits.length}`)
+      // A reload since asking starts the list over, so this page no longer follows on from it.
+      if (log() === current) setLog({ ...current, commits: [...current.commits, ...next.commits], more: next.more })
+    } catch (error) {
+      props.onError(error)
+    } finally {
+      setLoadingMore(false)
+    }
+  }
+
+  createEffect(on(() => props.worktreeId, () => {
+    setLog(null)
+    void load()
+  }))
+  const off = props.api.on('git:status', (payload: { worktreeId: string; status?: GitStatus }) => {
+    if (payload.worktreeId === props.worktreeId && log() && payload.status?.head !== log()?.head) void load()
+  })
+  onCleanup(off)
+
+  return (
+    <div class="history">
+      <Show when={log()} fallback={<div class="changes-loading"><Spinner /></div>}>
+        {(current) => (
+          <Show when={current().commits.length} fallback={<EmptyState icon="git-commit" title="No commits yet" body="This branch's commits will show here." />}>
+            <div class="history-list">
+              <For each={current().commits}>
+                {(commit, index) => (
+                  <>
+                    <Show when={index() === firstOnBase()}>
+                      <div class="history-divider"><span>on {current().base}</span></div>
+                    </Show>
+                    <CommitRow commit={commit} />
+                  </>
+                )}
+              </For>
+              <Show when={current().more}>
+                <div class="history-more">
+                  <Button variant="quiet" disabled={loadingMore()} onClick={() => void loadMore()}>Load more</Button>
+                </div>
+              </Show>
+            </div>
+          </Show>
+        )}
+      </Show>
+    </div>
+  )
+}
+
+function CommitRow(props: { commit: LogCommit }) {
+  return (
+    <div class="history-row" classList={{ 'history-on-base': props.commit.onBase }} title={props.commit.subject}>
+      <span class="history-sha">{props.commit.sha.slice(0, 7)}</span>
+      <span class="history-subject">{props.commit.subject}</span>
+      <For each={props.commit.refs.map(refLabel)}>
+        {(ref) => <span class="history-ref" data-kind={ref.kind}>{ref.name}</span>}
+      </For>
+      <Show when={props.commit.parents.length > 1}>
+        <Badge tone="muted">merge</Badge>
+      </Show>
+      <Show when={!props.commit.pushed}>
+        <span class="history-unpushed" title="origin doesn't have this commit yet">not pushed</span>
+      </Show>
+      <span class="history-author">{props.commit.author}</span>
+      <span class="history-age">{relativeAge(props.commit.at)}</span>
+    </div>
+  )
+}

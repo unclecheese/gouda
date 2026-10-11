@@ -12,6 +12,8 @@ const MESSAGES: Record<Exclude<GitFailureCode, 'git_failed' | 'timeout' | 'rebas
   rebase_empty: 'Resolving the conflict left this commit with no changes. Skip it to carry on with the rest.',
   no_operation: 'No rebase or merge is in progress.',
   no_upstream: 'origin has no copy of this branch yet. Publish it first.',
+  worktree_busy: 'Another git process is using this repo. Try again in a moment.',
+  diff_stale: 'This file changed since its diff was shown.',
   ...REMOTE_MESSAGES,
 }
 

@@ -92,6 +92,7 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
       const runner = new WorkflowRunner(store, ctx.events, kinds, handoffNotes(options.notes), options.agents, new Isolation(ctx))
       children = runner.children
       started = runner
+      ctx.keepAwakeWhile(() => runner.state.liveRuns().length > 0, ['workflows:run-changed'])
       const home = options.home ?? homedir()
       const triggerStore = new TriggerStore(ctx.dataDir)
       const drafts = new DraftStore(ctx.dataDir)

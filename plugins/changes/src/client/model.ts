@@ -1,4 +1,5 @@
 import { parseHunkHeader } from '@gouda/core/diff-hunk.ts'
+import type { DiffLine } from '@gouda/core/diff-lines.ts'
 import type { ChangedFile, FileStatus } from '../contract/changes.ts'
 
 export type Side = 'staged' | 'unstaged'
@@ -18,39 +19,6 @@ export const statusLetter = (status: FileStatus) => LETTERS[status]
 export function splitPath(path: string): { dir: string; name: string } {
   const cut = path.lastIndexOf('/') + 1
   return { dir: path.slice(0, cut), name: path.slice(cut) }
-}
-
-export type DiffLine =
-  | { kind: 'hunk' | 'note'; text: string }
-  | { kind: 'context'; old: number; new: number; text: string }
-  | { kind: 'del'; old: number; text: string }
-  | { kind: 'add'; new: number; text: string }
-
-export function diffLines(diff: string): DiffLine[] {
-  const lines: DiffLine[] = []
-  let inHunk = false
-  let oldNo = 0
-  let newNo = 0
-  for (const line of diff.split('\n')) {
-    const hunk = parseHunkHeader(line)
-    if (hunk) {
-      inHunk = true
-      oldNo = hunk.oldStart
-      newNo = hunk.newStart
-      lines.push({ kind: 'hunk', text: line })
-    } else if (!inHunk) {
-      if (line.startsWith('Binary files')) lines.push({ kind: 'note', text: 'Binary file' })
-    } else if (line.startsWith('+')) {
-      lines.push({ kind: 'add', new: newNo++, text: line.slice(1) })
-    } else if (line.startsWith('-')) {
-      lines.push({ kind: 'del', old: oldNo++, text: line.slice(1) })
-    } else if (line.startsWith(' ')) {
-      lines.push({ kind: 'context', old: oldNo++, new: newNo++, text: line.slice(1) })
-    } else if (line.startsWith('diff --git')) {
-      inHunk = false
-    }
-  }
-  return lines
 }
 
 /** Lines a diff leaves out: new-side lines `from` to `to` (to the end of the file when `to` is null), starting at old line `oldFrom`. */
@@ -99,4 +67,13 @@ export function expandGap(gap: DiffGap, text: string): DiffLine[] {
   const lines: DiffLine[] = []
   for (let n = gap.from; n <= last; n++) lines.push({ kind: 'context', old: gap.oldFrom + (n - gap.from), new: n, text: all[n - 1]! })
   return lines
+}
+
+export type RefKind = 'branch' | 'remote' | 'tag'
+
+/** A full ref name as history shows it: `main`, `origin/main` or a tag's name. */
+export function refLabel(ref: string): { name: string; kind: RefKind } {
+  if (ref.startsWith('refs/heads/')) return { name: ref.slice(11), kind: 'branch' }
+  if (ref.startsWith('refs/remotes/')) return { name: ref.slice(13), kind: 'remote' }
+  return { name: ref.replace(/^refs\/tags\//, ''), kind: 'tag' }
 }

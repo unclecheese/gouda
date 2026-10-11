@@ -1,6 +1,7 @@
 import { createMemo, For, Show } from 'solid-js'
+import { relativeAge } from '@gouda/ui/age.ts'
 import { Alert, Avatar, Badge, Button, Chip, ConfirmButton, Facts, StatusDot, type Fact } from '@gouda/ui/kit.tsx'
-import { avatarUrl, checksDot, checksSummary, relativeAge } from './model.ts'
+import { avatarUrl, checksDot, checksSummary } from './model.ts'
 import type { Pull } from './state.ts'
 
 const STATE_WORD: Record<string, string> = { open: 'Open', draft: 'Draft', closed: 'Closed', merged: 'Merged' }

@@ -79,6 +79,14 @@ export class Git {
     return (await this.currentBranch(cwd)) ?? 'main'
   }
 
+  /** The ref a branch's own commits are counted against: origin's copy of `base` when there is one, the local branch otherwise. */
+  async baseRef(cwd: string, base: string): Promise<string | null> {
+    for (const ref of [`refs/remotes/origin/${base}`, `refs/heads/${base}`]) {
+      if (await this.tryRun(cwd, ['rev-parse', '--verify', '--quiet', ref])) return ref
+    }
+    return null
+  }
+
   remoteUrl(cwd: string, remote = 'origin'): Promise<string | null> {
     return this.tryRun(cwd, ['remote', 'get-url', remote])
   }
@@ -149,11 +157,14 @@ export class Git {
 
   async status(cwd: string): Promise<GitStatus> {
     const out = await this.run(cwd, ['--no-optional-locks', 'status', '--porcelain=v2', '--branch', '--untracked-files=all'])
-    const status: GitStatus = { branch: null, dirty: false, modified: 0, untracked: 0, ahead: 0, behind: 0, upstream: null, operation: null, conflicted: 0 }
+    const status: GitStatus = { branch: null, head: null, dirty: false, modified: 0, untracked: 0, ahead: 0, behind: 0, upstream: null, operation: null, conflicted: 0 }
     for (const line of out.split('\n')) {
       if (line.startsWith('# branch.head ')) {
         const head = line.slice(14)
         status.branch = head === '(detached)' ? null : head
+      } else if (line.startsWith('# branch.oid ')) {
+        const oid = line.slice(13)
+        status.head = oid === '(initial)' ? null : oid
       } else if (line.startsWith('# branch.upstream ')) {
         status.upstream = line.slice(18)
       } else if (line.startsWith('# branch.ab ')) {

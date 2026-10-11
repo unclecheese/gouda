@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import type { Session, Worktree } from '@gouda/protocol/domain.ts'
 import { addProject, waitFor } from '@gouda/server/test/helpers.ts'
 import { initRepo } from '@gouda/server/test/repos.ts'
+import type { KeepAwakeSpawn } from '@gouda/server/keep-awake.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
 import type { McpServer } from '@agentclientprotocol/sdk'
 import type { AgentEvent, AgentEventRecord, AgentToolCall } from '../src/contract/events.ts'
@@ -27,12 +28,14 @@ export async function bootWithAgents(options: {
   tools?: AgentTool[]
   /** Further plugins, or a function making them from the agents plugin for those that call it. */
   plugins?: ServerPlugin[] | ((agents: AgentsPlugin) => ServerPlugin[])
+  /** Stands in for spawning `caffeinate`. */
+  keepAwake?: KeepAwakeSpawn
 } = {}) {
   const agentState = options.agentState ?? (await mkdtemp(join(tmpdir(), 'gouda-fake-agent-')))
   const fake = { launch: () => ({ file: process.execPath, args: [FAKE_AGENT], env: { FAKE_AGENT_STATE: agentState, ...options.agentEnv } }) }
   const agents = agentsPlugin({ ...(options.launch ?? fake), listClaudeSessions: async () => options.claudeSessions ?? [], sections: options.sections, tools: options.tools })
   const others = typeof options.plugins === 'function' ? options.plugins(agents) : (options.plugins ?? [])
-  const svc = await bootService({ dataDir: options.dataDir, plugins: [agents, ...others] })
+  const svc = await bootService({ dataDir: options.dataDir, keepAwake: options.keepAwake, plugins: [agents, ...others] })
   return { svc, agentState, agents }
 }
 

@@ -17,7 +17,21 @@ test('a fresh worktree reports a clean status', async () => {
   svc = await bootService()
   const worktree = await primary(svc, await initRepo())
   const status = (await svc.get(`/v1/worktrees/${worktree.id}/status`)).body as GitStatus
-  expect(status).toEqual({ branch: 'main', dirty: false, modified: 0, untracked: 0, ahead: 0, behind: 0, upstream: null, operation: null, conflicted: 0 })
+  expect(status).toEqual({ branch: 'main', head: expect.stringMatching(/^[0-9a-f]{40}$/), dirty: false, modified: 0, untracked: 0, ahead: 0, behind: 0, upstream: null, operation: null, conflicted: 0 })
+})
+
+test('moving HEAD publishes a status even when the counts read the same', async () => {
+  svc = await bootService()
+  const repo = await initRepo()
+  const worktree = await primary(svc, repo)
+  const before = ((await svc.get(`/v1/worktrees/${worktree.id}/status`)).body as GitStatus).head
+  const events = await svc.events()
+  git(repo, 'commit', '-q', '--amend', '-m', 'reworded')
+  await svc.service.ctx.gitStatus.refresh(worktree)
+  const message = await events.next((m) => m.channel === 'git:status')
+  expect((message.payload as { status: GitStatus }).status.head).toBe(git(repo, 'rev-parse', 'HEAD'))
+  expect((message.payload as { status: GitStatus }).status.head).not.toBe(before)
+  events.close()
 })
 
 test('file changes are pushed as status events', async () => {

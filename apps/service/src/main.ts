@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { HANDSHAKE_PREFIX, type Handshake } from '@gouda/protocol/health.ts'
+import { caffeinate } from '@gouda/server/keep-awake.ts'
 import { createService } from '@gouda/server/service.ts'
 import { loginEnv } from '@gouda/server/login-env.ts'
 import { plugins } from './plugins.ts'
@@ -15,7 +16,7 @@ const dataKey = process.env.GOUDA_DATA_KEY ?? (() => {
 const env = await loginEnv({ ...process.env })
 delete env.GOUDA_DATA_KEY
 
-const service = createService({ dataDir, dataKey, env, plugins: plugins() })
+const service = createService({ dataDir, dataKey, env, plugins: plugins(), keepAwake: process.platform === 'darwin' ? caffeinate : undefined })
 const handshake: Handshake = await service.listen(Number(process.env.GOUDA_PORT ?? 0))
 process.stdout.write(`${HANDSHAKE_PREFIX}${JSON.stringify(handshake)}\n`)
 
