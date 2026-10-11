@@ -100,10 +100,12 @@ test('opening it connects, names the database, and lists public tables bare and 
 
 test("a failed connection says why, and Reconnect tries again", async () => {
   const fake = mount()
-  fake.routes['POST /v1/worktrees/w1/database/connect'] = new ApiError(422, 'database_error', 'connect ECONNREFUSED 127.0.0.1:5432')
+  fake.routes['POST /v1/worktrees/w1/database/connect'] = new ApiError(422, 'database_unreachable', 'Nothing is answering at 127.0.0.1:5432 (from .env).', {
+    host: '127.0.0.1', port: 5432, source: 'env-file', detail: 'connect ECONNREFUSED 127.0.0.1:5432',
+  })
   await open(fake)
   await waitFor(() => expect(badge()!.textContent).toBe('Not connected'))
-  expect((await screen.findByRole('alert')).textContent).toContain('connect ECONNREFUSED 127.0.0.1:5432')
+  expect(await screen.findByText("Can't reach the database")).toBeTruthy()
   expect(tableNames()).toEqual([])
   fake.routes['POST /v1/worktrees/w1/database/connect'] = { database: 'shop_dev' }
   fireEvent.click(screen.getByTitle('Reconnect'))
