@@ -32,7 +32,8 @@ export type DevServerState = 'stopped' | 'starting' | 'ready' | 'failed' | 'cras
 
 /**
  * A worktree's dev server, and the payload of `dev-server:changed`. `terminalId` is the unlisted terminal it runs in,
- * kept after a failure or crash so its output can still be read. `error` says why it failed or crashed, with the end of its output.
+ * kept after a failure or crash so its output can still be read. `error` says why it failed or crashed, and `tail`
+ * is the end of its output then.
  */
 export type DevServerStatus = {
   worktreeId: string
@@ -42,9 +43,8 @@ export type DevServerStatus = {
   terminalId: string | null
   exitCode: number | null
   error: string | null
+  tail: string | null
 }
 
 /** Payload of `dev-server:configured`, and its route: the projects that have a dev server command. */
 export type DevServerConfigured = string[]
-
-export type DevServerLogs = { text: string }

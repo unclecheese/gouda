@@ -7,15 +7,19 @@ import { initRepo } from '@gouda/server/test/repos.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
 import { DEFAULT_DEV_SERVER_SETTINGS, type DevServerSettings, type DevServerStatus } from '../src/contract.ts'
 import { PORT_BAND_SIZE, PORT_BAND_START, portIsFree } from '../src/server/ports.ts'
-import { terminalPlugin, type TerminalPluginOptions } from '../src/server/plugin.ts'
+import { terminalPlugin, type TerminalPlugin, type TerminalPluginOptions } from '../src/server/plugin.ts'
 import { alive, closeAfter, closeNow, closeServerAfter, gone, pidFile, serve } from './dev-server-support.ts'
 
+const plugins = new WeakMap<TestService, TerminalPlugin>()
+
 async function setup(settings: Partial<DevServerSettings> = {}, options: Pick<TerminalPluginOptions, 'stopGraceMs' | 'isFree'> = {}) {
+  const terminal = terminalPlugin({ shell: '/bin/sh', ...options })
   const svc = await bootService({
-    plugins: [terminalPlugin({ shell: '/bin/sh', ...options })],
+    plugins: [terminal],
     env: { ...process.env, SHELL: '/bin/sh', GITHUB_TOKEN: 'secret-github' },
   })
   closeAfter(svc)
+  plugins.set(svc, terminal)
   const project = await addProject(svc, await initRepo())
   const worktree = ((await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[])[0]!
   if (Object.keys(settings).length) expect((await svc.patch(`/v1/projects/${project.id}/dev-server/settings`, settings)).status).toBe(200)
@@ -29,7 +33,7 @@ const start = async (svc: TestService, worktree: Worktree) => {
 }
 const stop = async (svc: TestService, worktree: Worktree) => (await svc.post(`/v1/worktrees/${worktree.id}/dev-server/stop`)).body as DevServerStatus
 const status = async (svc: TestService, worktree: Worktree) => (await svc.get(`/v1/worktrees/${worktree.id}/dev-server`)).body as DevServerStatus
-const logs = async (svc: TestService, worktree: Worktree) => ((await svc.get(`/v1/worktrees/${worktree.id}/dev-server/logs`)).body as { text: string }).text
+const logs = async (svc: TestService, worktree: Worktree) => plugins.get(svc)!.devServers()!.logs(worktree.id)
 
 async function freePort(): Promise<number> {
   const server = createServer()
@@ -92,7 +96,8 @@ test('a server that exits before it’s ready fails with its exit code and the e
 
   const failed = await start(svc, worktree)
   expect(failed).toMatchObject({ state: 'failed', exitCode: 3 })
-  expect(failed.error).toMatch(/^The dev server exited with code 3 before it was ready\.\n\n[\s\S]*could not start: config is broken$/)
+  expect(failed.error).toBe('The dev server exited with code 3 before it was ready.')
+  expect(failed.tail).toMatch(/could not start: config is broken$/)
   expect(await logs(svc, worktree)).toContain('could not start: config is broken')
 })
 
@@ -102,7 +107,8 @@ test('a server that never answers fails at the timeout, and its process group is
 
   const failed = await start(svc, worktree)
   expect(failed).toMatchObject({ state: 'failed', exitCode: null })
-  expect(failed.error).toMatch(/^The dev server wasn't ready within 5s\.\n\nbooting with/)
+  expect(failed.error).toBe("The dev server wasn't ready within 5s.")
+  expect(failed.tail).toMatch(/^booting with/)
   expect(await gone(await grandchild.read())).toBe(true)
 })
 
@@ -113,7 +119,8 @@ test('a crash after it’s ready is recorded with the tail and not restarted, un
   expect((await start(svc, worktree)).state).toBe('ready')
   const crashed = (await events.next((m) => m.channel === 'dev-server:changed' && (m.payload as DevServerStatus).state === 'crashed')).payload as DevServerStatus
   expect(crashed).toMatchObject({ state: 'crashed', exitCode: 4 })
-  expect(crashed.error).toMatch(/^The dev server exited with code 4\.\n\n[\s\S]*fatal: out of cheese$/)
+  expect(crashed.error).toBe('The dev server exited with code 4.')
+  expect(crashed.tail).toMatch(/fatal: out of cheese$/)
   await new Promise((r) => setTimeout(r, 400))
   expect(await status(svc, worktree)).toEqual(crashed)
   events.close()
@@ -132,7 +139,8 @@ test('a server killed after it’s ready says which signal killed it', async () 
   const crashed = (await events.next((m) => m.channel === 'dev-server:changed' && (m.payload as DevServerStatus).state === 'crashed')).payload as DevServerStatus
   events.close()
   expect(crashed).toMatchObject({ state: 'crashed', exitCode: null })
-  expect(crashed.error).toMatch(/^The dev server was killed \(SIGKILL\)\.\n\nbooting with/)
+  expect(crashed.error).toBe('The dev server was killed (SIGKILL).')
+  expect(crashed.tail).toMatch(/^booting with/)
 })
 
 test('starting twice at once starts one server', async () => {
@@ -154,7 +162,7 @@ test('stop takes the whole process group with it, and forgets the output', async
   const pid = await grandchild.read()
   expect(alive(pid)).toBe(true)
 
-  expect(await stop(svc, worktree)).toEqual({ worktreeId: worktree.id, state: 'stopped', url: null, port: null, terminalId: null, exitCode: null, error: null })
+  expect(await stop(svc, worktree)).toEqual({ worktreeId: worktree.id, state: 'stopped', url: null, port: null, terminalId: null, exitCode: null, error: null, tail: null })
   expect(await gone(pid)).toBe(true)
   expect(await logs(svc, worktree)).toBe('')
 })

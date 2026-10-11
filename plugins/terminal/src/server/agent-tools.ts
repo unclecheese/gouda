@@ -37,7 +37,7 @@ export const devServerTools = (servers: () => DevServers | null): AgentTool[] =>
         throw error
       }
       const { state, url, port, exitCode, error } = status
-      return { state, url, port, exitCode, error: error?.split('\n\n')[0] ?? null, logs: devServers.logs(worktreeId, action === 'logs' ? LOGS_TAIL : STATUS_TAIL) }
+      return { state, url, port, exitCode, error, logs: devServers.logs(worktreeId, action === 'logs' ? LOGS_TAIL : STATUS_TAIL) }
     },
   }),
 ]

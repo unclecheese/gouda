@@ -7,6 +7,7 @@ import {
   type DevServerSettings,
   type DevServerUrlMode,
 } from '../contract.ts'
+import { leadingSlash } from './url-path.ts'
 
 // Append-only, like the service's own list.
 const MIGRATIONS: string[] = [
@@ -53,7 +54,7 @@ export function patchDevServerSettings(current: DevServerSettings, input: unknow
     }
   }
   if (next.urlMode === 'fixed' && next.command && !/^https?:\/\/\S+$/.test(next.url)) throw badRequest('invalid_setting', 'A fixed URL starts with http:// or https://.')
-  if (next.readyPath && !next.readyPath.startsWith('/')) next.readyPath = `/${next.readyPath}`
+  next.readyPath = leadingSlash(next.readyPath)
   return next
 }
 

@@ -6,6 +6,7 @@ import type { DevServerSettings, DevServerStatus } from '../contract.ts'
 import type { DevServerStore } from './dev-server-store.ts'
 import { pickPort, portIsFree } from './ports.ts'
 import type { Terminals } from './terminals.ts'
+import { joinPath, leadingSlash } from './url-path.ts'
 
 /**
  * Who asked for a dev server. A person's ask adopts it, so nothing that started it automatically stops it. A run is
@@ -41,8 +42,6 @@ export function detectUrl(output: string): string | null {
   return url.pathname === '/' && !url.search ? url.origin : url.href
 }
 
-const joinPath = (base: string, path: string) => base.replace(/\/$/, '') + path
-
 /** Any HTTP response below 500 means the server is up. */
 async function answers(url: string): Promise<boolean> {
   try {
@@ -54,7 +53,7 @@ async function answers(url: string): Promise<boolean> {
   }
 }
 
-const stopped = (worktreeId: string): DevServerStatus => ({ worktreeId, state: 'stopped', url: null, port: null, terminalId: null, exitCode: null, error: null })
+const stopped = (worktreeId: string): DevServerStatus => ({ worktreeId, state: 'stopped', url: null, port: null, terminalId: null, exitCode: null, error: null, tail: null })
 
 type Entry = {
   status: DevServerStatus
@@ -88,11 +87,13 @@ export class DevServers {
   /** The root of each child run heard of, so a child's ask belongs to its tree. */
   readonly #roots = new Map<string, string>()
   readonly #deps: DevServersDeps
+  readonly #graceMs: number
   #clock = 0
   #allocating: Promise<unknown> = Promise.resolve()
 
   constructor(deps: DevServersDeps) {
     this.#deps = deps
+    this.#graceMs = deps.graceMs ?? STOP_GRACE_MS
   }
 
   status(worktreeId: string): DevServerStatus {
@@ -224,7 +225,7 @@ export class DevServers {
   }
 
   async #release(terminalId: string): Promise<void> {
-    await this.#deps.terminals.terminate(terminalId, this.#deps.graceMs ?? STOP_GRACE_MS)
+    await this.#deps.terminals.terminate(terminalId, this.#graceMs)
     this.#deps.terminals.close(terminalId)
   }
 
@@ -253,7 +254,7 @@ export class DevServers {
       env: { PORT: port, GOUDA_DEV_PORT: port },
     })
     const known = this.#knownUrl(settings, allocated)
-    this.#set(entry, { worktreeId, state: 'starting', url: known, port: portOf(known, allocated), terminalId: terminal.id, exitCode: null, error: null })
+    this.#set(entry, { worktreeId, state: 'starting', url: known, port: portOf(known, allocated), terminalId: terminal.id, exitCode: null, error: null, tail: null })
 
     // Written by the terminal's callbacks, so kept in an object the loop below reads afresh each time round.
     const heard = { exited: false, exitCode: null as number | null, signal: null as NodeJS.Signals | null, output: '', url: null as string | null }
@@ -269,19 +270,18 @@ export class DevServers {
         heard.exitCode = signal ? null : code
         heard.signal = signal
         if (!current() || entry.status.state !== 'ready') return
-        const error = this.#withTail(`The dev server ${ended()}.`, terminal.id)
-        this.#set(entry, { ...entry.status, state: 'crashed', exitCode: heard.exitCode, error })
+        this.#set(entry, { ...entry.status, state: 'crashed', exitCode: heard.exitCode, error: `The dev server ${ended()}.`, tail: this.#tail(terminal.id) })
         // What it started may outlive it.
-        void terminals.terminate(terminal.id, this.#deps.graceMs ?? STOP_GRACE_MS)
+        void terminals.terminate(terminal.id, this.#graceMs)
       },
     })
 
     const deadline = Date.now() + settings.readyTimeoutSeconds * 1000
     const failed = async (message: string) => {
       const exitCode = heard.exitCode
-      await terminals.terminate(terminal.id, this.#deps.graceMs ?? STOP_GRACE_MS)
+      await terminals.terminate(terminal.id, this.#graceMs)
       if (!current()) return entry.status
-      return this.#fail(entry, { ...entry.status, state: 'failed', exitCode, error: this.#withTail(message, terminal.id) })
+      return this.#fail(entry, { ...entry.status, state: 'failed', exitCode, error: message, tail: this.#tail(terminal.id) })
     }
     for (;;) {
       if (!current()) return entry.status
@@ -317,25 +317,23 @@ export class DevServers {
    * has open, and refuses when every one is in use. Counted before any wait, so starts at the same moment queue up.
    */
   async #makeRoom(worktreeId: string): Promise<void> {
-    const max = MAX_DEV_SERVERS
     const live = [...this.#entries.entries()].filter(([id, entry]) =>
       id !== worktreeId && !entry.stopping && (entry.starting || entry.status.state === 'starting' || entry.status.state === 'ready'))
-    if (live.length < max) return
+    if (live.length < MAX_DEV_SERVERS) return
     const idle = live
       .filter(([, entry]) => entry.runs.size === 0 && !(entry.status.terminalId && this.#deps.terminals.viewed(entry.status.terminalId)))
       .sort(([, a], [, b]) => a.usedAt - b.usedAt)
-    if (idle.length <= live.length - max) {
-      throw conflict('dev_servers_busy', `${max} dev servers are already running, and each one is in use. Stop one, then try again.`)
+    if (idle.length <= live.length - MAX_DEV_SERVERS) {
+      throw conflict('dev_servers_busy', `${MAX_DEV_SERVERS} dev servers are already running, and each one is in use. Stop one, then try again.`)
     }
-    await Promise.all(idle.slice(0, live.length - max + 1).map(([id]) => this.stop(id)))
+    await Promise.all(idle.slice(0, live.length - MAX_DEV_SERVERS + 1).map(([id]) => this.stop(id)))
   }
 
   /** The URL before the server has said anything: Gouda's port with the path, or the fixed URL. Null in detect mode. */
   #knownUrl(settings: DevServerSettings, port: number): string | null {
     if (settings.urlMode === 'fixed') return settings.url
     if (settings.urlMode === 'detect') return null
-    const path = settings.url && !settings.url.startsWith('/') ? `/${settings.url}` : settings.url
-    return `http://127.0.0.1:${port}${path}`
+    return `http://127.0.0.1:${port}${leadingSlash(settings.url)}`
   }
 
   #fail(entry: Entry, status: DevServerStatus): DevServerStatus {
@@ -344,10 +342,10 @@ export class DevServers {
     return status
   }
 
-  #withTail(message: string, terminalId: string): string {
+  /** The end of the server's output, for a failure or crash. */
+  #tail(terminalId: string): string | null {
     const output = this.#deps.terminals.output(terminalId)
-    const tail = output ? tailOf(plainText(output), ERROR_TAIL_LINES) : ''
-    return tail ? `${message}\n\n${tail}` : message
+    return (output && tailOf(plainText(output), ERROR_TAIL_LINES)) || null
   }
 }
 
