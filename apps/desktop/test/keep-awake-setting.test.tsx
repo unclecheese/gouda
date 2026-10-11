@@ -19,7 +19,7 @@ const SETTINGS = { claudePath: null, createWorktreeCommand: null, removeWorktree
 async function openSettings(keepAwake: boolean | null) {
   const fake = fakeApi({
     '/v1/projects': [project], '/v1/worktrees': [worktree], '/v1/git/status': {}, '/v1/github/prs': {},
-    '/v1/sessions': [], '/v1/sessions/running': { count: 0 }, '/v1/github/account': { connected: false }, '/v1/docker/info': { available: false },
+    '/v1/sessions': [], '/v1/github/account': { connected: false }, '/v1/docker/info': { available: false },
     '/v1/settings': { ...SETTINGS, keepAwake },
   })
   render(() => <StaticServiceProvider client={fake.api}><App /></StaticServiceProvider>)

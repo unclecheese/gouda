@@ -43,7 +43,7 @@ const worktree: Worktree = {
 async function openSettings() {
   const fake = fakeApi({
     '/v1/projects': [project], '/v1/worktrees': [worktree], '/v1/git/status': {}, '/v1/github/prs': {},
-    '/v1/sessions': [], '/v1/sessions/running': { count: 0 }, '/v1/github/account': { connected: false }, '/v1/docker/info': { available: false },
+    '/v1/sessions': [], '/v1/github/account': { connected: false }, '/v1/docker/info': { available: false },
     '/v1/workflows/summary': { runs: [], next: null, paused: 'none' }, '/v1/workflow-runs/worktrees': [],
   })
   render(() => <StaticServiceProvider client={fake.api}><App /></StaticServiceProvider>)
@@ -92,7 +92,7 @@ test('outside the app there is no login item to offer', async () => {
   delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
   const fake = fakeApi({
     '/v1/projects': [project], '/v1/worktrees': [worktree], '/v1/git/status': {}, '/v1/github/prs': {},
-    '/v1/sessions': [], '/v1/sessions/running': { count: 0 }, '/v1/github/account': { connected: false }, '/v1/docker/info': { available: false },
+    '/v1/sessions': [], '/v1/github/account': { connected: false }, '/v1/docker/info': { available: false },
   })
   render(() => <StaticServiceProvider client={fake.api}><App /></StaticServiceProvider>)
   await screen.findByText('main', { selector: '.wt-name' })

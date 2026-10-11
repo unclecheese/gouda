@@ -49,7 +49,7 @@ function mount(routes: Record<string, unknown>, tool = 'workflows') {
   localStorage.setItem('gouda.ui', JSON.stringify({ tool, worktreeByProject: { p1: 'w1' } }))
   const fake = fakeApi({
     '/v1/projects': [project], '/v1/worktrees': [worktree], '/v1/git/status': {}, '/v1/github/prs': {},
-    '/v1/sessions': [], '/v1/sessions/running': { count: 0 }, '/v1/workflows/catalog': catalog,
+    '/v1/sessions': [], '/v1/workflows/catalog': catalog,
     ...routes,
   })
   render(() => (

@@ -38,7 +38,7 @@ function mount(summary: WorkflowRun, steps: WorkflowStep[], routes: Record<strin
   localStorage.setItem('gouda.ui', JSON.stringify({ tool: 'workflows', worktreeByProject: { p1: 'w1' } }))
   const fake = fakeApi({
     '/v1/projects': [project], '/v1/worktrees': [worktree], '/v1/git/status': {}, '/v1/github/prs': {},
-    '/v1/sessions': [], '/v1/sessions/running': { count: 0 }, '/v1/workflows/catalog': { kinds: [] },
+    '/v1/sessions': [], '/v1/workflows/catalog': { kinds: [] },
     '/v1/workflow-runs/worktrees': ['w1'],
     '/v1/worktrees/w1/workflow-runs': [summary],
     '/v1/workflow-runs/r1': detail(summary, steps),

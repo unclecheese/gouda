@@ -20,7 +20,7 @@ const session: Session = { id: 's1', worktreeId: 'w1', title: 'one', harness: 'c
 test("the composer offers the session's commands, and picks up ones Claude announces later", async () => {
   const fake = fakeApi({
     '/v1/projects': [project], '/v1/worktrees': [worktree], '/v1/git/status': {}, '/v1/github/prs': {},
-    '/v1/sessions': [session], '/v1/sessions/running': { count: 0 }, '/v1/sessions/s1/events': [],
+    '/v1/sessions': [session], '/v1/sessions/s1/events': [],
     '/v1/sessions/s1/commands': [{ name: 'review', description: 'Review the branch' }],
   })
   render(() => (
