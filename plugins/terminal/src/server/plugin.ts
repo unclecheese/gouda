@@ -16,6 +16,8 @@ export type TerminalPluginOptions = {
   workflows?: Pick<WorkflowsPlugin, 'register'>
   /** How long a stopping dev server gets after SIGTERM before SIGKILL, for tests. */
   stopGraceMs?: number
+  /** Replaces the check that nothing listens on a port, for tests. */
+  isFree?: (port: number) => Promise<boolean>
 }
 
 export type TerminalPlugin = ServerPlugin & {
@@ -51,7 +53,7 @@ export function terminalPlugin(options: TerminalPluginOptions = {}): TerminalPlu
       stepServices = { worktrees: ctx.worktrees, env: ctx.env }
       const store = new DevServerStore(ctx.dataDir)
       const terminals = new Terminals({ events: ctx.events, env: ctx.env, shell: options.shell })
-      const devServers = new DevServers({ terminals, store, worktrees: ctx.worktrees, events: ctx.events, graceMs: options.stopGraceMs })
+      const devServers = new DevServers({ terminals, store, worktrees: ctx.worktrees, events: ctx.events, graceMs: options.stopGraceMs, isFree: options.isFree })
       shared = terminals
       servers = devServers
       devServerServices = { devServers, events: ctx.events }

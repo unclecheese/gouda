@@ -89,6 +89,7 @@ export class DevServers {
   readonly #roots = new Map<string, string>()
   readonly #deps: DevServersDeps
   #clock = 0
+  #allocating: Promise<unknown> = Promise.resolve()
 
   constructor(deps: DevServersDeps) {
     this.#deps = deps
@@ -234,10 +235,9 @@ export class DevServers {
     entry.by = by
     const leftover = entry.status.terminalId
     if (leftover) await this.#release(leftover)
-    const allocated = await pickPort(worktreeId, store.port(worktreeId), store.heldPorts(worktreeId), this.#deps.isFree ?? portIsFree)
+    const allocated = await this.#allocate(worktreeId)
     if (!current()) return entry.status
     if (allocated == null) return this.#fail(entry, { ...stopped(worktreeId), state: 'failed', error: 'Every port from 41000 to 41999 is taken.' })
-    store.writePort(worktreeId, allocated)
 
     const port = String(allocated)
     const terminal = terminals.create(worktreeId, worktree.path, {
@@ -285,6 +285,21 @@ export class DevServers {
     if (!current()) return entry.status
     this.#set(entry, { ...entry.status, state: 'ready' })
     return entry.status
+  }
+
+  /** Picks the worktree's port and records it, one pick at a time, so two starts never take the same one. */
+  #allocate(worktreeId: string): Promise<number | null> {
+    const { store } = this.#deps
+    const allocating = this.#allocating.then(async () => {
+      const held = store.heldPorts(worktreeId)
+      for (;;) {
+        const port = await pickPort(worktreeId, store.port(worktreeId), held, this.#deps.isFree ?? portIsFree)
+        if (port == null || store.writePort(worktreeId, port)) return port
+        held.add(port)
+      }
+    })
+    this.#allocating = allocating.catch(() => {})
+    return allocating
   }
 
   /**

@@ -95,8 +95,15 @@ export class DevServerStore {
     return new Set(this.db.all<{ port: number }>('SELECT port FROM dev_server_ports WHERE worktree_id != ?', worktreeId).map((r) => r.port))
   }
 
-  writePort(worktreeId: string, port: number): void {
-    this.db.run('INSERT INTO dev_server_ports (worktree_id, port) VALUES (?, ?) ON CONFLICT (worktree_id) DO UPDATE SET port = excluded.port', worktreeId, port)
+  /** Records the worktree's port, or returns false when another worktree holds it. */
+  writePort(worktreeId: string, port: number): boolean {
+    try {
+      this.db.run('INSERT INTO dev_server_ports (worktree_id, port) VALUES (?, ?) ON CONFLICT (worktree_id) DO UPDATE SET port = excluded.port', worktreeId, port)
+      return true
+    } catch (error) {
+      if (error instanceof Error && error.message.includes('UNIQUE constraint failed: dev_server_ports.port')) return false
+      throw error
+    }
   }
 
   forgetProject(projectId: string): void {

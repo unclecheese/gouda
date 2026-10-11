@@ -6,13 +6,13 @@ import { addProject, createWorktree } from '@gouda/server/test/helpers.ts'
 import { initRepo } from '@gouda/server/test/repos.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
 import { DEFAULT_DEV_SERVER_SETTINGS, type DevServerSettings, type DevServerStatus } from '../src/contract.ts'
-import { PORT_BAND_SIZE, PORT_BAND_START } from '../src/server/ports.ts'
-import { terminalPlugin } from '../src/server/plugin.ts'
+import { PORT_BAND_SIZE, PORT_BAND_START, portIsFree } from '../src/server/ports.ts'
+import { terminalPlugin, type TerminalPluginOptions } from '../src/server/plugin.ts'
 import { alive, closeAfter, closeNow, closeServerAfter, gone, pidFile, serve } from './dev-server-support.ts'
 
-async function setup(settings: Partial<DevServerSettings> = {}, options: { stopGraceMs?: number } = {}) {
+async function setup(settings: Partial<DevServerSettings> = {}, options: Pick<TerminalPluginOptions, 'stopGraceMs' | 'isFree'> = {}) {
   const svc = await bootService({
-    plugins: [terminalPlugin({ shell: '/bin/sh', stopGraceMs: options.stopGraceMs })],
+    plugins: [terminalPlugin({ shell: '/bin/sh', ...options })],
     env: { ...process.env, SHELL: '/bin/sh', GITHUB_TOKEN: 'secret-github' },
   })
   closeAfter(svc)
@@ -198,6 +198,21 @@ test('each worktree keeps its own port, and gets another when something else tak
   expect(moved.state).toBe('ready')
   expect(moved.port).not.toBe(a.port)
   expect(moved.port).not.toBe(b.port)
+})
+
+test('two worktrees starting at once never share a port', async () => {
+  let only = PORT_BAND_START + PORT_BAND_SIZE - 1
+  while (!(await portIsFree(only))) only--
+  const isFree = async (port: number) => port === only && new Promise<boolean>((resolve) => setTimeout(() => resolve(true), 50))
+  const { svc, project, worktree } = await setup({ command: serve() }, { isFree })
+  const other = await createWorktree(svc, project, { name: 'other' })
+
+  const both = await Promise.all([worktree, other].map((tree) => svc.post(`/v1/worktrees/${tree.id}/dev-server/start`)))
+
+  expect(both.map((res) => res.status)).toEqual([200, 200])
+  const [ready, failed] = both.map((res) => res.body as DevServerStatus).sort((a) => (a.state === 'ready' ? -1 : 1))
+  expect(ready).toMatchObject({ state: 'ready', port: only })
+  expect(failed).toMatchObject({ state: 'failed', error: 'Every port from 41000 to 41999 is taken.' })
 })
 
 /** Opens the server's terminal in a view, the way its Logs pane does, until the service closes. */
