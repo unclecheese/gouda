@@ -2,15 +2,20 @@ import { readFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { exec } from '@gouda/server/exec.ts'
 import { operationIn, remoteFailure } from '@gouda/server/git.ts'
-import { badRequest, conflict } from '@gouda/server/http.ts'
+import { badRequest, conflict, HttpError } from '@gouda/server/http.ts'
 import type { GitOperation } from '@gouda/protocol/domain.ts'
-import type { ChangedFile, FileStatus } from '../contract/changes.ts'
+import type { ChangedFile, CommitLog, FileStatus, LogCommit } from '../contract/changes.ts'
 import { splitPatch, type CommitFile } from './commit-message.ts'
 
 const UNTRACKED_COUNT_LIMIT = 2 * 1024 * 1024
 
 /** What git says when a resolved commit has nothing left to commit. */
 const EMPTY_COMMIT = /No changes - did you forget to use 'git add'|nothing to commit|previous cherry-pick is now empty/i
+
+const SHA = /^[0-9a-f]{7,64}$/i
+
+/** The refs history names: local branches, origin's branches and tags. */
+const DECORATED = ['--decorate=full', '--decorate-refs=refs/heads', '--decorate-refs=refs/remotes/origin', '--decorate-refs=refs/tags']
 
 const CODES: Record<string, FileStatus> = { M: 'modified', T: 'modified', A: 'added', D: 'deleted', R: 'renamed', C: 'added' }
 
@@ -130,6 +135,51 @@ export class GitChanges {
     const out = (await this.#git(root, ['log', '-1', '--format=%H%n%B'])).stdout
     const cut = out.indexOf('\n')
     return { sha: out.slice(0, cut), message: out.slice(cut + 1).trimEnd() }
+  }
+
+  /**
+   * A page of history from `head`, or from HEAD when it's left out. `baseRef` is what `onBase` is measured
+   * against, and stands in for origin's copy of the branch when origin has none and it's origin's too.
+   */
+  async log(root: string, options: { head?: string; skip: number; limit: number; baseRef: string | null }): Promise<Omit<CommitLog, 'base'>> {
+    const head = options.head ? await this.#commit(root, options.head) : (await this.#git(root, ['rev-parse', '--verify', '--quiet', 'HEAD'], { ok: null })).stdout.trim() || null
+    if (!head) return { head: null, commits: [], more: false }
+    const format = '--format=%H%x1f%P%x1f%an%x1f%at%x1f%D%x1f%s%x1e'
+    const args = ['log', '--no-color', format, ...DECORATED, `--skip=${options.skip}`, `--max-count=${options.limit + 1}`, head]
+    const branch = await this.branch(root)
+    const theirs = branch && (await this.#exists(root, `refs/remotes/origin/${branch}`)) ? `refs/remotes/origin/${branch}` : options.baseRef?.startsWith('refs/remotes/origin/') ? options.baseRef : null
+    const [out, offBase, unpushed] = await Promise.all([
+      this.#git(root, args),
+      options.baseRef ? this.#notOn(root, head, options.baseRef) : null,
+      theirs ? this.#notOn(root, head, theirs) : null,
+    ])
+    const commits = out.stdout.split('\x1e').map((record) => record.replace(/^\n/, '')).filter(Boolean).map((record): LogCommit => {
+      const [sha = '', parents = '', author = '', at = '', refs = '', subject = ''] = record.split('\x1f')
+      return {
+        sha,
+        parents: parents.split(' ').filter(Boolean),
+        subject,
+        author,
+        at: Number(at) * 1000,
+        refs: decorations(refs),
+        pushed: unpushed ? !unpushed.has(sha) : false,
+        onBase: offBase ? !offBase.has(sha) : false,
+      }
+    })
+    return { head, commits: commits.slice(0, options.limit), more: commits.length > options.limit }
+  }
+
+  /** The commits `head` has that `ref` doesn't. */
+  async #notOn(root: string, head: string, ref: string): Promise<Set<string>> {
+    return new Set((await this.#git(root, ['rev-list', head, '--not', ref])).stdout.split('\n').filter(Boolean))
+  }
+
+  /** The full SHA of the commit `sha` names, refusing anything that isn't a commit's SHA. */
+  async #commit(root: string, sha: string): Promise<string> {
+    if (!SHA.test(sha)) throw badRequest('bad_sha', "That isn't a commit SHA.")
+    const result = await this.#git(root, ['rev-parse', '--verify', '--quiet', `${sha}^{commit}`], { ok: null })
+    if (result.code !== 0) throw new HttpError(404, 'unknown_commit', 'This worktree has no such commit.')
+    return result.stdout.trim()
   }
 
   /** Commits what's staged, or everything when `all`. An amend may have nothing staged, which rewords the last commit. */
@@ -287,6 +337,13 @@ function failureCode(stderr: string, network: boolean): GitFailureCode {
   if (/Not possible to fast-forward|Diverging branches can't be fast-forwarded/i.test(stderr)) return 'pull_not_fast_forward'
   if (/would be overwritten by merge|untracked working tree files would be (overwritten|removed)/i.test(stderr)) return 'pull_conflict'
   return (network && remoteFailure(stderr)) || 'git_failed'
+}
+
+/** A `%D` decoration as full ref names, local branches first, then origin's, then tags. */
+function decorations(text: string): string[] {
+  const refs = text.split(', ').map((ref) => ref.replace(/^tag: /, '')).filter((ref) => ref.startsWith('refs/') && ref !== 'refs/remotes/origin/HEAD')
+  const rank = (ref: string) => (ref.startsWith('refs/heads/') ? 0 : ref.startsWith('refs/remotes/') ? 1 : 2)
+  return refs.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
 }
 
 export function parseStatus(out: string): ChangedFile[] {

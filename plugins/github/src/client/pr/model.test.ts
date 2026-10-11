@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PullDetail, Thread } from '../../contract.ts'
-import { splitJobLog, stripTimestamps, actionFailure, checksState, checksSummary, checkStatusWord, conversationEntries, hasRenderableBody, relativeAge, reviewAction, reviewDecision } from './model.ts'
+import { splitJobLog, stripTimestamps, actionFailure, checksState, checksSummary, checkStatusWord, conversationEntries, hasRenderableBody, reviewAction, reviewDecision } from './model.ts'
 
 const baseDetail = (overrides: Partial<PullDetail> = {}): PullDetail => ({
   pull: null, labels: [], reviews: [], requestedReviewers: [], comments: [], commits: [], checks: [], threads: [], ...overrides,
@@ -110,14 +110,6 @@ describe('the conversation', () => {
     const commit = { sha: 'abc', message: 'ship it', author: 'Ada', authorLogin: 'ada', committedAt: 5 }
     expect(conversationEntries(baseDetail({ commits: [commit, { ...commit, committedAt: 6 }] })).map((e) => e.key)).toEqual(['commit:abc', 'commit:abc#2'])
   })
-})
-
-it('ages read as compact relative times', () => {
-  const now = 10 * 86_400_000
-  expect(relativeAge(now - 30_000, now)).toBe('now')
-  expect(relativeAge(now - 5 * 60_000, now)).toBe('5m ago')
-  expect(relativeAge(now - 3 * 3_600_000, now)).toBe('3h ago')
-  expect(relativeAge(now - 2 * 86_400_000, now)).toBe('2d ago')
 })
 
 describe('splitJobLog', () => {

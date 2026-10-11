@@ -1,18 +1,25 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type JSX } from 'solid-js'
 import type { GitStatus } from '@gouda/protocol/domain.ts'
-import { ConfirmButton, EmptyState, IconButton, Label, Spinner } from '@gouda/ui/kit.tsx'
+import { ConfirmButton, EmptyState, IconButton, Label, Spinner, Tabs } from '@gouda/ui/kit.tsx'
 import type { ChangedFile, FileStatus } from '../contract/changes.ts'
 import type { ChangesApi } from './api.ts'
 import { BranchBar } from './BranchBar.tsx'
 import { BusyConfirm, createBusyHold } from './busy.tsx'
 import { CommitBox, type CommitRequest } from './CommitBox.tsx'
 import { DiffLines } from './DiffLines.tsx'
+import { HistoryView } from './HistoryView.tsx'
 import { diffLines, sections, splitPath, statusLetter, type Entry, type Side } from './model.ts'
 import { OpenInEditorButton, type OpenInEditor } from './OpenInEditor.tsx'
 import { OperationBanner } from './OperationBanner.tsx'
 import './changes.css'
 
 type Selection = { path: string; side: Side }
+
+type Tab = 'changes' | 'history'
+const TABS: Array<{ id: Tab; label: string }> = [
+  { id: 'changes', label: 'Changes' },
+  { id: 'history', label: 'History' },
+]
 
 export function ChangesView(props: {
   api: ChangesApi
@@ -33,6 +40,7 @@ export function ChangesView(props: {
   const [selected, setSelected] = createSignal<Selection | null>(null)
   const [diff, setDiff] = createSignal<string | null>(null)
   const [busy, setBusy] = createSignal(false)
+  const [tab, setTab] = createSignal<Tab>('changes')
   const held = createBusyHold()
   const base = () => `/v1/worktrees/${props.worktreeId}/changes`
   const grouped = createMemo(() => sections(files() ?? []))
@@ -152,7 +160,11 @@ export function ChangesView(props: {
         )}
       </Show>
       <BusyConfirm hold={held} />
-      <div class="changes-body">
+      <Tabs tabs={TABS} active={tab()} onChange={setTab} label="Changes views" />
+      <Show when={tab() === 'history'}>
+        <HistoryView api={props.api} worktreeId={props.worktreeId} onError={props.onError} />
+      </Show>
+      <div class="changes-body" hidden={tab() !== 'changes'}>
         <Show when={files()} fallback={<div class="changes-loading"><Spinner /></div>}>
           {(list) => (
             <>

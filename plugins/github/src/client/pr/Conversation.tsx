@@ -1,9 +1,10 @@
 import { createMemo, For, Match, Show, Switch, type Accessor, type JSX } from 'solid-js'
+import { relativeAge } from '@gouda/ui/age.ts'
 import { Avatar, Badge, Button, IconButton, Kbd } from '@gouda/ui/kit.tsx'
 import type { PullCommit, Thread, ThreadComment } from '../../contract.ts'
 import { HtmlBody, htmlText } from './HtmlBody.tsx'
 import { createDraft, createNear } from './lazy.ts'
-import { avatarUrl, conversationEntries, hasRenderableBody, relativeAge, reviewAction, threadComments, type ConversationEntry } from './model.ts'
+import { avatarUrl, conversationEntries, hasRenderableBody, reviewAction, threadComments, type ConversationEntry } from './model.ts'
 import type { Pull } from './state.ts'
 
 const NOT_DRAWN = 'Shown when you scroll to it.'

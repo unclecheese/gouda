@@ -4,11 +4,20 @@ import { HttpError } from '@gouda/server/http.ts'
 import { pushWorktree } from '@gouda/server/push.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
-import type { CommitMessage } from '../contract/changes.ts'
+import type { CommitLog, CommitMessage } from '../contract/changes.ts'
 import { cleanCommitMessage, COMMIT_MESSAGE_SYSTEM, commitFiles, commitPrompt, commitScope, readable, splitByBudget } from './commit-message.ts'
 import { failing } from './failures.ts'
 import { GitChanges, type GitTimeouts } from './git-changes.ts'
 import { operable, refuseBusy, WorktreeLocks, type WorktreeBusy } from './guards.ts'
+
+const LOG_PAGE = 50
+const MAX_LOG_PAGE = 200
+
+/** A whole number from a query string, kept within `min` and `max`, or `fallback` when it isn't one. */
+function count(text: string | undefined, min: number, max: number, fallback: number): number {
+  const value = Number(text)
+  return text && Number.isInteger(value) ? Math.min(max, Math.max(min, value)) : fallback
+}
 
 export type ChangesPluginOptions = {
   /** What can be working in a worktree, such as a Claude turn or a workflow run, which pull, rebase and discard ask before changing. */
@@ -40,6 +49,15 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
       app.get('/v1/worktrees/:id/changes/diff', async (c) => {
         const staged = c.req.query('staged') === '1'
         return c.json({ diff: await failing(git.diff(rootOf(c.req.param('id')), c.req.query('path') ?? '', staged)) })
+      })
+      app.get('/v1/worktrees/:id/changes/log', async (c) => {
+        const worktree = ctx.worktrees.get(c.req.param('id'))
+        const base = ctx.projects.get(worktree.projectId).defaultBranch
+        const baseRef = await ctx.git.baseRef(worktree.path, base)
+        const skip = count(c.req.query('skip'), 0, Number.MAX_SAFE_INTEGER, 0)
+        const limit = count(c.req.query('limit'), 1, MAX_LOG_PAGE, LOG_PAGE)
+        const page = await failing(git.log(worktree.path, { head: c.req.query('head') || undefined, skip, limit, baseRef }))
+        return c.json({ ...page, base } satisfies CommitLog)
       })
       app.post('/v1/worktrees/:id/changes/stage', async (c) => {
         const { id, path } = operable(ctx, c.req.param('id'))

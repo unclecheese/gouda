@@ -1,10 +1,11 @@
 import { createMemo, createSignal, For, Show } from 'solid-js'
+import { relativeAge } from '@gouda/ui/age.ts'
 import { Badge, Button, IconButton } from '@gouda/ui/kit.tsx'
 import { diffLines, withGaps, type DiffLine, type DiffRow } from '@gouda/plugin-changes/client/model.ts'
 import type { PullFile, Thread } from '../../contract.ts'
 import { HtmlBody } from './HtmlBody.tsx'
 import { createDraft } from './lazy.ts'
-import { avatarUrl, hasRenderableBody, relativeAge, threadComments } from './model.ts'
+import { avatarUrl, hasRenderableBody, threadComments } from './model.ts'
 import type { LineExtras } from './PrDiff.tsx'
 import type { Pull } from './state.ts'
 

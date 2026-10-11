@@ -12,15 +12,13 @@ const MAX_COMMITS = 100
 
 /** The commits on HEAD that `base` doesn't have, oldest first, read against origin's copy of it when there is one. */
 async function commitsNotOn(git: Git, cwd: string, base: string): Promise<CandidateCommit[]> {
-  for (const ref of [`refs/remotes/origin/${base}`, `refs/heads/${base}`]) {
-    if (!(await git.tryRun(cwd, ['rev-parse', '--verify', '--quiet', ref]))) continue
-    const out = await git.run(cwd, ['log', `--max-count=${MAX_COMMITS}`, '--format=%H%x1f%s%x1f%b%x1e', `${ref}..HEAD`])
-    return out.split('\x1e').map((record) => record.trim()).filter(Boolean).reverse().map((record) => {
-      const [sha = '', subject = '', body = ''] = record.split('\x1f')
-      return { sha, subject, body: body.trim() }
-    })
-  }
-  return []
+  const ref = await git.baseRef(cwd, base)
+  if (!ref) return []
+  const out = await git.run(cwd, ['log', `--max-count=${MAX_COMMITS}`, '--format=%H%x1f%s%x1f%b%x1e', `${ref}..HEAD`])
+  return out.split('\x1e').map((record) => record.trim()).filter(Boolean).reverse().map((record) => {
+    const [sha = '', subject = '', body = ''] = record.split('\x1f')
+    return { sha, subject, body: body.trim() }
+  })
 }
 
 /** The branch a pull request from the worktree goes into: `base` when it names one, the project's default branch otherwise. */
