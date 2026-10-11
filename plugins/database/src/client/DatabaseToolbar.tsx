@@ -4,7 +4,7 @@ import { matchingQueries, savedQueryLabel } from './api.ts'
 
 export type ConnectionStatus = 'connecting' | 'connected' | 'failed'
 
-/** The Database tool's header: the connection, the saved queries picker, and Save, Generate, Run and Reconnect. */
+/** The Database tool's header: the connection, the saved queries picker, and Save, Generate, Run and Reconnect. Save, Generate and Run need a connection. */
 export function DatabaseToolbar(props: {
   status: ConnectionStatus
   database: string
@@ -19,6 +19,7 @@ export function DatabaseToolbar(props: {
   onRun(): void
   onReconnect(): void
 }) {
+  const ready = () => props.editorReady && props.status === 'connected'
   return (
     <div class="database-toolbar">
       <span class="database-heading">Database</span>
@@ -37,13 +38,13 @@ export function DatabaseToolbar(props: {
         onRemove={(query) => props.onDeleteQuery(query)}
         removeLabel="Delete saved query"
       />
-      <Button disabled={!props.editorReady} onClick={() => props.onSave()}>
+      <Button disabled={!ready()} onClick={() => props.onSave()}>
         Save
       </Button>
-      <Button disabled={!props.editorReady} onClick={() => props.onGenerate()}>
+      <Button disabled={!ready()} onClick={() => props.onGenerate()}>
         Generate
       </Button>
-      <Button variant="filled" icon="play" title="Run query ⌘↵" disabled={!props.editorReady || props.running || props.status !== 'connected'} onClick={() => props.onRun()}>
+      <Button variant="filled" icon="play" title="Run query ⌘↵" disabled={!ready() || props.running} onClick={() => props.onRun()}>
         Run
       </Button>
       <IconButton icon="refresh" title="Reconnect" onClick={() => props.onReconnect()} />
