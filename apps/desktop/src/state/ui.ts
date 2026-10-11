@@ -27,6 +27,8 @@ export type UiState = {
   resumeWorktreeId: string | null
   /** The worktree the create-pull-request dialog is open for. */
   createPullWorktreeId: string | null
+  /** The worktree whose branch picker was asked for, until the Changes tool opens it. */
+  branchPickerWorktreeId: string | null
 }
 
 const KEY = 'gouda.ui'
@@ -46,12 +48,13 @@ const DEFAULTS: UiState = {
   newWorktreeProjectId: null,
   resumeWorktreeId: null,
   createPullWorktreeId: null,
+  branchPickerWorktreeId: null,
 }
 
 function load(): UiState {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<UiState>
-    return { ...DEFAULTS, ...saved, settingsOpen: false, palette: null, projectSettingsId: null, newWorktreeProjectId: null, resumeWorktreeId: null, createPullWorktreeId: null }
+    return { ...DEFAULTS, ...saved, settingsOpen: false, palette: null, projectSettingsId: null, newWorktreeProjectId: null, resumeWorktreeId: null, createPullWorktreeId: null, branchPickerWorktreeId: null }
   } catch {
     return { ...DEFAULTS }
   }

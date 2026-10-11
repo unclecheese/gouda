@@ -1,8 +1,10 @@
-import { createEffect, createMemo, createSignal, on, onCleanup, Show, type JSX } from 'solid-js'
-import type { GitStatus } from '@gouda/protocol/domain.ts'
+import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack, type JSX } from 'solid-js'
+import { operationInProgress, type GitStatus } from '@gouda/protocol/domain.ts'
 import { ApiError, messageOf } from '@gouda/ui/errors.ts'
 import { Button, ContextMenu, Icon, IconButton } from '@gouda/ui/kit.tsx'
+import type { Branch, SwitchRequest, Switched } from '../contract/changes.ts'
 import type { ChangesApi } from './api.ts'
+import { BranchPicker, type BranchChoice } from './BranchPicker.tsx'
 import { BusyConfirm, createBusyHold } from './busy.tsx'
 import { FETCH_EVERY_MS, FETCH_FRESH_MS, fetchedOf } from './fetched.ts'
 import { primaryRemote, REMOTE_MENU, remoteActions, type RemoteAction, type RemoteActionId } from './remote.ts'
@@ -13,14 +15,33 @@ function syncLabel(git: GitStatus): string {
   return parts.length ? parts.join(' · ') : 'Up to date'
 }
 
+/** Props for switching the worktree's branch from the branch bar. */
+export type BranchSwitching = {
+  /** Why the worktree can't switch branches, beyond a rebase or merge in progress. */
+  switchBlocked?: string | null
+  /** Runs before a switch rewrites the worktree's files, such as saving the editor's unsaved files. A rejection stops the switch. */
+  beforeSwitch?(): Promise<void>
+  /** The worktree switched to `branch`, stashing its changes first as `stashed` when it did. */
+  onSwitched?(branch: string, stashed: string | null): void
+  /** Shows another worktree, one a branch is checked out in or one just made for a branch. Left out, neither is offered. */
+  onGoToWorktree?(worktreeId: string): void
+  /** Asks for the branch picker to open, as the palette does; `onPickBranchOpened` hears it was taken. */
+  pickBranch?: boolean
+  onPickBranchOpened?(): void
+}
+
+type DirtyHold = { choice: BranchChoice; force: boolean; message: string }
+
 /**
- * The worktree's branch, how it stands against origin's copy of it, any `actions` of its own, and the remote actions:
- * a main button for the obvious next step and a menu of the rest. It fetches on opening a worktree that hasn't
- * fetched for a minute, and every few minutes while it's showing.
+ * The worktree's branch, which opens the branch picker, how it stands against origin's copy of it, any `actions` of
+ * its own, and the remote actions: a main button for the obvious next step and a menu of the rest. It fetches on
+ * opening a worktree that hasn't fetched for a minute, and every few minutes while it's showing.
  */
-export function BranchBar(props: {
+export function BranchBar(props: BranchSwitching & {
   api: ChangesApi
   worktreeId: string
+  /** The worktree's project, which Open in a new worktree makes the worktree in. */
+  projectId: string
   git: GitStatus
   /** The branch Rebase on <default> rebases onto. */
   defaultBranch: string
@@ -37,6 +58,14 @@ export function BranchBar(props: {
   const [menu, setMenu] = createSignal<{ x: number; y: number } | null>(null)
   const actions = createMemo(() => remoteActions(props.git, props.defaultBranch))
   const main = () => actions()[primaryRemote(props.git)]
+  const [picking, setPicking] = createSignal(false)
+  const [switching, setSwitching] = createSignal(false)
+  // A fetch in the background doesn't hold up a switch, but any other git action does, and a switch holds them all.
+  const occupied = () => switching() || (running() != null && running() !== 'fetch')
+  const [dirty, setDirty] = createSignal<DirtyHold | null>(null)
+  const [inUse, setInUse] = createSignal<{ id: string; name: string } | null>(null)
+  const switchBlocked = () => props.switchBlocked ?? (props.git.operation ? operationInProgress(props.git.operation) : null)
+  let switcher!: HTMLDivElement
 
   const post = (worktreeId: string, action: RemoteAction, force: boolean) => {
     const body = force ? { ...action.body, force: true } : action.body
@@ -49,7 +78,7 @@ export function BranchBar(props: {
   }
 
   const run = async (action: RemoteAction, force = false) => {
-    if (running()) return
+    if (running() || switching()) return
     const worktreeId = props.worktreeId
     setRunning(action.id)
     setError(null)
@@ -67,6 +96,47 @@ export function BranchBar(props: {
     } finally {
       setRunning(null)
     }
+  }
+
+  // Changes the switch would overwrite wait on Stash and switch, which stashes them first and never brings them back by itself.
+  const switchTo = async (choice: BranchChoice, options: { stash?: boolean; force?: boolean } = {}) => {
+    if (occupied()) return
+    const worktreeId = props.worktreeId
+    setPicking(false)
+    setError(null)
+    setDirty(null)
+    setInUse(null)
+    busy.clear()
+    setSwitching(true)
+    try {
+      await props.beforeSwitch?.()
+      const body: SwitchRequest = { ...choice, ...(options.stash ? { stash: true } : {}), ...(options.force ? { force: true } : {}) }
+      const res = await props.api.post<Switched | null>(`/v1/worktrees/${worktreeId}/changes/switch`, body)
+      props.onSwitched?.(choice.branch, res?.stashed ?? null)
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'switch_dirty') return void setDirty({ choice, force: options.force === true, message: e.message })
+      if (busy.hold(e, 'Switch', () => void switchTo(choice, { ...options, force: true }))) return
+      setError(messageOf(e))
+      if (e instanceof ApiError && typeof e.details.worktreeId === 'string') setInUse({ id: e.details.worktreeId, name: String(e.details.worktreeName) })
+    } finally {
+      setSwitching(false)
+    }
+  }
+
+  const openInWorktree = async (branch: Branch) => {
+    setPicking(false)
+    setError(null)
+    try {
+      const worktree = await props.api.post<{ id: string }>(`/v1/projects/${props.projectId}/worktrees`, { kind: 'branch', branch: branch.name })
+      props.onGoToWorktree?.(worktree.id)
+    } catch (e) {
+      setError(messageOf(e))
+    }
+  }
+
+  const goTo = (worktreeId: string) => {
+    setPicking(false)
+    props.onGoToWorktree?.(worktreeId)
   }
 
   // Quiet about failing, beyond a muted note; a repository with no remote has nothing to note.
@@ -89,11 +159,47 @@ export function BranchBar(props: {
     setError(null)
     busy.clear()
     setMenu(null)
+    setPicking(false)
+    setDirty(null)
+    setInUse(null)
     setFetchFailed(fetched.get(worktreeId)?.failed ?? null)
     if (Date.now() - (fetched.get(worktreeId)?.at ?? 0) > FETCH_FRESH_MS) void fetchInBackground()
   }))
   const timer = setInterval(() => void fetchInBackground(), FETCH_EVERY_MS)
   onCleanup(() => clearInterval(timer))
+
+  createEffect(() => {
+    if (!props.pickBranch) return
+    props.onPickBranchOpened?.()
+    if (!untrack(switchBlocked) && !untrack(occupied)) setPicking(true)
+  })
+
+  const branchButton = (label: string) => (
+    <div ref={switcher} class="g-picker changes-branch-switch">
+      <button
+        type="button"
+        class="changes-branch-name changes-branch-button"
+        aria-haspopup="dialog"
+        aria-expanded={picking()}
+        title={switchBlocked() ?? 'Switch branch'}
+        disabled={occupied() || switchBlocked() != null}
+        onClick={() => setPicking(!picking())}
+      >
+        {switching() ? 'Switching…' : label}
+      </button>
+      <Show when={picking()}>
+        <BranchPicker
+          api={props.api}
+          worktreeId={props.worktreeId}
+          within={switcher}
+          onChoose={(choice) => void switchTo(choice)}
+          onGoTo={props.onGoToWorktree && goTo}
+          onOpenInWorktree={props.onGoToWorktree && ((branch) => void openInWorktree(branch))}
+          onClose={() => setPicking(false)}
+        />
+      </Show>
+    </div>
+  )
 
   const openMenu = (e: MouseEvent) => {
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
@@ -104,19 +210,19 @@ export function BranchBar(props: {
     <div class="changes-bar">
       <div class="changes-branch">
         <Icon name="git-branch" size={12} stroke={2.2} />
-        <Show when={props.git.branch} fallback={<span class="changes-branch-name">Detached HEAD</span>}>
+        <Show when={props.git.branch} fallback={branchButton('Detached HEAD')}>
           {(branch) => (
             <>
-              <span class="changes-branch-name">{branch()}</span>
+              {branchButton(branch())}
               <span class="changes-sync" title={props.git.upstream ? `Against ${props.git.upstream}` : 'No upstream yet'}>{syncLabel(props.git)}</span>
               <Show when={fetchFailed()}>{(why) => <span class="changes-fetch-failed" title={why()}>Couldn't fetch</span>}</Show>
               <div class="changes-branch-actions">
                 {props.actions}
                 <div class="changes-remote">
-                  <Button icon={main().icon} title={main().blocked ?? main().command} disabled={running() != null || main().blocked != null} onClick={() => void run(main())}>
+                  <Button icon={main().icon} title={main().blocked ?? main().command} disabled={running() != null || switching() || main().blocked != null} onClick={() => void run(main())}>
                     {running() === main().id ? main().running : main().label}
                   </Button>
-                  <IconButton icon="chevron-down" title="Remote actions" aria-haspopup="menu" aria-expanded={menu() != null} size={13} disabled={running() != null} onClick={openMenu} />
+                  <IconButton icon="chevron-down" title="Remote actions" aria-haspopup="menu" aria-expanded={menu() != null} size={13} disabled={running() != null || switching()} onClick={openMenu} />
                 </div>
               </div>
             </>
@@ -124,7 +230,23 @@ export function BranchBar(props: {
         </Show>
       </div>
       <BusyConfirm hold={busy} />
-      <Show when={error()}>{(text) => <div class="changes-branch-error" role="alert">{text()}</div>}</Show>
+      <Show when={dirty()}>
+        {(held) => (
+          <div class="changes-busy" role="alertdialog" aria-label="Stash and switch?">
+            <span class="changes-busy-text">{held().message}</span>
+            <Button variant="filled" icon="archive" onClick={() => void switchTo(held().choice, { stash: true, force: held().force })}>Stash and switch</Button>
+            <Button variant="quiet" onClick={() => setDirty(null)}>Cancel</Button>
+          </div>
+        )}
+      </Show>
+      <Show when={error()}>
+        {(text) => (
+          <div class="changes-branch-error" role="alert">
+            {text()}
+            <Show when={props.onGoToWorktree && inUse()}>{(other) => <Button variant="quiet" onClick={() => goTo(other().id)}>Go to {other().name}</Button>}</Show>
+          </div>
+        )}
+      </Show>
       <Show when={menu()}>
         {(at) => (
           <ContextMenu

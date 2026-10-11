@@ -1,4 +1,4 @@
-import type { Project, Worktree } from '@gouda/protocol/domain.ts'
+import { followsCheckout, type Project, type Worktree } from '@gouda/protocol/domain.ts'
 import { agentCommands } from '@gouda/plugin-agents/client/commands.ts'
 import { editorCommands } from '@gouda/plugin-editor/client/commands.ts'
 import { githubCommands } from '@gouda/plugin-github/client/commands.ts'
@@ -65,6 +65,14 @@ export function coreCommands(): Command<ShellContext>[] {
       keywords: ['branch', 'create'],
       when: (ctx) => ctx.project != null,
       run: (ctx) => ctx.app.setUi('newWorktreeProjectId', ctx.project!.id),
+    },
+    {
+      kind: 'action',
+      id: 'switch-branch',
+      title: 'Switch branch…',
+      keywords: ['checkout', 'git', 'create'],
+      when: (ctx) => ctx.worktree != null && ctx.worktree.archivedAt == null && ctx.worktree.provisioning == null && followsCheckout(ctx.worktree) && !ctx.app.data.git[ctx.worktree.id]?.operation,
+      run: (ctx) => ctx.app.setUi({ tool: 'changes', section: null, branchPickerWorktreeId: ctx.worktree!.id }),
     },
     {
       kind: 'action',
