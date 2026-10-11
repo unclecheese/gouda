@@ -1,0 +1,97 @@
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, expect, test } from 'vitest'
+import type { PullRequest, Worktree } from '@gouda/protocol/domain.ts'
+import { waitFor } from '@gouda/server/test/helpers.ts'
+import { git } from '@gouda/server/test/repos.ts'
+import type { PullListPage } from '../src/contract.ts'
+import { bootGitHub, widgetsProject } from './support.ts'
+
+let env: Awaited<ReturnType<typeof bootGitHub>>
+const origins: string[] = []
+afterEach(async () => {
+  await env?.close()
+  for (const origin of origins.splice(0)) rmSync(origin, { recursive: true, force: true })
+})
+
+/**
+ * acme/widgets with a bare origin holding `feature`, which the project's checkout has never fetched,
+ * and GitHub listing #7 from it, #8 from a fork and #9 from a branch origin doesn't have.
+ */
+async function setup() {
+  env = await bootGitHub()
+  const { repo, project } = await widgetsProject(env.svc)
+  const origin = mkdtempSync(join(tmpdir(), 'gouda-origin-'))
+  origins.push(origin)
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin])
+  git(repo, 'remote', 'set-url', 'origin', origin)
+  git(repo, 'push', '-q', 'origin', 'main')
+  git(repo, 'switch', '-q', '-c', 'feature')
+  git(repo, 'commit', '-q', '--allow-empty', '-m', 'Add widgets')
+  const sha = git(repo, 'rev-parse', 'HEAD')
+  git(repo, 'push', '-q', 'origin', 'feature')
+  git(repo, 'switch', '-q', 'main')
+  git(repo, 'branch', '-q', '-D', 'feature')
+  git(repo, 'update-ref', '-d', 'refs/remotes/origin/feature')
+  env.gh.state.pulls.set('acme/widgets', [
+    { number: 7, title: 'Add widgets', state: 'open', head: 'feature', sha },
+    { number: 8, title: 'From a fork', state: 'open', head: 'theirs', headRepo: 'stranger/widgets' },
+    { number: 9, title: 'Gone', state: 'open', head: 'gone' },
+  ])
+  const worktrees = async () => (await env.svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[]
+  return { repo, project, sha, worktrees, checkout: (number: number) => env.svc.post(`/v1/projects/${project.id}/pulls/${number}/checkout`, {}) }
+}
+
+test('checking out a pull request fetches its branch into a new worktree, linked to it at once and marked as made from it', async () => {
+  const t = await setup()
+  const events = await env.svc.events()
+  const res = await t.checkout(7)
+  expect(res.status).toBe(201)
+  const made = res.body as Worktree
+  expect(made).toMatchObject({ branch: 'feature', origin: { kind: 'pull', number: 7 }, prNumber: 7 })
+  expect((await events.next((m) => m.channel === 'github:pr-linked')).payload).toMatchObject({ worktreeId: made.id, pr: { number: 7 }, via: 'checkout' })
+  events.close()
+
+  const worktree = await waitFor(async () => (await t.worktrees()).find((w) => w.id === made.id && !w.provisioning))
+  expect(git(worktree.path, 'rev-parse', 'HEAD')).toBe(t.sha)
+  expect(git(worktree.path, 'rev-parse', '--abbrev-ref', '@{upstream}')).toBe('origin/feature')
+  const prs = (await env.svc.get('/v1/github/prs')).body as Record<string, PullRequest>
+  expect(prs[made.id]).toMatchObject({ number: 7, headBranch: 'feature' })
+  const list = (await env.svc.get(`/v1/projects/${t.project.id}/pulls?state=open&filter=all`)).body as PullListPage
+  expect(list.pulls.find((p) => p.number === 7)).toMatchObject({ worktreeId: made.id })
+
+  await env.svc.post('/v1/github/sync', {})
+  expect((await env.svc.get('/v1/github/prs')).body[made.id]).toMatchObject({ number: 7 })
+})
+
+test('a pull request already checked out is refused, naming its worktree', async () => {
+  const t = await setup()
+  const made = (await t.checkout(7)).body as Worktree
+  const again = await t.checkout(7)
+  expect([again.status, again.body.error, again.body.worktreeId]).toEqual([409, 'pull_checked_out', made.id])
+  expect(await t.worktrees()).toHaveLength(2)
+})
+
+test('a fork’s pull request is refused, and nothing is fetched or made', async () => {
+  const t = await setup()
+  const res = await t.checkout(8)
+  expect([res.status, res.body.error]).toEqual([409, 'fork_pull'])
+  expect(await t.worktrees()).toHaveLength(1)
+  expect(git(t.repo, 'for-each-ref', '--format=%(refname)', 'refs/remotes')).toBe('refs/remotes/origin/main')
+})
+
+test('a branch origin doesn’t have fails the checkout before any worktree is made', async () => {
+  const t = await setup()
+  const res = await t.checkout(9)
+  expect([res.status, res.body.error]).toEqual([409, 'fetch_failed'])
+  expect(res.body.message).toContain('gone')
+  expect(await t.worktrees()).toHaveLength(1)
+})
+
+test('a pull request GitHub doesn’t have is not found', async () => {
+  const t = await setup()
+  const res = await t.checkout(40)
+  expect([res.status, res.body.error]).toEqual([404, 'pull_not_found'])
+})

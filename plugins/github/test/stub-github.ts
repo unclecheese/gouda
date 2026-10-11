@@ -430,8 +430,12 @@ export async function stubGitHub() {
           detail.bodyHTML = patch.body ? `<p>${patch.body}</p>` : null
         }
       }
+      const number = Number(m[1])
+      const pull = state.pulls.get(repo)?.find((p) => p.number === number)
+      const changed = state.changedFiles.get(`${repo}#${number}`)
+      if (method === 'GET' && !pull && !detail && changed == null) return send(res, 404, { message: 'Not Found' })
       const text = detail ? { title: detail.title, body: detail.body, body_html: detail.bodyHTML } : {}
-      return send(res, 200, { number: Number(m[1]), ...text, changed_files: state.changedFiles.get(`${repo}#${m[1]}`) ?? 0 })
+      return send(res, 200, { ...(pull ? rawPull(repo, pull) : {}), number, ...text, changed_files: changed ?? 0 })
     }
     if ((m = /^\/pulls\/(\d+)\/files$/.exec(rest))) {
       const all = state.files.get(`${repo}#${m[1]}`) ?? []
