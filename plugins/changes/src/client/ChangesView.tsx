@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type JSX } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import { diffLines, isChange } from '@gouda/core/diff-lines.ts'
 import type { GitStatus } from '@gouda/protocol/domain.ts'
 import { ApiError } from '@gouda/ui/errors.ts'
@@ -15,20 +15,24 @@ import { HistoryView } from './HistoryView.tsx'
 import { pickLines, sections, type Entry, type Side } from './model.ts'
 import { OpenInEditorButton, type OpenInEditor } from './OpenInEditor.tsx'
 import { OperationBanner } from './OperationBanner.tsx'
+import { StashesView, type StashEvent } from './StashesView.tsx'
 import './changes.css'
 
 type Selection = { path: string; side: Side }
 type LinesAction = LinesRequest['action']
 
-type Tab = 'changes' | 'history'
+type Tab = 'changes' | 'history' | 'stashes'
 const TABS: Array<{ id: Tab; label: string }> = [
   { id: 'changes', label: 'Changes' },
   { id: 'history', label: 'History' },
+  { id: 'stashes', label: 'Stashes' },
 ]
 
 export function ChangesView(props: {
   api: ChangesApi
   worktreeId: string
+  /** The worktree's project, whose worktrees share one list of stashes. */
+  projectId: string
   git?: GitStatus
   /** The project's default branch, which Rebase on <default> rebases onto. */
   defaultBranch: string
@@ -39,6 +43,7 @@ export function ChangesView(props: {
   onPushed?(): void
   onPulled?(): void
   onRebased?(): void
+  onStash?(event: StashEvent): void
   onOpenInEditor?: OpenInEditor
   /** The project's GitHub repo, as `owner/name`, which a commit's Open on GitHub opens it on. */
   githubRepo?: string | null
@@ -133,6 +138,20 @@ export function ChangesView(props: {
       })
     void send(false)
   }
+  const stash = (message: string) => {
+    held.clear()
+    const body = message ? { message } : {}
+    const send = (force: boolean): Promise<void> =>
+      act(async () => {
+        try {
+          await props.api.post(`${base()}/stash`, force ? { ...body, force: true } : body)
+          props.onStash?.('stashed')
+        } catch (error) {
+          if (!held.hold(error, 'Stash', () => void send(true))) throw error
+        }
+      })
+    void send(false)
+  }
   const discardFile = (file: ChangedFile) => discard('discard', file.from ? { paths: [file.path], from: file.from } : { paths: [file.path] })
 
   // Sends the rows of the diff on screen with its digest. A diff that changed since is refused, and the notice says so
@@ -199,6 +218,17 @@ export function ChangesView(props: {
       </Show>
       <BusyConfirm hold={held} />
       <Tabs tabs={TABS} active={tab()} onChange={setTab} label="Changes views" />
+      <Show when={tab() === 'stashes'}>
+        <StashesView
+          api={props.api}
+          worktreeId={props.worktreeId}
+          projectId={props.projectId}
+          git={props.git}
+          onOpenInEditor={props.onOpenInEditor}
+          onError={props.onError}
+          onStash={props.onStash}
+        />
+      </Show>
       <Show when={tab() === 'history'}>
         <HistoryView
           api={props.api}
@@ -251,6 +281,7 @@ export function ChangesView(props: {
                     </For>
                     <Show when={discardable()}>
                       <div class="changes-discard-all">
+                        <StashButton disabled={busy()} onStash={stash} />
                         <ConfirmButton variant="quiet" icon="undo" confirmLabel="Discard all changes?" disabled={busy()} onConfirm={() => discard('discard-all')}>
                           Discard all
                         </ConfirmButton>
@@ -291,6 +322,50 @@ export function ChangesView(props: {
         </Show>
       </div>
     </div>
+  )
+}
+
+/** Stash, which takes an optional message first: Enter or Stash saves, and Escape or Cancel leaves it. */
+function StashButton(props: { disabled: boolean; onStash(message: string): void }) {
+  const [asking, setAsking] = createSignal(false)
+  return (
+    <Show when={asking()} fallback={<Button variant="quiet" icon="archive" disabled={props.disabled} onClick={() => setAsking(true)}>Stash</Button>}>
+      <StashMessage
+        disabled={props.disabled}
+        onStash={(message) => {
+          setAsking(false)
+          props.onStash(message)
+        }}
+        onCancel={() => setAsking(false)}
+      />
+    </Show>
+  )
+}
+
+function StashMessage(props: { disabled: boolean; onStash(message: string): void; onCancel(): void }) {
+  let input!: HTMLInputElement
+  onMount(() => input.focus())
+  const stash = () => props.onStash(input.value.trim())
+  return (
+    <span class="changes-stash">
+      <input
+        ref={input}
+        class="g-input"
+        aria-label="Stash message"
+        placeholder="Message (optional)"
+        spellcheck={false}
+        autocomplete="off"
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter' && event.key !== 'Escape') return
+          event.preventDefault()
+          event.stopPropagation()
+          if (event.key === 'Escape') props.onCancel()
+          else if (!props.disabled) stash()
+        }}
+      />
+      <Button variant="quiet" icon="archive" disabled={props.disabled} onClick={stash}>Stash</Button>
+      <Button variant="quiet" onClick={() => props.onCancel()}>Cancel</Button>
+    </span>
   )
 }
 

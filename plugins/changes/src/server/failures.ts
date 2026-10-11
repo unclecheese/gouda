@@ -14,6 +14,8 @@ const MESSAGES: Record<Exclude<GitFailureCode, 'git_failed' | 'timeout' | 'rebas
   no_upstream: 'origin has no copy of this branch yet. Publish it first.',
   worktree_busy: 'Another git process is using this repo. Try again in a moment.',
   diff_stale: 'This file changed since its diff was shown.',
+  stash_dirty: 'Commit, stash or discard your changes first, so the stash isn’t applied over them.',
+  stash_gone: 'That stash is gone. Another worktree may have popped or dropped it.',
   ...REMOTE_MESSAGES,
 }
 

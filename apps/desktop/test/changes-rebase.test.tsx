@@ -25,7 +25,7 @@ function setup(files: unknown[], git: Partial<GitStatus>, routes: Record<string,
   })
   const handlers = { onPushed: vi.fn(), onPulled: vi.fn(), onRebased: vi.fn(), onOpenInEditor: vi.fn() }
   render(() => (
-    <ChangesView api={fake.api} worktreeId="w1" git={{ ...clean, ...git }} defaultBranch="main" onError={(e) => { throw e }} {...handlers} />
+    <ChangesView api={fake.api} worktreeId="w1" projectId="p1" git={{ ...clean, ...git }} defaultBranch="main" onError={(e) => { throw e }} {...handlers} />
   ))
   return { ...fake, ...handlers }
 }

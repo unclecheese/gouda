@@ -4,11 +4,12 @@ import { badRequest, HttpError } from '@gouda/server/http.ts'
 import { pushWorktree } from '@gouda/server/push.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
-import type { CommitLog, CommitMessage, LinesRequest } from '../contract/changes.ts'
+import type { CommitLog, CommitMessage, LinesRequest, StashApplied } from '../contract/changes.ts'
 import { cleanCommitMessage, COMMIT_MESSAGE_SYSTEM, commitFiles, commitPrompt, commitScope, readable, splitByBudget } from './commit-message.ts'
 import { failing } from './failures.ts'
 import { GitChanges, REFUSALS, type GitTimeouts } from './git-changes.ts'
 import { operable, refuseBusy, WorktreeLocks, type WorktreeBusy } from './guards.ts'
+import { Stashes } from './stashes.ts'
 
 const LOG_PAGE = 50
 const MAX_LOG_PAGE = 200
@@ -35,6 +36,7 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
     init(ctx) {
       const git = new GitChanges(ctx.env, options.timeouts)
       const locks = new WorktreeLocks()
+      const stashes = new Stashes(git, ctx.events)
       const claude = options.claude ?? claudeGenerator(ctx.env, () => ctx.settings.get().claudePath)
       const { app } = ctx
       const rootOf = (id: string) => ctx.worktrees.get(id).path
@@ -165,6 +167,38 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
           await failing(git.discardAll(worktree.path))
           return c.json({ status: await changed(worktree) })
         })
+      })
+      app.get('/v1/worktrees/:id/changes/stashes', async (c) => c.json(await failing(git.stashes(rootOf(c.req.param('id'))))))
+      app.post('/v1/worktrees/:id/changes/stash', async (c) => {
+        const worktree = operable(ctx, c.req.param('id'))
+        const body = ((await c.req.json().catch(() => null)) ?? {}) as { message?: unknown; force?: unknown }
+        const message = typeof body.message === 'string' ? body.message.trim() : ''
+        return locks.hold(worktree.id, async () => {
+          refuseBusy(worktree, busy, body.force === true)
+          const sha = await stashes.push(worktree, message || undefined)
+          return c.json({ sha, status: await changed(worktree) })
+        })
+      })
+      for (const action of ['apply', 'pop'] as const) {
+        app.post(`/v1/worktrees/:id/changes/stashes/:sha/${action}`, async (c) => {
+          const worktree = operable(ctx, c.req.param('id'))
+          const force = await forced(c.req)
+          return locks.hold(worktree.id, async () => {
+            refuseBusy(worktree, busy, force)
+            const { conflicted } = await stashes.apply(worktree, c.req.param('sha'), action === 'pop')
+            return c.json({ status: await changed(worktree), conflicted } satisfies StashApplied)
+          })
+        })
+      }
+      // Dropping leaves every worktree's files alone, so nothing working in this one is asked.
+      app.post('/v1/worktrees/:id/changes/stashes/:sha/drop', async (c) => {
+        await stashes.drop(operable(ctx, c.req.param('id')), c.req.param('sha'))
+        return c.body(null, 204)
+      })
+      app.get('/v1/worktrees/:id/changes/stashes/:sha', async (c) => c.json(await failing(git.stashDetail(rootOf(c.req.param('id')), c.req.param('sha')))))
+      app.get('/v1/worktrees/:id/changes/stashes/:sha/diff', async (c) => {
+        const diff = await failing(git.stashDiff(rootOf(c.req.param('id')), c.req.param('sha'), c.req.query('path') ?? '', c.req.query('from')))
+        return c.json({ diff })
       })
       // Claude writes a message for what the next commit takes, read fresh rather than from the client's copy. Nothing is committed.
       app.post('/v1/worktrees/:id/changes/message', async (c) => {
