@@ -11,7 +11,7 @@ import type { Pull } from './state.ts'
 
 /** The folds under the overview. A section with nothing to say is left out. */
 export function Sections(props: { pull: Pull; onOpen(url: string): void }) {
-  const body = () => props.pull.pull()?.body ?? null
+  const body = () => props.pull.pull()?.bodyHtml ?? null
   const checks = () => props.pull.detail()?.checks ?? []
   return (
     <>

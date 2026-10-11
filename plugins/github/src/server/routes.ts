@@ -1,7 +1,7 @@
 import { exec } from '@gouda/server/exec.ts'
 import { badRequest } from '@gouda/server/http.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
-import type { Label, PullConflicts, RunJob } from '../contract.ts'
+import type { Label, PullConflicts, PullText, RunJob } from '../contract.ts'
 import { failure, ghError } from './errors.ts'
 import type { PullService } from './pulls.ts'
 import type { MergeMethod, PullWrites } from './writes.ts'
@@ -25,6 +25,28 @@ const mergeMethod = (body: Record<string, unknown>) => {
   return method as MergeMethod
 }
 
+/** What a PATCH writes, each field with the value its writer started from. */
+function pullEdit(body: Record<string, unknown>): { edit: Partial<PullText>; base: Partial<PullText> } {
+  const from = (body.base && typeof body.base === 'object' ? body.base : {}) as Record<string, unknown>
+  const edit: Partial<PullText> = {}
+  const base: Partial<PullText> = {}
+  const unstarted = () => badRequest('bad_request', 'Each field written needs the value it was edited from.')
+  if (body.title !== undefined) {
+    if (typeof body.title !== 'string' || !body.title.trim()) throw badRequest('empty_title', 'A title is required.')
+    if (typeof from.title !== 'string') throw unstarted()
+    edit.title = body.title.trim()
+    base.title = from.title
+  }
+  if (body.body !== undefined) {
+    if (typeof body.body !== 'string') throw badRequest('bad_request', 'A body is text.')
+    if (typeof from.body !== 'string' && from.body !== null) throw unstarted()
+    edit.body = body.body
+    base.body = from.body
+  }
+  if (edit.title === undefined && edit.body === undefined) throw badRequest('bad_request', 'Give a title, a body or both.')
+  return { edit, base }
+}
+
 /** git-legal ref characters only, and never a leading dash, so a ref can't be read as a flag. */
 const isValidRef = (ref: string) => !ref.startsWith('-') && /^[A-Za-z0-9._/-]+$/.test(ref)
 
@@ -43,6 +65,11 @@ export function pullRoutes(ctx: ServiceContext, pulls: PullService, writes: Pull
   app.get(base, async (c) => {
     const { repo, number } = pullOf(c)
     return c.json(await pulls.detail(repo, number, { force: c.req.query('force') === '1' }))
+  })
+
+  app.patch(base, async (c) => {
+    const { edit, base: from } = pullEdit(await bodyOf(c))
+    return c.json(await writes.edit(pullOf(c), edit, from))
   })
 
   app.post(`${base}/merge`, async (c) => {

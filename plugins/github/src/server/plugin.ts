@@ -141,7 +141,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
           title: pull?.title ?? link.title,
           state: pull ? (pull.draft && pull.state === 'open' ? 'draft' : pull.state) : link.state,
           branch: pull?.headRef ?? link.headBranch,
-          body: pull?.body ?? null,
+          body: pull?.bodyHtml ?? null,
           files: mirror.files(repo, link.number, filesResource(repo, link.number))?.files.map((file) => file.path) ?? [],
         }
       }

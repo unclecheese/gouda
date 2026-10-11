@@ -58,7 +58,7 @@ const said = (html: string | null) => (html ? plainText(html) : '')
 
 function overview({ number, url, pull }: WorktreePull<PullDetail>): string {
   if (!pull) return `Pull request #${number}\n${url}`
-  const body = said(pull.body)
+  const body = (pull.body ?? '').replaceAll('\r\n', '\n').trim()
   return [
     `Pull request #${number}: ${pull.title}`,
     url,
