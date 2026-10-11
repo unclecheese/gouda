@@ -4,6 +4,7 @@ import type { EventBus } from '@gouda/server/events.ts'
 import { badRequest } from '@gouda/server/http.ts'
 import type { ListedPull, PullListFilter, PullListPage, PullListState, PullsChanged } from '../contract.ts'
 import { ownerAndName, type GitHubClient, type RepoPull } from './client.ts'
+import { ownPull } from './pr-sync.ts'
 import { STALE_AFTER_MS } from './pulls.ts'
 
 const PAGE_SIZE = 25
@@ -55,18 +56,34 @@ ${PULL_FIELDS}`
 const STATE_TERMS: Record<PullListState, string> = { open: 'is:open', closed: 'is:closed is:unmerged', merged: 'is:merged' }
 const FILTER_TERMS: Record<Exclude<PullListFilter, 'all'>, string> = { mine: 'author:@me', review: 'review-requested:@me', mentioned: 'mentions:@me' }
 
+const stateOf = (node: PullNode): PullListState => (node.state === 'MERGED' ? 'merged' : node.state === 'CLOSED' ? 'closed' : 'open')
+
+/** A listed pull as linking reads it. */
+const repoPull = (node: PullNode): RepoPull => ({
+  number: node.number!,
+  title: node.title,
+  url: node.url,
+  state: node.isDraft && stateOf(node) === 'open' ? 'draft' : stateOf(node),
+  headBranch: node.headRefName,
+  updatedAt: Date.parse(node.updatedAt) || 0,
+  headRepo: node.headRepository?.nameWithOwner ?? null,
+  baseRepo: node.baseRepository?.nameWithOwner ?? '',
+  baseBranch: node.baseRefName,
+  headSha: node.headRefOid,
+})
+
 const listed = (repo: string, node: PullNode): MirroredPull => {
   const requested = node.reviewRequests.nodes.map((r) => r?.requestedReviewer)
   return {
     number: node.number!,
     title: node.title,
     url: node.url,
-    state: node.state === 'MERGED' ? 'merged' : node.state === 'CLOSED' ? 'closed' : 'open',
+    state: stateOf(node),
     draft: node.isDraft,
     author: node.author?.login ?? null,
     headRef: node.headRefName,
     baseRef: node.baseRefName,
-    fork: node.headRepository?.nameWithOwner.toLowerCase() !== repo,
+    fork: !ownPull(repoPull(node), repo),
     updatedAt: Date.parse(node.updatedAt) || 0,
     reviewDecision: node.reviewDecision ?? null,
     mergeStateStatus: node.mergeStateStatus ?? null,
@@ -75,20 +92,6 @@ const listed = (repo: string, node: PullNode): MirroredPull => {
     teamReviewRequests: requested.flatMap((r) => (r?.slug ? [r.slug] : [])),
   }
 }
-
-/** A listed pull as linking reads it. */
-const repoPull = (node: PullNode): RepoPull => ({
-  number: node.number!,
-  title: node.title,
-  url: node.url,
-  state: node.state === 'MERGED' ? 'merged' : node.state === 'CLOSED' ? 'closed' : node.isDraft ? 'draft' : 'open',
-  headBranch: node.headRefName,
-  updatedAt: Date.parse(node.updatedAt) || 0,
-  headRepo: node.headRepository?.nameWithOwner ?? null,
-  baseRepo: node.baseRepository?.nameWithOwner ?? '',
-  baseBranch: node.baseRefName,
-  headSha: node.headRefOid,
-})
 
 const pullsOf = (nodes: Array<PullNode | null>) => nodes.filter((n): n is PullNode => n?.number != null)
 
