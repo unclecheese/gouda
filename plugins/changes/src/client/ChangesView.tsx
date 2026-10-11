@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type JSX } from 'solid-js'
+import { diffLines, isChange } from '@gouda/core/diff-lines.ts'
 import type { GitStatus } from '@gouda/protocol/domain.ts'
 import { ApiError } from '@gouda/ui/errors.ts'
 import { Button, ConfirmButton, EmptyState, IconButton, Label, Spinner, Tabs } from '@gouda/ui/kit.tsx'
@@ -8,7 +9,6 @@ import { BranchBar } from './BranchBar.tsx'
 import { BusyConfirm, createBusyHold } from './busy.tsx'
 import { CommitBox, type CommitRequest } from './CommitBox.tsx'
 import { DiffLines } from './DiffLines.tsx'
-import { diffLines } from '@gouda/core/diff-lines.ts'
 import { HistoryView } from './HistoryView.tsx'
 import { pickLines, sections, splitPath, statusLetter, type Entry, type Side } from './model.ts'
 import { OpenInEditorButton, type OpenInEditor } from './OpenInEditor.tsx'
@@ -133,7 +133,8 @@ export function ChangesView(props: {
   }
   const discardFile = (file: ChangedFile) => discard('discard', file.from ? { paths: [file.path], from: file.from } : { paths: [file.path] })
 
-  // Sends the rows of the diff on screen with its digest; a diff that changed since is reloaded, saying so.
+  // Sends the rows of the diff on screen with its digest. A diff that changed since is refused, and the notice says so
+  // over the fresh diff that act loads once it's done.
   const applyLines = (action: LinesAction, lines: number[]) => {
     const sel = selected()
     const shown = diff()
@@ -359,14 +360,15 @@ function DiffView(props: {
   const changeRows = (hunk: number) => {
     const rows: number[] = []
     for (let i = hunk + 1; i < lines().length && lines()[i]!.kind !== 'hunk'; i++) {
-      if (lines()[i]!.kind === 'add' || lines()[i]!.kind === 'del') rows.push(i)
+      if (isChange(lines()[i])) rows.push(i)
     }
     return rows
   }
+  const move = () => (props.side === 'staged' ? { action: 'unstage', label: 'Unstage' } as const : { action: 'stage', label: 'Stage' } as const)
   const hunkAction = (_line: unknown, index: number) => (
     <>
-      <Button variant="quiet" disabled={props.busy} onClick={() => props.onLines(props.side === 'staged' ? 'unstage' : 'stage', changeRows(index))}>
-        {props.side === 'staged' ? 'Unstage hunk' : 'Stage hunk'}
+      <Button variant="quiet" disabled={props.busy} onClick={() => props.onLines(move().action, changeRows(index))}>
+        {`${move().label} hunk`}
       </Button>
       <Show when={props.discardable}>
         <ConfirmButton variant="quiet" confirmLabel="Discard hunk?" disabled={props.busy} onConfirm={() => props.onLines('discard', changeRows(index))}>
@@ -382,8 +384,8 @@ function DiffView(props: {
         <span class="diff-side">{props.side === 'staged' ? 'staged' : 'working tree'}</span>
         <Show when={picked().size}>
           <span class="diff-line-actions">
-            <Button variant="quiet" disabled={props.busy} onClick={() => props.onLines(props.side === 'staged' ? 'unstage' : 'stage', pickedRows())}>
-              {`${props.side === 'staged' ? 'Unstage' : 'Stage'} ${count()}`}
+            <Button variant="quiet" disabled={props.busy} onClick={() => props.onLines(move().action, pickedRows())}>
+              {`${move().label} ${count()}`}
             </Button>
             <Show when={props.discardable}>
               <ConfirmButton variant="quiet" confirmLabel={`Discard ${count()}?`} disabled={props.busy} onConfirm={() => props.onLines('discard', pickedRows())}>
