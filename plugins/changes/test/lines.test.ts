@@ -1,5 +1,6 @@
+import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { rm, writeFile } from 'node:fs/promises'
+import { chmod, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import { diffLines } from '@gouda/core/diff-lines.ts'
@@ -35,7 +36,7 @@ async function setup() {
 const diffOf = async (id: string, path: string, query = '') => (await svc.get(`/v1/worktrees/${id}/changes/diff?path=${encodeURIComponent(path)}${query}`)).body as FileDiff
 const post = (id: string, body: unknown) => svc.post(`/v1/worktrees/${id}/changes/lines`, body)
 const read = (repo: string, file: string) => readFileSync(join(repo, file), 'utf8')
-const indexed = (repo: string, file: string) => git(repo, 'show', `:${file}`) + '\n'
+const indexed = (repo: string, file: string) => execFileSync('git', ['show', `:${file}`], { cwd: repo, encoding: 'utf8' })
 /** The rows of `diff` whose text is one of `texts`, as the client would select them. */
 const rowsOf = (diff: string, ...texts: string[]) =>
   diffLines(diff).flatMap((row, index) => ((row.kind === 'add' || row.kind === 'del') && texts.includes(`${row.kind === 'add' ? '+' : '-'}${row.text}`) ? [index] : []))
@@ -217,6 +218,57 @@ test('a line discard keeps Windows line endings', async () => {
   expect((await post(worktree.id, { path: 'crlf.txt', side: 'unstaged', action: 'discard', digest: shown.digest, lines: rowsOf(shown.diff, '-two\r', '+2\r') })).status).toBe(200)
 
   expect(read(repo, 'crlf.txt')).toBe('one\r\ntwo\r\nthree\r\nfour\r\n')
+})
+
+test('staging lines of a Windows-endings file keeps their carriage returns in the index', async () => {
+  const { repo, worktree } = await setup()
+  await writeFile(join(repo, 'crlf.txt'), 'one\r\ntwo\r\nthree\r\n')
+  git(repo, 'add', 'crlf.txt')
+  git(repo, 'commit', '-qm', 'crlf')
+  await writeFile(join(repo, 'crlf.txt'), 'one\r\n2\r\nthree\r\nfour\r\n')
+  const shown = await diffOf(worktree.id, 'crlf.txt')
+
+  expect((await post(worktree.id, { path: 'crlf.txt', side: 'unstaged', action: 'stage', digest: shown.digest, lines: rowsOf(shown.diff, '+four\r') })).status).toBe(204)
+
+  expect(indexed(repo, 'crlf.txt')).toBe('one\r\ntwo\r\nthree\r\nfour\r\n')
+})
+
+test('a line discard on a file git checks out with Windows endings keeps them', async () => {
+  const { repo, worktree } = await setup()
+  git(repo, 'config', 'core.autocrlf', 'true')
+  await writeFile(join(repo, 'a.txt'), EDITED.replaceAll('\n', '\r\n'))
+  const shown = await diffOf(worktree.id, 'a.txt')
+
+  expect((await post(worktree.id, { path: 'a.txt', side: 'unstaged', action: 'discard', digest: shown.digest, lines: rowsOf(shown.diff, '-l2', '+two') })).status).toBe(200)
+
+  expect(read(repo, 'a.txt')).toBe(text(numbered(20).flatMap((line) => (line === 'l15' ? ['fifteen', 'extra'] : [line]))).replaceAll('\n', '\r\n'))
+})
+
+test('a line discard is refused when git would rewrite the endings of lines that mix them', async () => {
+  const { repo, worktree } = await setup()
+  git(repo, 'config', 'core.autocrlf', 'true')
+  const mixed = EDITED.replace('l1\n', 'l1\r\n')
+  await writeFile(join(repo, 'a.txt'), mixed)
+  const shown = await diffOf(worktree.id, 'a.txt')
+
+  const res = await post(worktree.id, { path: 'a.txt', side: 'unstaged', action: 'discard', digest: shown.digest, lines: rowsOf(shown.diff, '-l15', '+fifteen', '+extra') })
+
+  expect(res.status).toBe(400)
+  expect(res.body).toEqual({ error: 'mixed_line_endings', message: 'This file mixes Windows and Unix line endings, so only the whole file can be discarded.' })
+  expect(read(repo, 'a.txt')).toBe(mixed)
+})
+
+test('line staging leaves a mode change for whole-file staging', async () => {
+  const { repo, worktree } = await setup()
+  await writeFile(join(repo, 'a.txt'), EDITED)
+  await chmod(join(repo, 'a.txt'), 0o755)
+  const shown = await diffOf(worktree.id, 'a.txt')
+  expect(shown.diff).toContain('new mode 100755')
+
+  expect((await post(worktree.id, { path: 'a.txt', side: 'unstaged', action: 'stage', digest: shown.digest, lines: rowsOf(shown.diff, '-l2', '+two') })).status).toBe(204)
+
+  expect(git(repo, 'ls-files', '-s', 'a.txt')).toMatch(/^100644 /)
+  expect(git(repo, 'diff', '--', 'a.txt')).toContain('new mode 100755')
 })
 
 test('another git process holding the index is named, rather than its raw error', async () => {
