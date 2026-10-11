@@ -1,4 +1,5 @@
 import { followsCheckout, WORKTREE_OWNED, type Worktree } from '@gouda/protocol/domain.ts'
+import { isSafeBranchName } from '@gouda/core/command/ref-safety.ts'
 import { claudeGenerator, type ClaudeGenerator, type ClaudeReply } from '@gouda/server/claude.ts'
 import { badRequest, conflict, HttpError } from '@gouda/server/http.ts'
 import { pushWorktree } from '@gouda/server/push.ts'
@@ -19,6 +20,13 @@ const MAX_LOG_PAGE = 200
 function queryInt(text: string | undefined, min: number, max: number, fallback: number): number {
   const value = Number(text)
   return text && Number.isInteger(value) ? Math.min(max, Math.max(min, value)) : fallback
+}
+
+/** The branch a rebase or merge takes in: the one asked for, such as a pull request's base, else the default branch. */
+function baseOf(base: unknown, defaultBranch: string): string {
+  if (base == null) return defaultBranch
+  if (typeof base !== 'string' || !isSafeBranchName(base) || base.startsWith('-')) throw badRequest('bad_branch', 'That isn’t a branch git can use.')
+  return base
 }
 
 export type ChangesPluginOptions = {
@@ -43,7 +51,7 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
       const rootOf = (id: string) => ctx.worktrees.get(id).path
       const refresh = (id: string) => void ctx.gitStatus.refresh(ctx.worktrees.get(id))
       const pathsOf = async (req: { json(): Promise<unknown> }) => ((await req.json()) as { paths?: unknown }).paths as string[]
-      const flags = async (req: { json(): Promise<unknown> }) => ((await req.json().catch(() => null)) ?? {}) as { force?: unknown; rebase?: unknown }
+      const flags = async (req: { json(): Promise<unknown> }) => ((await req.json().catch(() => null)) ?? {}) as { force?: unknown; rebase?: unknown; base?: unknown }
       const forced = async (req: { json(): Promise<unknown> }) => (await flags(req)).force === true
       // Published even when the counts read the same, so the editor reloads files the operation rewrote.
       const changed = async (worktree: Worktree) => (await ctx.gitStatus.refresh(worktree, { force: true })) ?? (await ctx.gitStatus.status(worktree.id))
@@ -122,16 +130,19 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
           return c.json({ status: await changed(worktree) })
         })
       })
-      app.post('/v1/worktrees/:id/changes/rebase', async (c) => {
-        const worktree = operable(ctx, c.req.param('id'))
-        const force = await forced(c.req)
-        return locks.hold(worktree.id, async () => {
-          refuseBusy(worktree, busy, force)
+      for (const route of ['rebase', 'merge'] as const) {
+        app.post(`/v1/worktrees/:id/changes/${route}`, async (c) => {
+          const worktree = operable(ctx, c.req.param('id'))
+          const body = await flags(c.req)
           const project = ctx.projects.get(worktree.projectId)
-          await failing(git.rebaseOn(worktree.path, project.defaultBranch, project.baseRemote))
-          return c.json({ status: await changed(worktree) })
+          const base = baseOf(body.base, project.defaultBranch)
+          return locks.hold(worktree.id, async () => {
+            refuseBusy(worktree, busy, body.force === true)
+            await failing(route === 'rebase' ? git.rebaseOn(worktree.path, base, project.baseRemote) : git.mergeIn(worktree.path, base, project.baseRemote))
+            return c.json({ status: await changed(worktree) })
+          })
         })
-      })
+      }
       app.post('/v1/worktrees/:id/changes/continue', async (c) => {
         const worktree = operable(ctx, c.req.param('id'))
         return locks.hold(worktree.id, async () => {

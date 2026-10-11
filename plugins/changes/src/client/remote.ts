@@ -1,7 +1,7 @@
 import { needsPush, operationInProgress, type GitStatus } from '@gouda/protocol/domain.ts'
 import type { IconName } from '@gouda/ui/kit.tsx'
 
-export type RemoteActionId = 'publish' | 'fetch' | 'pull' | 'pull-rebase' | 'rebase' | 'push' | 'force-push'
+export type RemoteActionId = 'publish' | 'fetch' | 'pull' | 'pull-rebase' | 'rebase' | 'merge' | 'push' | 'force-push'
 
 export type RemoteAction = {
   id: RemoteActionId
@@ -10,7 +10,7 @@ export type RemoteAction = {
   running: string
   icon: IconName
   /** The Changes route it posts to. */
-  route: 'fetch' | 'pull' | 'rebase' | 'push'
+  route: 'fetch' | 'pull' | 'rebase' | 'merge' | 'push'
   /** What it posts, beside the `force` of a busy prompt's confirmation. */
   body?: { rebase?: true; force?: true }
   /** What it reads once armed, for an action that asks twice. */
@@ -22,9 +22,9 @@ export type RemoteAction = {
 }
 
 /** The chevron menu's actions, in order. */
-export const REMOTE_MENU: Array<RemoteActionId | 'separator'> = ['fetch', 'pull', 'pull-rebase', 'rebase', 'push', 'separator', 'force-push']
+export const REMOTE_MENU: Array<RemoteActionId | 'separator'> = ['fetch', 'pull', 'pull-rebase', 'rebase', 'merge', 'push', 'separator', 'force-push']
 
-/** `baseRemote` is the remote Rebase on <default> fetches and rebases onto the copy of. */
+/** `baseRemote` is the remote whose copy of the default branch Rebase on <default> and Merge <default> fetch and take in. */
 export function remoteActions(git: GitStatus, defaultBranch: string, baseRemote = 'origin'): Record<RemoteActionId, RemoteAction> {
   const branch = git.branch ?? 'HEAD'
   const push = `git push --set-upstream origin HEAD:${branch}`
@@ -59,6 +59,15 @@ export function remoteActions(git: GitStatus, defaultBranch: string, baseRemote 
       icon: 'git-branch',
       route: 'rebase',
       command: `git fetch ${baseRemote} && git rebase ${baseRemote}/${defaultBranch}`,
+      blocked: dirty,
+    },
+    merge: {
+      id: 'merge',
+      label: `Merge ${defaultBranch} into this branch`,
+      running: 'Merging…',
+      icon: 'git-merge',
+      route: 'merge',
+      command: `git fetch ${baseRemote} && git merge --no-edit ${baseRemote}/${defaultBranch}`,
       blocked: dirty,
     },
     push: {

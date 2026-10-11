@@ -72,7 +72,7 @@ export type GitFailureCode =
  * What a failure's message names: the operation in progress, what to do once the tree is clean, the worktree a branch
  * is checked out in, or the file with conflict markers left and how many.
  */
-export type GitFailureDetail = { operation?: GitOperation; next?: 'pull' | 'rebase'; path?: string; markers?: number }
+export type GitFailureDetail = { operation?: GitOperation; next?: 'pull' | 'rebase' | 'merge'; path?: string; markers?: number }
 
 export class GitFailure extends Error {
   readonly code: GitFailureCode
@@ -470,12 +470,29 @@ export class GitChanges {
   async rebaseOn(root: string, base: string, remote = 'origin'): Promise<void> {
     await this.#refuseOperation(root)
     await this.#refuseDirty(root, 'rebase')
+    await this.#rebase(root, await this.#fetchedBase(root, base, remote, 'rebase onto'))
+  }
+
+  /**
+   * Merges `remote`'s copy of `base` in after fetching it, or the local one when there's no such remote, with git's own
+   * message. Stopping at a conflict isn't a failure: the merge waits in progress to be continued or aborted.
+   */
+  async mergeIn(root: string, base: string, remote = 'origin'): Promise<void> {
+    await this.#refuseOperation(root)
+    await this.#refuseDirty(root, 'merge')
+    const theirs = await this.#fetchedBase(root, base, remote, 'merge')
+    const result = await this.#git(root, [...ZDIFF3, 'merge', '--no-edit', '--quiet', theirs], { ok: null, slow: true })
+    if (result.code === 0 || (await this.operation(root))) return
+    throw new GitFailure(failureCode(result.stderr, false), result.stderr.trim() || 'git merge failed.')
+  }
+
+  /** `remote`'s copy of `base` once fetched, as git's short name for it, or the local branch when there's no such remote. */
+  async #fetchedBase(root: string, base: string, remote: string, verb: string): Promise<string> {
     const fetched = await this.#hasRemote(root, remote)
     if (fetched) await this.fetch(root, remote)
-    const theirs = `refs/remotes/${remote}/${base}`
-    const onto = fetched && (await this.#exists(root, theirs)) ? theirs : `refs/heads/${base}`
-    if (!(await this.#exists(root, onto))) throw new GitFailure('git_failed', `There's no ${base} branch to rebase onto.`)
-    await this.#rebase(root, onto)
+    if (fetched && (await this.#exists(root, `refs/remotes/${remote}/${base}`))) return `${remote}/${base}`
+    if (!(await this.#exists(root, `refs/heads/${base}`))) throw new GitFailure('git_failed', `There's no ${base} branch to ${verb}.`)
+    return base
   }
 
   /** The operation stopped partway in the worktree, read from its git dir. */
@@ -622,7 +639,7 @@ export class GitChanges {
     if (operation) throw new GitFailure('operation_in_progress', '', false, { operation })
   }
 
-  async #refuseDirty(root: string, next: 'pull' | 'rebase'): Promise<void> {
+  async #refuseDirty(root: string, next: NonNullable<GitFailureDetail['next']>): Promise<void> {
     if ((await this.#git(root, ['status', '--porcelain', '--untracked-files=no'])).stdout.trim()) throw new GitFailure('rebase_dirty', '', false, { next })
   }
 

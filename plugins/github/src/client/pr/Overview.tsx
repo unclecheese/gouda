@@ -4,6 +4,7 @@ import { Alert, Avatar, Badge, Button, Chip, ConfirmButton, Facts, StatusDot, Te
 import { canMerge, type MergeMethod } from '../../contract.ts'
 import { createTextEdit } from './edit.ts'
 import { EditedAlert } from './EditedAlert.tsx'
+import { ResolveInWorktree, type ResolveInWorktreeHandler } from './ResolveInWorktree.tsx'
 import { avatarUrl, checksDot, checksSummary, mergeReason } from './model.ts'
 import type { Pull } from './state.ts'
 
@@ -12,8 +13,11 @@ const STATE_WORD: Record<string, string> = { open: 'Open', draft: 'Draft', close
 const MERGE_METHOD_LABEL: Record<MergeMethod, string> = { squash: 'Squash and merge', merge: 'Create a merge commit', rebase: 'Rebase and merge' }
 const MERGE_METHOD_WORD: Record<MergeMethod, string> = { squash: 'squash', merge: 'merge commit', rebase: 'rebase' }
 
-/** What the pull request is, where it stands, and the verbs that change that. `onArchive` archives its worktree, when it has one. */
-export function Overview(props: { pull: Pull; onReconnect(): void; onArchive?(): void }) {
+/**
+ * What the pull request is, where it stands, and the verbs that change that. `onArchive` archives its worktree and
+ * `onResolve` takes its base in there, when it has one.
+ */
+export function Overview(props: { pull: Pull; onReconnect(): void; onArchive?(): void; onResolve?: ResolveInWorktreeHandler }) {
   const pull = () => props.pull.pull()
   const busy = () => props.pull.busy() != null
   const state = () => (pull()?.draft ? 'draft' : pull()?.state ?? 'open')
@@ -101,7 +105,15 @@ export function Overview(props: { pull: Pull; onReconnect(): void; onArchive?():
         )}
       </Show>
       <Show when={props.pull.conflicting()}>
-        <Alert tone="warn" title="This branch has conflicts">
+        <Alert
+          tone="warn"
+          title="This branch has conflicts"
+          actions={
+            <Show when={props.onResolve && pull()?.baseRef}>
+              {(base) => <ResolveInWorktree base={base()} onResolve={props.onResolve!} />}
+            </Show>
+          }
+        >
           <Show
             when={props.pull.conflicts()?.available}
             fallback={props.pull.conflictsLoading() ? 'Checking for conflicting files…' : 'Map this repository to a local checkout to list the conflicting files.'}

@@ -43,14 +43,15 @@ export function BranchBar(props: BranchSwitching & {
   /** The worktree's project, which Open in a new worktree makes the worktree in. */
   projectId: string
   git: GitStatus
-  /** The branch Rebase on <default> rebases onto. */
+  /** The branch Rebase on <default> rebases onto and Merge <default> merges in. */
   defaultBranch: string
-  /** The remote whose copy of the default branch Rebase on <default> rebases onto. Origin unless the project says otherwise. */
+  /** The remote whose copy of the default branch Rebase on <default> and Merge <default> take in. Origin unless the project says otherwise. */
   baseRemote?: string
   actions?: JSX.Element
   onPushed?(): void
   onPulled?(): void
   onRebased?(): void
+  onMerged?(): void
 }) {
   const fetched = fetchedOf(props.api)
   const [running, setRunning] = createSignal<RemoteActionId | null>(null)
@@ -89,10 +90,11 @@ export function BranchBar(props: BranchSwitching & {
       const res = await post(worktreeId, action, force)
       if (action.route === 'push') props.onPushed?.()
       else noteFetch(worktreeId, null)
-      // A rebase that stopped at a conflict waits in the operation banner rather than reading as done.
+      // A rebase or merge that stopped at a conflict waits in the operation banner rather than reading as done.
       if (res?.status?.operation) return
       if (action.route === 'pull') props.onPulled?.()
       if (action.route === 'rebase') props.onRebased?.()
+      if (action.route === 'merge') props.onMerged?.()
     } catch (e) {
       if (!busy.hold(e, action.label, () => void run(action, true))) setError(messageOf(e))
     } finally {

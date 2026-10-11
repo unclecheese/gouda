@@ -33,6 +33,7 @@ export function Changes() {
               onPushed={() => app.notify('info', 'Pushed.')}
               onPulled={() => app.notify('info', 'Pulled.')}
               onRebased={() => app.notify('info', 'Rebased.')}
+              onMerged={() => app.notify('info', 'Merged.')}
               onStash={(event) => app.notify('info', STASHED[event])}
               origin={worktree().origin}
               beforeSwitch={() => saveDocuments(app.api, worktree().id)}

@@ -1,4 +1,6 @@
 import { Show } from 'solid-js'
+import { isLive } from '@gouda/protocol/domain.ts'
+import type { ResolveInWorktreeHandler } from '@gouda/plugin-github/client/pr/ResolveInWorktree.tsx'
 import { EmptyState } from '@gouda/ui/kit.tsx'
 import { CheckoutAction } from '@gouda/plugin-github/client/list/CheckoutAction.tsx'
 import { GitHubSection } from '@gouda/plugin-github/client/list/GitHubSection.tsx'
@@ -6,7 +8,7 @@ import { ReviewQueue } from '@gouda/plugin-github/client/list/ReviewQueue.tsx'
 import { useApp, type App } from '../state/app.tsx'
 import { openExternal } from '../state/dialogs.ts'
 import { openInEditor } from '../state/editor.ts'
-import { archiveWorktree } from '../state/worktrees.ts'
+import { archiveWorktree, resolveInWorktree } from '../state/worktrees.ts'
 
 /** Takes you to a pull request's worktree, with its Pull request tool in front. */
 function goToWorktree(app: App, worktreeId: string): void {
@@ -21,6 +23,12 @@ function goToWorktree(app: App, worktreeId: string): void {
 function archiveFor(app: App, projectId: string, number: number): (() => void) | undefined {
   const worktree = app.data.worktrees.find((w) => w.projectId === projectId && w.archivedAt == null && app.data.prs[w.id]?.number === number)
   return worktree && (() => void archiveWorktree(app, worktree))
+}
+
+/** Takes a pull request's base into the live worktree `number` is checked out in, when there is one. */
+function resolveFor(app: App, projectId: string, number: number): ResolveInWorktreeHandler | undefined {
+  const worktree = app.data.worktrees.find((w) => w.projectId === projectId && isLive(w) && app.data.prs[w.id]?.number === number)
+  return worktree && ((way, base, force) => resolveInWorktree(app, worktree, way, base, force))
 }
 
 const githubProject = (app: App) => {
@@ -42,6 +50,7 @@ export function GitHub() {
           onSelect={(number) => app.setUi('pullByProject', project.id, number)}
           onGoToWorktree={(id) => goToWorktree(app, id)}
           archiveFor={(number) => archiveFor(app, project.id, number)}
+          resolveFor={(number) => resolveFor(app, project.id, number)}
           rowActions={(pull) => (
             <CheckoutAction
               api={app.api}
