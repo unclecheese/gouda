@@ -116,7 +116,9 @@ export function pullRoutes(ctx: ServiceContext, pulls: PullService, writes: Pull
     return c.json(pending.add(pullOf(c), { ...place, body }))
   })
   app.delete(`${base}/pending-comments/:id`, (c) => {
-    pending.remove(pullOf(c), [Number(c.req.param('id'))])
+    const id = Number(c.req.param('id'))
+    if (!Number.isInteger(id) || id <= 0) throw badRequest('bad_id', 'That is not a pending comment.')
+    pending.remove(pullOf(c), [id])
     return c.json({ ok: true })
   })
 

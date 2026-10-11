@@ -35,6 +35,7 @@ test('pending comments are added, listed in the order they were made, and discar
 
   expect((await env.svc.del(`${PR}/7/pending-comments/${first.body.id}`)).status).toBe(200)
   expect((await pending()).map((c) => c.path)).toEqual(['src/b.ts'])
+  expect((await env.svc.del(`${PR}/7/pending-comments/nope`)).status).toBe(400)
   expect(env.gh.state.requests.some((r) => r.path.includes('/reviews') || r.path.includes('/comments'))).toBe(false)
 })
 
