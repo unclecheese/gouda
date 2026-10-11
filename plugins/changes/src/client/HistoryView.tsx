@@ -95,8 +95,7 @@ export function HistoryView(props: {
         {(sha) => (
           <CommitDetail
             api={props.api}
-            worktreeId={props.worktreeId}
-            sha={sha()}
+            route={`/v1/worktrees/${props.worktreeId}/changes/commits/${sha()}`}
             githubRepo={props.githubRepo}
             onOpenUrl={props.onOpenUrl}
             onOpenInEditor={props.onOpenInEditor}

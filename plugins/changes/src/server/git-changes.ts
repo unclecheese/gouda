@@ -6,7 +6,7 @@ import { exec } from '@gouda/server/exec.ts'
 import { operationIn, remoteFailure } from '@gouda/server/git.ts'
 import { badRequest, conflict, HttpError } from '@gouda/server/http.ts'
 import type { GitOperation } from '@gouda/protocol/domain.ts'
-import type { ChangedFile, CommitDetail, CommitFileChange, CommitLog, FileDiff, FileStatus, LinesRequest, LogCommit } from '../contract/changes.ts'
+import type { ChangedFile, CommitDetail, CommitFileChange, CommitLog, FileDiff, FileStatus, LinesRequest, LogCommit, Stash } from '../contract/changes.ts'
 import { splitPatch, type CommitFile } from './commit-message.ts'
 
 const UNTRACKED_COUNT_LIMIT = 2 * 1024 * 1024
@@ -36,6 +36,8 @@ export type GitFailureCode =
   | 'timeout'
   | 'worktree_busy'
   | 'diff_stale'
+  | 'stash_dirty'
+  | 'stash_gone'
   | 'git_failed'
 
 /** What a failure's message names: the operation in progress, or what to do once the tree is clean. */
@@ -217,15 +219,23 @@ export class GitChanges {
   /** A commit's message, author and the files it changed. */
   async commitDetail(root: string, sha: string): Promise<CommitDetail> {
     const commit = await this.#commit(root, sha)
-    const [meta, names, counts] = await Promise.all([
+    const [meta, files] = await Promise.all([
       this.#git(root, ['show', '-s', '--no-show-signature', '--format=%P%x1f%an%x1f%ae%x1f%at%x1f%B', commit]),
+      this.#changed(root, commit),
+    ])
+    const [parents = '', author = '', email = '', at = '', message = ''] = meta.stdout.split('\x1f')
+    return { sha: commit, parents: parents.split(' ').filter(Boolean), author, email, at: Number(at) * 1000, message: message.trimEnd(), files }
+  }
+
+  /** The files `commit` changed against its first parent, each marked by whether the worktree has it now. */
+  async #changed(root: string, commit: string): Promise<CommitFileChange[]> {
+    const [names, counts] = await Promise.all([
       this.#git(root, [...SHOW, '--no-color', '-z', '--name-status', commit]),
       this.#git(root, [...SHOW, '--no-color', '-z', '--numstat', commit]),
     ])
-    const [parents = '', author = '', email = '', at = '', message = ''] = meta.stdout.split('\x1f')
     const files = commitFiles(names.stdout, counts.stdout)
     await Promise.all(files.map(async (file) => (file.onDisk = await lstat(join(root, file.path)).then(() => true, () => false))))
-    return { sha: commit, parents: parents.split(' ').filter(Boolean), author, email, at: Number(at) * 1000, message: message.trimEnd(), files }
+    return files
   }
 
   /** One file's diff in a commit, read with fixed flags. A rename passes its old path `from`, so it diffs as a rename. */
@@ -233,6 +243,75 @@ export class GitChanges {
     const commit = await this.#commit(root, sha)
     const paths = from == null ? [safePath(root, path)] : [safePath(root, path), safePath(root, from)]
     return (await this.#git(root, [...KEEP_BLANK_CONTEXT, ...SHOW, ...FIXED_FLAGS, commit, '--', ...literal(paths)])).stdout
+  }
+
+  /** The repo's stashes, newest first. Every worktree of the repo shares the one list. */
+  async stashes(root: string): Promise<Stash[]> {
+    const out = (await this.#git(root, ['stash', 'list', '--format=%H%x1f%ct%x1f%gs%x1e'])).stdout
+    return out.split('\x1e').map((record) => record.replace(/^\n/, '')).filter(Boolean).map((record, index) => {
+      const [sha = '', at = '', subject = ''] = record.split('\x1f')
+      return { sha, index, ...stashSubject(subject), at: Number(at) * 1000 }
+    })
+  }
+
+  /**
+   * Stashes the tracked changes and untracked files, leaving ignored ones, and returns the stash's SHA. Git exits
+   * cleanly when there's nothing to stash, so that's read from the stash ref not moving.
+   */
+  async stash(root: string, message?: string): Promise<string> {
+    await this.#refuseOperation(root)
+    const before = await this.#stashRef(root)
+    await this.#git(root, ['stash', 'push', '-q', '-u', ...(message ? ['-m', message] : [])], { slow: true })
+    const after = await this.#stashRef(root)
+    if (!after || after === before) throw badRequest('nothing_to_stash', 'Nothing to stash.')
+    return after
+  }
+
+  /**
+   * Applies the stash `sha` names onto a clean tree, then drops it when `pop`. A conflict isn't a failure: it leaves
+   * the files conflicted and the stash kept.
+   */
+  async applyStash(root: string, sha: string, pop: boolean): Promise<{ conflicted: boolean }> {
+    await this.#refuseOperation(root)
+    if ((await this.#git(root, ['status', '--porcelain'])).stdout.trim()) throw new GitFailure('stash_dirty')
+    const action = pop ? 'pop' : 'apply'
+    const result = await this.#git(root, ['stash', action, '-q', await this.#stashAt(root, sha)], { ok: null, slow: true })
+    if (result.code === 0) return { conflicted: false }
+    if (await this.#conflicted(root)) return { conflicted: true }
+    throw new GitFailure(failureCode(result.stderr, false), result.stderr.trim() || `git stash ${action} failed.`)
+  }
+
+  async dropStash(root: string, sha: string): Promise<void> {
+    await this.#git(root, ['stash', 'drop', '-q', await this.#stashAt(root, sha)])
+  }
+
+  /** A stash's changes against the commit it was made on, then the untracked files it saved. */
+  async stashDetail(root: string, sha: string): Promise<CommitDetail> {
+    await this.#stashAt(root, sha)
+    const detail = await this.commitDetail(root, sha)
+    if (detail.parents.length < 3) return detail
+    const untracked = (await this.#changed(root, `${sha}^3`)).map((file): CommitFileChange => ({ ...file, status: 'untracked' }))
+    return { ...detail, files: [...detail.files, ...untracked] }
+  }
+
+  /** One file's diff in a stash, read from the untracked files it saved when it's one of them. */
+  async stashDiff(root: string, sha: string, path: string, from?: string): Promise<string> {
+    await this.#stashAt(root, sha)
+    const untracked = `${sha}^3`
+    const safe = safePath(root, path)
+    if ((await this.#git(root, ['cat-file', '-e', `${untracked}:${safe}`], { ok: null })).code !== 0) return this.commitDiff(root, sha, path, from)
+    return (await this.#git(root, [...KEEP_BLANK_CONTEXT, ...SHOW, ...FIXED_FLAGS, untracked, '--', ...literal([safe])])).stdout
+  }
+
+  /** Where the stash `sha` sits in the list right now, as `stash@{n}`, which is all drop and pop take. */
+  async #stashAt(root: string, sha: string): Promise<string> {
+    const found = (await this.stashes(root)).find((stash) => stash.sha === sha)
+    if (!found) throw new GitFailure('stash_gone')
+    return `stash@{${found.index}}`
+  }
+
+  async #stashRef(root: string): Promise<string | null> {
+    return (await this.#git(root, ['rev-parse', '--verify', '--quiet', 'refs/stash'], { ok: null })).stdout.trim() || null
   }
 
   /** The commits `head` has that `ref` doesn't. */
@@ -441,8 +520,11 @@ function fileDiff(bytes: Buffer, stagedRename: boolean): FileDiff {
   return { diff, digest, lineControls: changes && !wholeFile }
 }
 
+/** What git says when another git process is writing the stash list. */
+const STASH_LOCKED = /cannot lock ref 'refs\/stash'/
+
 function failureCode(stderr: string, network: boolean): GitFailureCode {
-  if (INDEX_LOCKED.test(stderr)) return 'worktree_busy'
+  if (INDEX_LOCKED.test(stderr) || STASH_LOCKED.test(stderr)) return 'worktree_busy'
   if (/Not possible to fast-forward|Diverging branches can't be fast-forwarded/i.test(stderr)) return 'pull_not_fast_forward'
   if (/would be overwritten by merge|untracked working tree files would be (overwritten|removed)/i.test(stderr)) return 'pull_conflict'
   return (network && remoteFailure(stderr)) || 'git_failed'
@@ -469,6 +551,13 @@ function commitFiles(names: string, numstat: string): CommitFileChange[] {
     files.push({ path, ...(from == null ? {} : { from }), status, additions: 0, deletions: 0, ...counts.get(path), onDisk: false })
   }
   return files
+}
+
+/** The branch and message in a stash's subject: `On <branch>: <message>`, or `WIP on <branch>: <sha> <subject>` when it has no message. */
+function stashSubject(subject: string): { branch: string | null; message: string } {
+  const match = /^(?:WIP on|On) ([^:]*): (.*)$/s.exec(subject)
+  if (!match) return { branch: null, message: subject }
+  return { branch: match[1] === '(no branch)' ? null : match[1]!, message: match[2]! }
 }
 
 /** A `%D` decoration as full ref names, local branches first, then origin's, then tags. */

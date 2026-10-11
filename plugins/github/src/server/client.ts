@@ -90,11 +90,6 @@ export class GitHubClient {
     return { login: body.login, avatarUrl: body.avatar_url ?? null, scopes }
   }
 
-  async pulls(token: string, repo: string): Promise<RepoPull[]> {
-    const res = await this.#api(token, `/repos/${repo}/pulls?state=all&sort=updated&direction=desc&per_page=100`)
-    return ((await res.json()) as RawPull[]).map(toPull)
-  }
-
   /** Open pull requests from `branch` in the repo itself, at most two: two means it's ambiguous. */
   async openPullsFor(token: string, repo: string, branch: string): Promise<RepoPull[]> {
     const query = new URLSearchParams({ state: 'open', head: `${repo.split('/')[0]}:${branch}`, per_page: '2' })

@@ -194,7 +194,18 @@
 .changes-discard-all {
   display: flex;
   justify-content: flex-end;
+  gap: 6px;
   padding: 10px 10px 0;
+}
+.changes-stash {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.changes-stash .g-input {
+  flex: 1;
+  min-width: 0;
 }
 .changes-status {
   width: 12px;
@@ -553,6 +564,11 @@
 .commit-detail-date {
   color: var(--faint);
 }
+.commit-detail-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+}
 .commit-detail-files {
   flex: none;
   max-height: 30%;
@@ -656,4 +672,19 @@
   display: flex;
   justify-content: center;
   padding: 10px;
+}
+.stashes {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.stashes-note {
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--stroke-soft);
+  font-size: 11px;
+  color: var(--faint);
+}
+.stash-branch {
+  margin-left: auto;
 }

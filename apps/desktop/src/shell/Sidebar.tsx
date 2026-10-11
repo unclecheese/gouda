@@ -1,9 +1,10 @@
 import { createMemo, For, Show } from 'solid-js'
 import { GIT_OPERATION_LABELS, type Project, type SidebarGroup, type Worktree } from '@gouda/protocol/domain.ts'
 import { GROUP_ORDER, GROUP_TITLE, groupOf } from '@gouda/core/grouping.ts'
-import { ComingSoon, EmptyState, IconButton, Button, SegmentedControl, StateDot, StateTag, Icon } from '@gouda/ui/kit.tsx'
+import { EmptyState, IconButton, Button, SegmentedControl, StateDot, StateTag, Icon } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
 import { relativeTime } from '../views/time.ts'
+import { Reviews } from './GitHub.tsx'
 
 export function Sidebar(props: {
   onNewWorktree(project: Project): void
@@ -53,7 +54,7 @@ export function Sidebar(props: {
                 ]}
               />
             </div>
-            <Show when={app.ui.mode === 'mine'} fallback={<ComingSoon icon="pr" title="Reviews" />}>
+            <Show when={app.ui.mode === 'mine'} fallback={<Reviews />}>
               <div class="sidebar-list">
                 <For each={groups()}>
                   {(group) => (

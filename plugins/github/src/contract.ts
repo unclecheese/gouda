@@ -86,6 +86,40 @@ export type PendingComment = {
 export type JobStep = { number: number; name: string; status: string | null; conclusion: string | null }
 export type RunJob = { id: number; name: string; status: string | null; conclusion: string | null; steps: JobStep[] }
 
+export type PullListState = 'open' | 'closed' | 'merged'
+/** Mine is authored by the connected account; review asks it, or one of its teams, to review; mentioned names it. */
+export type PullListFilter = 'all' | 'mine' | 'review' | 'mentioned'
+/** A pull request as the PR list shows it. */
+export type ListedPull = {
+  number: number
+  title: string
+  url: string
+  state: PullListState
+  draft: boolean
+  author: string | null
+  headRef: string
+  baseRef: string
+  /** Whether its head branch lives in another repo. */
+  fork: boolean
+  updatedAt: number
+  reviewDecision: string | null
+  mergeStateStatus: string | null
+  /** Its head commit's checks rollup, such as `SUCCESS`, `FAILURE` or `PENDING`, or null when it has none. */
+  checks: string | null
+  /** Users asked to review, by login. */
+  reviewRequests: string[]
+  /** Teams asked to review, by slug. */
+  teamReviewRequests: string[]
+  /** The open pull request whose head branch this one is based on. */
+  stackedOn: number | null
+  /** The project's worktree linked to it. */
+  worktreeId: string | null
+}
+/** One page of the PR list, and whether another follows. */
+export type PullListPage = { pulls: ListedPull[]; more: boolean }
+/** `github:pulls`, when a repo's mirrored open pull requests change. `repo` is `owner/name`, lower case. */
+export type PullsChanged = { repo: string }
+
 /** Published after a pull's mirror is refreshed or written. `repo` is `owner/name`, lower case. */
 export type PrSynced = { repo: string; number: number; headSha: string | null }
 

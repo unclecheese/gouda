@@ -15,7 +15,7 @@ const modified = { path: 'a.txt', staged: null, unstaged: 'modified', additions:
 
 function setup(files: unknown[], routes: Record<string, unknown> = {}) {
   const fake = fakeApi({ [base]: { files }, ...routes })
-  render(() => <ChangesView api={fake.api} worktreeId="w1" defaultBranch="main" onError={(e) => { throw e }} />)
+  render(() => <ChangesView api={fake.api} worktreeId="w1" projectId="p1" defaultBranch="main" onError={(e) => { throw e }} />)
   return fake
 }
 

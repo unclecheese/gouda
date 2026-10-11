@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, on, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from 'solid-js'
 import { diffLines } from '@gouda/core/diff-lines.ts'
 import { EmptyState, IconButton, Spinner } from '@gouda/ui/kit.tsx'
 import type { CommitDetail as Detail, CommitFileChange } from '../contract/changes.ts'
@@ -8,11 +8,13 @@ import { DiffLines } from './DiffLines.tsx'
 import { FileSummary } from './FileSummary.tsx'
 import { OpenInEditorButton, type OpenInEditor } from './OpenInEditor.tsx'
 
-/** A commit's message, author and date, its changed files, and the selected file's diff. */
+/** A commit's message, author and date, its changed files, and the selected file's diff. A stash shows the same way. */
 export function CommitDetail(props: {
   api: ChangesApi
-  worktreeId: string
-  sha: string
+  /** Where the detail is read, such as a commit's or a stash's, with each file's diff under its `/diff`. */
+  route: string
+  /** Buttons beside the commit's details, such as a stash's Apply and Pop. */
+  actions?: JSX.Element
   /** The project's GitHub repo, as `owner/name`, which Open on GitHub opens the commit on. */
   githubRepo?: string | null
   onOpenUrl?(url: string): void
@@ -22,7 +24,7 @@ export function CommitDetail(props: {
   const [detail, setDetail] = createSignal<Detail | null>(null)
   const [file, setFile] = createSignal<CommitFileChange | null>(null)
   const [diff, setDiff] = createSignal<string | null>(null)
-  const base = () => `/v1/worktrees/${props.worktreeId}/changes/commits/${props.sha}`
+  const base = () => props.route
   const subject = () => detail()?.message.split('\n', 1)[0] ?? ''
   const body = () => detail()?.message.split('\n').slice(1).join('\n').trim() ?? ''
 
@@ -70,6 +72,7 @@ export function CommitDetail(props: {
                   <IconButton icon="github" title="Open on GitHub" size={13} onClick={() => props.onOpenUrl?.(`https://github.com/${props.githubRepo}/commit/${commit().sha}`)} />
                 </Show>
               </div>
+              <Show when={props.actions}><div class="commit-detail-actions">{props.actions}</div></Show>
             </div>
             <Show when={commit().files.length} fallback={<EmptyState icon="git-commit" title="No changes" body="This commit changes no files." />}>
               <div class="commit-detail-files">
@@ -102,10 +105,13 @@ function CommitFileRow(props: { file: CommitFileChange; selected: boolean; onSel
   )
 }
 
-/** A file's diff in a commit. A file the worktree no longer has can't be opened. */
+/**
+ * A file's diff in a commit. A file the worktree no longer has can't be opened, nor can a stash's untracked file,
+ * which the commit's own tree doesn't have to number its lines.
+ */
 function CommitDiff(props: { file: CommitFileChange; diff: string | null; onOpen?(line?: number): void }) {
   const lines = createMemo(() => diffLines(props.diff ?? ''))
-  const gone = () => !props.file.onDisk
+  const gone = () => !props.file.onDisk || props.file.status === 'untracked'
   const head = (
     <>
       <span class="diff-path">{props.file.path}</span>
