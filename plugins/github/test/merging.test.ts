@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'vitest'
 import type { PullRequest } from '@gouda/protocol/domain.ts'
 import { createWorktree } from '@gouda/server/test/helpers.ts'
 import type { PullDetail } from '../src/contract.ts'
-import { bootGitHub, graphqlCalls, PR, widgetsProject } from './support.ts'
+import { bootGitHub, connectGitHub, graphqlCalls, PR, widgetsProject } from './support.ts'
 import { stubDetail } from './stub-github.ts'
 
 let env: Awaited<ReturnType<typeof bootGitHub>>
@@ -55,6 +55,18 @@ test("the repo's merge settings come from one GraphQL query, cached", async () =
   env.clock.now += 61 * 60_000
   await env.svc.get('/v1/github/repos/acme/widgets/merge-settings')
   expect(graphqlCalls(env.gh).length).toBe(calls + 1)
+})
+
+test('merge settings are held per account, since the default method is each viewer’s own', async () => {
+  env = await bootGitHub()
+  env.gh.state.repoSettings.set('acme/widgets', { viewerDefaultMergeMethod: 'REBASE' })
+  expect((await env.svc.get('/v1/github/repos/acme/widgets/merge-settings')).body).toMatchObject({ defaultMethod: 'rebase' })
+
+  env.gh.state.login = 'hubot'
+  env.gh.state.repoSettings.set('acme/widgets', { viewerDefaultMergeMethod: 'SQUASH' })
+  await connectGitHub(env.svc, env.gh)
+
+  expect((await env.svc.get('/v1/github/repos/acme/widgets/merge-settings')).body).toMatchObject({ defaultMethod: 'squash' })
 })
 
 test("a default method the repo doesn't allow falls back to one it does", async () => {

@@ -140,10 +140,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         db,
         events: ctx.events,
         token: () => pulls.token(),
-        login: () => {
-          const account = accounts.account()
-          return account.connected ? account.login : null
-        },
+        login: () => accounts.login(),
         now: options.now ?? Date.now,
       })
       const creating: CreatePullDeps = { ctx, client, token: () => pulls.token(), links }
@@ -200,7 +197,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         return { ...(await pulls.files(repo, link.number, { force: true })), repo, number: link.number, url: link.url }
       }
       const writes = new PullWrites(pulls, links)
-      const mergeSettings = new MergeSettingsCache(pulls, options.now ?? Date.now)
+      const mergeSettings = new MergeSettingsCache(pulls, () => accounts.login(), options.now ?? Date.now)
       started = { writes, mirror, creating, pullFor, markersFor, detailFor, mirroredFor, filesFor, mergeSettings }
       const announce = () => ctx.events.publish('github:account', accounts.account())
 

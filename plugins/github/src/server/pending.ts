@@ -23,9 +23,9 @@ export class PendingComments {
   }
 
   #login(): string {
-    const account = this.#accounts.account()
-    if (!account.connected) throw failure(401, 'reauth')
-    return account.login
+    const login = this.#accounts.login()
+    if (!login) throw failure(401, 'reauth')
+    return login
   }
 
   list({ repo, number }: PullKey): PendingComment[] {

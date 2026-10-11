@@ -20,31 +20,44 @@ const ownerAndName = (repo: string) => {
   return { owner, repo: name }
 }
 
-/** Each repo's merge settings, read with one GraphQL query and held for an hour. */
+/** One repo's settings as held: when they were asked for, the answer coming, and the answer once it came. */
+type HeldSettings = { at: number; settings: Promise<MergeSettings>; read?: MergeSettings }
+
+/**
+ * Each repo's merge settings, read with one GraphQL query and held for an hour. The default method is the viewer's
+ * own, so they're held per account.
+ */
 export class MergeSettingsCache {
   readonly #pulls: PullService
+  readonly #login: () => string | null
   readonly #now: () => number
-  readonly #held = new Map<string, { at: number; settings: Promise<MergeSettings>; read?: MergeSettings }>()
+  readonly #held = new Map<string, HeldSettings>()
 
-  constructor(pulls: PullService, now: () => number) {
+  constructor(pulls: PullService, login: () => string | null, now: () => number) {
     this.#pulls = pulls
+    this.#login = login
     this.#now = now
   }
 
   get(repo: string): Promise<MergeSettings> {
-    const held = this.#held.get(repo)
+    const key = this.#key(repo)
+    const held = this.#held.get(key)
     if (held && this.#now() - held.at < SETTINGS_TTL_MS) return held.settings
     const settings = this.#read(repo)
-    const entry: { at: number; settings: Promise<MergeSettings>; read?: MergeSettings } = { at: this.#now(), settings }
-    this.#held.set(repo, entry)
-    settings.then((read) => (entry.read = read), () => this.#held.delete(repo))
+    const entry: HeldSettings = { at: this.#now(), settings }
+    this.#held.set(key, entry)
+    settings.then((read) => (entry.read = read), () => this.#held.delete(key))
     return settings
   }
 
   /** The repo's settings when they're held and still fresh, without asking GitHub. */
   held(repo: string): MergeSettings | null {
-    const held = this.#held.get(repo)
+    const held = this.#held.get(this.#key(repo))
     return held?.read && this.#now() - held.at < SETTINGS_TTL_MS ? held.read : null
+  }
+
+  #key(repo: string): string {
+    return `${this.#login() ?? ''}:${repo}`
   }
 
   async #read(repo: string): Promise<MergeSettings> {
