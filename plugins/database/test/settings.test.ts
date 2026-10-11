@@ -83,32 +83,29 @@ test('the command runs in the worktree', async () => {
   expect((await svc.post(`/v1/worktrees/${worktree.id}/database/connect`)).body).toEqual({ database: 'postgres' })
 })
 
-test('a failing, silent or runaway command falls through to .env, then the environment', async () => {
+test("a failing, silent or runaway command fails, saying it was the command, rather than falling through to .env", async () => {
   svc = await bootWithDatabase({ DATABASE_URL: pg.url })
   const { project, worktree } = await primaryWorktree(svc)
+  writeEnvFile(worktree, `DATABASE_URL=${pg.url}\n`)
   const connect = () => svc!.post(`/v1/worktrees/${worktree.id}/database/connect`)
 
   await svc.patch(settingsPath(project.id), { urlCommand: `echo ${DEAD_URL}; exit 3` })
-  expect((await connect()).body).toEqual({ database: 'postgres' })
+  const failed = await connect()
+  expect(failed.status).toBe(422)
+  expect(failed.body).toMatchObject({ error: 'database_url_failed', source: 'command', detail: 'The command exited with code 3.' })
 
   await svc.patch(settingsPath(project.id), { urlCommand: 'printf "\\n\\n"' })
-  expect((await connect()).body).toEqual({ database: 'postgres' })
+  expect((await connect()).body).toMatchObject({ error: 'database_url_failed', source: 'command', detail: 'The command printed nothing.' })
 
   await svc.patch(settingsPath(project.id), { urlCommand: `head -c 1100000 /dev/zero | tr '\\0' x; echo; echo ${DEAD_URL}` })
-  expect((await connect()).body).toEqual({ database: 'postgres' })
-
-  writeEnvFile(worktree, `DATABASE_URL=${DEAD_URL}\n`)
-  await svc.patch(settingsPath(project.id), { urlCommand: 'false' })
-  expect((await connect()).status).toBe(422)
+  expect((await connect()).body).toMatchObject({ error: 'database_url_failed', source: 'command' })
 })
 
-test('a command with nothing to fall back to says where to set one up', async () => {
-  svc = await bootWithDatabase()
+test('a command whose database is down reports the command as the source', async () => {
+  svc = await bootWithDatabase({ DATABASE_URL: pg.url })
   const { project, worktree } = await primaryWorktree(svc)
-  await svc.patch(settingsPath(project.id), { urlCommand: 'exit 1' })
-  const res = await svc.post(`/v1/worktrees/${worktree.id}/database/connect`)
-  expect(res.status).toBe(409)
-  expect(res.body.error).toBe('no_database')
+  await svc.patch(settingsPath(project.id), { urlCommand: `echo ${DEAD_URL}` })
+  expect((await svc.post(`/v1/worktrees/${worktree.id}/database/connect`)).body).toMatchObject({ error: 'database_unreachable', source: 'command' })
 })
 
 test("a command makes the project's worktrees available without running it, and availability follows the settings", async () => {

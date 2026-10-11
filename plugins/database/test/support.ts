@@ -1,4 +1,5 @@
 import { writeFileSync } from 'node:fs'
+import { createServer, type AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import type { Project, Worktree } from '@gouda/protocol/domain.ts'
 import { addProject } from '@gouda/server/test/helpers.ts'
@@ -26,3 +27,20 @@ export const writeEnvFile = (worktree: Worktree, text: string) => writeFileSync(
 
 /** A URL nothing listens on. */
 export const DEAD_URL = 'postgres://postgres@127.0.0.1:1/postgres'
+
+/** A server that answers every startup with Postgres's FATAL error `code`, as a real one does for a refused login or a missing database. */
+export async function refusingPostgres(code: string, message: string): Promise<{ port: number; close(): Promise<void> }> {
+  const fields = Buffer.from(`SFATAL\0VFATAL\0C${code}\0M${message}\0\0`)
+  const head = Buffer.alloc(5)
+  head.write('E')
+  head.writeInt32BE(fields.length + 4, 1)
+  const server = createServer((socket) => {
+    socket.on('error', () => {})
+    socket.once('data', () => socket.end(Buffer.concat([head, fields])))
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  return {
+    port: (server.address() as AddressInfo).port,
+    close: () => new Promise((resolve) => server.close(() => resolve())),
+  }
+}
