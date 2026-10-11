@@ -1,7 +1,8 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type JSX } from 'solid-js'
 import type { GitStatus } from '@gouda/protocol/domain.ts'
-import { ConfirmButton, EmptyState, IconButton, Label, Spinner } from '@gouda/ui/kit.tsx'
-import type { ChangedFile, FileStatus } from '../contract/changes.ts'
+import { ApiError } from '@gouda/ui/errors.ts'
+import { Button, ConfirmButton, EmptyState, IconButton, Label, Spinner } from '@gouda/ui/kit.tsx'
+import type { ChangedFile, FileDiff, FileStatus, LinesRequest } from '../contract/changes.ts'
 import type { ChangesApi } from './api.ts'
 import { BranchBar } from './BranchBar.tsx'
 import { BusyConfirm, createBusyHold } from './busy.tsx'
@@ -14,6 +15,7 @@ import { OperationBanner } from './OperationBanner.tsx'
 import './changes.css'
 
 type Selection = { path: string; side: Side }
+type LinesAction = LinesRequest['action']
 
 export function ChangesView(props: {
   api: ChangesApi
@@ -32,7 +34,8 @@ export function ChangesView(props: {
 }) {
   const [files, setFiles] = createSignal<ChangedFile[] | null>(null)
   const [selected, setSelected] = createSignal<Selection | null>(null)
-  const [diff, setDiff] = createSignal<string | null>(null)
+  const [diff, setDiff] = createSignal<FileDiff | null>(null)
+  const [notice, setNotice] = createSignal<string | null>(null)
   const [busy, setBusy] = createSignal(false)
   const held = createBusyHold()
   const base = () => `/v1/worktrees/${props.worktreeId}/changes`
@@ -56,12 +59,16 @@ export function ChangesView(props: {
     }
   }
 
+  // A staged rename diffs against its old path, so it reads as a rename.
+  const renamedFrom = (sel: Selection) => (sel.side === 'staged' ? (files() ?? []).find((file) => file.path === sel.path)?.from : undefined)
+
   const loadDiff = async () => {
     const sel = selected()
     if (!sel) return setDiff(null)
-    const query = `?path=${encodeURIComponent(sel.path)}${sel.side === 'staged' ? '&staged=1' : ''}`
+    const from = renamedFrom(sel)
+    const query = `?path=${encodeURIComponent(sel.path)}${sel.side === 'staged' ? '&staged=1' : ''}${from ? `&from=${encodeURIComponent(from)}` : ''}`
     try {
-      setDiff((await props.api.get<{ diff: string }>(`${base()}/diff${query}`)).diff)
+      setDiff(await props.api.get<FileDiff>(`${base()}/diff${query}`))
     } catch (error) {
       props.onError(error)
     }
@@ -73,7 +80,10 @@ export function ChangesView(props: {
     held.clear()
     void load()
   }))
-  createEffect(on(selected, () => void loadDiff(), { defer: true }))
+  createEffect(on(selected, () => {
+    setNotice(null)
+    void loadDiff()
+  }, { defer: true }))
   const off = props.api.on('git:status', (payload: { worktreeId: string }) => {
     if (payload.worktreeId === props.worktreeId) void load()
   })
@@ -111,6 +121,27 @@ export function ChangesView(props: {
     void send(false)
   }
   const discardFile = (file: ChangedFile) => discard('discard', file.from ? { paths: [file.path], from: file.from } : { paths: [file.path] })
+
+  // Sends the rows of the diff on screen with its digest; a diff that changed since is reloaded, saying so.
+  const applyLines = (action: LinesAction, lines: number[]) => {
+    const sel = selected()
+    const shown = diff()
+    if (!sel || !shown) return
+    held.clear()
+    setNotice(null)
+    const from = renamedFrom(sel)
+    const body: LinesRequest = { path: sel.path, ...(from ? { from } : {}), side: sel.side, action, digest: shown.digest, lines }
+    const send = (force: boolean): Promise<void> =>
+      act(async () => {
+        try {
+          await props.api.post(`${base()}/lines`, force ? { ...body, force: true } : body)
+        } catch (error) {
+          if (error instanceof ApiError && error.code === 'diff_stale') return void setNotice(error.message)
+          if (action !== 'discard' || !held.hold(error, 'Discard', () => void send(true))) throw error
+        }
+      })
+    void send(false)
+  }
 
   const commit = async (request: CommitRequest) => {
     setBusy(true)
@@ -219,6 +250,10 @@ export function ChangesView(props: {
                         side={sel().side}
                         status={grouped()[sel().side].find((e) => e.file.path === sel().path)?.status}
                         diff={diff()}
+                        notice={notice()}
+                        busy={busy()}
+                        discardable={sel().side === 'unstaged' && discardable() && grouped().unstaged.find((e) => e.file.path === sel().path)?.status !== 'untracked'}
+                        onLines={applyLines}
                         onOpen={props.onOpenInEditor && ((line) => props.onOpenInEditor?.(sel().path, line, sel().side === 'staged' ? 'index' : undefined))}
                       />
                     )}
@@ -271,9 +306,39 @@ function FileRow(props: { entry: Entry; side: Side; selected: boolean; busy: boo
   )
 }
 
-function DiffView(props: { path: string; side: Side; status?: FileStatus; diff: string | null; onOpen?(line?: number): void }) {
-  const lines = createMemo(() => diffLines(props.diff ?? ''))
+function DiffView(props: {
+  path: string
+  side: Side
+  status?: FileStatus
+  diff: FileDiff | null
+  notice: string | null
+  busy: boolean
+  /** Whether hunks can be discarded: the working tree's side, outside a rebase or merge, of a file git tracks. */
+  discardable: boolean
+  onLines(action: LinesAction, lines: number[]): void
+  onOpen?(line?: number): void
+}) {
+  const lines = createMemo(() => diffLines(props.diff?.diff ?? ''))
   const deleted = () => props.status === 'deleted'
+  const changeRows = (hunk: number) => {
+    const rows: number[] = []
+    for (let i = hunk + 1; i < lines().length && lines()[i]!.kind !== 'hunk'; i++) {
+      if (lines()[i]!.kind === 'add' || lines()[i]!.kind === 'del') rows.push(i)
+    }
+    return rows
+  }
+  const hunkAction = (_line: unknown, index: number) => (
+    <>
+      <Button variant="quiet" disabled={props.busy} onClick={() => props.onLines(props.side === 'staged' ? 'unstage' : 'stage', changeRows(index))}>
+        {props.side === 'staged' ? 'Unstage hunk' : 'Stage hunk'}
+      </Button>
+      <Show when={props.discardable}>
+        <ConfirmButton variant="quiet" confirmLabel="Discard hunk?" disabled={props.busy} onConfirm={() => props.onLines('discard', changeRows(index))}>
+          Discard hunk
+        </ConfirmButton>
+      </Show>
+    </>
+  )
   return (
     <div class="diff">
       <div class="diff-head">
@@ -281,10 +346,11 @@ function DiffView(props: { path: string; side: Side; status?: FileStatus; diff: 
         <span class="diff-side">{props.side === 'staged' ? 'staged' : 'working tree'}</span>
         <OpenInEditorButton rows={lines()} deleted={deleted()} onOpen={props.onOpen} />
       </div>
+      <Show when={props.notice}>{(text) => <div class="diff-notice" role="status">{text()}</div>}</Show>
       <Show when={props.diff != null} fallback={<div class="changes-loading"><Spinner /></div>}>
         <Show when={lines().length} fallback={<div class="diff-empty">No textual changes.</div>}>
           <div class="diff-body">
-            <DiffLines rows={lines()} onOpen={deleted() ? undefined : props.onOpen} />
+            <DiffLines rows={lines()} onOpen={deleted() ? undefined : props.onOpen} hunkAction={props.diff?.lineControls ? hunkAction : undefined} />
           </div>
         </Show>
       </Show>

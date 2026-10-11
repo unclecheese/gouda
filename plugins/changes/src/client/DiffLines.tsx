@@ -29,8 +29,9 @@ const gapLabel = (gap: DiffGap) =>
 
 /**
  * Numbered diff lines. Gap rows appear only with `onExpand`. `gutter` adds a control beside a line,
- * `below` draws under it, and `find` marks matching text; `current` is the row index to mark as the
- * find's current match. With `onOpen`, each new-side line number is a button that opens that line.
+ * `below` draws under it, `hunkAction` adds controls to the end of each hunk row, and `find` marks
+ * matching text; `current` is the row index to mark as the find's current match. With `onOpen`, each
+ * new-side line number is a button that opens that line.
  */
 export function DiffLines(props: {
   rows: DiffRow[]
@@ -40,6 +41,7 @@ export function DiffLines(props: {
   onOpen?(line: number): void
   gutter?(line: DiffLine): JSX.Element
   below?(line: DiffLine): JSX.Element
+  hunkAction?(line: DiffLine, index: number): JSX.Element
 }) {
   return (
     <For each={props.rows}>
@@ -64,6 +66,7 @@ export function DiffLines(props: {
                 : <span class="diff-no">{'new' in row ? row.new : ''}</span>}
               <Show when={props.gutter}><span class="diff-gutter">{props.gutter?.(row)}</span></Show>
               <span class="diff-text">{SIGN[row.kind]}<Highlighted text={row.text} query={props.find} /></span>
+              <Show when={row.kind === 'hunk' && props.hunkAction}><span class="diff-hunk-action">{props.hunkAction?.(row, index())}</span></Show>
             </div>
             {props.below?.(row)}
           </>
