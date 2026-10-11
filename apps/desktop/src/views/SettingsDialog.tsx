@@ -1,3 +1,4 @@
+import { disable, enable, isEnabled } from '@tauri-apps/plugin-autostart'
 import { createResource, createSignal, Show, type JSX } from 'solid-js'
 import type { Settings } from '@gouda/protocol/domain.ts'
 import { Button, Dialog, Field, Label, TextInput } from '@gouda/ui/kit.tsx'
@@ -45,6 +46,9 @@ export function SettingsDialog(props: { github: () => JSX.Element; docker: () =>
               <input type="checkbox" checked={s().needsInputSound !== false} onChange={(e) => save('needsInputSound', e.currentTarget.checked)} />
               Chime when a session needs you
             </label>
+            <Show when={'__TAURI_INTERNALS__' in window}>
+              <OpenAtLogin onError={setError} />
+            </Show>
             <label class="g-check">
               <input type="checkbox" checked={s().keepAwake !== false} onChange={(e) => save('keepAwake', e.currentTarget.checked)} />
               Keep the Mac awake while runs are working
@@ -65,5 +69,27 @@ export function SettingsDialog(props: { github: () => JSX.Element; docker: () =>
         )}
       </Show>
     </Dialog>
+  )
+}
+
+/** Whether Gouda opens at login, hidden in the menu bar. The system's login items hold it, not Gouda's settings. */
+function OpenAtLogin(props: { onError(message: string | null): void }) {
+  const [enabled, { mutate, refetch }] = createResource(() => isEnabled().catch(() => false))
+  const save = async (input: HTMLInputElement) => {
+    const on = input.checked
+    try {
+      await (on ? enable() : disable())
+      mutate(on)
+      props.onError(null)
+    } catch (e) {
+      input.checked = (await refetch()) === true
+      props.onError(`Couldn’t change opening at login: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+  return (
+    <label class="g-check">
+      <input type="checkbox" checked={enabled() === true} onChange={(e) => save(e.currentTarget)} />
+      Open at login, in the menu bar
+    </label>
   )
 }

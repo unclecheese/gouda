@@ -64,6 +64,15 @@ fn close_action(quit_confirmed: bool, tray_shown: bool) -> CloseAction {
     }
 }
 
+/// The argument the login item starts Gouda with.
+const HIDDEN_ARG: &str = "--hidden";
+
+/// Whether a launch with `args` stays in the menu bar rather than showing the window. Without a menu-bar icon a
+/// hidden Gouda would be out of reach, so it shows anyway.
+fn starts_hidden<S: AsRef<str>>(args: &[S], tray_shown: bool) -> bool {
+    tray_shown && args.iter().any(|arg| arg.as_ref() == HIDDEN_ARG)
+}
+
 /// Hides the window and takes Gouda out of the Dock and the app switcher.
 fn hide_window(window: &Window) {
     let _ = window.hide();
@@ -128,7 +137,12 @@ fn service_config(data_dir: PathBuf, data_key: String) -> ServiceConfig {
 
 pub fn run() {
     let app = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main_window(app)))
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if !starts_hidden(&args, app.try_state::<tray::Tray>().is_some()) {
+                show_main_window(app);
+            }
+        }))
+        .plugin(tauri_plugin_autostart::Builder::new().args([HIDDEN_ARG]).build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .menu(|app| menu::build(app))
@@ -147,6 +161,13 @@ pub fn run() {
             app.manage(supervisor);
             if let Err(error) = tray::build(app.handle()) {
                 eprintln!("gouda: no menu-bar icon: {error}");
+            }
+            let args: Vec<String> = std::env::args().collect();
+            if starts_hidden(&args, app.try_state::<tray::Tray>().is_some()) {
+                #[cfg(target_os = "macos")]
+                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            } else {
+                show_main_window(app.handle());
             }
             Ok(())
         })
@@ -217,6 +238,22 @@ mod tests {
     #[test]
     fn closing_without_a_menu_bar_icon_asks_to_quit() {
         assert_eq!(close_action(false, false), CloseAction::AskToQuit);
+    }
+
+    #[test]
+    fn the_login_item_starts_gouda_hidden_in_the_menu_bar() {
+        assert!(starts_hidden(&["/Applications/Gouda.app/Contents/MacOS/gouda-desktop", "--hidden"], true));
+    }
+
+    #[test]
+    fn an_ordinary_launch_shows_the_window() {
+        assert!(!starts_hidden(&["/Applications/Gouda.app/Contents/MacOS/gouda-desktop"], true));
+        assert!(!starts_hidden::<&str>(&[], true));
+    }
+
+    #[test]
+    fn a_hidden_launch_without_a_menu_bar_icon_shows_the_window() {
+        assert!(!starts_hidden(&["gouda-desktop", "--hidden"], false));
     }
 
     #[test]
