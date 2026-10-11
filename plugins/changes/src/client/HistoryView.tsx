@@ -4,10 +4,20 @@ import { relativeAge } from '@gouda/ui/age.ts'
 import { Badge, Button, EmptyState, Spinner } from '@gouda/ui/kit.tsx'
 import type { CommitLog, LogCommit } from '../contract/changes.ts'
 import type { ChangesApi } from './api.ts'
+import { CommitDetail } from './CommitDetail.tsx'
 import { refLabel } from './model.ts'
+import type { OpenInEditor } from './OpenInEditor.tsx'
 
-export function HistoryView(props: { api: ChangesApi; worktreeId: string; onError(error: unknown): void }) {
+export function HistoryView(props: {
+  api: ChangesApi
+  worktreeId: string
+  githubRepo?: string | null
+  onOpenUrl?(url: string): void
+  onOpenInEditor?: OpenInEditor
+  onError(error: unknown): void
+}) {
   const [log, setLog] = createSignal<CommitLog | null>(null)
+  const [selected, setSelected] = createSignal<string | null>(null)
   const [loadingMore, setLoadingMore] = createSignal(false)
   const route = () => `/v1/worktrees/${props.worktreeId}/changes/log`
   const firstOnBase = () => log()?.commits.findIndex((commit) => commit.onBase) ?? -1
@@ -39,6 +49,7 @@ export function HistoryView(props: { api: ChangesApi; worktreeId: string; onErro
 
   createEffect(on(() => props.worktreeId, () => {
     setLog(null)
+    setSelected(null)
     void load()
   }))
   const off = props.api.on('git:status', (payload: { worktreeId: string; status?: GitStatus }) => {
@@ -47,7 +58,7 @@ export function HistoryView(props: { api: ChangesApi; worktreeId: string; onErro
   onCleanup(off)
 
   return (
-    <div class="history">
+    <div class="history" classList={{ 'history-split': selected() != null }}>
       <Show when={log()} fallback={<div class="changes-loading"><Spinner /></div>}>
         {(current) => (
           <Show when={current().commits.length} fallback={<EmptyState icon="git-commit" title="No commits yet" body="This branch's commits will show here." />}>
@@ -58,7 +69,7 @@ export function HistoryView(props: { api: ChangesApi; worktreeId: string; onErro
                     <Show when={index() === firstOnBase()}>
                       <div class="history-divider"><span>on {current().base}</span></div>
                     </Show>
-                    <CommitRow commit={commit} />
+                    <CommitRow commit={commit} selected={selected() === commit.sha} onSelect={() => setSelected(commit.sha)} />
                   </>
                 )}
               </For>
@@ -71,13 +82,31 @@ export function HistoryView(props: { api: ChangesApi; worktreeId: string; onErro
           </Show>
         )}
       </Show>
+      <Show when={selected()}>
+        {(sha) => (
+          <CommitDetail
+            api={props.api}
+            worktreeId={props.worktreeId}
+            sha={sha()}
+            githubRepo={props.githubRepo}
+            onOpenUrl={props.onOpenUrl}
+            onOpenInEditor={props.onOpenInEditor}
+            onError={props.onError}
+          />
+        )}
+      </Show>
     </div>
   )
 }
 
-function CommitRow(props: { commit: LogCommit }) {
+function CommitRow(props: { commit: LogCommit; selected: boolean; onSelect(): void }) {
   return (
-    <div class="history-row" classList={{ 'history-on-base': props.commit.onBase }} title={props.commit.subject}>
+    <div
+      class="history-row"
+      classList={{ 'history-on-base': props.commit.onBase, selected: props.selected }}
+      title={props.commit.subject}
+      onClick={props.onSelect}
+    >
       <span class="history-sha">{props.commit.sha.slice(0, 7)}</span>
       <span class="history-subject">{props.commit.subject}</span>
       <For each={props.commit.refs.map(refLabel)}>

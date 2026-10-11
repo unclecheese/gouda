@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { lstat, readFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { buildPatch, diffLines } from '@gouda/core/diff-lines.ts'
 import { exec } from '@gouda/server/exec.ts'
 import { operationIn, remoteFailure } from '@gouda/server/git.ts'
 import { badRequest, conflict, HttpError } from '@gouda/server/http.ts'
 import type { GitOperation } from '@gouda/protocol/domain.ts'
-import type { ChangedFile, CommitLog, FileDiff, FileStatus, LinesRequest, LogCommit } from '../contract/changes.ts'
+import type { ChangedFile, CommitDetail, CommitFileChange, CommitLog, FileDiff, FileStatus, LinesRequest, LogCommit } from '../contract/changes.ts'
 import { splitPatch, type CommitFile } from './commit-message.ts'
 
 const UNTRACKED_COUNT_LIMIT = 2 * 1024 * 1024
@@ -72,7 +72,11 @@ type GitOptions = { ok?: number[] | null; network?: boolean; slow?: boolean; inp
  * Diff flags no user config can change, so the diff shown and the patch built from it are the same text: no colour,
  * external diff or textconv, three lines of context, a/ and b/ prefixes, and blank context lines kept as a space.
  */
-const FIXED_DIFF = ['-c', 'diff.suppressBlankEmpty=false', 'diff', '--no-color', '--no-ext-diff', '--no-textconv', '-U3', '--src-prefix=a/', '--dst-prefix=b/', '--no-relative']
+const FIXED_FLAGS = ['--no-color', '--no-ext-diff', '--no-textconv', '-U3', '--src-prefix=a/', '--dst-prefix=b/', '--no-relative']
+const FIXED_DIFF = ['-c', 'diff.suppressBlankEmpty=false', 'diff', ...FIXED_FLAGS]
+
+/** How `git show` reads a commit's changes: renames found, a merge against its first parent, and the root commit as a creation. */
+const SHOW = ['show', '--format=', '--no-show-signature', '-M', '--diff-merges=first-parent', '--root']
 
 const APPLY: Record<LinesRequest['action'], string[]> = { stage: ['--cached'], unstage: ['--cached', '-R'], discard: ['-R'] }
 
@@ -212,6 +216,27 @@ export class GitChanges {
       }
     })
     return { head, commits: commits.slice(0, options.limit), more: commits.length > options.limit }
+  }
+
+  /** A commit's message, author and the files it changed. */
+  async commitDetail(root: string, sha: string): Promise<CommitDetail> {
+    const commit = await this.#commit(root, sha)
+    const [meta, names, counts] = await Promise.all([
+      this.#git(root, ['show', '-s', '--no-show-signature', '--format=%P%x1f%an%x1f%ae%x1f%at%x1f%B', commit]),
+      this.#git(root, [...SHOW, '--no-color', '-z', '--name-status', commit]),
+      this.#git(root, [...SHOW, '--no-color', '-z', '--numstat', commit]),
+    ])
+    const [parents = '', author = '', email = '', at = '', message = ''] = meta.stdout.split('\x1f')
+    const files = commitFiles(names.stdout, counts.stdout)
+    await Promise.all(files.map(async (file) => (file.onDisk = await lstat(join(root, file.path)).then(() => true, () => false))))
+    return { sha: commit, parents: parents.split(' ').filter(Boolean), author, email, at: Number(at) * 1000, message: message.trimEnd(), files }
+  }
+
+  /** One file's diff in a commit, read with fixed flags. A rename passes its old path `from`, so it diffs as a rename. */
+  async commitDiff(root: string, sha: string, path: string, from?: string): Promise<string> {
+    const commit = await this.#commit(root, sha)
+    const paths = from == null ? [safePath(root, path)] : [safePath(root, path), safePath(root, from)]
+    return (await this.#git(root, ['-c', 'diff.suppressBlankEmpty=false', ...SHOW, ...FIXED_FLAGS, commit, '--', ...literal(paths)])).stdout
   }
 
   /** The commits `head` has that `ref` doesn't. */
@@ -411,6 +436,29 @@ function failureCode(stderr: string, network: boolean): GitFailureCode {
   if (/Not possible to fast-forward|Diverging branches can't be fast-forwarded/i.test(stderr)) return 'pull_not_fast_forward'
   if (/would be overwritten by merge|untracked working tree files would be (overwritten|removed)/i.test(stderr)) return 'pull_conflict'
   return (network && remoteFailure(stderr)) || 'git_failed'
+}
+
+/** The files a commit changed, from its `--name-status -z` and `--numstat -z` output. Each starts off disk. */
+function commitFiles(names: string, numstat: string): CommitFileChange[] {
+  const counts = new Map<string, { additions: number; deletions: number }>()
+  const counted = numstat.split('\0')
+  for (let i = 0; i < counted.length; i++) {
+    const match = /^(\d+|-)\t(\d+|-)\t(.*)$/.exec(counted[i]!)
+    if (!match) continue
+    // A rename leaves the path empty and puts its old and new paths in the next two fields.
+    const path = match[3] || counted[(i += 2)]!
+    counts.set(path, { additions: Number(match[1]) || 0, deletions: Number(match[2]) || 0 })
+  }
+  const files: CommitFileChange[] = []
+  const fields = names.split('\0')
+  for (let i = 0; i < fields.length; i++) {
+    const status = CODES[fields[i]![0] ?? '']
+    if (!status || status === 'untracked' || status === 'conflicted') continue
+    const from = status === 'renamed' ? fields[++i] : undefined
+    const path = fields[++i]!
+    files.push({ path, ...(from == null ? {} : { from }), status, additions: 0, deletions: 0, ...counts.get(path), onDisk: false })
+  }
+  return files
 }
 
 /** A `%D` decoration as full ref names, local branches first, then origin's, then tags. */

@@ -2,6 +2,7 @@ import { Show } from 'solid-js'
 import { ChangesView } from '@gouda/plugin-changes/client/ChangesView.tsx'
 import { Button } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
+import { openExternal } from '../state/dialogs.ts'
 import { openInEditor } from '../state/editor.ts'
 
 export function Changes() {
@@ -27,6 +28,8 @@ export function Changes() {
               onPulled={() => app.notify('info', 'Pulled.')}
               onRebased={() => app.notify('info', 'Rebased.')}
               onOpenInEditor={(path, line, from) => openInEditor(app, { path, line }, from)}
+              githubRepo={project().githubRepo}
+              onOpenUrl={(url) => void openExternal(url).catch(app.fail)}
             />
           )}
         </Show>
