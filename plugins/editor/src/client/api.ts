@@ -1,3 +1,4 @@
+import type { ConflictLabels } from '@gouda/ui/code-editor/conflicts.ts'
 import type { EditorEntryKind } from '../contract/editor.ts'
 
 /** The slice of the renderer's API client the Editor tool needs. */
@@ -20,3 +21,6 @@ export type EditorOpenRequest = { path: string; line?: number }
  * file in front, or ask to move the file in front to the Trash.
  */
 export type EditorRequest = { open: EditorOpenRequest } | { find: { query?: string } } | { create: EditorEntryKind } | { rename: true } | { delete: true }
+
+/** A worktree's conflicted files, by path, and what git's two sides are called, e.g. "origin/main" and "Your commit 9bf09c2 feat". */
+export type EditorConflicts = { sides: ConflictLabels; paths: readonly string[] }

@@ -1,13 +1,15 @@
 import type { Text } from '@codemirror/state'
 import { EditorView as CodeMirrorView } from '@codemirror/view'
 import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from 'solid-js'
+import { conflictResolver, conflictsOf, type ConflictBlock } from '@gouda/ui/code-editor/conflicts.ts'
 import type { CodeDocument } from '@gouda/ui/code-editor/document.ts'
 import { Alert, Button, Dialog, EmptyState, IconButton, Tabs } from '@gouda/ui/kit.tsx'
 import { ApiError, messageOf } from '@gouda/ui/errors.ts'
 import type { EditorCreated, EditorEntryKind, EditorFile, EditorListing, EditorRename, EditorSaved } from '../contract/editor.ts'
 import { imageType } from '../contract/image.ts'
 import type { LineMarkers } from '../contract/markers.ts'
-import type { EditorApi, EditorRequest } from './api.ts'
+import type { EditorApi, EditorConflicts, EditorRequest } from './api.ts'
+import { ConflictBar } from './ConflictBar.tsx'
 import { DocumentPane } from './DocumentPane.tsx'
 import { EditorActions } from './EditorActions.tsx'
 import { EditorTabs } from './EditorTabs.tsx'
@@ -44,6 +46,10 @@ export function EditorView(props: {
   /** A request from elsewhere in the app, handled once; `onRequestTaken` lets the caller drop it. */
   request?: EditorRequest | null
   onRequestTaken?(): void
+  /** The worktree's conflicted files and what each side is called, while any are conflicted. */
+  conflicts?: EditorConflicts | null
+  /** Marks a conflicted file resolved, refusing with `conflict_markers` while it has some left unless `force`. */
+  onMarkResolved?(path: string, force: boolean): Promise<void>
 }) {
   const base = `/v1/worktrees/${props.worktreeId}/editor`
   const query = (path: string) => `?path=${encodeURIComponent(path)}`
@@ -338,6 +344,15 @@ export function EditorView(props: {
   createEffect(() => {
     for (const doc of Object.values(documents())) if (!doc.dirty()) dropRecovery(props.worktreeId, doc.key)
   })
+  const conflicted = () => {
+    const path = active()
+    return path && props.conflicts?.paths.includes(path) ? props.conflicts : null
+  }
+  // The conflict blocks in the file on screen, as it's edited.
+  const [blocks, setBlocks] = createSignal<readonly ConflictBlock[]>([])
+  const watchBlocks = CodeMirrorView.updateListener.of((update) => setBlocks(conflictsOf(update.state)))
+  const askClaude = (path: string, sides: EditorConflicts['sides']) =>
+    props.onAddToMessage(`Resolve the merge conflicts in ${path} (ours: ${sides.ours}, theirs: ${sides.theirs})`)
   const recovery = CodeMirrorView.updateListener.of((update) => {
     const shown = shownDocument()
     if (update.docChanged && shown) keepRecovery(props.worktreeId, shown)
@@ -458,7 +473,24 @@ export function EditorView(props: {
                 }
               >
                 {(doc) => (
-                  <DocumentPane document={doc()} unreadable={unreadable()[doc().key]} extensions={[lineMarkersExtension, recovery]} viewState={viewStates} />
+                  <DocumentPane
+                    document={doc()}
+                    unreadable={unreadable()[doc().key]}
+                    extensions={[lineMarkersExtension, recovery, watchBlocks, conflicted() ? conflictResolver(conflicted()?.sides) : []]}
+                    viewState={viewStates}
+                  >
+                    <Show when={conflicted()}>
+                      {(conflict) => (
+                        <ConflictBar
+                          document={doc()}
+                          blocks={blocks()}
+                          sides={conflict().sides}
+                          onAskClaude={() => askClaude(doc().key, conflict().sides)}
+                          onMarkResolved={async (force) => props.onMarkResolved?.(doc().key, force)}
+                        />
+                      )}
+                    </Show>
+                  </DocumentPane>
                 )}
               </Show>
             }

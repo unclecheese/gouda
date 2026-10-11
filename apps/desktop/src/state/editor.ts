@@ -1,5 +1,6 @@
-import { createSignal } from 'solid-js'
-import type { EditorOpenRequest, EditorRequest } from '@gouda/plugin-editor/client/api.ts'
+import { createEffect, createSignal, on, type Accessor } from 'solid-js'
+import type { Conflicts } from '@gouda/plugin-changes/contract/changes.ts'
+import type { EditorConflicts, EditorOpenRequest, EditorRequest } from '@gouda/plugin-editor/client/api.ts'
 import type { EditorEntryKind } from '@gouda/plugin-editor/contract/editor.ts'
 import type { WorkingLine } from '@gouda/plugin-editor/contract/markers.ts'
 import type { App } from './app.tsx'
@@ -55,3 +56,30 @@ export const deleteInEditor = (app: App) => ask(app, { delete: true })
 
 /** Switches to the Editor, asking for a new name for the file in front. */
 export const renameInEditor = (app: App) => ask(app, { rename: true })
+
+/**
+ * The worktree's conflicted text files and what each side is called, read from Changes again whenever its git status
+ * moves while some are conflicted. Call it inside a component.
+ */
+export function editorConflicts(app: App, worktreeId: string): Accessor<EditorConflicts | null> {
+  const [conflicts, setConflicts] = createSignal<EditorConflicts | null>(null)
+  let asked = 0
+  createEffect(on(() => app.data.git[worktreeId], (git) => {
+    const ask = ++asked
+    if (!git?.conflicted) return setConflicts(null)
+    app.api.get<Conflicts>(`/v1/worktrees/${worktreeId}/changes/conflicts`).then(
+      ({ sides, files }) => {
+        if (ask !== asked) return
+        setConflicts({ sides: { ours: sides.ours.label, theirs: sides.theirs.label }, paths: files.filter((file) => !file.binary).map((file) => file.path) })
+      },
+      () => {},
+    )
+  }))
+  return conflicts
+}
+
+/** Marks a conflicted file resolved through Changes, which refuses one with conflict markers left unless `force`. */
+export async function markResolved(app: App, worktreeId: string, path: string, force: boolean): Promise<void> {
+  await app.api.post(`/v1/worktrees/${worktreeId}/changes/stage`, force ? { paths: [path], force: true } : { paths: [path] })
+  app.notify('info', `Marked ${path} resolved.`)
+}
