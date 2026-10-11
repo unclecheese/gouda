@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { HttpError } from '@gouda/server/http.ts'
 import type { Comment, Label, MergeMethod, PullText, RequestedReviewers, Team } from '../contract.ts'
 import { validationMessage } from './client.ts'
@@ -43,7 +44,22 @@ const reviewersBody = ({ logins = [], teams = [] }: Reviewers) => ({
 
 const TEXT_FIELDS = ['title', 'body'] as const
 const FULL_BODY = 'application/vnd.github.full+json'
-const sameText = (a: string | null | undefined, b: string | null | undefined) => (a ?? '').replaceAll('\r\n', '\n') === (b ?? '').replaceAll('\r\n', '\n')
+const plain = (text: string | null | undefined) => (text ?? '').replaceAll('\r\n', '\n')
+const FINGERPRINT_LENGTH = 8
+const fingerprint = (text: string | null | undefined) => createHash('sha256').update(plain(text)).digest('hex').slice(0, FINGERPRINT_LENGTH)
+
+/** A pull's title and description as one short token, for an edit to start from in place of the text itself. */
+export const textVersion = (text: PullText) => TEXT_FIELDS.map((field) => fingerprint(text[field])).join('')
+
+/** What an edit started from: the value of each field it writes, or the `textVersion` of both. */
+export type EditBase = Partial<PullText> | { version: string }
+
+/** Whether GitHub's value of a field is still the one an edit started from. */
+function unmoved(base: EditBase, field: (typeof TEXT_FIELDS)[number], current: PullText): boolean {
+  if (!('version' in base)) return plain(current[field]) === plain(base[field])
+  const at = TEXT_FIELDS.indexOf(field) * FINGERPRINT_LENGTH
+  return base.version.slice(at, at + FINGERPRINT_LENGTH) === fingerprint(current[field])
+}
 
 /** A REST pull's title and description, read with its rendered body. */
 async function renderedText(res: Response): Promise<PullText & { bodyHtml: string | null }> {
@@ -78,10 +94,10 @@ export class PullWrites {
     this.#links = links
   }
 
-  /** Merges the head commit Gouda last read, never a newer one. */
-  async merge(pull: PullKey, method: MergeMethod): Promise<{ state: 'merged' }> {
+  /** Merges `sha`, by default the head commit Gouda last read, and never a newer one. */
+  async merge(pull: PullKey, method: MergeMethod, sha?: string): Promise<{ state: 'merged' }> {
     const { repo, number, token, headSha } = await headTarget(this.#pulls, pull)
-    const res = await this.#pulls.client.rest(token, `/repos/${repo}/pulls/${number}/merge`, { method: 'PUT', body: { merge_method: method, sha: headSha } })
+    const res = await this.#pulls.client.rest(token, `/repos/${repo}/pulls/${number}/merge`, { method: 'PUT', body: { merge_method: method, sha: sha ?? headSha } })
     if (res.status === 409) {
       await this.#reread(repo, number)
       throw failure(409, 'head_moved')
@@ -154,15 +170,15 @@ export class PullWrites {
 
   /**
    * Rewrites the title, the description, or both. GitHub has no compare-and-set for this, so each
-   * field written is checked against `base`, the value the writer started from, on a fresh read, and
+   * field written is checked against `base`, what the writer started from, on a fresh read, and
    * one GitHub has changed since refuses the whole edit. A field not written is never sent, so a title
    * edit can't undo a description edit made elsewhere.
    */
-  async edit(pull: PullKey, edit: Partial<PullText>, base: Partial<PullText>): Promise<PullText> {
+  async edit(pull: PullKey, edit: Partial<PullText>, base: EditBase): Promise<PullText> {
     const { repo, number, token } = await mirroredTarget(this.#pulls, pull)
     const path = `/repos/${repo}/pulls/${number}`
     const current = await renderedText(await this.#pulls.client.restOk(token, path, { accept: FULL_BODY }))
-    const moved = TEXT_FIELDS.filter((field) => edit[field] !== undefined && !sameText(current[field], base[field]))
+    const moved = TEXT_FIELDS.filter((field) => edit[field] !== undefined && !unmoved(base, field, current))
     if (moved.length) {
       this.#mirrorText(repo, number, current)
       throw failure(409, 'pull_edited', { current: Object.fromEntries(moved.map((field) => [field, current[field]])) })
@@ -172,9 +188,9 @@ export class PullWrites {
     return { title: written.title, body: written.body }
   }
 
-  async addLabel(pull: PullKey, name: string): Promise<Label[]> {
+  async addLabels(pull: PullKey, names: string[]): Promise<Label[]> {
     const { repo, number, token } = await mirroredTarget(this.#pulls, pull)
-    return this.#labels(repo, number, await this.#pulls.client.restOk(token, `/repos/${repo}/issues/${number}/labels`, { method: 'POST', body: { labels: [name] } }))
+    return this.#labels(repo, number, await this.#pulls.client.restOk(token, `/repos/${repo}/issues/${number}/labels`, { method: 'POST', body: { labels: names } }))
   }
 
   async removeLabel(pull: PullKey, name: string): Promise<Label[]> {
