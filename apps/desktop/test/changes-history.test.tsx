@@ -1,11 +1,14 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
-import { afterEach, expect, test } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 import type { GitStatus } from '@gouda/protocol/domain.ts'
-import type { CommitLog, LogCommit } from '@gouda/plugin-changes/contract/changes.ts'
+import type { CommitDetail, CommitLog, LogCommit } from '@gouda/plugin-changes/contract/changes.ts'
 import { ChangesView } from '@gouda/plugin-changes/client/ChangesView.tsx'
 import { fakeApi } from './fake-api.ts'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
 
 const base = '/v1/worktrees/w1/changes'
 const head = 'a'.repeat(40)
@@ -32,7 +35,7 @@ function setup(routes: Record<string, unknown>) {
 }
 
 const openHistory = async () => fireEvent.click(await screen.findByRole('tab', { name: 'History' }))
-const row = (subject: string) => screen.getByText(subject).closest('.history-row') as HTMLElement
+const row = (subject: string) => screen.getByText(subject, { selector: '.history-subject' }).closest('.history-row') as HTMLElement
 
 test('Changes and History are tabs, with the branch bar above both', async () => {
   setup({ [`${base}/log`]: page([commit(1)]) })
@@ -116,4 +119,115 @@ test('a branch with no commits says so', async () => {
   setup({ [`${base}/log`]: { head: null, base: 'main', commits: [], more: false } })
   await openHistory()
   expect(await screen.findByText('No commits yet')).toBeTruthy()
+})
+
+const sha = '1'.repeat(40)
+const detail: CommitDetail = {
+  sha,
+  parents: ['2'.repeat(40)],
+  author: 'Ada',
+  email: 'ada@example.com',
+  at: Date.UTC(2026, 9, 1, 12, 0),
+  message: 'Commit 1\n\nWhy it was made,\nin two lines.',
+  files: [
+    { path: 'src/a.ts', status: 'modified', additions: 1, deletions: 1, onDisk: true },
+    { path: 'src/new.ts', from: 'src/old.ts', status: 'renamed', additions: 0, deletions: 0, onDisk: true },
+    { path: 'gone.ts', status: 'modified', additions: 1, deletions: 0, onDisk: false },
+  ],
+}
+const commitRoutes = {
+  [`${base}/log`]: page([commit(1), commit(2)]),
+  [`${base}/commits/${sha}`]: detail,
+  [`${base}/commits/${sha}/diff?path=src%2Fa.ts`]: { diff: '@@ -2,3 +2,3 @@\n two\n-3\n+three\n four\n' },
+  [`${base}/commits/${sha}/diff?path=src%2Fnew.ts&from=src%2Fold.ts`]: { diff: 'diff --git a/src/old.ts b/src/new.ts\nsimilarity index 100%\nrename from src/old.ts\nrename to src/new.ts\n' },
+  [`${base}/commits/${sha}/diff?path=gone.ts`]: { diff: '@@ -1 +1,2 @@\n kept\n+added\n' },
+}
+
+function setupDetail(props: { githubRepo?: string | null } = {}) {
+  const fake = fakeApi({ [base]: { files: [] }, ...commitRoutes })
+  const opened: string[] = []
+  const edits: Array<[string, number | undefined, string | undefined]> = []
+  render(() => (
+    <ChangesView
+      api={fake.api}
+      worktreeId="w1"
+      git={clean}
+      defaultBranch="main"
+      githubRepo={props.githubRepo ?? null}
+      onError={(e) => { throw e }}
+      onOpenUrl={(url) => opened.push(url)}
+      onOpenInEditor={(path, line, from) => edits.push([path, line, from])}
+    />
+  ))
+  return { fake, opened, edits }
+}
+
+const openCommit = async () => {
+  await openHistory()
+  fireEvent.click(await screen.findByText('Commit 1', { selector: '.history-subject' }))
+  return waitFor(() => {
+    const panel = document.querySelector<HTMLElement>('.commit-detail')
+    if (!panel) throw new Error('No commit detail yet')
+    return panel
+  })
+}
+
+test('selecting a commit shows its whole message, author, date and files, with the first file’s diff', async () => {
+  const { fake } = setupDetail()
+  const panel = within(await openCommit())
+  expect(await panel.findByText('Why it was made,', { exact: false })).toBeTruthy()
+  expect(panel.getByText('Commit 1', { selector: '.commit-detail-subject' })).toBeTruthy()
+  expect(panel.getByText('Ada')).toBeTruthy()
+  expect(panel.getByText('ada@example.com', { exact: false })).toBeTruthy()
+  expect(panel.getByText(new Date(detail.at).toLocaleString(), { exact: false })).toBeTruthy()
+  expect(panel.getByText('1111111')).toBeTruthy()
+  expect(row('Commit 1').classList.contains('selected')).toBe(true)
+
+  const files = [...document.querySelectorAll('.commit-detail-files .changes-row')].map((el) => el.getAttribute('title'))
+  expect(files).toEqual(['src/a.ts', 'src/new.ts', 'gone.ts'])
+  expect(await panel.findByText('+three')).toBeTruthy()
+  expect(fake.calls).toContainEqual({ method: 'GET', path: `${base}/commits/${sha}/diff?path=src%2Fa.ts` })
+})
+
+test('a renamed file’s diff is asked for with its old path', async () => {
+  const { fake } = setupDetail()
+  const panel = within(await openCommit())
+  fireEvent.click(await panel.findByText('new.ts'))
+  await waitFor(() => expect(fake.calls).toContainEqual({ method: 'GET', path: `${base}/commits/${sha}/diff?path=src%2Fnew.ts&from=src%2Fold.ts` }))
+  expect(await panel.findByText('No textual changes.')).toBeTruthy()
+})
+
+test('Copy SHA puts the full SHA on the clipboard', async () => {
+  const writeText = vi.fn(async () => {})
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+  setupDetail()
+  const panel = within(await openCommit())
+  fireEvent.click(await panel.findByRole('button', { name: 'Copy SHA' }))
+  expect(writeText).toHaveBeenCalledWith(sha)
+})
+
+test('Open on GitHub opens the commit on the project’s repo, and is only offered when it has one', async () => {
+  const { opened } = setupDetail({ githubRepo: 'acme/app' })
+  const panel = within(await openCommit())
+  fireEvent.click(await panel.findByRole('button', { name: 'Open on GitHub' }))
+  expect(opened).toEqual([`https://github.com/acme/app/commit/${sha}`])
+  cleanup()
+
+  setupDetail()
+  const bare = within(await openCommit())
+  await bare.findByText('Ada')
+  expect(bare.queryByRole('button', { name: 'Open on GitHub' })).toBeNull()
+})
+
+test('Open in editor opens the file at a line numbered at the commit, and is off for a file deleted since', async () => {
+  const { edits } = setupDetail()
+  const panel = within(await openCommit())
+  fireEvent.click(await panel.findByRole('button', { name: 'Open line 3 in editor' }))
+  fireEvent.click(panel.getByRole('button', { name: 'Open in editor' }))
+  expect(edits).toEqual([['src/a.ts', 3, sha], ['src/a.ts', 3, sha]])
+
+  fireEvent.click(panel.getByText('gone.ts'))
+  expect(await panel.findByText('+added')).toBeTruthy()
+  expect((panel.getByRole('button', { name: 'Open in editor' }) as HTMLButtonElement).disabled).toBe(true)
+  expect(panel.queryByRole('button', { name: /^Open line/ })).toBeNull()
 })
