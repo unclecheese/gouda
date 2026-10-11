@@ -119,6 +119,11 @@ export class Git {
       .map((display) => ({ display, bare: display.slice(display.indexOf('/') + 1) }))
   }
 
+  /** Brings origin's copy of `branch` up to date, as its remote-tracking branch. */
+  async fetchBranch(cwd: string, branch: string): Promise<void> {
+    await this.run(cwd, ['fetch', '--no-tags', '--quiet', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { timeoutMs: 120_000 })
+  }
+
   async worktrees(cwd: string): Promise<DiscoveredWorktree[]> {
     return parseWorktreeList((await this.tryRun(cwd, ['worktree', 'list', '--porcelain'])) ?? '')
   }

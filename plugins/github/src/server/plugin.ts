@@ -12,6 +12,7 @@ import { GitHubClient, GitHubUnauthorized, type RepoPull } from './client.ts'
 import { BlobStore } from './blobs.ts'
 import { checkStates, settledChecks, type CheckStates } from './checks.ts'
 import { CheckWatch } from './check-watch.ts'
+import { checkoutPull } from './checkout.ts'
 import { createWorktreePull, pullBase, pullCandidate, type CreatePullDeps } from './create-pull.ts'
 import { pullRequestSection, type ContextPull } from './context.ts'
 import { openGitHubDatabase } from './db.ts'
@@ -317,6 +318,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         if (!project.githubRepo) throw conflict('no_github_repo', "This project's origin isn't on GitHub.")
         return c.json(await lists.page(project.githubRepo, ctx.worktrees.list(project.id), listQuery((name) => c.req.query(name))))
       })
+      app.post('/v1/projects/:id/pulls/:number/checkout', async (c) => c.json(await checkoutPull(creating, c.req.param('id'), Number(c.req.param('number'))), 201))
       app.get('/v1/worktrees/:id/pull-request/new', async (c) => c.json(await pullCandidate(ctx, c.req.param('id'), c.req.query('base'))))
       app.post('/v1/worktrees/:id/pull-request', async (c) => {
         const input = (await bodyOf(c)) as CreatePullInput

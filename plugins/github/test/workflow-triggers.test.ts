@@ -203,6 +203,32 @@ test('a pull request a branch switch links starts no pr-opened run, while one op
   expect(run!.trigger).toMatchObject({ on: 'pr-opened', event: { pr: { head: 'mine' } } })
 })
 
+test('a pull request checked out into a worktree starts no pr-opened run there', async () => {
+  const t = await setup()
+  await t.switchOn()
+  const origin = mkdtempSync(join(tmpdir(), 'gouda-origin-'))
+  homes.push(origin)
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin])
+  const repo = t.worktree.path
+  git(repo, 'remote', 'set-url', 'origin', origin)
+  git(repo, 'add', '.gouda')
+  git(repo, 'commit', '-q', '-m', 'Review workflow')
+  git(repo, 'push', '-q', 'origin', 'main')
+  git(repo, 'switch', '-q', '-c', 'theirs')
+  git(repo, 'commit', '-q', '--allow-empty', '-m', 'Theirs')
+  git(repo, 'push', '-q', 'origin', 'theirs')
+  git(repo, 'switch', '-q', 'main')
+  env.gh.state.pulls.set('acme/widgets', [{ number: 9, title: 'Theirs', state: 'open', head: 'theirs', sha: 'sha9' }])
+
+  const events = await env.svc.events()
+  const made = (await env.svc.post(`/v1/projects/${t.worktree.projectId}/pulls/9/checkout`, {})).body as Worktree
+  expect((await events.next((m) => m.channel === 'github:pr-linked')).payload).toMatchObject({ worktreeId: made.id, via: 'checkout' })
+  events.close()
+  await waitFor(async () => ((await env.svc.get(`/v1/worktrees?projectId=${t.worktree.projectId}`)).body as Worktree[]).find((w) => w.id === made.id && !w.provisioning))
+  expect((await env.svc.get(`/v1/worktrees/${made.id}/workflow-triggers`)).body).toMatchObject({ triggers: [{ on: 'pr-opened', enabled: true }] })
+  expect((await env.svc.get(`/v1/worktrees/${made.id}/workflow-runs`)).body).toEqual([])
+})
+
 test('a workflow that can’t run here has its triggers flagged, and they are skipped', async () => {
   const t = await setup(review(onPrOpened(), 'prompt = "Review PR ${inputs.pr}"'))
   expect((await t.triggers()).triggers).toEqual([

@@ -7,7 +7,8 @@ const STATE_RANK: Record<PullRequest['state'], number> = { open: 0, draft: 1, me
 const isOpen = (pr: PullRequest) => pr.state === 'open' || pr.state === 'draft'
 
 const sameRepo = (a: string | null, b: string) => a != null && a.toLowerCase() === b.toLowerCase()
-const ownPull = (pr: RepoPull, repo: string) => sameRepo(pr.headRepo, repo) && sameRepo(pr.baseRepo, repo)
+/** Whether a pull request goes from a branch of `repo` itself into `repo`, not from a fork. */
+export const ownPull = (pr: RepoPull, repo: string) => sameRepo(pr.headRepo, repo) && sameRepo(pr.baseRepo, repo)
 
 export const publicPull = ({ number, title, url, state, headBranch, updatedAt }: RepoPull): PullRequest =>
   ({ number, title, url, state, headBranch, updatedAt })
