@@ -17,6 +17,7 @@ const clean: GitStatus = { branch: 'feature', head: 'c0ffee1', dirty: false, mod
 const hour = 3_600_000
 const listed: Branches = {
   current: 'feature',
+  remotes: ['origin'],
   branches: [
     { name: 'feature', remote: null, updatedAt: Date.now() - hour },
     { name: 'newer', remote: null, updatedAt: Date.now() - 2 * hour },
@@ -65,33 +66,56 @@ const group = (picker: HTMLElement, name: string) => within(picker).getByRole('g
 const names = (element: HTMLElement) => [...element.querySelectorAll('.changes-branch-row-name')].map((name) => name.textContent)
 const rowButton = (picker: HTMLElement, name: string) => within(picker).getByText(name, { selector: '.changes-branch-row-name' }).closest('button') as HTMLButtonElement
 
-test('the branch name opens a picker of local branches newest first, origin’s, and those in another worktree', async () => {
+test('the branch name opens a picker of local branches newest first, each remote’s, and those in another worktree', async () => {
   setup()
   const picker = await openPicker()
   await waitFor(() => expect(names(group(picker, 'Local'))).toEqual(['newer', 'older']))
-  expect(names(group(picker, 'Origin'))).toEqual(['theirs'])
+  expect(names(group(picker, 'origin'))).toEqual(['theirs'])
   expect(names(group(picker, 'In another worktree'))).toEqual(['main', 'stray'])
   expect(within(group(picker, 'In another worktree')).getByText('Go to Main')).toBeTruthy()
   expect(rowButton(picker, 'stray').disabled).toBe(true)
 
   fireEvent.input(within(picker).getByRole('textbox', { name: 'Filter branches' }), { target: { value: 'old' } })
   expect(names(picker)).toEqual(['older'])
-  expect(within(picker).queryByRole('group', { name: 'Origin' })).toBeNull()
+  expect(within(picker).queryByRole('group', { name: 'origin' })).toBeNull()
 
   fireEvent.keyDown(window, { key: 'Escape' })
   expect(screen.queryByRole('dialog', { name: 'Switch branch' })).toBeNull()
 })
 
-test('picking a local branch switches to it, and an origin one tracks origin', async () => {
+test('picking a local branch switches to it, and a remote’s tracks that remote', async () => {
   const { calls, switched } = setup()
   fireEvent.click(rowButton(await openPicker(), 'older'))
   await waitFor(() => expect(switched).toEqual([['older', null]]))
   expect(screen.queryByRole('dialog', { name: 'Switch branch' })).toBeNull()
 
   const picker = await openPicker()
-  await waitFor(() => expect(names(group(picker, 'Origin'))).toEqual(['theirs']))
+  await waitFor(() => expect(names(group(picker, 'origin'))).toEqual(['theirs']))
   fireEvent.click(rowButton(picker, 'theirs'))
   await waitFor(() => expect(switches(calls)).toEqual([{ branch: 'older' }, { branch: 'theirs', remote: 'origin' }]))
+})
+
+test('each remote’s branches get their own group, in the order listed, which puts the base remote first', async () => {
+  const forked: Branches = {
+    ...listed,
+    remotes: ['upstream', 'origin'],
+    branches: [
+      ...listed.branches,
+      { name: 'shared', remote: 'origin', updatedAt: Date.now() - 7 * hour },
+      { name: 'shared', remote: 'upstream', updatedAt: Date.now() - 8 * hour },
+      { name: 'release', remote: 'upstream', updatedAt: Date.now() - 9 * hour },
+    ],
+  }
+  const { calls } = setup({ [`${base}/branches`]: forked })
+  const picker = await openPicker()
+
+  await waitFor(() => expect(names(group(picker, 'upstream'))).toEqual(['shared', 'release']))
+  expect(names(group(picker, 'origin'))).toEqual(['theirs', 'shared'])
+  const labels = [...picker.querySelectorAll('[role="group"]')].map((g) => g.getAttribute('aria-label'))
+  expect(labels).toEqual(['Local', 'upstream', 'origin', 'In another worktree'])
+
+  fireEvent.click(within(group(picker, 'upstream')).getByText('shared').closest('button')!)
+  await waitFor(() => expect(switches(calls)).toEqual([{ branch: 'shared', remote: 'upstream' }]))
 })
 
 test('a branch in another worktree goes there instead, and a free one can open in a new worktree', async () => {
