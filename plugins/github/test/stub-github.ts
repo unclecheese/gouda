@@ -196,6 +196,8 @@ export async function stubGitHub() {
     myTeams: new Set<string>(),
     /** An org's teams, by org login. An owner with none set isn't an org. */
     teams: new Map<string, Array<{ slug: string; name: string }>>(),
+    /** The repo each fork was forked from. */
+    forks: new Map<string, string>(),
     /** Merge settings by repo, over the defaults: every method allowed, merge commits by default. */
     repoSettings: new Map<string, Partial<StubRepoSettings>>(),
     /** Branches deleted, as `owner/repo:branch`. */
@@ -374,13 +376,17 @@ export async function stubGitHub() {
       return teams ? send(res, 200, teams) : send(res, 404, { message: 'Not Found' })
     }
 
-    const repoPath = /^\/repos\/([^/]+\/[^/]+)(\/.*)$/.exec(url.pathname)
+    const repoPath = /^\/repos\/([^/]+\/[^/]+)(\/.*)?$/.exec(url.pathname)
     if (!repoPath) return send(res, 404, { message: 'Not Found' })
     const repo = repoPath[1]!
-    const rest = repoPath[2]!
+    const rest = repoPath[2] ?? ''
     const detailOf = (n: string) => state.details.get(`${repo}#${n}`)
     let m: RegExpExecArray | null
 
+    if (rest === '' && method === 'GET') {
+      const parent = state.forks.get(repo)
+      return send(res, 200, { full_name: repo, fork: parent != null, ...(parent ? { parent: { full_name: parent } } : {}) })
+    }
     if (rest === '/pulls' && method === 'GET') {
       if (state.failingRepos.has(repo)) return send(res, 502, { message: 'Bad gateway' })
       const wantState = url.searchParams.get('state') ?? 'open'

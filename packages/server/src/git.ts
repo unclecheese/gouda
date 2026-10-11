@@ -1,5 +1,7 @@
 import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
+import { maskCredentials } from '@gouda/core/remotes.ts'
+import { githubRepoFromRemote } from '@gouda/core/slug.ts'
 import { parseWorktreeList, type DiscoveredWorktree } from '@gouda/core/worktrees/list.ts'
 import type { GitOperation, GitStatus } from '@gouda/protocol/domain.ts'
 import { exec } from './exec.ts'
@@ -12,6 +14,12 @@ export class GitError extends Error {
     this.stderr = stderr
   }
 }
+
+/** Goes before a git command that talks to a remote, so no remote URL can run a command through the `ext::` transport. */
+export const NO_EXT_TRANSPORT = ['-c', 'protocol.ext.allow=never']
+
+/** A remote as git config has it, with credentials masked in its URLs. */
+export type GitRemote = { name: string; fetchUrl: string; pushUrl: string; githubRepo: string | null }
 
 export type PushFailure = 'rejected' | 'lease_stale' | 'no_remote' | 'auth'
 
@@ -70,18 +78,19 @@ export class Git {
     return this.tryRun(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD'])
   }
 
-  async defaultBranch(cwd: string): Promise<string> {
-    const remoteHead = await this.tryRun(cwd, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'])
-    if (remoteHead) return remoteHead.replace(/^origin\//, '')
+  /** What `remote`'s HEAD points at, else main, master or develop, whichever exists locally. */
+  async defaultBranch(cwd: string, remote = 'origin'): Promise<string> {
+    const remoteHead = await this.tryRun(cwd, ['symbolic-ref', '--quiet', '--short', `refs/remotes/${remote}/HEAD`])
+    if (remoteHead?.startsWith(`${remote}/`)) return remoteHead.slice(remote.length + 1)
     for (const candidate of ['main', 'master', 'develop']) {
       if (await this.tryRun(cwd, ['rev-parse', '--verify', '--quiet', `refs/heads/${candidate}`])) return candidate
     }
     return (await this.currentBranch(cwd)) ?? 'main'
   }
 
-  /** The ref a branch's own commits are counted against: origin's copy of `base` when there is one, the local branch otherwise. */
-  async baseRef(cwd: string, base: string): Promise<string | null> {
-    for (const ref of [`refs/remotes/origin/${base}`, `refs/heads/${base}`]) {
+  /** The ref a branch's own commits are counted against: `remote`'s copy of `base` when there is one, the local branch otherwise. */
+  async baseRef(cwd: string, base: string, remote = 'origin'): Promise<string | null> {
+    for (const ref of [`refs/remotes/${remote}/${base}`, `refs/heads/${base}`]) {
       if (await this.tryRun(cwd, ['rev-parse', '--verify', '--quiet', ref])) return ref
     }
     return null
@@ -89,6 +98,39 @@ export class Git {
 
   remoteUrl(cwd: string, remote = 'origin'): Promise<string | null> {
     return this.tryRun(cwd, ['remote', 'get-url', remote])
+  }
+
+  /** The repo's remotes, in config order. A remote's GitHub repo is read from its URL as written, else as `insteadOf` rewrites it. */
+  async remotes(cwd: string): Promise<GitRemote[]> {
+    const config = await this.#remoteConfig(cwd)
+    return Promise.all([...config].filter(([, keys]) => keys.url).map(async ([name, keys]) => {
+      const url = keys.url!
+      const githubRepo = githubRepoFromRemote(url) ?? githubRepoFromRemote((await this.remoteUrl(cwd, name)) ?? '')
+      return { name, fetchUrl: maskCredentials(url), pushUrl: maskCredentials(keys.pushurl ?? url), githubRepo }
+    }))
+  }
+
+  /** The remote `gh repo set-default` marked as the base, else origin. */
+  async baseRemote(cwd: string): Promise<string> {
+    const config = await this.#remoteConfig(cwd)
+    return [...config].find(([, keys]) => keys['gh-resolved'] === 'base' && keys.url)?.[0] ?? 'origin'
+  }
+
+  /** Each remote's settings, by name, in config order. */
+  async #remoteConfig(cwd: string): Promise<Map<string, Record<string, string>>> {
+    const out = await exec('git', ['config', '-z', '--get-regexp', '^remote\\.'], { cwd, env: this.#env })
+    const remotes = new Map<string, Record<string, string>>()
+    for (const entry of out.code === 0 ? out.stdout.split('\0') : []) {
+      const cut = entry.indexOf('\n')
+      const key = cut < 0 ? entry : entry.slice(0, cut)
+      const dot = key.lastIndexOf('.')
+      if (!key.startsWith('remote.') || dot <= 7) continue
+      const name = key.slice(7, dot)
+      const keys = remotes.get(name) ?? {}
+      keys[key.slice(dot + 1)] ??= cut < 0 ? '' : entry.slice(cut + 1)
+      remotes.set(name, keys)
+    }
+    return remotes
   }
 
   async branchExists(cwd: string, branch: string): Promise<boolean> {
@@ -121,7 +163,7 @@ export class Git {
 
   /** Brings origin's copy of `branch` up to date, as its remote-tracking branch. */
   async fetchBranch(cwd: string, branch: string): Promise<void> {
-    await this.run(cwd, ['fetch', '--no-tags', '--quiet', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { timeoutMs: 120_000 })
+    await this.run(cwd, [...NO_EXT_TRANSPORT, 'fetch', '--no-tags', '--quiet', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { timeoutMs: 120_000 })
   }
 
   async worktrees(cwd: string): Promise<DiscoveredWorktree[]> {
@@ -139,7 +181,7 @@ export class Git {
     if (!(await this.remoteUrl(cwd))) throw new PushError('no_remote')
     const seen = options.force ? ((await this.tryRun(cwd, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`])) ?? '') : null
     const lease = seen == null ? [] : [`--force-with-lease=refs/heads/${branch}:${seen}`]
-    const args = ['push', '--set-upstream', ...lease, 'origin', `HEAD:refs/heads/${branch}`]
+    const args = [...NO_EXT_TRANSPORT, 'push', '--set-upstream', ...lease, 'origin', `HEAD:refs/heads/${branch}`]
     const result = await exec('git', args, { cwd, env: this.#env, timeoutMs: 120_000 })
     if (result.code === 0) return
     const reason = pushFailure(result.stderr)

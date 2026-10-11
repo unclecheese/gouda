@@ -120,6 +120,13 @@ export class GitHubClient {
     return toPull((await res.json()) as RawPull)
   }
 
+  /** The repo `repo` was forked from, or null when it isn't a fork or GitHub can't say. */
+  async parentRepo(token: string, repo: string): Promise<string | null> {
+    const res = await this.rest(token, `/repos/${repo}`)
+    if (!res.ok) return null
+    return ((await res.json()) as { parent?: { full_name?: string } }).parent?.full_name ?? null
+  }
+
   /** The repo's branch names, the first 100 GitHub lists. */
   async branches(token: string, repo: string): Promise<string[]> {
     const res = await this.restOk(token, `/repos/${repo}/branches?per_page=100`)

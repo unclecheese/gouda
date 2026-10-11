@@ -6,7 +6,7 @@ import type { LineMarkerProvider } from '@gouda/plugin-editor/server/plugin.ts'
 import { HttpError } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { AgentTool } from '@gouda/plugin-agents/server/tools.ts'
-import type { ChecksSettled, CreatePullInput, DevicePoll, PullDetail, PullFiles } from '../contract.ts'
+import type { ChecksSettled, CreatePullInput, DevicePoll, ParentRemote, PullDetail, PullFiles } from '../contract.ts'
 import { AccountStore } from './account.ts'
 import { GitHubClient, GitHubUnauthorized, type RepoPull } from './client.ts'
 import { BlobStore } from './blobs.ts'
@@ -19,6 +19,7 @@ import { openGitHubDatabase } from './db.ts'
 import { noGitHubRepo } from './errors.ts'
 import { pullRequestRanges, type PullPatch } from './line-markers.ts'
 import { MergeSettingsCache } from './merge-settings.ts'
+import { parentRemote } from './parent-remote.ts'
 import { PrMirror } from './mirror.ts'
 import { listQuery, PullLists } from './pull-list.ts'
 import { PendingComments } from './pending.ts'
@@ -317,6 +318,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         if (!project.githubRepo) throw noGitHubRepo()
         return c.json(await lists.page(project.githubRepo, ctx.worktrees.list(project.id), listQuery((name) => c.req.query(name))))
       })
+      app.get('/v1/projects/:id/parent-remote', async (c) => c.json({ remote: await parentRemote(ctx, client, await accounts.token(), c.req.param('id')) } satisfies ParentRemote))
       app.post('/v1/projects/:id/pulls/:number/checkout', async (c) => c.json(await checkoutPull(creating, c.req.param('id'), Number(c.req.param('number'))), 201))
       app.get('/v1/worktrees/:id/pull-request/new', async (c) => c.json(await pullCandidate(ctx, c.req.param('id'), c.req.query('base'))))
       app.post('/v1/worktrees/:id/pull-request', async (c) => {

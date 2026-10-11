@@ -55,8 +55,8 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
       })
       app.get('/v1/worktrees/:id/changes/log', async (c) => {
         const worktree = ctx.worktrees.get(c.req.param('id'))
-        const base = ctx.projects.get(worktree.projectId).defaultBranch
-        const baseRef = await ctx.git.baseRef(worktree.path, base)
+        const { defaultBranch: base, baseRemote } = ctx.projects.get(worktree.projectId)
+        const baseRef = await ctx.git.baseRef(worktree.path, base, baseRemote)
         const skip = queryInt(c.req.query('skip'), 0, Number.MAX_SAFE_INTEGER, 0)
         const limit = queryInt(c.req.query('limit'), 1, MAX_LOG_PAGE, LOG_PAGE)
         const page = await failing(git.log(worktree.path, { head: c.req.query('head') || undefined, skip, limit, baseRef }))
@@ -126,7 +126,8 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
         const force = await forced(c.req)
         return locks.hold(worktree.id, async () => {
           refuseBusy(worktree, busy, force)
-          await failing(git.rebaseOn(worktree.path, ctx.projects.get(worktree.projectId).defaultBranch))
+          const project = ctx.projects.get(worktree.projectId)
+          await failing(git.rebaseOn(worktree.path, project.defaultBranch, project.baseRemote))
           return c.json({ status: await changed(worktree) })
         })
       })

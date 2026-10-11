@@ -1,4 +1,5 @@
 import { exec } from '@gouda/server/exec.ts'
+import { NO_EXT_TRANSPORT } from '@gouda/server/git.ts'
 import { badRequest } from '@gouda/server/http.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
 import { MERGE_METHODS, REVIEW_EVENTS, SIDES, type Label, type MergeMethod, type PullConflicts, type PullText, type ReviewEvent, type RunJob, type Side, type Team } from '../contract.ts'
@@ -219,12 +220,14 @@ export function pullRoutes(ctx: ServiceContext, pulls: PullService, writes: Pull
   app.get(`${base}/conflicts`, async (c) => {
     const { repo, number } = pullOf(c)
     const unavailable: PullConflicts = { available: false, files: [] }
-    const checkout = ctx.projects.list().find((p) => p.githubRepo?.toLowerCase() === repo)?.repoPath
+    const project = ctx.projects.list().find((p) => p.githubRepo?.toLowerCase() === repo)
     const baseRef = c.req.query('base') || pulls.mirror.read(repo, number)?.pull?.baseRef || ''
-    if (!checkout || !isValidRef(baseRef)) return c.json(unavailable)
+    if (!project || !isValidRef(baseRef)) return c.json(unavailable)
+    const checkout = project.repoPath
     const env = { ...ctx.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' }
     const refs = { base: `refs/gouda/conflict/${number}/base`, head: `refs/gouda/conflict/${number}/head` }
-    const fetched = await exec('git', ['fetch', '--no-tags', '--quiet', 'origin', `+refs/heads/${baseRef}:${refs.base}`, `+refs/pull/${number}/head:${refs.head}`], { cwd: checkout, env })
+    const fetch = [...NO_EXT_TRANSPORT, 'fetch', '--no-tags', '--quiet', project.baseRemote, `+refs/heads/${baseRef}:${refs.base}`, `+refs/pull/${number}/head:${refs.head}`]
+    const fetched = await exec('git', fetch, { cwd: checkout, env })
     if (fetched.code !== 0) return c.json(unavailable)
     const merged = await exec('git', ['merge-tree', '--write-tree', '--name-only', refs.base, refs.head], { cwd: checkout, env, timeoutMs: 30_000 })
     if (merged.code === 0) return c.json({ available: true, files: [] } satisfies PullConflicts)

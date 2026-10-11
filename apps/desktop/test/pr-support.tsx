@@ -33,7 +33,7 @@ export const coded = (code: string, status = 400, message = code) => new ApiErro
 
 const project: Project = {
   id: 'p1', name: 'Widgets', slug: 'widgets', repoPath: '/code/widgets', colour: '#ff9357', label: null, iconPath: null, iconBackground: false,
-  githubRepo: 'acme/widgets', defaultBranch: 'main', postCreateCommand: null, order: 0, createdAt: 0,
+  githubRepo: 'acme/widgets', baseRemote: 'origin', defaultBranch: 'main', postCreateCommand: null, order: 0, createdAt: 0,
 }
 const worktree = (id: string, name: string, extra: Partial<Worktree> = {}): Worktree => ({
   id, projectId: 'p1', name, branch: name, path: `/code/${name}`, isPrimary: false, archivedAt: null, prNumber: null, provisioning: null, order: 0, createdAt: 0, ...extra,

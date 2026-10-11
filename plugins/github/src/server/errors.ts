@@ -17,4 +17,4 @@ export const failure = (status: 401 | 403 | 404 | 409 | 422 | 429 | 502, code: s
 
 export const notLoaded = (code: 'node_id_unknown' | 'head_sha_unknown') => failure(409, code)
 
-export const noGitHubRepo = () => new HttpError(409, 'no_github_repo', "This project's origin isn't on GitHub.")
+export const noGitHubRepo = () => new HttpError(409, 'no_github_repo', "The remote this project's pull requests go to isn't on GitHub.")
