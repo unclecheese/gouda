@@ -7,6 +7,7 @@ import type { ContextSection } from '@gouda/plugin-agents/server/context.ts'
 import type { AgentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
 import { bootWithAgents, primaryWorktree } from '@gouda/plugin-agents/test/support.ts'
 import { waitFor } from '@gouda/server/test/helpers.ts'
+import type { KeepAwakeSpawn } from '@gouda/server/keep-awake.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { StepKindContribution, WorkflowRunDetail, WorkflowStepStatus, WorkflowValue } from '../src/contract.ts'
@@ -104,6 +105,8 @@ export type BootOptions = {
   options?: Omit<WorkflowsPluginOptions, 'home'>
   /** Registers more kinds, and returns plugins to boot before the workflows plugin, given the agents plugin when `agents` is on. */
   plugins?(workflows: WorkflowsPlugin, agents?: AgentsPlugin): ServerPlugin[]
+  /** Stands in for spawning `caffeinate`. */
+  keepAwake?: KeepAwakeSpawn
 }
 
 /**
@@ -121,11 +124,11 @@ export async function boot(options: BootOptions = {}) {
   let svc: TestService
   let agentState: string | undefined
   if (options.agents) {
-    const booted = await bootWithAgents({ dataDir: options.dataDir, sections: options.sections, agentEnv: options.agentEnv, plugins: (agents) => make(agents) })
+    const booted = await bootWithAgents({ dataDir: options.dataDir, sections: options.sections, agentEnv: options.agentEnv, keepAwake: options.keepAwake, plugins: (agents) => make(agents) })
     svc = booted.svc
     agentState = booted.agentState
   } else {
-    svc = await bootService({ plugins: make(), ...(options.dataDir ? { dataDir: options.dataDir } : {}) })
+    svc = await bootService({ plugins: make(), keepAwake: options.keepAwake, ...(options.dataDir ? { dataDir: options.dataDir } : {}) })
   }
   running.push(svc)
   const worktree = await primaryWorktree(svc)

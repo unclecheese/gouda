@@ -1,4 +1,5 @@
 import type { Project, Worktree } from '@gouda/protocol/domain.ts'
+import type { KeepAwakeSpawn } from '../src/keep-awake.ts'
 import type { TestService } from './testkit.ts'
 
 export async function addProject(svc: TestService, path: string): Promise<Project> {
@@ -27,4 +28,15 @@ export async function createWorktree(svc: TestService, project: Project, body: R
     const worktree = worktrees.find((w) => w.id === id)
     return worktree && worktree.provisioning?.status !== 'running' ? worktree : null
   })
+}
+
+/** Stands in for spawning `caffeinate`: records each spawn's argv and whether it has been killed. */
+export function fakeKeepAwake() {
+  const spawned: Array<{ argv: string[]; killed: boolean }> = []
+  const spawn: KeepAwakeSpawn = (command, args) => {
+    const held = { argv: [command, ...args], killed: false }
+    spawned.push(held)
+    return { kill: () => void (held.killed = true) }
+  }
+  return { spawn, spawned, holding: () => spawned.filter((s) => !s.killed).length }
 }

@@ -128,4 +128,6 @@ export type Settings = {
   dockerConfirmDestructive: boolean | null
   /** The Docker section lists stopped containers. Null means the default, on. */
   dockerShowStopped: boolean | null
+  /** Keep the Mac from idle-sleeping while a workflow run or Claude turn is working. Null means the default, on. */
+  keepAwake: boolean | null
 }

@@ -10,6 +10,7 @@ import type { Health } from '@gouda/protocol/health.ts'
 import { EventBus } from './events.ts'
 import { openDatabase, type Database } from './db.ts'
 import { HttpError, notFound } from './http.ts'
+import { KeepAwake, type KeepAwakeSpawn } from './keep-awake.ts'
 import { SettingsStore } from './settings.ts'
 import { Git } from './git.ts'
 import { findIcon, iconDataUrl } from './project-icons.ts'
@@ -39,6 +40,8 @@ export type ServiceContext = {
   onRemoveProject(hook: ProjectHook): void
   /** Serves authenticated WebSocket connections whose path matches `pattern`. */
   onSocket(pattern: RegExp, handler: SocketHandler): void
+  /** Keeps the Mac awake while `working` says so, asking it again whenever one of `channels` is published. */
+  keepAwakeWhile(working: () => boolean, channels: string[]): void
 }
 
 export type SocketHandler = (ws: WebSocket, match: RegExpExecArray, url: URL) => void
@@ -54,6 +57,8 @@ export type ServiceOptions = {
   env: NodeJS.ProcessEnv
   plugins?: ServerPlugin[]
   token?: string
+  /** Spawns `caffeinate` while runs or sessions are working. Without it, the service never keeps the Mac awake. */
+  keepAwake?: KeepAwakeSpawn
 }
 
 export const VERSION = '0.1.0'
@@ -88,6 +93,7 @@ export function createService(options: ServiceOptions) {
   })
 
   const settings = new SettingsStore(db, events)
+  const keepAwake = new KeepAwake({ spawn: options.keepAwake, enabled: () => settings.get().keepAwake !== false, events })
   app.get('/v1/settings', (c) => c.json(settings.get()))
   app.patch('/v1/settings', async (c) => c.json(settings.patch(await c.req.json())))
 
@@ -162,9 +168,11 @@ export function createService(options: ServiceOptions) {
     onDelete: (hook) => worktreeOps.onDelete(hook),
     onRemoveProject: (hook) => worktreeOps.onRemoveProject(hook),
     onSocket: (pattern, handler) => void sockets.push({ pattern, handler }),
+    keepAwakeWhile: (working, channels) => keepAwake.add(working, channels),
   }
   const ready = (async () => {
     for (const plugin of options.plugins ?? []) await plugin.init(ctx)
+    keepAwake.update()
   })()
 
   let server: Server | null = null
@@ -216,6 +224,7 @@ export function createService(options: ServiceOptions) {
     async close(): Promise<void> {
       if (closed) return
       closed = true
+      keepAwake.close()
       for (const fn of closers.reverse()) await fn()
       for (const client of wss?.clients ?? []) client.terminate()
       wss?.close()

@@ -6,7 +6,7 @@ afterEach(async () => svc?.close())
 
 test('settings start empty and can be patched', async () => {
   svc = await bootService()
-  expect((await svc.get('/v1/settings')).body).toEqual({ claudePath: null, createWorktreeCommand: null, removeWorktreeCommand: null, needsInputSound: null, dockerConfirmDestructive: null, dockerShowStopped: null })
+  expect((await svc.get('/v1/settings')).body).toEqual({ claudePath: null, createWorktreeCommand: null, removeWorktreeCommand: null, needsInputSound: null, dockerConfirmDestructive: null, dockerShowStopped: null, keepAwake: null })
   const res = await svc.patch('/v1/settings', { claudePath: '/opt/claude', createWorktreeCommand: '  wt add {branch} ' })
   expect(res.body).toMatchObject({ claudePath: '/opt/claude', createWorktreeCommand: 'wt add {branch}', removeWorktreeCommand: null })
 })

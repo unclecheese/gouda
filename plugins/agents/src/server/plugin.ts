@@ -71,6 +71,7 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
         askTool: (title, rawInput, caller) => tools.ask(title, rawInput, caller),
       })
       started = runtime
+      ctx.keepAwakeWhile(() => runtime.list().some((s) => s.state === 'running'), ['agents:session', 'agents:sessions-changed'])
       ctx.onArchive((worktree) => runtime.stopWorktree(worktree.id))
       ctx.onDelete((worktree) => runtime.deleteWorktree(worktree.id))
       ctx.onClose(async () => {
