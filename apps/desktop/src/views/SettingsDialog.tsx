@@ -51,7 +51,7 @@ export function SettingsDialog(props: { github: () => JSX.Element; docker: () =>
             </Show>
             <label class="g-check">
               <input type="checkbox" checked={s().keepAwake !== false} onChange={(e) => save('keepAwake', e.currentTarget.checked)} />
-              Keep the Mac awake while runs are working
+              Keep the Mac awake while Claude or a run is working
             </label>
             <section style={{ display: 'flex', 'flex-direction': 'column', gap: '10px' }}>
               <Label>Docker</Label>

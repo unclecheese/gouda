@@ -97,7 +97,7 @@ test('outside the app there is no login item to offer', async () => {
   render(() => <StaticServiceProvider client={fake.api}><App /></StaticServiceProvider>)
   await screen.findByText('main', { selector: '.wt-name' })
   fireEvent.keyDown(window, { key: ',', metaKey: true })
-  await screen.findByLabelText('Keep the Mac awake while runs are working')
+  await screen.findByLabelText('Keep the Mac awake while Claude or a run is working')
 
   expect(screen.queryByLabelText('Open at login, in the menu bar')).toBeNull()
   expect(tauri.loginItem.isEnabled).not.toHaveBeenCalled()

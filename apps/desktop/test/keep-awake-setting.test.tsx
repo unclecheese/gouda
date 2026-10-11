@@ -25,7 +25,7 @@ async function openSettings(keepAwake: boolean | null) {
   render(() => <StaticServiceProvider client={fake.api}><App /></StaticServiceProvider>)
   await screen.findByText('main', { selector: '.wt-name' })
   fireEvent.keyDown(window, { key: ',', metaKey: true })
-  return { fake, toggle: (await screen.findByLabelText('Keep the Mac awake while runs are working')) as HTMLInputElement }
+  return { fake, toggle: (await screen.findByLabelText('Keep the Mac awake while Claude or a run is working')) as HTMLInputElement }
 }
 
 test('keeping the Mac awake is on by default and can be switched off', async () => {
