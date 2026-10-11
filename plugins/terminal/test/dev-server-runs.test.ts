@@ -106,8 +106,9 @@ test('the step hands the URL with its path and the port on, an agent step reads 
   const said = events.received.filter((m) => m.channel === 'workflows:step-event').map((m) => (m.payload as { event: { text?: string } }).event.text)
   expect(said).toEqual([`Waiting for http://127.0.0.1:${port} to answer…`, `Ready at http://127.0.0.1:${port}`])
   events.close()
-  expect(await gone(await grandchild.read())).toBe(true)
-  expect((await t.status()).state).toBe('stopped')
+  const pid = await grandchild.read()
+  await waitFor(async () => (await t.status()).state === 'stopped')
+  expect(alive(pid)).toBe(false)
 })
 
 test('a run that fails keeps the server it started, a retry finds it up, and the run then finishing stops it', async () => {
@@ -124,8 +125,8 @@ test('a run that fails keeps the server it started, a retry finds it up, and the
 
   expect((await t.svc.post(`/v1/workflow-runs/${runId}/retry`, { stepId: 'check' })).status).toBe(200)
   await t.until(runId, runIs('done'))
-  expect(await gone(pid)).toBe(true)
-  expect((await t.status()).state).toBe('stopped')
+  await waitFor(async () => (await t.status()).state === 'stopped')
+  expect(alive(pid)).toBe(false)
   expect(starts(events.received)).toBe(1)
   events.close()
 })
@@ -139,8 +140,8 @@ test('a cancelled run stops the server it started', async () => {
   const pid = await server.read()
   await t.svc.post(`/v1/workflow-runs/${runId}/cancel`)
   await t.until(runId, runIs('cancelled'))
-  expect(await gone(pid)).toBe(true)
-  expect((await t.status()).state).toBe('stopped')
+  await waitFor(async () => (await t.status()).state === 'stopped')
+  expect(alive(pid)).toBe(false)
 })
 
 test('a server a person adopts, or started themselves, is kept when the run finishes', async () => {
