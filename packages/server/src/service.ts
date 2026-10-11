@@ -9,6 +9,7 @@ import { cors } from 'hono/cors'
 import { WebSocketServer, type WebSocket } from 'ws'
 import type { Health } from '@gouda/protocol/health.ts'
 import type { QuitConcerns } from '@gouda/protocol/quit.ts'
+import { lockDataDir } from './data-lock.ts'
 import { EventBus } from './events.ts'
 import { openDatabase, type Database } from './db.ts'
 import { HttpError, notFound } from './http.ts'
@@ -77,6 +78,7 @@ const tokensMatch = (a: string, b: string): boolean => {
 
 export function createService(options: ServiceOptions) {
   mkdirSync(options.dataDir, { recursive: true })
+  const lock = lockDataDir(options.dataDir)
   const token = options.token ?? randomBytes(32).toString('hex')
   const events = new EventBus()
   const db = openDatabase(options.dataDir)
@@ -249,6 +251,7 @@ export function createService(options: ServiceOptions) {
       await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()))
       server?.closeAllConnections?.()
       db.close()
+      lock.release()
     },
   }
 }
