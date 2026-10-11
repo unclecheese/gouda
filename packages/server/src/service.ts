@@ -7,6 +7,7 @@ import { serve } from '@hono/node-server'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { WebSocketServer, type WebSocket } from 'ws'
+import { isLive, type RemotesChanged } from '@gouda/protocol/domain.ts'
 import type { Health } from '@gouda/protocol/health.ts'
 import type { QuitConcerns } from '@gouda/protocol/quit.ts'
 import { lockDataDir } from './data-lock.ts'
@@ -115,7 +116,23 @@ export function createService(options: ServiceOptions) {
     projects.reorder((await c.req.json()).ids)
     return c.body(null, 204)
   })
-  app.patch('/v1/projects/:id', async (c) => c.json(projects.update(c.req.param('id'), await c.req.json())))
+  app.patch('/v1/projects/:id', async (c) => c.json(await projects.update(c.req.param('id'), await c.req.json())))
+  // Remote config is shared by every worktree of the project, so each one's status is read again.
+  const remotesChanged = (projectId: string) => {
+    events.publish('git:remotes', { projectId } satisfies RemotesChanged)
+    for (const worktree of worktrees.list(projectId).filter(isLive)) void gitStatus.refresh(worktree, { force: true })
+  }
+  app.get('/v1/projects/:id/remotes', async (c) => c.json(await projects.remotes(c.req.param('id'))))
+  app.post('/v1/projects/:id/remotes', async (c) => {
+    const remotes = await projects.addRemote(c.req.param('id'), await c.req.json())
+    remotesChanged(c.req.param('id'))
+    return c.json(remotes, 201)
+  })
+  app.delete('/v1/projects/:id/remotes/:name', async (c) => {
+    const remotes = await projects.removeRemote(c.req.param('id'), c.req.param('name'))
+    remotesChanged(c.req.param('id'))
+    return c.json(remotes)
+  })
   app.get('/v1/projects/:id/icon', async (c) => {
     const project = projects.get(c.req.param('id'))
     const where = { home: options.env.HOME || homedir(), dataDir: options.dataDir }
