@@ -68,6 +68,42 @@ test('an origin-only branch becomes a local branch tracking origin’s copy', as
   expect(await record(worktree)).toMatchObject({ branch: 'theirs' })
 })
 
+/** `upstream`, a second bare remote, with a `shared` branch origin also has and an `up-only` branch only it has. Neither is local. */
+async function withUpstream(repo: string) {
+  const upstream = await bareRepo()
+  git(repo, 'remote', 'add', 'upstream', upstream)
+  await sideBranch(repo, 'shared')
+  await sideBranch(repo, 'up-only')
+  git(repo, 'push', '-q', 'upstream', 'main', 'shared', 'up-only')
+  git(repo, 'push', '-q', 'origin', 'shared')
+  git(repo, 'branch', '-q', '-D', 'shared', 'up-only')
+  git(repo, 'fetch', '-q', 'upstream')
+  return upstream
+}
+
+test('a branch from any remote becomes a local branch tracking that remote’s copy', async () => {
+  const { repo, worktree } = await setup(await bareRepo())
+  await withUpstream(repo)
+
+  const res = await switchTo(worktree.id, { branch: 'up-only', remote: 'upstream' })
+
+  expect(res.status).toBe(200)
+  expect(head(repo)).toBe('up-only')
+  expect(git(repo, 'rev-parse', '--abbrev-ref', 'up-only@{upstream}')).toBe('upstream/up-only')
+  expect(await record(worktree)).toMatchObject({ branch: 'up-only' })
+})
+
+test('once one remote’s copy of a branch is checked out, another remote’s copy of it is refused as taken', async () => {
+  const { repo, worktree } = await setup(await bareRepo())
+  await withUpstream(repo)
+
+  expect((await switchTo(worktree.id, { branch: 'shared', remote: 'upstream' })).status).toBe(200)
+  const res = await switchTo(worktree.id, { branch: 'shared', remote: 'origin' })
+
+  expect(res.body).toMatchObject({ error: 'branch_exists' })
+  expect(git(repo, 'rev-parse', '--abbrev-ref', 'shared@{upstream}')).toBe('upstream/shared')
+})
+
 test('creating a branch starts it from here, or from the base given', async () => {
   const { repo, worktree } = await setup()
   await sideBranch(repo, 'side')
@@ -87,7 +123,7 @@ test('creating a branch starts it from here, or from the base given', async () =
   expect(head(repo)).toBe('from-side')
 })
 
-test('names that aren’t safe, branches that don’t exist and remotes other than origin are refused as bad branches', async () => {
+test('names that aren’t safe, branches that don’t exist and remotes that aren’t there are refused as bad branches', async () => {
   const { repo, worktree } = await setup()
   for (const body of [
     { branch: 'x;rm -rf ~' },
@@ -97,6 +133,8 @@ test('names that aren’t safe, branches that don’t exist and remotes other th
     { branch: 'ok', create: { base: 'missing' } },
     { branch: 'missing' },
     { branch: 'main', remote: 'upstream' },
+    { branch: 'main', remote: '../heads' },
+    { branch: 'main', remote: '-x' },
     {},
   ]) {
     const res = await switchTo(worktree.id, body)
@@ -214,7 +252,7 @@ test('a switch while Claude is mid-turn in the worktree asks first, and goes ahe
   expect(head(repo)).toBe('side')
 })
 
-test('branches lists local ones newest first, then origin-only ones, naming the worktree each is checked out in', async () => {
+test('branches lists local ones newest first, then remote-only ones, naming the worktree each is checked out in', async () => {
   const origin = await bareRepo()
   const { repo, project, worktree } = await setup(origin)
   await sideBranch(repo, 'older')
@@ -226,8 +264,6 @@ test('branches lists local ones newest first, then origin-only ones, naming the 
   await commit(other, 'theirs.txt')
   git(other, 'push', '-q', 'origin', 'theirs')
   git(repo, 'fetch', '-q', 'origin')
-  git(repo, 'remote', 'add', 'fork', origin)
-  git(repo, 'fetch', '-q', 'fork')
   const feature = await createWorktree(svc, project, { kind: 'new', name: 'Feature work', branch: 'feature' })
 
   const listed = await branches(worktree.id)
@@ -241,4 +277,21 @@ test('branches lists local ones newest first, then origin-only ones, naming the 
   expect(listed.branches.find((b) => b.name === 'main')).not.toHaveProperty('worktree')
 
   expect((await branches(feature.id)).branches.find((b) => b.name === 'main')).toMatchObject({ worktree: { id: worktree.id } })
+})
+
+test('branches lists each remote’s after the local ones, the base remote first, leaving out copies a local branch has the name of', async () => {
+  const { repo, project, worktree } = await setup(await bareRepo())
+  await withUpstream(repo)
+  expect((await svc.patch(`/v1/projects/${project.id}`, { baseRemote: 'upstream' })).status).toBe(200)
+
+  const listed = await branches(worktree.id)
+
+  expect(listed.remotes).toEqual(['upstream', 'origin'])
+  expect(listed.branches.map((b) => b.remote)).toEqual([null, 'upstream', 'upstream', 'origin'])
+  expect(listed.branches.filter((b) => b.remote === 'upstream').map((b) => b.name).sort()).toEqual(['shared', 'up-only'])
+  expect(listed.branches.filter((b) => b.remote === 'origin').map((b) => b.name)).toEqual(['shared'])
+
+  git(repo, 'branch', '-q', '--track', 'shared', 'origin/shared')
+  const after = await branches(worktree.id)
+  expect(after.branches.filter((b) => b.remote != null).map((b) => `${b.remote}/${b.name}`)).toEqual(['upstream/up-only'])
 })
