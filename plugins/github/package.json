@@ -19,7 +19,6 @@
     "@gouda/server": "workspace:*",
     "@gouda/ui": "workspace:*",
     "dompurify": "^3.4.12",
-    "jose": "^6.2.12",
     "solid-js": "catalog:",
     "zod": "catalog:"
   },
