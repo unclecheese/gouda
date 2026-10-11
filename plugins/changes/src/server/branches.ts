@@ -47,8 +47,8 @@ export async function branchesOf(ctx: ServiceContext, worktree: Worktree): Promi
 /** `branch_in_use` for `branch`, checked out at `path`, naming the worktree Gouda knows there. */
 export function branchInUse(ctx: ServiceContext, worktree: Worktree, branch: string, path: string): HttpError {
   const known = worktreeAt(ctx, worktree.projectId, path)
-  const name = known?.name ?? path
-  return conflict('branch_in_use', `${branch} is checked out in ${name}. Go there to work on it.`, known ? { worktreeId: known.id, worktreeName: known.name } : { worktreePath: path })
+  const where = known ? `another worktree, “${known.name}”` : `another worktree, at ${path}`
+  return conflict('branch_in_use', `${branch} is checked out in ${where}. Go there to work on it.`, known ? { worktreeId: known.id, worktreeName: known.name } : { worktreePath: path })
 }
 
 /** The body of a switch request, refusing one that names no branch. */
