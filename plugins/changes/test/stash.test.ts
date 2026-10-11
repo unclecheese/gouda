@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
-import type { GitStatus, Worktree } from '@gouda/protocol/domain.ts'
+import type { Worktree } from '@gouda/protocol/domain.ts'
 import { addProject, createWorktree } from '@gouda/server/test/helpers.ts'
 import { git, initRepo } from '@gouda/server/test/repos.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
@@ -24,7 +24,6 @@ const route = (id: string, path: string) => `/v1/worktrees/${id}/changes/${path}
 const stash = (id: string, body?: unknown) => svc.post(route(id, 'stash'), body)
 const act = (id: string, sha: string, action: 'apply' | 'pop' | 'drop', body?: unknown) => svc.post(route(id, `stashes/${sha}/${action}`), body)
 const stashes = async (id: string) => (await svc.get(route(id, 'stashes'))).body as Stash[]
-const status = async (id: string) => (await svc.get(`/v1/worktrees/${id}/status`)).body as GitStatus
 const porcelain = (path: string) => git(path, 'status', '--porcelain')
 
 test('stash saves tracked changes and untracked files with the message, leaving the tree clean', async () => {
