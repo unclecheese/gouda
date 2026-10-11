@@ -6,6 +6,7 @@ import { ReviewQueue } from '@gouda/plugin-github/client/list/ReviewQueue.tsx'
 import { useApp, type App } from '../state/app.tsx'
 import { openExternal } from '../state/dialogs.ts'
 import { openInEditor } from '../state/editor.ts'
+import { archiveWorktree } from '../state/worktrees.ts'
 
 /** Takes you to a pull request's worktree, with its Pull request tool in front. */
 function goToWorktree(app: App, worktreeId: string): void {
@@ -14,6 +15,12 @@ function goToWorktree(app: App, worktreeId: string): void {
   app.setUi('projectId', worktree.projectId)
   app.setUi('worktreeByProject', worktree.projectId, worktree.id)
   app.setUi({ tool: 'pr', section: null })
+}
+
+/** Archives the live worktree pull request `number` is checked out in, when there is one. */
+function archiveFor(app: App, projectId: string, number: number): (() => void) | undefined {
+  const worktree = app.data.worktrees.find((w) => w.projectId === projectId && w.archivedAt == null && app.data.prs[w.id]?.number === number)
+  return worktree && (() => void archiveWorktree(app, worktree))
 }
 
 const githubProject = (app: App) => {
@@ -34,6 +41,7 @@ export function GitHub() {
           selected={app.ui.pullByProject[project.id] ?? null}
           onSelect={(number) => app.setUi('pullByProject', project.id, number)}
           onGoToWorktree={(id) => goToWorktree(app, id)}
+          archiveFor={(number) => archiveFor(app, project.id, number)}
           rowActions={(pull) => (
             <CheckoutAction
               api={app.api}

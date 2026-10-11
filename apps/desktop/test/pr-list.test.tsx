@@ -2,7 +2,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@solidjs/testing-li
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import type { ListedPull, PullListPage } from '@gouda/plugin-github/contract.ts'
-import { coded, mountShell } from './pr-support.tsx'
+import { coded, mountShell, pullDetail } from './pr-support.tsx'
 
 beforeEach(() => globalThis.localStorage?.clear?.())
 afterEach(cleanup)
@@ -115,6 +115,26 @@ test('picking a pull request opens it beside the list, and Go to worktree takes 
   fireEvent.click(within(rows()[0]!).getByRole('button', { name: 'Go to worktree' }))
   await waitFor(() => expect(document.querySelector('.main-title')?.textContent).toContain('feature'))
   expect(screen.queryByRole('list', { name: 'Pull requests' })).toBeNull()
+})
+
+test('a merged pull picked from the list offers Archive worktree when it has one', async () => {
+  const fake = mountShell({
+    [`${LIST}?state=open&filter=all`]: page([listed(7, { title: 'Add widgets', worktreeId: 'feature' }), listed(8)]),
+    '/v1/github/repos/acme/widgets/pulls/7': pullDetail({ pull: { state: 'merged' } }),
+    '/v1/github/repos/acme/widgets/pulls/7/branch': { name: 'feature', deletable: false },
+    '/v1/github/repos/acme/widgets/pulls/8': pullDetail({ pull: { number: 8, title: 'Pull 8', state: 'merged' } }),
+    '/v1/github/repos/acme/widgets/pulls/8/branch': { name: 'branch-8', deletable: false },
+  })
+  await openGitHub()
+  await waitFor(() => expect(rows()).toHaveLength(2))
+
+  fireEvent.click(within(rows()[1]!).getByText('Pull 8'))
+  await waitFor(() => expect(document.querySelector('.pr-title')?.textContent).toContain('Pull 8'))
+  expect(screen.queryByRole('button', { name: 'Archive worktree' })).toBeNull()
+
+  fireEvent.click(within(rows()[0]!).getByText('Add widgets'))
+  fireEvent.click(await screen.findByRole('button', { name: 'Archive worktree' }))
+  await waitFor(() => expect(fake.calls).toContainEqual({ method: 'POST', path: '/v1/worktrees/feature/archive', body: {} }))
 })
 
 test('the list reloads when the repo’s pull requests change and when the window regains focus', async () => {

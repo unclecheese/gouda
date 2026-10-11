@@ -51,10 +51,13 @@ export function createPullList(scope: PullListScope) {
   }))
 
   const open = () => scope.state() === 'open'
+  const mirrored = () => open() && !SEARCHED.has(scope.filter())
   const offPulls = scope.api.on('github:pulls', (payload: PullsChanged) => {
-    if (payload?.repo === scope.repo().toLowerCase() && open() && !SEARCHED.has(scope.filter())) void reload()
+    if (payload?.repo === scope.repo().toLowerCase() && mirrored()) void reload()
   })
-  const offLinks = scope.api.on('github:prs', () => open() && !SEARCHED.has(scope.filter()) && void reload())
+  const offLinks = scope.api.on('github:prs', () => {
+    if (mirrored()) void reload()
+  })
   const onFocus = () => open() && void reload()
   window.addEventListener('focus', onFocus)
   onCleanup(() => {

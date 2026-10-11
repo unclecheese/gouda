@@ -42,3 +42,26 @@ export function createDraft(key: string): [Accessor<string>, (value: string) => 
   }
   return [value, set]
 }
+
+/** A value kept in local storage under `key` as JSON, so it outlives a remount. Undefined clears it. */
+export function createKept<T>(key: string): [Accessor<T | undefined>, (value: T | undefined) => void] {
+  const read = (): T | undefined => {
+    try {
+      const text = localStorage.getItem(key)
+      return text == null ? undefined : (JSON.parse(text) as T)
+    } catch {
+      return undefined
+    }
+  }
+  const [value, setValue] = createSignal<T | undefined>(read())
+  const set = (next: T | undefined) => {
+    setValue(() => next)
+    try {
+      if (next === undefined) localStorage.removeItem(key)
+      else localStorage.setItem(key, JSON.stringify(next))
+    } catch {
+      // Without storage the value lasts until the tool closes.
+    }
+  }
+  return [value, set]
+}

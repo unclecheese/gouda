@@ -1,10 +1,10 @@
 import { createMemo, createSignal, For, Show } from 'solid-js'
 import { relativeAge } from '@gouda/ui/age.ts'
 import { Alert, Avatar, Badge, Button, Chip, ConfirmButton, Facts, StatusDot, TextInput, type Fact } from '@gouda/ui/kit.tsx'
-import type { MergeMethod } from '../../contract.ts'
+import { canMerge, type MergeMethod } from '../../contract.ts'
 import { createTextEdit } from './edit.ts'
 import { EditedAlert } from './EditedAlert.tsx'
-import { avatarUrl, canMerge, checksDot, checksSummary, mergeReason } from './model.ts'
+import { avatarUrl, checksDot, checksSummary, mergeReason } from './model.ts'
 import type { Pull } from './state.ts'
 
 const STATE_WORD: Record<string, string> = { open: 'Open', draft: 'Draft', closed: 'Closed', merged: 'Merged' }

@@ -7,6 +7,7 @@ import {
   type DevServerSettings,
   type DevServerUrlMode,
 } from '../contract.ts'
+import { leadingSlash } from './url-path.ts'
 
 // Append-only, like the service's own list.
 const MIGRATIONS: string[] = [
@@ -53,7 +54,7 @@ export function patchDevServerSettings(current: DevServerSettings, input: unknow
     }
   }
   if (next.urlMode === 'fixed' && next.command && !/^https?:\/\/\S+$/.test(next.url)) throw badRequest('invalid_setting', 'A fixed URL starts with http:// or https://.')
-  if (next.readyPath && !next.readyPath.startsWith('/')) next.readyPath = `/${next.readyPath}`
+  next.readyPath = leadingSlash(next.readyPath)
   return next
 }
 
@@ -95,8 +96,15 @@ export class DevServerStore {
     return new Set(this.db.all<{ port: number }>('SELECT port FROM dev_server_ports WHERE worktree_id != ?', worktreeId).map((r) => r.port))
   }
 
-  writePort(worktreeId: string, port: number): void {
-    this.db.run('INSERT INTO dev_server_ports (worktree_id, port) VALUES (?, ?) ON CONFLICT (worktree_id) DO UPDATE SET port = excluded.port', worktreeId, port)
+  /** Records the worktree's port, or returns false when another worktree holds it. */
+  writePort(worktreeId: string, port: number): boolean {
+    try {
+      this.db.run('INSERT INTO dev_server_ports (worktree_id, port) VALUES (?, ?) ON CONFLICT (worktree_id) DO UPDATE SET port = excluded.port', worktreeId, port)
+      return true
+    } catch (error) {
+      if (error instanceof Error && error.message.includes('UNIQUE constraint failed: dev_server_ports.port')) return false
+      throw error
+    }
   }
 
   forgetProject(projectId: string): void {

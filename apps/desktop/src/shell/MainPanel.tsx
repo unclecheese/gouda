@@ -1,4 +1,5 @@
 import { createSignal, Match, Show, Switch, type JSX } from 'solid-js'
+import { isLive } from '@gouda/protocol/domain.ts'
 import { openExternal } from '../state/dialogs.ts'
 import { Button, ComingSoon, ContextMenu, EmptyState, Icon } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
@@ -83,7 +84,7 @@ export function MainPanel(props: MainSlots) {
                   )}
                 </Show>
                 <div class="main-header-right">
-                  <Show when={app.devServer(worktree().projectId) && worktree().archivedAt == null && !worktree().provisioning}>
+                  <Show when={app.devServer(worktree().projectId) && isLive(worktree())}>
                     {props.devServerPill()}
                   </Show>
                   {props.usage()}

@@ -215,7 +215,7 @@ export class PrMirror {
   /** Replaces the requested reviewers and teams with GitHub's answer. Says whether they changed. */
   replaceReviewers(repo: string, number: number, { reviewers, teams }: RequestedReviewers): boolean {
     const before = this.read(repo, number)
-    const key = (logins: string[], slugs: Team[]) => [...logins, ...slugs.map((t) => `@${t.slug}`)].sort().join('\n')
+    const key = (logins: string[], teams: Team[]) => [...logins, ...teams.map((t) => `@${t.slug}`)].sort().join('\n')
     this.#db.transaction(() => {
       this.#db.run('DELETE FROM pr_review_requests WHERE repo = ? AND number = ?', repo, number)
       this.#db.run('DELETE FROM pr_team_requests WHERE repo = ? AND number = ?', repo, number)

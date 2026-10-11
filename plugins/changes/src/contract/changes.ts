@@ -107,18 +107,19 @@ export type Stash = {
 /** What applying or popping a stash left: the worktree's status, and whether it conflicted, which keeps the stash. */
 export type StashApplied = { status: GitStatus; conflicted: boolean }
 
+/** The worktree a branch is checked out in: its path, and the id and name Gouda knows it by when it's one of Gouda's. */
+export type BranchWorktree = { path: string; id?: string; name?: string }
+
 /**
  * A branch the worktree can switch to: a local one, or one only origin has (`remote: 'origin'`). One checked out in
- * another worktree names it, with the id and name Gouda knows it by when it's one of Gouda's.
+ * another worktree names it.
  */
 export type Branch = {
   name: string
   remote: string | null
   /** When its last commit was made, in milliseconds. */
   updatedAt: number
-  worktreePath?: string
-  worktreeId?: string
-  worktreeName?: string
+  worktree?: BranchWorktree
 }
 
 /** The worktree's branch, or null when HEAD is detached, and the branches it can switch to, local ones newest first, then origin's. */

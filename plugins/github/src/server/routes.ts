@@ -1,16 +1,16 @@
 import { exec } from '@gouda/server/exec.ts'
 import { badRequest } from '@gouda/server/http.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
-import type { Label, MergeMethod, PullConflicts, PullText, RunJob, Team } from '../contract.ts'
+import { MERGE_METHODS, REVIEW_EVENTS, SIDES, type Label, type MergeMethod, type PullConflicts, type PullText, type ReviewEvent, type RunJob, type Side, type Team } from '../contract.ts'
 import { failure, ghError } from './errors.ts'
 import type { NewPendingComment, PendingComments } from './pending.ts'
 import type { PullService } from './pulls.ts'
-import { pullBranch, type MergeSettingsCache } from './merge-settings.ts'
+import { pullBranch } from './branch.ts'
+import type { MergeSettingsCache } from './merge-settings.ts'
 import type { PullWrites } from './writes.ts'
 
 type RouteContext = { req: { param(name: string): string | undefined; json(): Promise<unknown>; query(name: string): string | undefined } }
 
-const MERGE_METHODS = new Set(['merge', 'squash', 'rebase'])
 
 /** The pull a route names, as the mirror keys it: lower-case `owner/name` and a number. */
 export function pullOf(c: RouteContext): { repo: string; number: number } {
@@ -23,7 +23,7 @@ export const bodyOf = async (c: RouteContext) => ((await c.req.json().catch(() =
 
 const mergeMethod = (body: Record<string, unknown>) => {
   const method = body.method ?? 'merge'
-  if (typeof method !== 'string' || !MERGE_METHODS.has(method)) throw badRequest('bad_request', 'Unknown merge method.')
+  if (!MERGE_METHODS.includes(method as MergeMethod)) throw badRequest('bad_request', 'Unknown merge method.')
   return method as MergeMethod
 }
 
@@ -49,7 +49,7 @@ function pullEdit(body: Record<string, unknown>): { edit: Partial<PullText>; bas
   return { edit, base }
 }
 
-const isSide = (side: unknown): side is 'LEFT' | 'RIGHT' => side === 'LEFT' || side === 'RIGHT'
+const isSide = (side: unknown): side is Side => SIDES.includes(side as Side)
 const isLine = (line: unknown): line is number => Number.isInteger(line) && (line as number) > 0
 
 /** A pending comment's place in the diff: a path, a line and a side, and for a span, a start line before it with its side. */
@@ -59,7 +59,7 @@ function pendingPlace(body: Record<string, unknown>): Omit<NewPendingComment, 'b
   if (typeof path !== 'string' || !path || !isLine(line) || !isSide(side) || !span) {
     throw badRequest('bad_request', 'A line comment needs a path, a line and a side.')
   }
-  return { path, line, side, startLine: startLine as number | null, startSide: startLine == null ? null : (startSide as 'LEFT' | 'RIGHT' | null) ?? side }
+  return { path, line, side, startLine: startLine as number | null, startSide: startLine == null ? null : (startSide as Side | null) ?? side }
 }
 
 /** git-legal ref characters only, and never a leading dash, so a ref can't be read as a flag. */
@@ -161,15 +161,15 @@ export function pullRoutes(ctx: ServiceContext, pulls: PullService, writes: Pull
     return c.json({ ok: true })
   })
 
-  /** Submits a review with every pending comment, which are discarded once GitHub has them. */
+  // The review takes every pending comment, which are discarded once GitHub has them.
   app.post(`${base}/reviews`, async (c) => {
     const { event, body } = await bodyOf(c)
-    if (event !== 'APPROVE' && event !== 'REQUEST_CHANGES' && event !== 'COMMENT') throw badRequest('bad_request', 'Unknown review verdict.')
+    if (!REVIEW_EVENTS.includes(event as ReviewEvent)) throw badRequest('bad_request', 'Unknown review verdict.')
     const trimmed = typeof body === 'string' ? body.trim() : ''
     const pull = pullOf(c)
     const comments = pending.list(pull)
     if (event !== 'APPROVE' && !trimmed && !comments.length) throw badRequest('body_required', 'Say what needs to change.')
-    await writes.review(pull, event, trimmed, comments)
+    await writes.review(pull, event as ReviewEvent, trimmed, comments)
     pending.remove(pull, comments.map((comment) => comment.id))
     return c.json({ ok: true })
   })
@@ -183,11 +183,8 @@ export function pullRoutes(ctx: ServiceContext, pulls: PullService, writes: Pull
 
   app.post(`${base}/review-comments`, async (c) => {
     const body = await comment(c)
-    const { path, line, side = 'RIGHT' } = await bodyOf(c)
-    if (typeof path !== 'string' || !path || !Number.isInteger(line) || (line as number) <= 0 || (side !== 'LEFT' && side !== 'RIGHT')) {
-      throw badRequest('bad_request', 'A line comment needs a path, a line and a side.')
-    }
-    await writes.lineComment(pullOf(c), { path, line: line as number, side, body })
+    const { path, line, side } = pendingPlace({ ...(await bodyOf(c)), startLine: null })
+    await writes.lineComment(pullOf(c), { path, line, side, body })
     return c.json({ ok: true })
   })
 

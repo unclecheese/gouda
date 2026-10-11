@@ -18,6 +18,12 @@ export class AccountStore {
     return { connected: true, login: String(row.login), avatarUrl: (row.avatar_url as string | null) ?? null, scopes: JSON.parse(String(row.scopes)) }
   }
 
+  /** The connected account's login, or null when none is connected. */
+  login(): string | null {
+    const account = this.account()
+    return account.connected ? account.login : null
+  }
+
   async token(): Promise<string | null> {
     const row = this.#db.get('SELECT token FROM account WHERE id = 1')
     return row ? decryptSecret(String(row.token), this.#key) : null

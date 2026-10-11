@@ -42,6 +42,7 @@ export type GitFailureCode =
   | 'switch_dirty'
   | 'branch_in_use'
   | 'branch_exists'
+  | 'conflicts_unresolved'
   | 'git_failed'
 
 /** What a failure's message names: the operation in progress, what to do once the tree is clean, or the worktree a branch is checked out in. */
@@ -264,6 +265,7 @@ export class GitChanges {
    */
   async stash(root: string, message?: string): Promise<string> {
     await this.#refuseOperation(root)
+    await this.#refuseConflicts(root)
     const before = await this.#stashRef(root)
     await this.#git(root, ['stash', 'push', '-q', '-u', ...(message ? ['-m', message] : [])], { slow: true })
     const after = await this.#stashRef(root)
@@ -278,15 +280,28 @@ export class GitChanges {
   async applyStash(root: string, sha: string, pop: boolean): Promise<{ conflicted: boolean }> {
     await this.#refuseOperation(root)
     if ((await this.#git(root, ['status', '--porcelain'])).stdout.trim()) throw new GitFailure('stash_dirty')
-    const action = pop ? 'pop' : 'apply'
-    const result = await this.#git(root, ['stash', action, '-q', await this.#stashAt(root, sha)], { ok: null, slow: true })
-    if (result.code === 0) return { conflicted: false }
+    await this.#stashAt(root, sha)
+    const result = await this.#git(root, ['stash', 'apply', '-q', sha], { ok: null, slow: true })
+    if (result.code === 0) {
+      if (pop) await this.dropStash(root, sha)
+      return { conflicted: false }
+    }
     if (await this.#conflicted(root)) return { conflicted: true }
-    throw new GitFailure(failureCode(result.stderr, false), result.stderr.trim() || `git stash ${action} failed.`)
+    throw new GitFailure(failureCode(result.stderr, false), result.stderr.trim() || 'git stash apply failed.')
   }
 
+  /**
+   * Drops the stash `sha` by where it sits, which is all `git stash drop` takes. A terminal can stash in another
+   * worktree at any moment, so the place is checked to still hold `sha` straight before dropping.
+   */
   async dropStash(root: string, sha: string): Promise<void> {
-    await this.#git(root, ['stash', 'drop', '-q', await this.#stashAt(root, sha)])
+    for (let tries = 0; tries < 3; tries++) {
+      const at = await this.#stashAt(root, sha)
+      if ((await this.#git(root, ['rev-parse', '--verify', '--quiet', at], { ok: null })).stdout.trim() !== sha) continue
+      await this.#git(root, ['stash', 'drop', '-q', at])
+      return
+    }
+    throw new GitFailure('worktree_busy')
   }
 
   /** A stash's changes against the commit it was made on, then the untracked files it saved. */
@@ -307,7 +322,7 @@ export class GitChanges {
     return (await this.#git(root, [...KEEP_BLANK_CONTEXT, ...SHOW, ...FIXED_FLAGS, untracked, '--', ...literal([safe])])).stdout
   }
 
-  /** Where the stash `sha` sits in the list right now, as `stash@{n}`, which is all drop and pop take. */
+  /** Where the stash `sha` sits in the list right now, as `stash@{n}`, refusing with `stash_gone` once it's left the list. */
   async #stashAt(root: string, sha: string): Promise<string> {
     const found = (await this.stashes(root)).find((stash) => stash.sha === sha)
     if (!found) throw new GitFailure('stash_gone')
@@ -350,6 +365,7 @@ export class GitChanges {
    */
   async switch(root: string, args: string[]): Promise<void> {
     await this.#refuseOperation(root)
+    await this.#refuseConflicts(root)
     const result = await this.#git(root, ['switch', '-q', ...args], { ok: null, slow: true })
     if (result.code === 0) return
     const inUse = /already (?:used by worktree|checked out) at '([^']+)'/.exec(result.stderr)
@@ -474,6 +490,11 @@ export class GitChanges {
 
   async #refuseDirty(root: string, next: 'pull' | 'rebase'): Promise<void> {
     if ((await this.#git(root, ['status', '--porcelain', '--untracked-files=no'])).stdout.trim()) throw new GitFailure('rebase_dirty', '', false, { next })
+  }
+
+  /** Refuses while files are conflicted outside a rebase or merge, as a stash that conflicted leaves them. */
+  async #refuseConflicts(root: string): Promise<void> {
+    if (await this.#conflicted(root)) throw new GitFailure('conflicts_unresolved')
   }
 
   async #conflicted(root: string): Promise<number> {

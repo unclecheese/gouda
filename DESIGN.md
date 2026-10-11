@@ -80,7 +80,7 @@ Same token roles, swapped values: **Fjord** (slate, accent `#4fc3f7`), **Paper**
 - **Collapsed mode:** the sidebar toggle hides the projects rail; the current project tile moves to the top of the sections rail. Hovering it opens a 230px menu listing projects (✓ for current, warn dot) and "Add project".
 - **Sidebar:** header (project name + chevron, `~/code/<slug>` path, cog + pencil-square icon buttons) · My Work | Reviews segmented control · grouped worktree list (In progress, Awaiting feedback, Merged, Archived).
 - **Main:** header (worktree name + chevron, branch pill, `#PR ↗` link; right: dev server pill, usage meter, filled `new` button) · session tab strip · transcript · composer.
-- **Tools rail (right):** Agent, Pull request, Changes, Notes, Context, Editor, Database, API, Terminal. 48px cells with `stroke-soft` dividers, 16px icons; active = `surface-high` + 3px `accent` bar on the right edge.
+- **Tools rail (right):** Agent, Pull request, Changes, Notes, Context, Editor, Database, Dev server, API, Terminal. 48px cells with `stroke-soft` dividers, 16px icons; active = `surface-high` + 3px `accent` bar on the right edge.
 - **Footer:** branch (accent icon) · git status dot + text · ahead/behind.
 
 ## Components

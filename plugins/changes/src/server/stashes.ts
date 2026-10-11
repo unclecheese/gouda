@@ -2,7 +2,7 @@ import type { Worktree } from '@gouda/protocol/domain.ts'
 import type { EventBus } from '@gouda/server/events.ts'
 import { failing } from './failures.ts'
 import type { GitChanges } from './git-changes.ts'
-import { WorktreeLocks } from './guards.ts'
+import { GitLocks } from './guards.ts'
 
 /**
  * Writes to a repo's stash list, which every worktree of the repo shares, so one write runs per project at a time
@@ -12,7 +12,7 @@ import { WorktreeLocks } from './guards.ts'
 export class Stashes {
   readonly #git: GitChanges
   readonly #events: EventBus
-  readonly #locks = new WorktreeLocks()
+  readonly #projectLocks = new GitLocks()
 
   constructor(git: GitChanges, events: EventBus) {
     this.#git = git
@@ -33,7 +33,7 @@ export class Stashes {
   }
 
   async #write<T>(worktree: Worktree, work: () => Promise<T>): Promise<T> {
-    const done = await this.#locks.hold(worktree.projectId, () => failing(work()))
+    const done = await this.#projectLocks.hold(worktree.projectId, () => failing(work()))
     this.#events.publish('changes:stashes', { projectId: worktree.projectId })
     return done
   }

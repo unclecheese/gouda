@@ -1,8 +1,8 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack, type JSX } from 'solid-js'
-import { operationInProgress, type GitStatus } from '@gouda/protocol/domain.ts'
+import { switchBlocked, type GitStatus, type WorktreeOrigin } from '@gouda/protocol/domain.ts'
 import { ApiError, messageOf } from '@gouda/ui/errors.ts'
 import { Button, ContextMenu, Icon, IconButton } from '@gouda/ui/kit.tsx'
-import type { Branch, SwitchRequest, Switched } from '../contract/changes.ts'
+import type { Branch, BranchWorktree, SwitchRequest, Switched } from '../contract/changes.ts'
 import type { ChangesApi } from './api.ts'
 import { BranchPicker, type BranchChoice } from './BranchPicker.tsx'
 import { BusyConfirm, createBusyHold } from './busy.tsx'
@@ -17,8 +17,8 @@ function syncLabel(git: GitStatus): string {
 
 /** Props for switching the worktree's branch from the branch bar. */
 export type BranchSwitching = {
-  /** Why the worktree can't switch branches, beyond a rebase or merge in progress. */
-  switchBlocked?: string | null
+  /** Where the worktree came from, since one a workflow or a schedule made stays on its branch. */
+  origin?: WorktreeOrigin
   /** Runs before a switch rewrites the worktree's files, such as saving the editor's unsaved files. A rejection stops the switch. */
   beforeSwitch?(): Promise<void>
   /** The worktree switched to `branch`, stashing its changes first as `stashed` when it did. */
@@ -63,8 +63,8 @@ export function BranchBar(props: BranchSwitching & {
   // A fetch in the background doesn't hold up a switch, but any other git action does, and a switch holds them all.
   const occupied = () => switching() || (running() != null && running() !== 'fetch')
   const [dirty, setDirty] = createSignal<DirtyHold | null>(null)
-  const [inUse, setInUse] = createSignal<{ id: string; name: string } | null>(null)
-  const switchBlocked = () => props.switchBlocked ?? (props.git.operation ? operationInProgress(props.git.operation) : null)
+  const [inUse, setInUse] = createSignal<BranchWorktree | null>(null)
+  const blocked = () => switchBlocked({ origin: props.origin }, props.git.operation)
   let switcher!: HTMLDivElement
 
   const post = (worktreeId: string, action: RemoteAction, force: boolean) => {
@@ -117,7 +117,7 @@ export function BranchBar(props: BranchSwitching & {
       if (e instanceof ApiError && e.code === 'switch_dirty') return void setDirty({ choice, force: options.force === true, message: e.message })
       if (busy.hold(e, 'Switch', () => void switchTo(choice, { ...options, force: true }))) return
       setError(messageOf(e))
-      if (e instanceof ApiError && typeof e.details.worktreeId === 'string') setInUse({ id: e.details.worktreeId, name: String(e.details.worktreeName) })
+      if (e instanceof ApiError && e.code === 'branch_in_use') setInUse((e.details.worktree as BranchWorktree | undefined) ?? null)
     } finally {
       setSwitching(false)
     }
@@ -171,7 +171,7 @@ export function BranchBar(props: BranchSwitching & {
   createEffect(() => {
     if (!props.pickBranch) return
     props.onPickBranchOpened?.()
-    if (!untrack(switchBlocked) && !untrack(occupied)) setPicking(true)
+    if (!untrack(blocked) && !untrack(occupied)) setPicking(true)
   })
 
   const branchButton = (label: string) => (
@@ -181,8 +181,8 @@ export function BranchBar(props: BranchSwitching & {
         class="changes-branch-name changes-branch-button"
         aria-haspopup="dialog"
         aria-expanded={picking()}
-        title={switchBlocked() ?? 'Switch branch'}
-        disabled={occupied() || switchBlocked() != null}
+        title={blocked() ?? 'Switch branch'}
+        disabled={occupied() || blocked() != null}
         onClick={() => setPicking(!picking())}
       >
         {switching() ? 'Switching…' : label}
@@ -234,7 +234,7 @@ export function BranchBar(props: BranchSwitching & {
         {(held) => (
           <div class="changes-busy" role="alertdialog" aria-label="Stash and switch?">
             <span class="changes-busy-text">{held().message}</span>
-            <Button variant="filled" icon="archive" onClick={() => void switchTo(held().choice, { stash: true, force: held().force })}>Stash and switch</Button>
+            <Button variant="filled" icon="archive" onClick={() => void switchTo(held().choice, { stash: true, force: held().force })}>stash and switch</Button>
             <Button variant="quiet" onClick={() => setDirty(null)}>Cancel</Button>
           </div>
         )}
@@ -243,7 +243,7 @@ export function BranchBar(props: BranchSwitching & {
         {(text) => (
           <div class="changes-branch-error" role="alert">
             {text()}
-            <Show when={props.onGoToWorktree && inUse()}>{(other) => <Button variant="quiet" onClick={() => goTo(other().id)}>Go to {other().name}</Button>}</Show>
+            <Show when={props.onGoToWorktree && inUse()?.id}>{(id) => <Button variant="quiet" onClick={() => goTo(id())}>Go to {inUse()?.name}</Button>}</Show>
           </div>
         )}
       </Show>

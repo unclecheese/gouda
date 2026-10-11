@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test } from 'vitest'
-import type { GitStatus, Worktree } from '@gouda/protocol/domain.ts'
+import type { GitStatus, Worktree, WorktreeOrigin } from '@gouda/protocol/domain.ts'
 import type { Branches, SwitchRequest } from '@gouda/plugin-changes/contract/changes.ts'
 import { ChangesView } from '@gouda/plugin-changes/client/ChangesView.tsx'
 import { editorSession } from '@gouda/plugin-editor/client/session.ts'
@@ -20,14 +20,14 @@ const listed: Branches = {
   branches: [
     { name: 'feature', remote: null, updatedAt: Date.now() - hour },
     { name: 'newer', remote: null, updatedAt: Date.now() - 2 * hour },
-    { name: 'main', remote: null, updatedAt: Date.now() - 3 * hour, worktreePath: '/code/alpha', worktreeId: 'w2', worktreeName: 'Main' },
+    { name: 'main', remote: null, updatedAt: Date.now() - 3 * hour, worktree: { path: '/code/alpha', id: 'w2', name: 'Main' } },
     { name: 'older', remote: null, updatedAt: Date.now() - 4 * hour },
-    { name: 'stray', remote: null, updatedAt: Date.now() - 5 * hour, worktreePath: '/elsewhere/stray' },
+    { name: 'stray', remote: null, updatedAt: Date.now() - 5 * hour, worktree: { path: '/elsewhere/stray' } },
     { name: 'theirs', remote: 'origin', updatedAt: Date.now() - 6 * hour },
   ],
 }
 
-function setup(routes: Record<string, unknown> = {}, git: GitStatus = clean, switchBlocked: string | null = null) {
+function setup(routes: Record<string, unknown> = {}, git: GitStatus = clean, origin?: WorktreeOrigin) {
   const fake = fakeApi({ [base]: { files: [] }, [`${base}/branches`]: listed, [`POST ${base}/switch`]: { status: clean, stashed: null }, ...routes })
   const switched: Array<[string, string | null]> = []
   const shown: string[] = []
@@ -39,7 +39,7 @@ function setup(routes: Record<string, unknown> = {}, git: GitStatus = clean, swi
       git={git}
       defaultBranch="main"
       onError={(e) => { throw e }}
-      switchBlocked={switchBlocked}
+      origin={origin}
       onSwitched={(branch, stashed) => switched.push([branch, stashed])}
       onGoToWorktree={(id) => shown.push(id)}
     />
@@ -119,7 +119,7 @@ test('Create branch starts one from here, or from the base picked, named from th
   expect(name.value).toBe('new-thing')
   await waitFor(() => expect(within(picker).getByRole('option', { name: 'From origin/theirs' })).toBeTruthy())
   fireEvent.change(within(picker).getByRole('combobox', { name: 'Start from' }), { target: { value: 'older' } })
-  fireEvent.click(within(picker).getByRole('button', { name: 'Create and switch' }))
+  fireEvent.click(within(picker).getByRole('button', { name: 'create and switch' }))
   await waitFor(() => expect(switches(calls)).toEqual([{ branch: 'new-thing', create: { base: 'older' } }]))
 
   picker = await openPicker()
@@ -142,7 +142,7 @@ test('changes the switch would overwrite offer Stash and switch, which stashes a
   expect(prompt.textContent).toContain('Switching would overwrite uncommitted changes.')
   expect(switched).toEqual([])
 
-  fireEvent.click(within(prompt).getByRole('button', { name: 'Stash and switch' }))
+  fireEvent.click(within(prompt).getByRole('button', { name: 'stash and switch' }))
   await waitFor(() => expect(switched).toEqual([['older', 'abc123']]))
   expect(switches(calls)).toEqual([{ branch: 'older' }, { branch: 'older', stash: true }])
   expect(screen.queryByRole('alertdialog', { name: 'Stash and switch?' })).toBeNull()
@@ -166,13 +166,13 @@ test('a switch while Claude works asks first, and a forced one keeps its force t
   const held = await screen.findByRole('alertdialog', { name: 'Switch anyway?' })
   expect(held.textContent).toContain('Claude is working in this worktree.')
   fireEvent.click(within(held).getByRole('button', { name: 'Switch anyway' }))
-  fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Stash and switch?' })).getByRole('button', { name: 'Stash and switch' }))
+  fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Stash and switch?' })).getByRole('button', { name: 'stash and switch' }))
   await waitFor(() => expect(switched).toEqual([['older', 'abc123']]))
   expect(switches(calls)).toEqual([{ branch: 'older' }, { branch: 'older', force: true }, { branch: 'older', stash: true, force: true }])
 })
 
 test('a branch checked out elsewhere since the picker loaded says where, with Go to', async () => {
-  const { shown } = setup({ [`POST ${base}/switch`]: new ApiError(409, 'branch_in_use', 'older is checked out in Other.', { worktreeId: 'w9', worktreeName: 'Other' }) })
+  const { shown } = setup({ [`POST ${base}/switch`]: new ApiError(409, 'branch_in_use', 'older is checked out in Other.', { worktree: { path: '/code/other', id: 'w9', name: 'Other' } }) })
   fireEvent.click(rowButton(await openPicker(), 'older'))
   const alert = await screen.findByRole('alert')
   expect(alert.textContent).toContain('older is checked out in Other.')
@@ -187,10 +187,10 @@ test('the branch name can’t switch mid-rebase, or in a worktree a workflow mad
   expect(rebasing.title).toMatch(/rebase is in progress/i)
   cleanup()
 
-  setup({}, clean, 'A workflow made this worktree.')
+  setup({}, clean, { kind: 'workflow', runId: 'r1', stepId: 's1' })
   const owned = await branchButton()
   expect(owned.disabled).toBe(true)
-  expect(owned.title).toBe('A workflow made this worktree.')
+  expect(owned.title).toBe('A workflow or a schedule made this worktree, so it stays on its branch.')
 })
 
 const worktree: Worktree = {

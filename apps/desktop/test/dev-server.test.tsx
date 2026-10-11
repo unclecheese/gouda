@@ -27,7 +27,7 @@ const worktree: Worktree = {
 }
 const SETTINGS = '/v1/projects/p1/dev-server/settings'
 const STATUS = '/v1/worktrees/w1/dev-server'
-const stopped: DevServerStatus = { worktreeId: 'w1', state: 'stopped', url: null, port: null, terminalId: null, exitCode: null, error: null }
+const stopped: DevServerStatus = { worktreeId: 'w1', state: 'stopped', url: null, port: null, terminalId: null, exitCode: null, error: null, tail: null }
 const ready: DevServerStatus = { ...stopped, state: 'ready', url: 'http://127.0.0.1:41234', port: 41234, terminalId: 't7' }
 
 function mount(routes: Record<string, unknown> = {}) {
@@ -143,7 +143,7 @@ test('Open in browser opens the URL and adopts the server; Stop and Restart ask 
 })
 
 test('a failure shows why, with the end of the server’s output', async () => {
-  const fake = mount({ [STATUS]: { ...stopped, state: 'failed', exitCode: 3, terminalId: 't7', error: 'The dev server exited with code 3 before it was ready.\n\nError: config is broken' } })
+  const fake = mount({ [STATUS]: { ...stopped, state: 'failed', exitCode: 3, terminalId: 't7', error: 'The dev server exited with code 3 before it was ready.', tail: 'Error: config is broken' } })
   await openTool(fake)
 
   expect(await screen.findByText('The dev server exited with code 3 before it was ready.')).toBeTruthy()

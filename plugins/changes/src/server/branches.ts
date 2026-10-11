@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import { badRequest, conflict, type HttpError } from '@gouda/server/http.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
-import type { Branch, Branches, SwitchRequest } from '../contract/changes.ts'
+import type { Branch, Branches, BranchWorktree, SwitchRequest } from '../contract/changes.ts'
 
 function canonical(path: string): string {
   try {
@@ -38,17 +38,22 @@ export async function branchesOf(ctx: ServiceContext, worktree: Worktree): Promi
     .map(({ branch, remote, updatedAt }): Branch => {
       const path = remote == null ? elsewhere.get(branch) : undefined
       if (!path) return { name: branch, remote, updatedAt }
-      const known = worktreeAt(ctx, worktree.projectId, path)
-      return { name: branch, remote, updatedAt, worktreePath: path, ...(known ? { worktreeId: known.id, worktreeName: known.name } : {}) }
+      return { name: branch, remote, updatedAt, worktree: branchWorktree(ctx, worktree.projectId, path) }
     })
   return { current, branches }
 }
 
+/** The worktree at `path`, with Gouda's id and name for it when it's one of the project's. */
+function branchWorktree(ctx: ServiceContext, projectId: string, path: string): BranchWorktree {
+  const known = worktreeAt(ctx, projectId, path)
+  return known ? { path, id: known.id, name: known.name } : { path }
+}
+
 /** `branch_in_use` for `branch`, checked out at `path`, naming the worktree Gouda knows there. */
 export function branchInUse(ctx: ServiceContext, worktree: Worktree, branch: string, path: string): HttpError {
-  const known = worktreeAt(ctx, worktree.projectId, path)
-  const name = known?.name ?? path
-  return conflict('branch_in_use', `${branch} is checked out in ${name}. Go there to work on it.`, known ? { worktreeId: known.id, worktreeName: known.name } : { worktreePath: path })
+  const there = branchWorktree(ctx, worktree.projectId, path)
+  const where = there.name ? `another worktree, “${there.name}”` : `another worktree, at ${path}`
+  return conflict('branch_in_use', `${branch} is checked out in ${where}. Go there to work on it.`, { worktree: there })
 }
 
 /** The body of a switch request, refusing one that names no branch. */

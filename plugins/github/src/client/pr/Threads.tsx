@@ -3,14 +3,13 @@ import { relativeAge } from '@gouda/ui/age.ts'
 import { Badge, Button, IconButton } from '@gouda/ui/kit.tsx'
 import { diffLines, type DiffLine } from '@gouda/core/diff-lines.ts'
 import { withGaps, type DiffRow } from '@gouda/plugin-changes/client/model.ts'
-import type { PendingComment, PullFile, Thread } from '../../contract.ts'
+import type { PendingComment, PullFile, Side, Thread } from '../../contract.ts'
 import { HtmlBody } from './HtmlBody.tsx'
 import { createDraft } from './lazy.ts'
 import { avatarUrl, hasRenderableBody, threadComments } from './model.ts'
 import type { LineExtras } from './PrDiff.tsx'
 import type { Pull } from './state.ts'
 
-type Side = 'LEFT' | 'RIGHT'
 
 const sideOf = (thread: Thread): Side => (thread.side === 'LEFT' ? 'LEFT' : 'RIGHT')
 

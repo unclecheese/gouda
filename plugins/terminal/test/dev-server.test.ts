@@ -6,16 +6,20 @@ import { addProject, createWorktree } from '@gouda/server/test/helpers.ts'
 import { initRepo } from '@gouda/server/test/repos.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
 import { DEFAULT_DEV_SERVER_SETTINGS, type DevServerSettings, type DevServerStatus } from '../src/contract.ts'
-import { PORT_BAND_SIZE, PORT_BAND_START } from '../src/server/ports.ts'
-import { terminalPlugin } from '../src/server/plugin.ts'
+import { PORT_BAND_SIZE, PORT_BAND_START, portIsFree } from '../src/server/ports.ts'
+import { terminalPlugin, type TerminalPlugin, type TerminalPluginOptions } from '../src/server/plugin.ts'
 import { alive, closeAfter, closeNow, closeServerAfter, gone, pidFile, serve } from './dev-server-support.ts'
 
-async function setup(settings: Partial<DevServerSettings> = {}, options: { stopGraceMs?: number } = {}) {
+const plugins = new WeakMap<TestService, TerminalPlugin>()
+
+async function setup(settings: Partial<DevServerSettings> = {}, options: Pick<TerminalPluginOptions, 'stopGraceMs' | 'isFree'> = {}) {
+  const terminal = terminalPlugin({ shell: '/bin/sh', ...options })
   const svc = await bootService({
-    plugins: [terminalPlugin({ shell: '/bin/sh', stopGraceMs: options.stopGraceMs })],
+    plugins: [terminal],
     env: { ...process.env, SHELL: '/bin/sh', GITHUB_TOKEN: 'secret-github' },
   })
   closeAfter(svc)
+  plugins.set(svc, terminal)
   const project = await addProject(svc, await initRepo())
   const worktree = ((await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[])[0]!
   if (Object.keys(settings).length) expect((await svc.patch(`/v1/projects/${project.id}/dev-server/settings`, settings)).status).toBe(200)
@@ -29,7 +33,7 @@ const start = async (svc: TestService, worktree: Worktree) => {
 }
 const stop = async (svc: TestService, worktree: Worktree) => (await svc.post(`/v1/worktrees/${worktree.id}/dev-server/stop`)).body as DevServerStatus
 const status = async (svc: TestService, worktree: Worktree) => (await svc.get(`/v1/worktrees/${worktree.id}/dev-server`)).body as DevServerStatus
-const logs = async (svc: TestService, worktree: Worktree) => ((await svc.get(`/v1/worktrees/${worktree.id}/dev-server/logs`)).body as { text: string }).text
+const logs = async (svc: TestService, worktree: Worktree) => plugins.get(svc)!.devServers()!.logs(worktree.id)
 
 async function freePort(): Promise<number> {
   const server = createServer()
@@ -92,7 +96,8 @@ test('a server that exits before it’s ready fails with its exit code and the e
 
   const failed = await start(svc, worktree)
   expect(failed).toMatchObject({ state: 'failed', exitCode: 3 })
-  expect(failed.error).toMatch(/^The dev server exited with code 3 before it was ready\.\n\n[\s\S]*could not start: config is broken$/)
+  expect(failed.error).toBe('The dev server exited with code 3 before it was ready.')
+  expect(failed.tail).toMatch(/could not start: config is broken$/)
   expect(await logs(svc, worktree)).toContain('could not start: config is broken')
 })
 
@@ -101,8 +106,9 @@ test('a server that never answers fails at the timeout, and its process group is
   const { svc, worktree } = await setup({ command: serve(`--delay=60000 --grandchild=${grandchild.path}`), readyTimeoutSeconds: 5 })
 
   const failed = await start(svc, worktree)
-  expect(failed.state).toBe('failed')
-  expect(failed.error).toMatch(/^The dev server wasn't ready within 5s\.\n\nbooting with/)
+  expect(failed).toMatchObject({ state: 'failed', exitCode: null })
+  expect(failed.error).toBe("The dev server wasn't ready within 5s.")
+  expect(failed.tail).toMatch(/^booting with/)
   expect(await gone(await grandchild.read())).toBe(true)
 })
 
@@ -113,12 +119,28 @@ test('a crash after it’s ready is recorded with the tail and not restarted, un
   expect((await start(svc, worktree)).state).toBe('ready')
   const crashed = (await events.next((m) => m.channel === 'dev-server:changed' && (m.payload as DevServerStatus).state === 'crashed')).payload as DevServerStatus
   expect(crashed).toMatchObject({ state: 'crashed', exitCode: 4 })
-  expect(crashed.error).toMatch(/^The dev server exited with code 4\.\n\n[\s\S]*fatal: out of cheese$/)
+  expect(crashed.error).toBe('The dev server exited with code 4.')
+  expect(crashed.tail).toMatch(/fatal: out of cheese$/)
   await new Promise((r) => setTimeout(r, 400))
   expect(await status(svc, worktree)).toEqual(crashed)
   events.close()
 
   expect((await start(svc, worktree)).state).toBe('ready')
+})
+
+test('a server killed after it’s ready says which signal killed it', async () => {
+  const pid = pidFile('server')
+  const { svc, worktree } = await setup({ command: serve(`--pidfile=${pid.path}`) })
+  const events = await svc.events()
+  expect((await start(svc, worktree)).state).toBe('ready')
+
+  process.kill(await pid.read(), 'SIGKILL')
+
+  const crashed = (await events.next((m) => m.channel === 'dev-server:changed' && (m.payload as DevServerStatus).state === 'crashed')).payload as DevServerStatus
+  events.close()
+  expect(crashed).toMatchObject({ state: 'crashed', exitCode: null })
+  expect(crashed.error).toBe('The dev server was killed (SIGKILL).')
+  expect(crashed.tail).toMatch(/^booting with/)
 })
 
 test('starting twice at once starts one server', async () => {
@@ -140,7 +162,7 @@ test('stop takes the whole process group with it, and forgets the output', async
   const pid = await grandchild.read()
   expect(alive(pid)).toBe(true)
 
-  expect(await stop(svc, worktree)).toEqual({ worktreeId: worktree.id, state: 'stopped', url: null, port: null, terminalId: null, exitCode: null, error: null })
+  expect(await stop(svc, worktree)).toEqual({ worktreeId: worktree.id, state: 'stopped', url: null, port: null, terminalId: null, exitCode: null, error: null, tail: null })
   expect(await gone(pid)).toBe(true)
   expect(await logs(svc, worktree)).toBe('')
 })
@@ -200,6 +222,21 @@ test('each worktree keeps its own port, and gets another when something else tak
   expect(moved.port).not.toBe(b.port)
 })
 
+test('two worktrees starting at once never share a port', async () => {
+  let only = PORT_BAND_START + PORT_BAND_SIZE - 1
+  while (!(await portIsFree(only))) only--
+  const isFree = async (port: number) => port === only && new Promise<boolean>((resolve) => setTimeout(() => resolve(true), 50))
+  const { svc, project, worktree } = await setup({ command: serve() }, { isFree })
+  const other = await createWorktree(svc, project, { name: 'other' })
+
+  const both = await Promise.all([worktree, other].map((tree) => svc.post(`/v1/worktrees/${tree.id}/dev-server/start`)))
+
+  expect(both.map((res) => res.status)).toEqual([200, 200])
+  const [ready, failed] = both.map((res) => res.body as DevServerStatus).sort((a) => (a.state === 'ready' ? -1 : 1))
+  expect(ready).toMatchObject({ state: 'ready', port: only })
+  expect(failed).toMatchObject({ state: 'failed', error: 'Every port from 41000 to 41999 is taken.' })
+})
+
 /** Opens the server's terminal in a view, the way its Logs pane does, until the service closes. */
 async function view(svc: TestService, terminalId: string | null) {
   const ws = new WebSocket(`${svc.url.replace('http', 'ws')}/v1/terminals/${terminalId}/stream?token=${svc.token}`)
@@ -225,6 +262,20 @@ test('at most six run at once: a seventh stops the least recently used one nobod
   expect(refused.status).toBe(409)
   expect(refused.body).toMatchObject({ error: 'dev_servers_busy', message: '6 dev servers are already running, and each one is in use. Stop one, then try again.' })
   expect(await states()).toEqual(['ready', 'ready', 'stopped', 'ready', 'ready', 'ready', 'ready'])
+})
+
+test('a server stopped while it waits for room at the cap stays stopped', async () => {
+  const { svc, project, worktree } = await setup({ command: serve('--slow-stop=1000') })
+  const trees = [worktree]
+  for (let i = 1; i < 7; i++) trees.push(await createWorktree(svc, project, { name: `w${i}` }))
+  for (const tree of trees.slice(0, 6)) await start(svc, tree)
+
+  const seventh = svc.post(`/v1/worktrees/${trees[6]!.id}/dev-server/start`)
+  await new Promise((r) => setTimeout(r, 300))
+  expect(await stop(svc, trees[6]!)).toMatchObject({ state: 'stopped' })
+
+  expect((await seventh).body).toMatchObject({ state: 'stopped', terminalId: null })
+  expect(await status(svc, trees[6]!)).toMatchObject({ state: 'stopped', terminalId: null })
 })
 
 test('a project without a command refuses to start one', async () => {

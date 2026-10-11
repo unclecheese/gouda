@@ -1,5 +1,5 @@
 import { watch, type FSWatcher } from 'node:fs'
-import type { GitStatus, Worktree } from '@gouda/protocol/domain.ts'
+import { isLive, type GitStatus, type Worktree } from '@gouda/protocol/domain.ts'
 import type { EventBus } from './events.ts'
 import type { Git } from './git.ts'
 import type { WorktreeStore } from './worktrees.ts'
@@ -88,7 +88,7 @@ export class GitStatusObserver {
     // A refresh that started later has a newer reading; applying this one would roll it back.
     if (this.#seq.get(worktree.id) !== seq) return status
     const current = this.#worktrees.list(worktree.projectId).find((w) => w.id === worktree.id)
-    if (current && current.archivedAt == null && !current.provisioning && status.branch) this.#worktrees.followBranch(worktree.id, status.branch)
+    if (current && isLive(current) && status.branch) this.#worktrees.followBranch(worktree.id, status.branch)
     const previous = this.#statuses.get(worktree.id)
     this.#statuses.set(worktree.id, status)
     if (this.#forced.delete(worktree.id) || JSON.stringify(previous) !== JSON.stringify(status)) {

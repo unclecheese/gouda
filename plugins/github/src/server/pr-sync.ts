@@ -76,7 +76,7 @@ export class PrLinks {
 
   /** `via` says how the link arose, when it's something other than finding the pull request on the worktree's branch. */
   link(worktreeId: string, pr: RepoPull, via?: PrLinkVia): void {
-    this.replace({ ...this.#pulls, [worktreeId]: pr }, new Map(), via ? { [worktreeId]: via } : {})
+    this.replace({ ...this.#pulls, [worktreeId]: pr }, via ? { via: { [worktreeId]: via } } : {})
   }
 
   /** Moves every link to `repo`'s pull `number` to the state a write left it in, without waiting for the next sync. */
@@ -96,9 +96,10 @@ export class PrLinks {
 
   /**
    * `looked` names the branch each worktree's link was looked up for. A lookup for a branch the worktree
-   * has since left keeps the link it has; one for the branch it switched to settles the switch.
+   * has since left keeps the link it has; one for the branch it switched to settles the switch. `via` says how
+   * a new link arose, by worktree.
    */
-  replace(found: Record<string, RepoPull>, looked: ReadonlyMap<string, string> = new Map(), via: Record<string, PrLinkVia> = {}): void {
+  replace(found: Record<string, RepoPull>, { looked = new Map(), via = {} }: { looked?: ReadonlyMap<string, string>; via?: Record<string, PrLinkVia> } = {}): void {
     const pulls = { ...found }
     const opened: PrLinked[] = []
     for (const project of this.#ctx.projects.list()) {

@@ -1,7 +1,7 @@
 import { createMemo, For, Match, Show, Switch, type Accessor, type JSX } from 'solid-js'
 import { relativeAge } from '@gouda/ui/age.ts'
 import { Avatar, Badge, Button, IconButton, Kbd } from '@gouda/ui/kit.tsx'
-import type { PullCommit, Thread, ThreadComment } from '../../contract.ts'
+import type { PullCommit, ReviewEvent, Thread, ThreadComment } from '../../contract.ts'
 import { HtmlBody, htmlText } from './HtmlBody.tsx'
 import { createDraft, createNear } from './lazy.ts'
 import { avatarUrl, conversationEntries, hasRenderableBody, pendingPlace, reviewAction, threadComments, type ConversationEntry } from './model.ts'
@@ -28,7 +28,7 @@ export function Conversation(props: { pull: Pull; onOpen(url: string): void; sni
   }
   const pending = () => props.pull.pending()
   const canSay = () => !!review().trim() || pending().length > 0
-  const submitReview = async (event: 'COMMENT' | 'APPROVE' | 'REQUEST_CHANGES') => {
+  const submitReview = async (event: ReviewEvent) => {
     const body = review().trim()
     if ((event !== 'APPROVE' && !canSay()) || busy()) return
     if (await props.pull.run('review', () => props.pull.post('/reviews', { event, body }))) setReview('')

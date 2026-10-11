@@ -158,9 +158,6 @@ export function mergeReason(status: string | null, base: string | null): MergeRe
   }
 }
 
-/** Merge states GitHub will merge from. A pull read before GitHub reported one is let through, and GitHub decides. */
-export const canMerge = (status: string | null) => status == null || status === 'CLEAN' || status === 'UNSTABLE' || status === 'HAS_HOOKS'
-
 export type ActionFailure = { text: string; code?: string }
 
 const isBare = (text: string, code: string | undefined) => !text || text === code || /^\d{3}$/.test(text)

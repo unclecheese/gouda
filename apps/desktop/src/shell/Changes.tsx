@@ -1,5 +1,4 @@
 import { Show } from 'solid-js'
-import { followsCheckout } from '@gouda/protocol/domain.ts'
 import { ChangesView } from '@gouda/plugin-changes/client/ChangesView.tsx'
 import type { StashEvent } from '@gouda/plugin-changes/client/StashesView.tsx'
 import { saveDocuments } from '@gouda/plugin-editor/client/session.ts'
@@ -7,8 +6,6 @@ import { Button } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
 import { openExternal } from '../state/dialogs.ts'
 import { openInEditor } from '../state/editor.ts'
-
-const SWITCH_OWNED = 'A workflow or a schedule made this worktree, so it stays on its branch.'
 
 const STASHED: Record<StashEvent, string> = { stashed: 'Stashed.', applied: 'Applied the stash.', popped: 'Popped the stash.', dropped: 'Dropped the stash.' }
 
@@ -36,7 +33,7 @@ export function Changes() {
               onPulled={() => app.notify('info', 'Pulled.')}
               onRebased={() => app.notify('info', 'Rebased.')}
               onStash={(event) => app.notify('info', STASHED[event])}
-              switchBlocked={followsCheckout(worktree()) ? null : SWITCH_OWNED}
+              origin={worktree().origin}
               beforeSwitch={() => saveDocuments(app.api, worktree().id)}
               onSwitched={(branch, stashed) => app.notify('info', stashed ? `Stashed your changes and switched to ${branch}.` : `Switched to ${branch}.`)}
               onGoToWorktree={(id) => app.setUi('worktreeByProject', project().id, id)}

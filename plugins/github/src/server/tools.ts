@@ -2,11 +2,11 @@ import { z } from 'zod'
 import { agentTool, ToolError, type AgentTool } from '@gouda/plugin-agents/server/tools.ts'
 import type { PullRequest } from '@gouda/protocol/domain.ts'
 import { HttpError } from '@gouda/server/http.ts'
-import type { Check, Comment, CreatePullInput, Label, MergeMethod, MergeSettings, PullDetail, PullFile, PullFiles, Review, Thread } from '../contract.ts'
+import { canMerge, MERGE_METHODS, REVIEW_EVENTS, SIDES, type Check, type Comment, type CreatePullInput, type Label, type MergeMethod, type MergeSettings, type PullDetail, type PullFile, type PullFiles, type Review, type ReviewEvent, type Thread } from '../contract.ts'
 import { checkStates, checksReport, count } from './checks.ts'
 import { plainText } from './context.ts'
 import type { WorktreePull } from './pulls.ts'
-import { textVersion, type PullWrites, type ReviewComment } from './writes.ts'
+import { plain, textVersion, type PullWrites, type ReviewComment } from './writes.ts'
 
 type Place = { path: string | null; line: number | null }
 
@@ -73,7 +73,7 @@ const listed = (names: readonly string[] | undefined) => (names?.length ? names.
 
 function overview({ number, url, pull }: WorktreePull<PullDetail>): string {
   if (!pull) return `Pull request #${number}\n${url}`
-  const body = (pull.body ?? '').replaceAll('\r\n', '\n').trim()
+  const body = plain(pull.body).trim()
   return [
     `Pull request #${number}: ${pull.title}`,
     url,
@@ -155,9 +155,6 @@ function openedNumber(output: string | undefined): number | null {
   }
 }
 
-/** Merge states GitHub merges from. */
-const MERGEABLE = new Set(['CLEAN', 'UNSTABLE', 'HAS_HOOKS'])
-
 /** Why GitHub won't merge a pull request in its merge state, in a sentence. */
 function unmergeable(status: string | null, base: string | null): string {
   switch (status) {
@@ -183,11 +180,10 @@ function checksLine(checks: readonly Check[]): string {
 }
 
 /** The fields a pr_merge card shows. `commitId`, the full head commit, stays off the card, and the merge insists on it. */
-type MergeAsked = { pullRequest?: string; mergeMethod: string; commit?: string; checks?: string; review?: string; commitId?: string }
+type MergeAsked = { pullRequest?: string; mergeMethod?: MergeMethod; commit?: string; checks?: string; review?: string; commitId?: string }
 
 const pullLine = (pull: WorktreePull<PullDetail> | null) => (pull?.pull ? `#${pull.number} ${pull.pull.title}` : undefined)
 
-const SIDES = ['LEFT', 'RIGHT'] as const
 const reviewCommentInput = z.object({
   path: z.string().min(1).describe("The file's path, relative to the repository root."),
   line: z.number().int().positive().describe("The line to comment on: in the file's new version, or its old one with side LEFT."),
@@ -209,7 +205,7 @@ function reviewText(body: string, comments: readonly ReviewCommentInput[]): stri
   return [body.trim(), inline].filter(Boolean).join('\n\n')
 }
 
-const REVIEWED: Record<string, string> = { APPROVE: 'approved it', REQUEST_CHANGES: 'requested changes', COMMENT: 'commented' }
+const REVIEWED: Record<ReviewEvent, string> = { APPROVE: 'approved it', REQUEST_CHANGES: 'requested changes', COMMENT: 'commented' }
 
 const labelsLine = (number: number, labels: readonly Label[]) =>
   labels.length ? `Pull request #${number} is labelled ${labels.map((l) => l.name).join(', ')}.` : `Pull request #${number} has no labels.`
@@ -427,7 +423,7 @@ export const pullRequestTools = (github: PullAccess): AgentTool[] => [
     name: 'pr_review',
     description: "Submits a review of the current worktree's pull request as the user: a verdict, its body and any inline comments, all at once, on the pull request's head commit. For reviewing someone else's pull request checked out in this worktree; GitHub doesn't let you approve or request changes on your own. The user is asked first.",
     input: z.object({
-      event: z.enum(['APPROVE', 'REQUEST_CHANGES', 'COMMENT']).describe('The verdict.'),
+      event: z.enum(REVIEW_EVENTS).describe('The verdict.'),
       body: z.string().describe("The review's body, in GitHub Markdown. Request changes and Comment need one unless there are inline comments."),
       comments: z.array(reviewCommentInput).optional().describe('Inline comments on lines the pull request changes.'),
     }),
@@ -462,16 +458,20 @@ export const pullRequestTools = (github: PullAccess): AgentTool[] => [
   agentTool({
     name: 'pr_merge',
     description: "Merges the current worktree's pull request as the user, at the head commit the user is shown, and only when GitHub says it can merge. Read it with pr_overview and pr_checks first. The user is asked first.",
-    input: z.object({ method: z.enum(['merge', 'squash', 'rebase']).optional().describe("How to merge (default: the user's default for the repository).") }),
+    input: z.object({ method: z.enum(MERGE_METHODS).optional().describe("How to merge (default: the user's default for the repository).") }),
     risk: 'write',
     approval: 'ask',
+    beforeAsk: async ({ method }, { worktreeId }) => {
+      const pull = github.mirrored(worktreeId)
+      if (pull && !method) await reading(() => github.mergeSettings(pull.repo))
+    },
     asked: ({ method }, { worktreeId }): MergeAsked => {
       const pull = github.mirrored(worktreeId)
       const detail = pull?.pull
       const held = pull ? github.heldMergeSettings(pull.repo) : null
       return {
         pullRequest: pullLine(pull),
-        mergeMethod: method ?? held?.defaultMethod ?? "the repository's default",
+        mergeMethod: method ?? held?.defaultMethod,
         commit: detail?.headSha ? short(detail.headSha) : undefined,
         checks: pull ? checksLine(pull.checks) : undefined,
         review: detail ? (detail.reviewDecision ? words(detail.reviewDecision) : 'none required') : undefined,
@@ -484,14 +484,14 @@ export const pullRequestTools = (github: PullAccess): AgentTool[] => [
       if (!pull) return NO_PULL
       const detail = pull.pull
       if (detail && detail.state !== 'open') return `Pull request #${pull.number} is already ${detail.state}.`
-      const shown = (allowed as MergeAsked | undefined)?.commitId
+      const { commitId: shown, mergeMethod } = (allowed ?? {}) as MergeAsked
       if (!shown || !detail?.headSha) throw new ToolError("Gouda hadn't read the pull request's head commit when it asked. Read it with pr_overview, then try again.")
       if (detail.headSha !== shown) {
         throw new ToolError(`New commits arrived on pull request #${pull.number} since the user was asked: its head is ${short(detail.headSha)}, not ${short(shown)}. Check them before merging.`)
       }
-      if (!MERGEABLE.has(detail.mergeStateStatus ?? '')) throw new ToolError(`Pull request #${pull.number} can't merge: ${unmergeable(detail.mergeStateStatus, detail.baseRef)}`)
+      if (!canMerge(detail.mergeStateStatus)) throw new ToolError(`Pull request #${pull.number} can't merge: ${unmergeable(detail.mergeStateStatus, detail.baseRef)}`)
       const settings = await reading(() => github.mergeSettings(pull.repo))
-      const how = method ?? settings.defaultMethod
+      const how = mergeMethod ?? method ?? settings.defaultMethod
       if (!settings.methods.includes(how)) throw new ToolError(`This repository doesn't allow ${how} merges. It allows ${settings.methods.join(', ')}.`)
       await merging(() => github.writes().merge(pull, how, shown))
       return `Merged pull request #${pull.number} at ${short(shown)} ${MERGED_BY[how]}.`

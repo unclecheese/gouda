@@ -82,6 +82,7 @@ export class McpEndpoint {
       const input = tool.input.safeParse(request.params.arguments ?? {})
       if (!input.success) return failed(z.prettifyError(input.error))
       try {
+        if (tool.approval === 'ask') await tool.beforeAsk?.(input.data, caller)
         const allowed = tool.approval === 'ask' ? tool.asked?.(input.data, caller) ?? input.data : undefined
         if (tool.approval === 'ask' && !(await this.#approve(caller, this.#tools.card(tool, input.data, allowed), extra.signal))) return failed(DECLINED)
         const result = await tool.handler(input.data, { ...caller, signal: extra.signal, allowed })

@@ -211,7 +211,7 @@ export function ChangesView(props: BranchSwitching & {
             git={git()}
             defaultBranch={props.defaultBranch}
             actions={props.branchActions}
-            switchBlocked={props.switchBlocked}
+            origin={props.origin}
             beforeSwitch={props.beforeSwitch}
             onSwitched={props.onSwitched}
             onGoToWorktree={props.onGoToWorktree}

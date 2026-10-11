@@ -6,6 +6,7 @@ import { pushWorktree } from '@gouda/server/push.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
 import type { CandidateCommit, CreatePullInput, PullCandidate } from '../contract.ts'
 import type { GitHubClient } from './client.ts'
+import { noGitHubRepo } from './errors.ts'
 import { discoveredPull, publicPull, type PrLinks } from './pr-sync.ts'
 
 const MAX_COMMITS = 100
@@ -41,21 +42,22 @@ export async function pullCandidate(ctx: ServiceContext, worktreeId: string, bas
   }
 }
 
-export type CreatePullDeps = { ctx: ServiceContext; client: GitHubClient; token(): Promise<string>; links: PrLinks }
+/** What opening or checking out a worktree's pull request takes. */
+export type WorktreePullDeps = { ctx: ServiceContext; client: GitHubClient; token(): Promise<string>; links: PrLinks }
 
 /**
  * Opens a pull request from the worktree's branch, pushing it first when origin doesn't have all of
  * it, and links it to the worktree straight away. When GitHub turns it down because one is already
  * open from the branch, that one is linked and GitHub's words still come back.
  */
-export async function createWorktreePull(deps: CreatePullDeps, worktreeId: string, input: CreatePullInput): Promise<PullRequest> {
+export async function createWorktreePull(deps: WorktreePullDeps, worktreeId: string, input: CreatePullInput): Promise<PullRequest> {
   const { ctx, client, links } = deps
   const title = typeof input.title === 'string' ? input.title.trim() : ''
   if (!title) throw badRequest('empty_title', 'A pull request needs a title.')
   const base = pullBase(ctx, worktreeId, input.base)
   const worktree = ctx.worktrees.get(worktreeId)
   const repo = ctx.projects.get(worktree.projectId).githubRepo
-  if (!repo) throw conflict('no_github_repo', "This project's origin isn't on GitHub.")
+  if (!repo) throw noGitHubRepo()
   if (links.all()[worktree.id]) throw conflict('pull_linked', 'This worktree already has a pull request.')
   const token = await deps.token()
   const status = await ctx.gitStatus.status(worktree.id)

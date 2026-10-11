@@ -7,6 +7,7 @@ import { runShell } from '@gouda/server/exec.ts'
 import type { WorktreeStore } from '@gouda/server/worktrees.ts'
 import type { DevServerStatus } from '../contract.ts'
 import type { DevServers } from './dev-servers.ts'
+import { joinPath } from './url-path.ts'
 
 export const COMMAND_TIMEOUT_MS = 120_000
 export const MIN_COMMAND_TIMEOUT_MS = 1_000
@@ -177,7 +178,7 @@ export function devServerStep(services: () => DevServerStepServices | null): Ste
       if (status.state !== 'ready' || !status.url || status.port == null) return { status: 'failed', error: status.error ?? "The dev server didn't start." }
       const config = (ctx.def.with ?? {}) as { path?: unknown }
       const path = typeof config.path === 'string' ? config.path.trim() : ''
-      const url = path ? status.url.replace(/\/$/, '') + (path.startsWith('/') ? path : `/${path}`) : status.url
+      const url = path ? joinPath(status.url, path) : status.url
       return { status: 'done', structured: { url, port: status.port }, handoff: url }
     },
   }

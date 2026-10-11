@@ -20,8 +20,6 @@ export function DevServerView(props: { api: TerminalApi; worktreeId: string; onO
     setShowLogs(!showLogs())
   }
 
-  const reason = () => status()?.error?.split('\n\n') ?? []
-
   return (
     <div class="dev-server">
       <div class="dev-server-head">
@@ -40,11 +38,11 @@ export function DevServerView(props: { api: TerminalApi; worktreeId: string; onO
         </Show>
         <Button variant="quiet" aria-pressed={showLogs()} disabled={!status()?.terminalId} onClick={toggleLogs}>logs</Button>
       </div>
-      <Show when={reason()[0]}>
+      <Show when={status()?.error}>
         {(title) => (
           <div class="dev-server-alert">
             <Alert tone="danger" title={title()}>
-              <Show when={reason().length > 1}><pre class="dev-server-tail">{reason().slice(1).join('\n\n')}</pre></Show>
+              <Show when={status()?.tail}>{(tail) => <pre class="dev-server-tail">{tail()}</pre>}</Show>
             </Alert>
           </div>
         )}

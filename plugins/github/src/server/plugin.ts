@@ -3,7 +3,7 @@ import { needsPush, type Worktree, type WorktreeFollowed } from '@gouda/protocol
 import type { ContextSection } from '@gouda/plugin-agents/server/context.ts'
 import type { LineRange } from '@gouda/plugin-editor/contract/markers.ts'
 import type { LineMarkerProvider } from '@gouda/plugin-editor/server/plugin.ts'
-import { conflict, HttpError } from '@gouda/server/http.ts'
+import { HttpError } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { AgentTool } from '@gouda/plugin-agents/server/tools.ts'
 import type { ChecksSettled, CreatePullInput, DevicePoll, PullDetail, PullFiles } from '../contract.ts'
@@ -13,9 +13,10 @@ import { BlobStore } from './blobs.ts'
 import { checkStates, settledChecks, type CheckStates } from './checks.ts'
 import { CheckWatch } from './check-watch.ts'
 import { checkoutPull } from './checkout.ts'
-import { createWorktreePull, pullBase, pullCandidate, type CreatePullDeps } from './create-pull.ts'
+import { createWorktreePull, pullBase, pullCandidate, type WorktreePullDeps } from './create-pull.ts'
 import { pullRequestSection, type ContextPull } from './context.ts'
 import { openGitHubDatabase } from './db.ts'
+import { noGitHubRepo } from './errors.ts'
 import { pullRequestRanges, type PullPatch } from './line-markers.ts'
 import { MergeSettingsCache } from './merge-settings.ts'
 import { PrMirror } from './mirror.ts'
@@ -65,7 +66,7 @@ export type GitHubPlugin = ServerPlugin & {
 type Started = {
   writes: PullWrites
   mirror: PrMirror
-  creating: CreatePullDeps
+  creating: WorktreePullDeps
   pullFor(worktree: Worktree): ContextPull | null
   markersFor(worktree: Worktree, path: string): Promise<LineRange[]>
   detailFor(worktreeId: string, options?: { force?: boolean }): Promise<WorktreePull<PullDetail> | null>
@@ -125,6 +126,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
     watchChecks: (worktreeId) => checkWatch.watch(worktreeId),
     onChecksPoll: (listener) => checkWatch.onPoll(listener),
     init(ctx) {
+      const now = options.now ?? Date.now
       const client = new GitHubClient({
         apiBase: options.apiBase ?? 'https://api.github.com',
         webBase: options.webBase ?? 'https://github.com',
@@ -133,20 +135,17 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       const db = openGitHubDatabase(ctx.dataDir)
       const accounts = new AccountStore(db, ctx.dataKey)
       const mirror = new PrMirror(db)
-      const pulls = new PullService({ client, accounts, mirror, blobs: new BlobStore(join(ctx.dataDir, 'github-blobs')), events: ctx.events, now: options.now ?? Date.now })
+      const pulls = new PullService({ client, accounts, mirror, blobs: new BlobStore(join(ctx.dataDir, 'github-blobs')), events: ctx.events, now })
       const links = new PrLinks(ctx)
       const lists = new PullLists({
         client,
         db,
         events: ctx.events,
         token: () => pulls.token(),
-        login: () => {
-          const account = accounts.account()
-          return account.connected ? account.login : null
-        },
-        now: options.now ?? Date.now,
+        login: () => accounts.login(),
+        now,
       })
-      const creating: CreatePullDeps = { ctx, client, token: () => pulls.token(), links }
+      const creating: WorktreePullDeps = { ctx, client, token: () => pulls.token(), links }
       const linked = (worktree: Worktree) => {
         const link = links.all()[worktree.id]
         const repo = ctx.projects.get(worktree.projectId).githubRepo?.toLowerCase()
@@ -200,7 +199,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         return { ...(await pulls.files(repo, link.number, { force: true })), repo, number: link.number, url: link.url }
       }
       const writes = new PullWrites(pulls, links)
-      const mergeSettings = new MergeSettingsCache(pulls, options.now ?? Date.now)
+      const mergeSettings = new MergeSettingsCache(pulls, () => accounts.login(), now)
       started = { writes, mirror, creating, pullFor, markersFor, detailFor, mirroredFor, filesFor, mergeSettings }
       const announce = () => ctx.events.publish('github:account', accounts.account())
 
@@ -231,7 +230,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
               for (const worktree of worktrees) if (previous[worktree.id]) next[worktree.id] = previous[worktree.id]!
             }
           }
-          links.replace(next, looked)
+          links.replace(next, { looked })
         } catch (error) {
           if (error instanceof GitHubUnauthorized) disconnect()
         } finally {
@@ -315,7 +314,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       app.get('/v1/github/prs', (c) => c.json(links.all()))
       app.get('/v1/projects/:id/pulls', async (c) => {
         const project = ctx.projects.get(c.req.param('id'))
-        if (!project.githubRepo) throw conflict('no_github_repo', "This project's origin isn't on GitHub.")
+        if (!project.githubRepo) throw noGitHubRepo()
         return c.json(await lists.page(project.githubRepo, ctx.worktrees.list(project.id), listQuery((name) => c.req.query(name))))
       })
       app.post('/v1/projects/:id/pulls/:number/checkout', async (c) => c.json(await checkoutPull(creating, c.req.param('id'), Number(c.req.param('number'))), 201))
@@ -324,7 +323,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         const input = (await bodyOf(c)) as CreatePullInput
         return c.json(await createWorktreePull(creating, c.req.param('id'), input))
       })
-      pullRoutes(ctx, pulls, writes, new PendingComments(db, accounts, options.now ?? Date.now))
+      pullRoutes(ctx, pulls, writes, new PendingComments(db, accounts, now))
       actionsRoutes(ctx, pulls)
       repoRoutes(ctx, pulls, mergeSettings)
     },

@@ -2,7 +2,7 @@ import type { AgentTool } from '@gouda/plugin-agents/server/tools.ts'
 import type { WorkflowRunChanged } from '@gouda/plugin-workflows/contract.ts'
 import type { WorkflowsPlugin } from '@gouda/plugin-workflows/server/plugin.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
-import type { DevServerConfigured, DevServerLogs, DevServerSettings, DevServerStatus } from '../contract.ts'
+import type { DevServerConfigured, DevServerSettings, DevServerStatus } from '../contract.ts'
 import { devServerTools } from './agent-tools.ts'
 import { DevServerStore, patchDevServerSettings } from './dev-server-store.ts'
 import { DevServers } from './dev-servers.ts'
@@ -16,6 +16,8 @@ export type TerminalPluginOptions = {
   workflows?: Pick<WorkflowsPlugin, 'register'>
   /** How long a stopping dev server gets after SIGTERM before SIGKILL, for tests. */
   stopGraceMs?: number
+  /** Replaces the check that nothing listens on a port, for tests. */
+  isFree?: (port: number) => Promise<boolean>
 }
 
 export type TerminalPlugin = ServerPlugin & {
@@ -51,7 +53,7 @@ export function terminalPlugin(options: TerminalPluginOptions = {}): TerminalPlu
       stepServices = { worktrees: ctx.worktrees, env: ctx.env }
       const store = new DevServerStore(ctx.dataDir)
       const terminals = new Terminals({ events: ctx.events, env: ctx.env, shell: options.shell })
-      const devServers = new DevServers({ terminals, store, worktrees: ctx.worktrees, events: ctx.events, graceMs: options.stopGraceMs })
+      const devServers = new DevServers({ terminals, store, worktrees: ctx.worktrees, events: ctx.events, graceMs: options.stopGraceMs, isFree: options.isFree })
       shared = terminals
       servers = devServers
       devServerServices = { devServers, events: ctx.events }
@@ -118,11 +120,6 @@ export function terminalPlugin(options: TerminalPluginOptions = {}): TerminalPlu
         const id = worktreeOf(c.req.param('id'))
         devServers.adopt(id)
         return c.json(devServers.status(id) satisfies DevServerStatus)
-      })
-      app.get('/v1/worktrees/:id/dev-server/logs', (c) => {
-        const lines = Math.floor(Number(c.req.query('lines') ?? 100))
-        const text = devServers.logs(worktreeOf(c.req.param('id')), Number.isFinite(lines) && lines > 0 ? Math.min(lines, 5000) : 100)
-        return c.json({ text } satisfies DevServerLogs)
       })
     },
   }
