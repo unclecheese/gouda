@@ -57,6 +57,29 @@ export type StubDetail = {
   commits: Array<{ commit: { oid: string; messageHeadline: string; committedDate: string | null; author: { name: string | null; user: { login: string } | null } | null } }>
   reviewThreads: StubThread[]
   checks: StubContext[]
+  /** Whether its head is in a fork. Defaults to false. */
+  isCrossRepository?: boolean
+}
+
+/** A repository's merge settings as GitHub's GraphQL API describes them. */
+export type StubRepoSettings = {
+  mergeCommitAllowed: boolean
+  squashMergeAllowed: boolean
+  rebaseMergeAllowed: boolean
+  autoMergeAllowed: boolean
+  deleteBranchOnMerge: boolean
+  viewerDefaultMergeMethod: 'MERGE' | 'SQUASH' | 'REBASE'
+  defaultBranch: string
+}
+
+const DEFAULT_REPO_SETTINGS: StubRepoSettings = {
+  mergeCommitAllowed: true,
+  squashMergeAllowed: true,
+  rebaseMergeAllowed: true,
+  autoMergeAllowed: false,
+  deleteBranchOnMerge: false,
+  viewerDefaultMergeMethod: 'MERGE',
+  defaultBranch: 'main',
 }
 
 export type StubFile = { filename: string; status: string; additions: number; deletions: number; sha: string | null; patch?: string }
@@ -134,6 +157,10 @@ export async function stubGitHub() {
     mentionable: new Map<string, string[]>(),
     /** An org's teams, by org login. An owner with none set isn't an org. */
     teams: new Map<string, Array<{ slug: string; name: string }>>(),
+    /** Merge settings by repo, over the defaults: every method allowed, merge commits by default. */
+    repoSettings: new Map<string, Partial<StubRepoSettings>>(),
+    /** Branches deleted, as `owner/repo:branch`. */
+    deletedRefs: new Set<string>(),
     jobs: new Map<number, StubJob[]>(),
     logs: new Map<number, string>(),
     pageSize: 100,
@@ -156,6 +183,7 @@ export async function stubGitHub() {
     const end = start + state.pageSize
     return { pageInfo: { endCursor: String(end), hasNextPage: end < list.length }, nodes: list.slice(start, end) }
   }
+  const repoSettings = (repo: string): StubRepoSettings => ({ ...DEFAULT_REPO_SETTINGS, ...state.repoSettings.get(repo) })
   const detailById = (id: string) => [...state.details.values()].find((d) => d.id === id)
   const threadById = (id: string) => {
     for (const detail of state.details.values()) for (const thread of detail.reviewThreads) if (thread.id === id) return thread
@@ -166,6 +194,22 @@ export async function stubGitHub() {
   const graphql = async (res: ServerResponse, raw: string) => {
     const { query, variables } = JSON.parse(raw) as { query: string; variables: Record<string, any> }
     if (state.graphqlErrors) return send(res, 200, { data: null, errors: state.graphqlErrors.map((message) => ({ message })) })
+    if (query.includes('viewerDefaultMergeMethod')) {
+      const { defaultBranch, ...settings } = repoSettings(`${variables.owner}/${variables.repo}`)
+      return send(res, 200, { data: { repository: { ...settings, defaultBranchRef: { name: defaultBranch } } } })
+    }
+    if (query.includes('isCrossRepository')) {
+      const repo = `${variables.owner}/${variables.repo}`
+      const { deleteBranchOnMerge, defaultBranch } = repoSettings(repo)
+      const detail = state.details.get(`${repo}#${variables.number}`)
+      const pullRequest = detail && {
+        merged: detail.state === 'MERGED',
+        headRefName: detail.headRefName,
+        headRef: detail.headRefName && !state.deletedRefs.has(`${repo}:${detail.headRefName}`) ? { id: `REF_${detail.headRefName}` } : null,
+        isCrossRepository: detail.isCrossRepository ?? false,
+      }
+      return send(res, 200, { data: { repository: { deleteBranchOnMerge, defaultBranchRef: { name: defaultBranch }, pullRequest: pullRequest ?? null } } })
+    }
     if (query.includes('pullRequest(number')) {
       await state.hold
       const detail = state.details.get(`${variables.owner}/${variables.repo}#${variables.number}`)
@@ -280,8 +324,23 @@ export async function stubGitHub() {
     if (rest === '/branches') return send(res, 200, (state.branches.get(repo) ?? ['main']).map((name) => ({ name, commit: { sha: 'abc123' }, protected: false })))
     if ((m = /^\/pulls\/(\d+)\/merge$/.exec(rest)) && method === 'PUT') {
       const detail = detailOf(m[1]!)
+      const { sha } = json() as { sha?: string }
+      if (detail && sha && sha !== detail.headRefOid) return send(res, 409, { message: 'Head branch was modified. Review and try the merge again.' })
       if (detail) detail.state = 'MERGED'
       return send(res, 200, { merged: true, message: 'Pull Request successfully merged' })
+    }
+    if ((m = /^\/pulls\/(\d+)\/update-branch$/.exec(rest)) && method === 'PUT') {
+      const detail = detailOf(m[1]!)
+      const { expected_head_sha: expected } = json() as { expected_head_sha?: string }
+      if (detail && expected && expected !== detail.headRefOid) return send(res, 422, { message: "expected_head_sha didn't match the current head ref." })
+      return send(res, 202, { message: 'Updating pull request branch.' })
+    }
+    if ((m = /^\/git\/refs\/heads\/(.+)$/.exec(rest)) && method === 'DELETE') {
+      const ref = `${repo}:${decodeURIComponent(m[1]!)}`
+      if (state.deletedRefs.has(ref)) return send(res, 422, { message: 'Reference does not exist' })
+      state.deletedRefs.add(ref)
+      res.writeHead(204)
+      return void res.end()
     }
     if ((m = /^\/pulls\/(\d+)$/.exec(rest))) {
       const detail = detailOf(m[1]!)

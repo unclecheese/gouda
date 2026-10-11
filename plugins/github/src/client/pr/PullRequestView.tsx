@@ -30,6 +30,8 @@ export type PullRequestViewProps = {
   onOpen(url: string): void
   onReconnect(): void
   onOpenInEditor?: OpenInEditor
+  /** Archives the pull request's worktree, offered once it has merged. */
+  onArchive?(): void
 }
 
 /** The Pull request tool: the overview and sections in a column beside the diff. */
@@ -76,7 +78,7 @@ export function PullRequestView(props: PullRequestViewProps) {
               ref={(el) => requestAnimationFrame(() => (el.scrollTop = scrollMemory.get(memory) ?? 0))}
               onScroll={(e) => scrollMemory.set(memory, e.currentTarget.scrollTop)}
             >
-              <Overview pull={pull} onReconnect={props.onReconnect} />
+              <Overview pull={pull} onReconnect={props.onReconnect} onArchive={props.onArchive} />
               <Sections pull={pull} onOpen={props.onOpen} />
             </div>
           </Show>

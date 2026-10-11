@@ -1,10 +1,14 @@
-import { createMemo, createResource, createSignal, onCleanup } from 'solid-js'
+import { createEffect, createMemo, createResource, createSignal, onCleanup } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
-import type { PendingComment, PrSynced, PullConflicts, PullDetail, PullFiles } from '../../contract.ts'
+import type { MergeMethod, MergeSettings, PendingComment, PrSynced, PullBranch, PullConflicts, PullDetail, PullFiles } from '../../contract.ts'
 import type { GitHubApi } from '../api.ts'
 import { actionFailure, reviewDecision, type ActionFailure } from './model.ts'
 
 export type PullScope = { api: GitHubApi; repo: string; number: number }
+
+const ALL_METHODS: MergeMethod[] = ['merge', 'squash', 'rebase']
+/** How often a pull whose mergeability GitHub is still working out is read again. */
+const UNKNOWN_REPOLL_MS = 3_000
 
 /** One pull request as the tool reads it: the detail, re-read on `pr-synced` and window focus, and every action's outcome. */
 export function createPull(scope: PullScope) {
@@ -63,7 +67,26 @@ export function createPull(scope: PullScope) {
     ({ base }) => api.get<PullConflicts>(path(`/conflicts?base=${encodeURIComponent(base)}`)).catch((): PullConflicts => ({ available: false, files: [] })),
   )
   const [fileRequest, setFileRequest] = createSignal<{ path: string; line?: { side: 'LEFT' | 'RIGHT'; number: number }; at: number } | null>(null)
-  const [mergeMethod, setMergeMethod] = createSignal('squash')
+  const [mergeSettings] = createResource(() => api.get<MergeSettings>(`/v1/github/repos/${repo}/merge-settings`).catch(() => null))
+  const mergeMethods = () => mergeSettings()?.methods ?? ALL_METHODS
+  const [chosenMethod, setMergeMethod] = createSignal<MergeMethod | null>(null)
+  const mergeMethod = (): MergeMethod => {
+    const chosen = chosenMethod()
+    return chosen && mergeMethods().includes(chosen) ? chosen : mergeSettings()?.defaultMethod ?? 'merge'
+  }
+
+  const open = () => detail()?.pull?.state === 'open'
+  const unknown = () => open() && (detail()?.pull?.mergeStateStatus === 'UNKNOWN' || detail()?.pull?.mergeable === 'UNKNOWN')
+  createEffect(() => {
+    if (!unknown()) return
+    const timer = setInterval(() => void load(true), UNKNOWN_REPOLL_MS)
+    onCleanup(() => clearInterval(timer))
+  })
+
+  const [branch, { refetch: reloadBranch }] = createResource(
+    () => detail()?.pull?.state === 'merged',
+    () => api.get<PullBranch>(path('/branch')).catch(() => null),
+  )
 
   /** Runs an action, re-reads the pull after it, and keeps its failure for the overview to show. */
   const run = async (name: string, work: () => Promise<unknown>): Promise<boolean> => {
@@ -124,8 +147,13 @@ export function createPull(scope: PullScope) {
     /** Asks the diff to show a file; the time makes asking twice scroll twice. */
     openFile: (file: string, line?: { side: 'LEFT' | 'RIGHT'; number: number }) => setFileRequest({ path: file, line, at: Date.now() }),
     fileRequest,
+    mergeSettings: () => mergeSettings() ?? null,
+    mergeMethods,
     mergeMethod,
     setMergeMethod,
+    /** The merged pull's head branch, once read, and whether Gouda offers to delete it. */
+    branch: () => (branch.loading ? null : branch() ?? null),
+    reloadBranch,
     post: <T,>(suffix: string, body?: unknown) => api.post<T>(path(suffix), body),
     del: <T,>(suffix: string) => api.del<T>(path(suffix)),
     api,

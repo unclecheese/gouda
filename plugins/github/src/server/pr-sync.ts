@@ -75,6 +75,12 @@ export class PrLinks {
     this.replace({ ...this.#pulls, [worktreeId]: pr })
   }
 
+  /** Moves every link to `repo`'s pull `number` to the state a write left it in, without waiting for the next sync. */
+  setState(repo: string, number: number, state: PullRequest['state']): void {
+    const moved = Object.entries(this.#pulls).filter(([, pr]) => pr.number === number && pr.baseRepo.toLowerCase() === repo && pr.state !== state)
+    if (moved.length) this.replace({ ...this.#pulls, ...Object.fromEntries(moved.map(([worktreeId, pr]) => [worktreeId, { ...pr, state }])) })
+  }
+
   replace(found: Record<string, RepoPull>): void {
     const opened: PrLinked[] = []
     for (const project of this.#ctx.projects.list()) {

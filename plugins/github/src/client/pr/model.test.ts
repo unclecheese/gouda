@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PullDetail, Thread } from '../../contract.ts'
-import { splitJobLog, stripTimestamps, actionFailure, checksState, checksSummary, checkStatusWord, conversationEntries, hasRenderableBody, reviewAction, reviewDecision } from './model.ts'
+import { splitJobLog, stripTimestamps, actionFailure, checksState, checksSummary, checkStatusWord, conversationEntries, hasRenderableBody, mergeReason, reviewAction, reviewDecision } from './model.ts'
 
 const baseDetail = (overrides: Partial<PullDetail> = {}): PullDetail => ({
   pull: null, labels: [], reviews: [], requestedReviewers: [], requestedTeams: [], comments: [], commits: [], checks: [], threads: [], ...overrides,
@@ -64,7 +64,8 @@ describe('a failed action', () => {
   const coded = (code: string, message = code) => Object.assign(new Error(message), { code })
 
   it('reads as a sentence for each code, and keeps the code', () => {
-    expect(actionFailure(coded('merge_failed'))).toEqual({ text: "GitHub wouldn't merge this pull request. Check its reviews and checks.", code: 'merge_failed' })
+    expect(actionFailure(coded('head_moved'))).toEqual({ text: 'New commits arrived since you looked. Review them, then merge.', code: 'head_moved' })
+    expect(actionFailure(coded('not_mergeable')).text).toBe("GitHub won't merge this pull request yet. Check its reviews and checks.")
     expect(actionFailure(coded('reauth')).text).toBe("GitHub turned down Gouda's sign-in. Reconnect GitHub.")
     expect(actionFailure(coded('rate_limited')).text).toBe('GitHub is limiting requests. Try again in a minute.')
     expect(actionFailure(coded('head_sha_unknown')).text).toContain("hasn't finished loading")
@@ -73,7 +74,7 @@ describe('a failed action', () => {
   })
 
   it("keeps GitHub's own words", () => {
-    expect(actionFailure(coded('merge_failed', 'Head branch was modified.')).text).toBe('Head branch was modified.')
+    expect(actionFailure(coded('not_mergeable', 'At least 1 approving review is required.')).text).toBe('At least 1 approving review is required.')
     expect(actionFailure(new Error('409')).text).toBe("GitHub didn't accept that. Try again.")
   })
 })
@@ -131,5 +132,23 @@ describe('splitJobLog', () => {
     const { byStep, full } = splitJobLog(log, [{ number: 1 }, { number: 2 }])
     expect(byStep.size).toBe(0)
     expect(full).toContain('##[group]only one')
+  })
+})
+
+describe("a pull's merge state", () => {
+  it('gives each state that holds a merge back a reason', () => {
+    expect(mergeReason('BLOCKED', 'main')).toEqual({ tone: 'warn', text: "Required reviews or checks haven't passed." })
+    expect(mergeReason('BEHIND', 'main')).toEqual({ tone: 'warn', text: 'This branch is behind main. Update it before merging.' })
+    expect(mergeReason('DIRTY', 'main')).toEqual({ tone: 'danger', text: 'This branch has conflicts to resolve before it can merge.' })
+    expect(mergeReason('DRAFT', 'main')).toEqual({ tone: 'neutral', text: "Drafts can't merge. Mark it ready for review first." })
+    expect(mergeReason('UNKNOWN', 'main')).toEqual({ tone: 'neutral', text: 'GitHub is still working out whether this can merge.' })
+  })
+
+  it('warns about optional checks failing, and says nothing when clean', () => {
+    expect(mergeReason('UNSTABLE', 'main')).toEqual({ tone: 'warn', text: "Some checks are failing, but they aren't required. It can still merge." })
+    expect(mergeReason('CLEAN', 'main')).toBeNull()
+    expect(mergeReason('HAS_HOOKS', 'main')).toBeNull()
+    expect(mergeReason(null, null)).toBeNull()
+    expect(mergeReason('BEHIND', null)?.text).toBe('This branch is behind its base. Update it before merging.')
   })
 })
