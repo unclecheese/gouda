@@ -186,6 +186,27 @@ test('a scheduled worktree is cut from origin’s default branch, fetched first,
   expect(git(t.worktree.path, 'log', '-1', '--format=%s', made.branch)).toBe('theirs')
 })
 
+test('a scheduled worktree is cut from the base remote’s default branch, not a stale fork’s', async () => {
+  const t = await setup()
+  const [origin, upstream] = [tempFolder('gouda-origin-'), tempFolder('gouda-upstream-')]
+  for (const bare of [origin, upstream]) git(bare, 'init', '-q', '--bare', '-b', 'main')
+  git(t.worktree.path, 'remote', 'add', 'origin', origin)
+  git(t.worktree.path, 'remote', 'add', 'upstream', upstream)
+  git(t.worktree.path, 'push', '-q', 'origin', 'main')
+  git(t.worktree.path, 'push', '-q', 'upstream', 'main')
+  const theirs = join(tempFolder('gouda-clone-'), 'clone')
+  git(upstream, 'clone', '-q', upstream, theirs)
+  git(theirs, '-c', 'user.email=them@example.com', '-c', 'user.name=Them', 'commit', '-q', '--allow-empty', '-m', 'upstream')
+  git(theirs, 'push', '-q', 'origin', 'main')
+  expect((await t.svc.patch(`/v1/projects/${t.worktree.projectId}`, { baseRemote: 'upstream' })).status).toBe(200)
+  await t.switch(true)
+
+  const [run] = await t.at(MONDAY_8AM + HOUR, 1)
+  const made = (await t.worktrees()).find((worktree) => worktree.id === run!.worktreeId)!
+  expect(made).toMatchObject({ origin: { base: 'upstream/main' } })
+  expect(git(t.worktree.path, 'log', '-1', '--format=%s', made.branch)).toBe('upstream')
+})
+
 test('each slot runs at most once, across a restart on the same data', async () => {
   const first = await setup()
   await first.switch(true)

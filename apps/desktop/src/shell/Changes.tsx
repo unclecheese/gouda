@@ -22,6 +22,7 @@ export function Changes() {
               projectId={project().id}
               git={app.data.git[worktree().id]}
               defaultBranch={project().defaultBranch}
+              baseRemote={project().baseRemote}
               branchActions={
                 <Show when={app.canCreatePull(worktree().id)}>
                   <Button icon="pr" onClick={() => app.setUi('createPullWorktreeId', worktree().id)}>Create pull request…</Button>

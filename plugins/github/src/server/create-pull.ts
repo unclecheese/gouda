@@ -11,9 +11,9 @@ import { discoveredPull, publicPull, type PrLinks } from './pr-sync.ts'
 
 const MAX_COMMITS = 100
 
-/** The commits on HEAD that `base` doesn't have, oldest first, read against origin's copy of it when there is one. */
-async function commitsNotOn(git: Git, cwd: string, base: string): Promise<CandidateCommit[]> {
-  const ref = await git.baseRef(cwd, base)
+/** The commits on HEAD that `base` doesn't have, oldest first, read against the base remote's copy of it when there is one. */
+async function commitsNotOn(git: Git, cwd: string, base: string, remote: string): Promise<CandidateCommit[]> {
+  const ref = await git.baseRef(cwd, base, remote)
   if (!ref) return []
   const out = await git.run(cwd, ['log', `--max-count=${MAX_COMMITS}`, '--format=%H%x1f%s%x1f%b%x1e', `${ref}..HEAD`])
   return out.split('\x1e').map((record) => record.trim()).filter(Boolean).reverse().map((record) => {
@@ -38,7 +38,7 @@ export async function pullCandidate(ctx: ServiceContext, worktreeId: string, bas
     head: status.branch,
     base: into,
     needsPush: needsPush(status),
-    commits: status.branch ? await commitsNotOn(ctx.git, worktree.path, into) : [],
+    commits: status.branch ? await commitsNotOn(ctx.git, worktree.path, into, ctx.projects.get(worktree.projectId).baseRemote) : [],
   }
 }
 

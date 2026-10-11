@@ -10,12 +10,24 @@ export type Project = {
   iconPath: string | null
   /** Whether the icon sits on the project colour, for transparent icons that disappear on the dark rail. */
   iconBackground: boolean
+  /** The GitHub repo of the base remote, re-read whenever the base remote or the remotes change. */
   githubRepo: string | null
+  /** The remote pull requests are opened and listed on, and the default branch comes from. */
+  baseRemote: string
   defaultBranch: string
   postCreateCommand: string | null
   order: number
   createdAt: number
 }
+
+/** A remote of a project's repo, read live from git config, its URL's credentials masked. */
+export type ProjectRemote = { name: string; url: string; githubRepo: string | null }
+
+/** `GET /v1/projects/:id/remotes`: the project's remotes, and which is its base remote. */
+export type ProjectRemotes = { base: string; remotes: ProjectRemote[] }
+
+/** `git:remotes`, when a project's remotes change. Every worktree in it shares them. */
+export type RemotesChanged = { projectId: string }
 
 export type ProvisioningState = { status: 'running' | 'failed'; log: string; error?: string }
 

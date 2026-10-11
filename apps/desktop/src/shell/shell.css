@@ -208,6 +208,13 @@
 .project-look { display: flex; align-items: center; gap: 14px; }
 .project-look .g-segmented { flex: 1; }
 .swatches { display: flex; flex-wrap: wrap; gap: 8px; }
+.project-remotes { display: flex; flex-direction: column; gap: 8px; }
+.project-remote { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+.project-remote-name { font-weight: 600; }
+.project-remote-url { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.project-remote-actions { display: flex; gap: 4px; }
+.project-remote-add { display: flex; gap: 6px; }
+.project-remote-add .g-input:nth-child(2) { flex: 1; }
 .swatch { width: 22px; height: 22px; border-radius: 6px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25); transition: box-shadow var(--ease); }
 .swatch.none { background: linear-gradient(135deg, transparent 45%, var(--bad) 45%, var(--bad) 55%, transparent 55%), var(--surface-high); }
 .swatch[data-active] { box-shadow: 0 0 0 2px var(--surface-low), 0 0 0 3px var(--ink); }

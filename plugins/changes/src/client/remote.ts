@@ -24,7 +24,8 @@ export type RemoteAction = {
 /** The chevron menu's actions, in order. */
 export const REMOTE_MENU: Array<RemoteActionId | 'separator'> = ['fetch', 'pull', 'pull-rebase', 'rebase', 'push', 'separator', 'force-push']
 
-export function remoteActions(git: GitStatus, defaultBranch: string): Record<RemoteActionId, RemoteAction> {
+/** `baseRemote` is the remote Rebase on <default> fetches and rebases onto the copy of. */
+export function remoteActions(git: GitStatus, defaultBranch: string, baseRemote = 'origin'): Record<RemoteActionId, RemoteAction> {
   const branch = git.branch ?? 'HEAD'
   const push = `git push --set-upstream origin HEAD:${branch}`
   const unpushed = git.upstream ? null : 'origin has no copy of this branch yet.'
@@ -57,7 +58,7 @@ export function remoteActions(git: GitStatus, defaultBranch: string): Record<Rem
       running: 'Rebasing…',
       icon: 'git-branch',
       route: 'rebase',
-      command: `git fetch origin && git rebase origin/${defaultBranch}`,
+      command: `git fetch ${baseRemote} && git rebase ${baseRemote}/${defaultBranch}`,
       blocked: dirty,
     },
     push: {
