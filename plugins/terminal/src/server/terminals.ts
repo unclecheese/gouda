@@ -9,7 +9,21 @@ import { pty } from './pty.ts'
 
 const SCROLLBACK_BYTES = 512 * 1024
 
-type Live = { terminal: Terminal; listed: boolean; proc: IPty | null; scrollback: Buffer[]; size: number; clients: Set<WebSocket>; exitCode: number | null }
+type Live = {
+  terminal: Terminal
+  listed: boolean
+  proc: IPty | null
+  /** The process group's id, kept after the shell exits for whatever it left running. */
+  pid: number
+  scrollback: Buffer[]
+  size: number
+  clients: Set<WebSocket>
+  watchers: Set<TerminalWatcher>
+  exitCode: number | null
+}
+
+/** What a plugin running its own terminal hears: its output as it arrives, and its exit. */
+export type TerminalWatcher = { data?(text: string): void; exit?(code: number): void }
 
 export class Terminals {
   readonly #live = new Map<string, Live>()
@@ -34,9 +48,13 @@ export class Terminals {
   /**
    * A login shell, or with `command`, a login shell running just that command, with `args` as its
    * positional parameters (`$1` onwards). An unlisted terminal is left out of `list`, for plugins that
-   * show it themselves.
+   * show it themselves. `env` joins the scrubbed environment.
    */
-  create(worktreeId: string, cwd: string, options: { cols?: number; rows?: number; command?: string; args?: string[]; title?: string; unlisted?: boolean }): Terminal {
+  create(
+    worktreeId: string,
+    cwd: string,
+    options: { cols?: number; rows?: number; command?: string; args?: string[]; title?: string; unlisted?: boolean; env?: Record<string, string> },
+  ): Terminal {
     const name = basename(this.#shell)
     const terminal: Terminal = { id: randomUUID(), worktreeId, title: options.title || name, exited: false, createdAt: Date.now() }
     const args = options.command ? ['-l', '-c', options.command, ...(options.args?.length ? [name, ...options.args] : [])] : ['-l']
@@ -45,9 +63,9 @@ export class Terminals {
       cols: clamp(options.cols, 80),
       rows: clamp(options.rows, 24),
       cwd,
-      env: { ...this.#env, TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'Gouda' },
+      env: { ...this.#env, ...options.env, TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'Gouda' },
     })
-    const live: Live = { terminal, listed: !options.unlisted, proc, scrollback: [], size: 0, clients: new Set(), exitCode: null }
+    const live: Live = { terminal, listed: !options.unlisted, proc, pid: proc.pid, scrollback: [], size: 0, clients: new Set(), watchers: new Set(), exitCode: null }
     this.#live.set(terminal.id, live)
     proc.onData((data) => {
       const chunk = Buffer.from(data)
@@ -55,12 +73,14 @@ export class Terminals {
       live.size += chunk.length
       while (live.size > SCROLLBACK_BYTES && live.scrollback.length > 1) live.size -= live.scrollback.shift()!.length
       for (const ws of live.clients) if (ws.readyState === ws.OPEN) ws.send(chunk, { binary: true })
+      for (const watcher of live.watchers) watcher.data?.(data)
     })
     proc.onExit(({ exitCode }) => {
       live.proc = null
       live.exitCode = exitCode
       live.terminal = { ...live.terminal, exited: true }
       this.#notify(live, { type: 'exit', code: exitCode })
+      for (const watcher of live.watchers) watcher.exit?.(exitCode)
       this.#changed(worktreeId)
     })
     this.#changed(worktreeId)
@@ -85,6 +105,48 @@ export class Terminals {
       if (message.type === 'input' && typeof message.data === 'string') live.proc?.write(message.data)
       else if (message.type === 'resize') this.resize(id, message.cols, message.rows)
     })
+  }
+
+  /** Listens to the terminal's output and exit until the returned function is called. */
+  watch(id: string, watcher: TerminalWatcher): () => void {
+    const live = this.#live.get(id)
+    if (!live) return () => {}
+    live.watchers.add(watcher)
+    return () => live.watchers.delete(watcher)
+  }
+
+  /** Everything still in the terminal's scrollback, or null when there's no such terminal. */
+  output(id: string): string | null {
+    const live = this.#live.get(id)
+    return live ? Buffer.concat(live.scrollback).toString() : null
+  }
+
+  /**
+   * Stops the terminal's whole process group, so what its command started goes too: SIGTERM, then SIGKILL for
+   * whatever is still there after `graceMs`. The terminal stays, exited, with its scrollback, until it's closed.
+   */
+  async terminate(id: string, graceMs: number): Promise<void> {
+    const pid = this.#live.get(id)?.pid
+    if (pid != null) {
+      // node-pty starts each terminal in its own session, so its pid is also its process group's id.
+      const signal = (name: NodeJS.Signals | 0) => {
+        try {
+          process.kill(-pid, name)
+          return true
+        } catch {
+          return false
+        }
+      }
+      const gone = async (ms: number) => {
+        const deadline = Date.now() + ms
+        while (signal(0)) {
+          if (Date.now() >= deadline) return false
+          await new Promise((r) => setTimeout(r, 50))
+        }
+        return true
+      }
+      if (signal('SIGTERM') && !(await gone(graceMs)) && signal('SIGKILL')) await gone(1_000)
+    }
   }
 
   resize(id: string, cols: number, rows: number): void {
@@ -120,6 +182,7 @@ export class Terminals {
     }
     for (const ws of live.clients) ws.close(1000)
     live.clients.clear()
+    live.watchers.clear()
   }
 
   #notify(live: Live, notice: TerminalNotice): void {
