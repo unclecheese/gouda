@@ -37,6 +37,7 @@ const MIGRATIONS = [
   ALTER TABLE sessions ADD COLUMN cost_seen REAL NOT NULL DEFAULT 0;`,
   `ALTER TABLE sessions ADD COLUMN context_used INTEGER;
   ALTER TABLE sessions ADD COLUMN context_size INTEGER;`,
+  `CREATE TABLE images (id TEXT NOT NULL, worktree_id TEXT NOT NULL, mime_type TEXT NOT NULL, PRIMARY KEY (id, worktree_id));`,
 ]
 
 /** How a session starts: fresh, picked up from a Claude Code session started elsewhere, or for a workflow step. */

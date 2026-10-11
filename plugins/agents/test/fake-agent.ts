@@ -21,8 +21,9 @@
 //   costs <n>        reports the session's running cost <n> times in the turn, a cent and a thousand tokens of context more each time
 //   mcp:<tool> <json> calls <tool> on the session's `gouda` MCP server with <json> as its input, as a real MCP
 //                    client over HTTP with the token it was given, and reports the call as a tool row the way
-//                    Claude's adapter does. A tool the session's `allowedTools` leaves out asks permission first,
-//                    and "Always Allow" lets it through unasked for the rest of the session
+//                    Claude's adapter does, with the result's text and images as its content. A tool the session's
+//                    `allowedTools` leaves out asks permission first, and "Always Allow" lets it through unasked for
+//                    the rest of the session
 //
 // FAKE_AGENT_PERMISSIONS stands in for the permission mode in the user's Claude settings: `auto` runs every tool
 // unasked, and `ask` asks before every one of Gouda's tools, `allowedTools` or not.
@@ -328,8 +329,11 @@ class FakeAgent implements acp.Agent {
     const args = input.trim() ? JSON.parse(input) : {}
     const name = `mcp__gouda__${tool}`
     await this.#update(sessionId, { sessionUpdate: 'tool_call', toolCallId, title: name, kind: 'other', status: 'pending', rawInput: args })
-    const report = (status: 'completed' | 'failed', text: string) =>
-      this.#update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId, status, content: [{ type: 'content', content: { type: 'text', text } }] })
+    const report = (status: 'completed' | 'failed', text: string, images: (acp.ImageContent & { type: 'image' })[] = []) =>
+      this.#update(sessionId, {
+        sessionUpdate: 'tool_call_update', toolCallId, status,
+        content: [{ type: 'content', content: { type: 'text', text } }, ...images.map((image) => ({ type: 'content' as const, content: image }))],
+      })
     const server = this.#mcpServers.get(sessionId)?.find((s) => s.name === 'gouda')
     if (!server || !('url' in server) || !('headers' in server)) return report('failed', 'No gouda MCP server.')
     if (!this.#mayCall(sessionId, name)) {
@@ -352,8 +356,10 @@ class FakeAgent implements acp.Agent {
     try {
       await client.connect(new StreamableHTTPClientTransport(new URL(server.url), { requestInit: { headers } }))
       const result = await client.callTool({ name: tool, arguments: args })
-      const text = (result.content as { type: string; text?: string }[]).map((c) => c.text ?? '').join('\n')
-      await report(result.isError ? 'failed' : 'completed', text)
+      const content = result.content as { type: string; text?: string; data?: string; mimeType?: string }[]
+      const text = content.flatMap((c) => (c.type === 'text' ? [c.text ?? ''] : [])).join('\n')
+      const images = content.flatMap((c) => (c.type === 'image' ? [{ type: 'image' as const, data: c.data!, mimeType: c.mimeType! }] : []))
+      await report(result.isError ? 'failed' : 'completed', text, images)
     } catch (error) {
       await report('failed', error instanceof Error ? error.message : String(error))
     } finally {

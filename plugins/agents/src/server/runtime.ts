@@ -3,9 +3,10 @@ import { roundCost, type Session, type SessionState, type Usage } from '@gouda/p
 import type { EventBus } from '@gouda/server/events.ts'
 import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
 import type { PlanLimit } from '../contract/limits.ts'
-import type { AgentCommand, AgentEvent, AgentEventRecord, AgentToolCall } from '../contract/events.ts'
+import type { AgentCommand, AgentEvent, AgentEventRecord, AgentToolCall, AgentToolImage } from '../contract/events.ts'
 import { addUsage, NO_USAGE, type TurnRequest, type TurnResult, type TurnStatus } from '../contract/turns.ts'
 import { startAcpSession, type DriverSession } from './acp-session.ts'
+import type { ImageBlock } from './attachments.ts'
 import type { AcpLaunch } from './harness.ts'
 import { HarnessUnavailable } from './harness.ts'
 import type { ToolAccess } from './mcp.ts'
@@ -61,6 +62,8 @@ export type RuntimeDeps = {
   labelTool?(tool: AgentToolCall): AgentToolCall
   /** How a permission request reads, for calls to Gouda's own tools. */
   askTool?(title: string, rawInput: unknown, caller: AgentToolCaller): AgentToolAsk | null
+  /** Keeps an image a tool call in the worktree showed, out of the transcript. */
+  saveImage?(worktreeId: string, image: ImageBlock): AgentToolImage | null
 }
 
 const REFUSED = "Claude declined this request. Rephrase the step's prompt."
@@ -483,6 +486,7 @@ export class AgentRuntime {
           mcpServers: access?.mcpServers,
           allowedTools: access?.allowedTools,
           askTool: (title, rawInput) => this.#deps.askTool?.(title, rawInput, caller) ?? null,
+          saveImage: (image) => this.#deps.saveImage?.(session.worktreeId, image) ?? null,
           replay: session.acpSessionId != null && this.#deps.store.events(sessionId).length === 0,
           onEvent: (event) => this.#onEvent(sessionId, event),
           onClosed: (error) => {

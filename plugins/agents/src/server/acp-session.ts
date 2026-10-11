@@ -7,7 +7,7 @@ import { Readable, Writable } from 'node:stream'
 import { scrubbedEnv } from '@gouda/server/child-env.ts'
 import type { AgentEvent } from '../contract/events.ts'
 import type { AcpLaunch } from './harness.ts'
-import { acpElicitationResponse, normalizeAcpElicitation, normalizeAcpPermission, normalizeAcpUpdate, type AskTool } from './normalizer.ts'
+import { acpElicitationResponse, normalizeAcpElicitation, normalizeAcpPermission, normalizeAcpUpdate, type AskTool, type SaveImage } from './normalizer.ts'
 
 // "The session this row points at is gone": resource-not-found from session/load, or invalid params
 // from an agent that never stored it. Either one falls back to a fresh session.
@@ -33,6 +33,8 @@ export type DriverOptions = {
   allowedTools?: string[]
   /** How a permission request for one of Gouda's own tools reads. */
   askTool?: AskTool
+  /** Where a tool call's images go, so its event carries only their ids. Absent drops them. */
+  saveImage?: SaveImage
   onEvent(event: AgentEvent): void | Promise<void>
   /** The child went away without being asked to. */
   onClosed(error?: Error): void
@@ -110,7 +112,7 @@ export async function startAcpSession(launch: AcpLaunch, options: DriverOptions)
     },
     async sessionUpdate(params) {
       if (replaying) return
-      for (const event of normalizeAcpUpdate(params.update)) await options.onEvent(event)
+      for (const event of normalizeAcpUpdate(params.update, options.saveImage)) await options.onEvent(event)
     },
   }
   // Claude Code's AskUserQuestion arrives as a form elicitation. Older SDKs name the hook unstable_.
