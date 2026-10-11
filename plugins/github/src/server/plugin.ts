@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { needsPush, type Worktree } from '@gouda/protocol/domain.ts'
+import { needsPush, type Worktree, type WorktreeFollowed } from '@gouda/protocol/domain.ts'
 import type { ContextSection } from '@gouda/plugin-agents/server/context.ts'
 import type { LineRange } from '@gouda/plugin-editor/contract/markers.ts'
 import type { LineMarkerProvider } from '@gouda/plugin-editor/server/plugin.ts'
@@ -192,17 +192,19 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
           await client.user(token)
           const projects = ctx.projects.list().filter((p) => p.githubRepo)
           const next: Record<string, RepoPull> = {}
+          const looked = new Map<string, string>()
           for (const project of projects) {
             const worktrees = ctx.worktrees.list(project.id)
             try {
               Object.assign(next, linkPulls(worktrees, await client.pulls(token, project.githubRepo!), project.githubRepo!))
+              for (const worktree of worktrees) looked.set(worktree.id, worktree.branch)
             } catch (error) {
               if (error instanceof GitHubUnauthorized) throw error
               const previous = links.pulls()
               for (const worktree of worktrees) if (previous[worktree.id]) next[worktree.id] = previous[worktree.id]!
             }
           }
-          links.replace(next)
+          links.replace(next, looked)
         } catch (error) {
           if (error instanceof GitHubUnauthorized) disconnect()
         } finally {
@@ -226,6 +228,10 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       const sessionWorktrees = new Map<string, string>()
       const offWorktrees = ctx.events.subscribe((channel, payload) => {
         if (channel === 'projects:changed' || channel === 'worktrees:changed') scheduleRelink()
+        if (channel === 'worktrees:followed') {
+          const { worktreeId, branch } = payload as WorktreeFollowed
+          links.followed(worktreeId, branch)
+        }
         if (channel === 'agents:session') {
           const session = payload as { id: string; worktreeId: string }
           sessionWorktrees.set(session.id, session.worktreeId)

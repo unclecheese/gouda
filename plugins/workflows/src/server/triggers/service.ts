@@ -15,8 +15,10 @@ export type TriggerEvent = { on: WorkflowTriggerOn; worktreeId: string; subject:
 
 /** The bus events triggers listen for. Each reads its payload, with the worktree it names, as the trigger event it is, or null when it isn't one. */
 const SOURCES: Record<string, (payload: never, worktree: Worktree) => TriggerEvent | null> = {
-  'github:pr-linked': ({ worktreeId, pr }: PrLinked) =>
-    ({ on: 'pr-opened', worktreeId, subject: String(pr.number), cause: `PR #${pr.number} opened`, event: { pr } }),
+  // A pull request a branch switch or a checkout brings was opened before, not just now.
+  'github:pr-linked': ({ worktreeId, pr, via }: PrLinked) => via === 'opened' || via === 'found'
+    ? { on: 'pr-opened', worktreeId, subject: String(pr.number), cause: `PR #${pr.number} opened`, event: { pr } }
+    : null,
   'github:checks-settled': ({ worktreeId, pr, headSha, state, failing }: ChecksSettled) =>
     state === 'red' ? { on: 'checks-failed', worktreeId, subject: headSha, cause: `checks failed on #${pr.number}`, event: { pr, failing } } : null,
   // A worktree a workflow made is left alone, so fan-out can't set off more workflows.
