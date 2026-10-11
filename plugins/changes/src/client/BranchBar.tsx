@@ -234,7 +234,7 @@ export function BranchBar(props: BranchSwitching & {
         {(held) => (
           <div class="changes-busy" role="alertdialog" aria-label="Stash and switch?">
             <span class="changes-busy-text">{held().message}</span>
-            <Button variant="filled" icon="archive" onClick={() => void switchTo(held().choice, { stash: true, force: held().force })}>Stash and switch</Button>
+            <Button variant="filled" icon="archive" onClick={() => void switchTo(held().choice, { stash: true, force: held().force })}>stash and switch</Button>
             <Button variant="quiet" onClick={() => setDirty(null)}>Cancel</Button>
           </div>
         )}

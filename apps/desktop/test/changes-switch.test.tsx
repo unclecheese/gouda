@@ -119,7 +119,7 @@ test('Create branch starts one from here, or from the base picked, named from th
   expect(name.value).toBe('new-thing')
   await waitFor(() => expect(within(picker).getByRole('option', { name: 'From origin/theirs' })).toBeTruthy())
   fireEvent.change(within(picker).getByRole('combobox', { name: 'Start from' }), { target: { value: 'older' } })
-  fireEvent.click(within(picker).getByRole('button', { name: 'Create and switch' }))
+  fireEvent.click(within(picker).getByRole('button', { name: 'create and switch' }))
   await waitFor(() => expect(switches(calls)).toEqual([{ branch: 'new-thing', create: { base: 'older' } }]))
 
   picker = await openPicker()
@@ -142,7 +142,7 @@ test('changes the switch would overwrite offer Stash and switch, which stashes a
   expect(prompt.textContent).toContain('Switching would overwrite uncommitted changes.')
   expect(switched).toEqual([])
 
-  fireEvent.click(within(prompt).getByRole('button', { name: 'Stash and switch' }))
+  fireEvent.click(within(prompt).getByRole('button', { name: 'stash and switch' }))
   await waitFor(() => expect(switched).toEqual([['older', 'abc123']]))
   expect(switches(calls)).toEqual([{ branch: 'older' }, { branch: 'older', stash: true }])
   expect(screen.queryByRole('alertdialog', { name: 'Stash and switch?' })).toBeNull()
@@ -166,7 +166,7 @@ test('a switch while Claude works asks first, and a forced one keeps its force t
   const held = await screen.findByRole('alertdialog', { name: 'Switch anyway?' })
   expect(held.textContent).toContain('Claude is working in this worktree.')
   fireEvent.click(within(held).getByRole('button', { name: 'Switch anyway' }))
-  fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Stash and switch?' })).getByRole('button', { name: 'Stash and switch' }))
+  fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Stash and switch?' })).getByRole('button', { name: 'stash and switch' }))
   await waitFor(() => expect(switched).toEqual([['older', 'abc123']]))
   expect(switches(calls)).toEqual([{ branch: 'older' }, { branch: 'older', force: true }, { branch: 'older', stash: true, force: true }])
 })

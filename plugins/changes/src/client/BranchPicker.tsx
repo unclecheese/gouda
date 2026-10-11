@@ -161,7 +161,7 @@ function CreateBranch(props: { name: string; bases: string[]; onCreate(choice: B
       </select>
       <div class="changes-branch-create-actions">
         <Button variant="quiet" onClick={() => props.onCancel()}>Cancel</Button>
-        <Button variant="filled" type="submit" disabled={!name().trim()}>Create and switch</Button>
+        <Button variant="filled" type="submit" disabled={!name().trim()}>create and switch</Button>
       </div>
     </form>
   )
