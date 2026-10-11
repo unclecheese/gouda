@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 import type { GitStatus } from '@gouda/protocol/domain.ts'
 import { primaryRemote, remoteActions } from './remote.ts'
 
-const git = (status: Partial<GitStatus>): GitStatus => ({ branch: 'feature', dirty: false, modified: 0, untracked: 0, ahead: 0, behind: 0, upstream: 'origin/feature', operation: null, conflicted: 0, ...status })
+const git = (status: Partial<GitStatus>): GitStatus => ({ branch: 'feature', head: 'c0ffee1', dirty: false, modified: 0, untracked: 0, ahead: 0, behind: 0, upstream: 'origin/feature', operation: null, conflicted: 0, ...status })
 
 test('the main action is the obvious next step, with behind beating ahead', () => {
   expect(primaryRemote(git({ upstream: null, ahead: 0 }))).toBe('publish')

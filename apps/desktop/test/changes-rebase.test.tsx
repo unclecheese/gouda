@@ -13,7 +13,7 @@ afterEach(cleanup)
 
 const base = '/v1/worktrees/w1/changes'
 
-const clean: GitStatus = { branch: 'feature', dirty: false, modified: 0, untracked: 0, ahead: 0, behind: 0, upstream: 'origin/feature', operation: null, conflicted: 0 }
+const clean: GitStatus = { branch: 'feature', head: 'c0ffee1', dirty: false, modified: 0, untracked: 0, ahead: 0, behind: 0, upstream: 'origin/feature', operation: null, conflicted: 0 }
 const rebasing: Partial<GitStatus> = { operation: 'rebase', conflicted: 1, modified: 1, dirty: true }
 const conflictedFile = { path: 'src/a.txt', staged: null, unstaged: 'conflicted', additions: 0, deletions: 0 }
 

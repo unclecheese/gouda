@@ -90,6 +90,8 @@ export const operationInProgress = (operation: GitOperation): string => `A ${ope
 export type GitStatus = {
   /** The branch checked out, or the one being rebased while a rebase is in progress. */
   branch: string | null
+  /** The commit HEAD points at, or null before the first commit. */
+  head: string | null
   dirty: boolean
   modified: number
   untracked: number
