@@ -33,7 +33,6 @@ function mount(sessions: Session[]) {
     '/v1/git/status': {},
     '/v1/github/prs': {},
     '/v1/sessions': sessions,
-    '/v1/sessions/running': { count: 0 },
   })
   render(() => (
     <StaticServiceProvider client={fake.api}>

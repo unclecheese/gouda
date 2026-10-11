@@ -236,7 +236,7 @@ test("the Changes tool follows the worktree's git status and confirms a push", a
   localStorage.setItem('gouda.ui', JSON.stringify({ tool: 'changes' }))
   const fake = fakeApi({
     '/v1/projects': [project], '/v1/worktrees': [worktree], '/v1/git/status': { w1: { ...clean, upstream: null } }, '/v1/github/prs': {},
-    '/v1/sessions': [], '/v1/sessions/running': { count: 0 },
+    '/v1/sessions': [],
     [base]: { files: [] },
     [`POST ${base}/push`]: { status: clean },
   })

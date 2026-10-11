@@ -32,7 +32,7 @@ const worktree: Worktree = {
 function mount() {
   const fake = fakeApi({
     '/v1/projects': [project], '/v1/worktrees': [worktree], '/v1/git/status': {}, '/v1/github/prs': {},
-    '/v1/sessions': [], '/v1/sessions/running': { count: 0 }, '/v1/worktrees/w1/notes': [], '/v1/projects/p1/notes': [], '/v1/notes': [],
+    '/v1/sessions': [], '/v1/worktrees/w1/notes': [], '/v1/projects/p1/notes': [], '/v1/notes': [],
   })
   render(() => <StaticServiceProvider client={fake.api}><App /></StaticServiceProvider>)
   return fake

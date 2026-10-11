@@ -1,3 +1,4 @@
+import { startedByPerson } from '@gouda/protocol/domain.ts'
 import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import { sentSections, type ContextSent } from '../contract/context.ts'
@@ -48,7 +49,7 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
     stopRunSessions: async (runId) => ready().stopRunSessions(runId),
     busy: (worktreeId) => {
       const working = started?.list(worktreeId).filter((s) => s.state === 'running' || s.state === 'needs_input') ?? []
-      if (working.some((s) => !s.origin)) return 'Claude is working in this worktree.'
+      if (working.some(startedByPerson)) return 'Claude is working in this worktree.'
       return working.length ? 'A workflow step’s Claude is working in this worktree.' : null
     },
     init(ctx) {
@@ -72,7 +73,7 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
       })
       started = runtime
       // A workflow step's session goes unlisted: its run is listed instead.
-      ctx.onQuitConcerns(() => ({ sessions: runtime.list().filter((s) => (s.state === 'running' || s.state === 'needs_input') && !s.origin).map((s) => s.title) }))
+      ctx.onQuitConcerns(() => ({ sessions: runtime.list().filter((s) => (s.state === 'running' || s.state === 'needs_input') && startedByPerson(s)).map((s) => s.title) }))
       ctx.keepAwakeWhile(() => runtime.list().some((s) => s.state === 'running'), ['agents:session', 'agents:sessions-changed'])
       ctx.onArchive((worktree) => runtime.stopWorktree(worktree.id))
       ctx.onDelete((worktree) => runtime.deleteWorktree(worktree.id))
@@ -111,7 +112,6 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
       })
       app.get('/v1/sessions', (c) => c.json(runtime.list(c.req.query('worktreeId'))))
       app.get('/v1/usage/limits', (c) => c.json(runtime.limits()))
-      app.get('/v1/sessions/running', (c) => c.json({ count: runtime.list().filter((s) => s.state === 'running' || s.state === 'needs_input').length }))
       app.post('/v1/worktrees/:id/sessions', async (c) => {
         const worktree = ctx.worktrees.get(c.req.param('id'))
         if (worktree.archivedAt != null || worktree.provisioning) {

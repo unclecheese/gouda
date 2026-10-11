@@ -28,7 +28,7 @@ function mount(options: { queries?: DatabaseSavedQuery[]; scratch?: string } = {
   const fake = fakeApi({
     '/v1/projects': [project],
     '/v1/worktrees': [worktree],
-    '/v1/git/status': {}, '/v1/github/prs': {}, '/v1/sessions': [], '/v1/sessions/running': { count: 0 },
+    '/v1/git/status': {}, '/v1/github/prs': {}, '/v1/sessions': [],
     '/v1/database/available': { w1: true },
     'POST /v1/worktrees/w1/database/connect': { database: 'shop_dev' },
     '/v1/worktrees/w1/database/tables': [],

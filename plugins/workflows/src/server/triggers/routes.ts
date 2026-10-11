@@ -20,7 +20,7 @@ export function triggerRoutes(ctx: ServiceContext, { triggers, store, scheduler,
     const projects = ctx.projects.list()
     const paused = projects.filter((project) => store.paused(project.id)).length
     return {
-      runs: runner.state.liveRuns().filter((run) => run.id === run.rootRunId).map(({ id, name, worktreeId }) => ({ id, name, worktreeId })),
+      runs: runner.state.liveRootRuns().map(({ id, name, worktreeId }) => ({ id, name, worktreeId })),
       next: await scheduler.next(),
       paused: paused === 0 ? 'none' : paused === projects.length ? 'all' : 'some',
     }

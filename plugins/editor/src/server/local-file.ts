@@ -1,5 +1,5 @@
 import { constants, type Stats } from 'node:fs'
-import { open, realpath, stat } from 'node:fs/promises'
+import { lstat, open, realpath } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { badRequest, HttpError, notFound } from '@gouda/server/http.ts'
 import { isSensitivePath } from '@gouda/server/sensitive-paths.ts'
@@ -40,13 +40,14 @@ export async function readLocalFile(asked: string, where: { home: string; dataDi
   const realPath = await realpath(path).catch((error) => {
     throw failure(error)
   })
-  const resolved = await stat(realPath).catch((error) => {
+  const resolved = await lstat(realPath).catch((error) => {
     throw failure(error)
   })
   if (isSensitivePath(realPath, { home, dataDir, roots: roots.map((r) => r.path) })) throw sensitive()
-  // Without O_NONBLOCK, opening a pipe would wait for a writer; what was opened is checked after.
-  const handle = await open(realPath, constants.O_RDONLY | constants.O_NONBLOCK).catch((error) => {
-    throw failure(error)
+  // Without O_NONBLOCK, opening a pipe would wait for a writer; what was opened is checked after. A path swapped
+  // for a symlink since it was resolved fails with ELOOP under O_NOFOLLOW.
+  const handle = await open(realPath, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW).catch((error) => {
+    throw (error as NodeJS.ErrnoException).code === 'ELOOP' ? sensitive() : failure(error)
   })
   try {
     const stats = await handle.stat()

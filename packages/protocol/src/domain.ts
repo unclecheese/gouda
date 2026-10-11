@@ -75,6 +75,9 @@ export type Session = {
   contextWindow?: { used: number; size: number }
 }
 
+/** A session a person started, rather than one a workflow step did. */
+export const startedByPerson = (session: Session): boolean => !session.origin
+
 /** A git operation that stopped partway and waits to be continued or aborted. */
 export type GitOperation = 'rebase' | 'merge'
 

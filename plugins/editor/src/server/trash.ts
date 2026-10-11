@@ -1,10 +1,12 @@
 import { existsSync } from 'node:fs'
 import { lstat } from 'node:fs/promises'
 import { dirname } from 'node:path'
-import { exec } from '@gouda/server/exec.ts'
+import { exec, type ExecOptions, type ExecResult } from '@gouda/server/exec.ts'
 
 /** Moves the file, folder or symlink at an absolute path to the Trash, rejecting with why it couldn't. */
 export type Trash = (path: string) => Promise<void>
+
+type Run = (file: string, args: string[], options: ExecOptions & { raw?: false }) => Promise<ExecResult>
 
 const TRASH_COMMAND = '/usr/bin/trash'
 const FINDER_DELETE = ['on run argv', 'tell application "Finder" to delete (POSIX file (item 1 of argv))', 'end run']
@@ -17,7 +19,7 @@ const reasonOf = (stderr: string) => (/Code=-?\d+ "([^"]+)"/.exec(stderr)?.[1] ?
  * Finder, which may follow a symlink to what it points at, so a symlink is refused there. Either way
  * a failure rejects, and nothing is ever deleted outright.
  */
-export const macTrash = (run: typeof exec = exec, hasTrashCommand = () => existsSync(TRASH_COMMAND)): Trash => async (path) => {
+export const macTrash = (run: Run = exec, hasTrashCommand = () => existsSync(TRASH_COMMAND)): Trash => async (path) => {
   const options = { cwd: dirname(path), timeoutMs: 30_000 }
   let result
   if (hasTrashCommand()) {

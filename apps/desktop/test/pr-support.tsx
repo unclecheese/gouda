@@ -45,7 +45,6 @@ export function mountShell(routes: Record<string, unknown> = {}, options: { tool
     '/v1/git/status': {},
     '/v1/github/prs': { feature: linked },
     '/v1/sessions': [],
-    '/v1/sessions/running': { count: 0 },
     '/v1/github/account': { connected: false },
     [PR_PATH]: pullDetail(),
     [`${PR_PATH}/files`]: { files: [], completeness: { kind: 'complete' } },

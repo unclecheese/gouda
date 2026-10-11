@@ -37,7 +37,7 @@ function mount(options: { available?: Record<string, boolean>; app?: boolean; sc
   const fake = fakeApi({
     '/v1/projects': [project],
     '/v1/worktrees': [worktree('w1', 'feature'), worktree('w2', 'other')],
-    '/v1/git/status': {}, '/v1/github/prs': {}, '/v1/sessions': [], '/v1/sessions/running': { count: 0 },
+    '/v1/git/status': {}, '/v1/github/prs': {}, '/v1/sessions': [],
     '/v1/database/available': options.available ?? { w1: true, w2: false },
     'POST /v1/worktrees/w1/database/connect': { database: 'shop_dev' },
     '/v1/worktrees/w1/database/tables': TABLES,

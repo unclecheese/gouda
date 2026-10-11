@@ -7,6 +7,9 @@ export type DiffLine =
   | { kind: 'del'; old: number; text: string; eof?: true }
   | { kind: 'add'; new: number; text: string; eof?: true }
 
+/** An added or deleted row, the rows a patch of selected lines can pick. */
+export const isChange = (row: DiffLine | undefined): row is Extract<DiffLine, { kind: 'add' | 'del' }> => row?.kind === 'add' || row?.kind === 'del'
+
 type HunkLine = { raw: string; row: number; kind: 'context' | 'del' | 'add'; marker?: string }
 type Hunk = { header: string; coords: DiffHunk; lines: HunkLine[] }
 type FilePatch = { header: string[]; hunks: Hunk[] }
@@ -76,8 +79,7 @@ const HUNK_COORDS = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/
 export function buildPatch(diff: string, selected: number[], action: PatchAction): { patch: string } | { refused: PatchRefusal } {
   const { rows, files } = scan(diff)
   const picked = new Set(selected)
-  const change = (row: number) => rows[row]?.kind === 'add' || rows[row]?.kind === 'del'
-  if (!picked.size || selected.some((row) => !Number.isInteger(row) || !change(row))) return { refused: 'bad_lines' }
+  if (!picked.size || selected.some((row) => !Number.isInteger(row) || !isChange(rows[row]))) return { refused: 'bad_lines' }
   const forward = action === 'stage'
   const out: string[] = []
   for (const file of files) {

@@ -1,3 +1,4 @@
+import type { PatchAction } from '@gouda/core/diff-lines.ts'
 import type { Usage } from '@gouda/protocol/domain.ts'
 
 export type FileStatus = 'modified' | 'added' | 'deleted' | 'renamed' | 'untracked' | 'conflicted'
@@ -29,7 +30,7 @@ export type LinesRequest = {
   /** A staged rename's old path. */
   from?: string
   side: 'staged' | 'unstaged'
-  action: 'stage' | 'unstage' | 'discard'
+  action: PatchAction
   digest: string
   lines: number[]
   /** Discards even while something's working in the worktree. */
@@ -50,8 +51,8 @@ export type LogCommit = {
   at: number
   /** Full names of the local branches, origin branches and tags pointing at it. */
   refs: string[]
-  /** origin's copy of the branch has it. Without one, the commits origin's default branch has count as pushed. */
-  pushed: boolean
+  /** One of origin's branches has it, or null when there's no origin to push to. */
+  pushed: boolean | null
   /** The default branch has it: origin's copy, or the local one without an origin. */
   onBase: boolean
 }

@@ -30,7 +30,7 @@ export const worktree: Worktree = {
 export function mountShell(routes: Record<string, unknown> = {}, options: { app?: boolean; inside?: () => JSX.Element } = {}) {
   const fake = fakeApi({
     '/v1/projects': [project], '/v1/worktrees': [worktree], '/v1/git/status': {}, '/v1/github/prs': {},
-    '/v1/sessions': [], '/v1/sessions/running': { count: 0 },
+    '/v1/sessions': [],
     '/v1/worktrees/w1/notes': [], '/v1/projects/p1/notes': [], '/v1/notes': [],
     ...routes,
   })

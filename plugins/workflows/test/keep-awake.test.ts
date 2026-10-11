@@ -65,3 +65,19 @@ test('a run already live when the service starts holds it awake', async () => {
   await second.until(runId, runIs('cancelled'))
   expect(keepAwake.holding()).toBe(0)
 })
+
+test('a run waiting on a person at a gate lets the Mac sleep, and holds it awake again once answered', async () => {
+  const keepAwake = fakeKeepAwake()
+  const { svc, write, start, until } = await boot({ keepAwake: keepAwake.spawn })
+  const id = write('approve', flow('Approve', `[[steps]]\nid = "ok"\nname = "Approve"\nkind = "gate-human"\n${scripted('a', 'hang = true')}`))
+
+  const runId = await start(id)
+  await until(runId, runIs('gated'))
+  expect(keepAwake.holding()).toBe(0)
+
+  await svc.post(`/v1/workflow-runs/${runId}/gate`, { stepId: 'ok', approved: true })
+  await until(runId, stepIs('a', 'running'))
+  expect(keepAwake.holding()).toBe(1)
+  await svc.post(`/v1/workflow-runs/${runId}/cancel`)
+  await until(runId, runIs('cancelled'))
+})

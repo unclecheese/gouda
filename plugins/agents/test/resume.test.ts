@@ -122,14 +122,3 @@ test('a session that was mid-turn at shutdown comes back idle', async () => {
   const second = await boot(dataDir, agentState)
   expect(((await second.get('/v1/sessions')).body as Session[])[0]!.state).toBe('idle')
 })
-
-test('the running count is exposed for the quit warning', async () => {
-  const { svc } = await bootWithAgents()
-  running.push(svc)
-  const session = await newSession(svc, await primaryWorktree(svc))
-  expect((await svc.get('/v1/sessions/running')).body).toEqual({ count: 0 })
-  await prompt(svc, session.id, 'wait')
-  await waitForState(svc, session.id, 'running')
-  expect((await svc.get('/v1/sessions/running')).body).toEqual({ count: 1 })
-  await svc.post(`/v1/sessions/${session.id}/cancel`)
-})

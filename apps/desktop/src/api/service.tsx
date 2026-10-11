@@ -3,7 +3,7 @@ import { listen } from '@tauri-apps/api/event'
 import type { QuitConcerns } from '@gouda/protocol/quit.ts'
 import { createContext, createSignal, onCleanup, onMount, useContext, type Accessor, type ParentProps } from 'solid-js'
 import { createApiClient, type ApiClient, type Endpoint } from './client.ts'
-import { confirmAction } from '../state/dialogs.ts'
+import { confirmAction, inTauri } from '../state/dialogs.ts'
 
 export type ServiceStatus = 'connecting' | 'ready' | 'lost' | 'failed'
 
@@ -72,7 +72,7 @@ export function ServiceProvider(props: ParentProps) {
   })
   onMount(async () => {
     // Outside Tauri (a plain browser during development), the endpoint comes from the URL.
-    if (!('__TAURI_INTERNALS__' in window)) {
+    if (!inTauri()) {
       const params = new URLSearchParams(location.search)
       const port = Number(params.get('port'))
       const token = params.get('token')

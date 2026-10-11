@@ -38,7 +38,6 @@ function mount(routes: Record<string, unknown>, extra: Partial<Worktree> = {}) {
     '/v1/git/status': {},
     '/v1/github/prs': {},
     '/v1/sessions': [],
-    '/v1/sessions/running': { count: 0 },
     [W]: [],
     [P]: [],
     [G]: [],

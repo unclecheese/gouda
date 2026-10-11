@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import { createService } from '../src/service.ts'
-import { DataDirLockedError, LOCK_FILE, retryWhileLocked } from '../src/data-lock.ts'
+import { DataDirLockedError, LOCK_FILE, lockDataDir, retryWhileLocked } from '../src/data-lock.ts'
 import { bootService, type TestService } from './testkit.ts'
 
 const running: TestService[] = []
@@ -100,6 +100,22 @@ test('a lock left by a process that has gone is stale and taken over', async () 
 
   await boot(dataDir)
   expect(holder(dataDir).pid).toBe(process.pid)
+})
+
+test('two starters taking over the same stale lock leave exactly one of them holding it', async () => {
+  const dataDir = await folder()
+  writeFileSync(join(dataDir, LOCK_FILE), JSON.stringify({ pid: await deadPid(), bootedAt: Date.now(), id: 'gone' }))
+
+  let second: { release(): void } | undefined
+  const first = () => lockDataDir(dataDir, {
+    beforeTakeover: () => {
+      second = lockDataDir(dataDir)
+    },
+  })
+
+  expect(first).toThrow(DataDirLockedError)
+  second!.release()
+  expect(existsSync(join(dataDir, LOCK_FILE))).toBe(false)
 })
 
 test('a lock from before the Mac last started is stale, whatever has its pid now', async () => {

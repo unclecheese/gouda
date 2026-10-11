@@ -1,7 +1,8 @@
 import { confirm as tauriConfirm } from '@tauri-apps/plugin-dialog'
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener'
 
-const inTauri = () => '__TAURI_INTERNALS__' in window
+/** Whether this window runs in the app, rather than in a browser against the dev server. */
+export const inTauri = () => '__TAURI_INTERNALS__' in window
 
 export async function confirmAction(message: string, options: { title: string; okLabel?: string; danger?: boolean }): Promise<boolean> {
   if (!inTauri()) return window.confirm(`${options.title}\n\n${message}`)

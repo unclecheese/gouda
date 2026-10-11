@@ -42,7 +42,7 @@ function mount(containers: DockerContainerSummary[], summaries = [{ worktreeId: 
   const fake = fakeApi({
     '/v1/projects': [project],
     '/v1/worktrees': [worktree('w1', 'feature'), worktree('w2', 'other')],
-    '/v1/git/status': {}, '/v1/github/prs': {}, '/v1/sessions': [], '/v1/sessions/running': { count: 0 },
+    '/v1/git/status': {}, '/v1/github/prs': {}, '/v1/sessions': [],
     '/v1/docker/summaries': summaries,
     '/v1/worktrees/w1/containers': containers,
     ...Object.fromEntries(containers.map((c) => [`/v1/docker/containers/${c.id}/inspect`, detail(c)])),

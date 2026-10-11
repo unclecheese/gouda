@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
 import type { PauseAllWorkflowTriggers, WorkflowsSummary } from '@gouda/plugin-workflows/contract.ts'
+import { startedByPerson } from '@gouda/protocol/domain.ts'
 import { useApp } from './app.tsx'
 
 const PUSH_MS = 1000
@@ -28,8 +29,8 @@ export function nextLine(next: WorkflowsSummary['next'], now = Date.now()): stri
   return `Next: ${next.workflow} on ${new Intl.DateTimeFormat('en-GB', { weekday: 'short' }).format(next.at)} at ${time}`
 }
 
-/** Runs `fn` straight away, then at most once every `ms`, the last call landing once the wait is up. */
-function throttle(fn: () => void, ms: number): { (): void; cancel(): void } {
+/** Runs `fn` once the calls in this tick are made, then at most once every `ms`, the last call landing once the wait is up. */
+export function throttle(fn: () => void, ms: number): { (): void; cancel(): void } {
   let last = 0
   let timer: ReturnType<typeof setTimeout> | undefined
   const run = () => {
@@ -41,7 +42,10 @@ function throttle(fn: () => void, ms: number): { (): void; cancel(): void } {
     if (timer) return
     timer = setTimeout(run, Math.max(0, last + ms - Date.now()))
   }
-  throttled.cancel = () => clearTimeout(timer)
+  throttled.cancel = () => {
+    clearTimeout(timer)
+    timer = undefined
+  }
   return throttled
 }
 
@@ -49,7 +53,7 @@ function throttle(fn: () => void, ms: number): { (): void; cancel(): void } {
  * Keeps the menu-bar menu up to date: pushes what's working, the next schedule and the pause state into Rust
  * whenever they change, about once a second at most, and pauses every project when the menu's switch asks.
  */
-export function TrayStatus() {
+export function TraySync() {
   const app = useApp()
   const [summary, setSummary] = createSignal<WorkflowsSummary | null>(null)
   // The answer to the request made last wins, so one that was slow to come back can't undo a newer one.
@@ -64,7 +68,7 @@ export function TrayStatus() {
   const status = createMemo<TrayStatus>(() => {
     const names = new Map(app.data.worktrees.map((worktree) => [worktree.id, worktree.name]))
     const claudeIn = app.data.sessions
-      .filter((session) => session.closedAt == null && session.state === 'running' && session.origin?.kind !== 'workflow')
+      .filter((session) => session.closedAt == null && session.state === 'running' && startedByPerson(session))
       .map((session) => names.get(session.worktreeId) ?? 'a worktree')
     const current = summary()
     return { status: statusLine(claudeIn, current?.runs.length ?? 0), next: nextLine(current?.next ?? null), paused: current?.paused ?? 'none' }

@@ -45,7 +45,7 @@ function mountChanges() {
   localStorage.setItem('gouda.ui', JSON.stringify({ tool: 'changes' }))
   const fake = fakeApi({
     '/v1/projects': [project], '/v1/worktrees': [worktree], '/v1/git/status': {}, '/v1/github/prs': {},
-    '/v1/sessions': [], '/v1/sessions/running': { count: 0 },
+    '/v1/sessions': [],
     [CHANGES]: {
       files: [
         { path: 'src/a.ts', staged: null, unstaged: 'modified', additions: 1, deletions: 1 },

@@ -92,7 +92,8 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
       const runner = new WorkflowRunner(store, ctx.events, kinds, handoffNotes(options.notes), options.agents, new Isolation(ctx))
       children = runner.children
       started = runner
-      ctx.keepAwakeWhile(() => runner.state.liveRuns().length > 0, ['workflows:run-changed'])
+      // A run waiting on a person can wait for hours; one polling checks at a policy gate is still running.
+      ctx.keepAwakeWhile(() => runner.state.liveRuns().some((run) => run.status !== 'gated'), ['workflows:run-changed'])
       const home = options.home ?? homedir()
       const triggerStore = new TriggerStore(ctx.dataDir)
       const drafts = new DraftStore(ctx.dataDir)
@@ -128,7 +129,7 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
         drafts.close()
       })
       ctx.onQuitConcerns(async () => ({
-        runs: runner.state.liveRuns().filter((run) => run.id === run.rootRunId).map((run) => ({ id: run.id, name: run.name })),
+        runs: runner.state.liveRootRuns().map((run) => ({ id: run.id, name: run.name })),
         schedules: await scheduler.armed(),
       }))
       ctx.onArchive((worktree) => runner.cancelWorktreeRuns(worktree.id, 'The worktree was archived.'))

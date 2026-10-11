@@ -5,6 +5,11 @@ use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{include_image, AppHandle, Emitter, Manager, Wry};
 
+/// The ids of the menu items `on_menu_event` acts on.
+pub const OPEN: &str = "tray-open";
+pub const PAUSE: &str = "tray-pause";
+pub const QUIT: &str = "tray-quit";
+
 /// Whether no project, some or all have paused their triggers.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -54,16 +59,16 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
     let (pause_label, paused) = pause_item(Paused::None);
     let status = MenuItem::with_id(app, "tray-status", "Nothing running", false, None::<&str>)?;
     let next = MenuItem::with_id(app, "tray-next", next_line(None), false, None::<&str>)?;
-    let pause = CheckMenuItem::with_id(app, "tray-pause", pause_label, true, paused, None::<&str>)?;
+    let pause = CheckMenuItem::with_id(app, PAUSE, pause_label, true, paused, None::<&str>)?;
     let menu = Menu::with_items(
         app,
         &[
             &status,
             &next,
-            &MenuItem::with_id(app, "tray-open", "Open Gouda", true, None::<&str>)?,
+            &MenuItem::with_id(app, OPEN, "Open Gouda", true, None::<&str>)?,
             &pause,
             &PredefinedMenuItem::separator(app)?,
-            &MenuItem::with_id(app, "tray-quit", "Quit Gouda", true, None::<&str>)?,
+            &MenuItem::with_id(app, QUIT, "Quit Gouda", true, None::<&str>)?,
         ],
     )?;
     TrayIconBuilder::with_id("main")
@@ -75,6 +80,11 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         .build(app)?;
     app.manage(Tray { status, next, pause, paused: Mutex::new(Paused::None) });
     Ok(())
+}
+
+/// Whether the menu-bar icon is up, without which a hidden Gouda would be out of reach.
+pub fn shown(app: &AppHandle) -> bool {
+    app.try_state::<Tray>().is_some()
 }
 
 pub fn update(app: &AppHandle, status: &TrayStatus) {

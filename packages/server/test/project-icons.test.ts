@@ -98,6 +98,15 @@ test('icon paths must be a readable image inside the repo', async () => {
   }
 })
 
+test('an icon whose name starts with two dots is inside the repo', async () => {
+  const svc = await boot()
+  const repo = await initRepo()
+  put(repo, '..icon.png', png(64))
+  const project = await addProject(svc, repo)
+  expect((await svc.patch(`/v1/projects/${project.id}`, { iconPath: '..icon.png' })).body.iconPath).toBe('..icon.png')
+  expect((await svc.get(`/v1/projects/${project.id}/icon`)).status).toBe(200)
+})
+
 test('an icon swapped for a symlink out of the repo after it was set is not served', async () => {
   const svc = await boot()
   const repo = await initRepo()

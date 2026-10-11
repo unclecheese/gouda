@@ -27,7 +27,6 @@ function mount(claudeSessions: ExternalSession[]) {
     '/v1/git/status': {},
     '/v1/github/prs': {},
     '/v1/sessions': [],
-    '/v1/sessions/running': { count: 0 },
     '/v1/sessions/s9/events': [],
     '/v1/worktrees/w1/claude-sessions': claudeSessions,
     'POST /v1/worktrees/w1/sessions': resumed,

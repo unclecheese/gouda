@@ -23,7 +23,7 @@ const box = (name: string, state = 'running'): DockerContainerSummary => ({
 function mount(containers: DockerContainerSummary[]) {
   const fake = fakeApi({
     '/v1/projects': [project], '/v1/worktrees': [feature], '/v1/git/status': {}, '/v1/github/prs': {},
-    '/v1/sessions': [], '/v1/sessions/running': { count: 0 }, '/v1/worktrees/w1/containers': containers,
+    '/v1/sessions': [], '/v1/worktrees/w1/containers': containers,
   })
   render(() => (
     <StaticServiceProvider client={fake.api}>

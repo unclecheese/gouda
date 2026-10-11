@@ -3,6 +3,7 @@ import { createResource, createSignal, Show, type JSX } from 'solid-js'
 import type { Settings } from '@gouda/protocol/domain.ts'
 import { Button, Dialog, Field, Label, TextInput } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
+import { inTauri } from '../state/dialogs.ts'
 
 export function SettingsDialog(props: { github: () => JSX.Element; docker: () => JSX.Element }) {
   const app = useApp()
@@ -46,12 +47,12 @@ export function SettingsDialog(props: { github: () => JSX.Element; docker: () =>
               <input type="checkbox" checked={s().needsInputSound !== false} onChange={(e) => save('needsInputSound', e.currentTarget.checked)} />
               Chime when a session needs you
             </label>
-            <Show when={'__TAURI_INTERNALS__' in window}>
+            <Show when={inTauri()}>
               <OpenAtLogin onError={setError} />
             </Show>
             <label class="g-check">
               <input type="checkbox" checked={s().keepAwake !== false} onChange={(e) => save('keepAwake', e.currentTarget.checked)} />
-              Keep the Mac awake while runs are working
+              Keep the Mac awake while Claude or a run is working
             </label>
             <section style={{ display: 'flex', 'flex-direction': 'column', gap: '10px' }}>
               <Label>Docker</Label>

@@ -19,13 +19,13 @@ const SETTINGS = { claudePath: null, createWorktreeCommand: null, removeWorktree
 async function openSettings(keepAwake: boolean | null) {
   const fake = fakeApi({
     '/v1/projects': [project], '/v1/worktrees': [worktree], '/v1/git/status': {}, '/v1/github/prs': {},
-    '/v1/sessions': [], '/v1/sessions/running': { count: 0 }, '/v1/github/account': { connected: false }, '/v1/docker/info': { available: false },
+    '/v1/sessions': [], '/v1/github/account': { connected: false }, '/v1/docker/info': { available: false },
     '/v1/settings': { ...SETTINGS, keepAwake },
   })
   render(() => <StaticServiceProvider client={fake.api}><App /></StaticServiceProvider>)
   await screen.findByText('main', { selector: '.wt-name' })
   fireEvent.keyDown(window, { key: ',', metaKey: true })
-  return { fake, toggle: (await screen.findByLabelText('Keep the Mac awake while runs are working')) as HTMLInputElement }
+  return { fake, toggle: (await screen.findByLabelText('Keep the Mac awake while Claude or a run is working')) as HTMLInputElement }
 }
 
 test('keeping the Mac awake is on by default and can be switched off', async () => {

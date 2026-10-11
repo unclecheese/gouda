@@ -3,8 +3,9 @@ import { diffLines } from '@gouda/core/diff-lines.ts'
 import { EmptyState, IconButton, Spinner } from '@gouda/ui/kit.tsx'
 import type { CommitDetail as Detail, CommitFileChange } from '../contract/changes.ts'
 import type { ChangesApi } from './api.ts'
+import { DiffFrame } from './DiffFrame.tsx'
 import { DiffLines } from './DiffLines.tsx'
-import { splitPath, statusLetter } from './model.ts'
+import { FileSummary } from './FileSummary.tsx'
 import { OpenInEditorButton, type OpenInEditor } from './OpenInEditor.tsx'
 
 /** A commit's message, author and date, its changed files, and the selected file's diff. */
@@ -94,18 +95,9 @@ export function CommitDetail(props: {
 }
 
 function CommitFileRow(props: { file: CommitFileChange; selected: boolean; onSelect(): void }) {
-  const parts = () => splitPath(props.file.path)
   return (
     <div class="changes-row" classList={{ selected: props.selected }} onClick={props.onSelect} title={props.file.path}>
-      <span class="changes-status" data-status={props.file.status}>{statusLetter(props.file.status)}</span>
-      <span class="changes-path">
-        <span class="changes-name">{parts().name}</span>
-        <span class="changes-dir">{parts().dir}</span>
-      </span>
-      <span class="changes-stat">
-        <Show when={props.file.additions}><span class="add">+{props.file.additions}</span></Show>
-        <Show when={props.file.deletions}><span class="del">−{props.file.deletions}</span></Show>
-      </span>
+      <FileSummary path={props.file.path} status={props.file.status} additions={props.file.additions} deletions={props.file.deletions} stat />
     </div>
   )
 }
@@ -114,20 +106,16 @@ function CommitFileRow(props: { file: CommitFileChange; selected: boolean; onSel
 function CommitDiff(props: { file: CommitFileChange; diff: string | null; onOpen?(line?: number): void }) {
   const lines = createMemo(() => diffLines(props.diff ?? ''))
   const gone = () => !props.file.onDisk
+  const head = (
+    <>
+      <span class="diff-path">{props.file.path}</span>
+      <Show when={props.file.from}>{(from) => <span class="diff-side">from {from()}</span>}</Show>
+      <OpenInEditorButton rows={lines()} deleted={gone()} onOpen={props.onOpen} />
+    </>
+  )
   return (
-    <div class="diff">
-      <div class="diff-head">
-        <span class="diff-path">{props.file.path}</span>
-        <Show when={props.file.from}>{(from) => <span class="diff-side">from {from()}</span>}</Show>
-        <OpenInEditorButton rows={lines()} deleted={gone()} onOpen={props.onOpen} />
-      </div>
-      <Show when={props.diff != null} fallback={<div class="changes-loading"><Spinner /></div>}>
-        <Show when={lines().length} fallback={<div class="diff-empty">No textual changes.</div>}>
-          <div class="diff-body">
-            <DiffLines rows={lines()} onOpen={gone() ? undefined : props.onOpen} />
-          </div>
-        </Show>
-      </Show>
-    </div>
+    <DiffFrame head={head} loaded={props.diff != null} empty={!lines().length}>
+      <DiffLines rows={lines()} onOpen={gone() ? undefined : props.onOpen} />
+    </DiffFrame>
   )
 }

@@ -28,7 +28,7 @@ const INFO = { available: true, version: '29.1.0', context: 'orbstack' }
 function mount(routes: Record<string, unknown>) {
   const fake = fakeApi({
     '/v1/projects': [project], '/v1/worktrees': [worktree], '/v1/git/status': {}, '/v1/github/prs': {},
-    '/v1/sessions': [], '/v1/sessions/running': { count: 0 },
+    '/v1/sessions': [],
     ...routes,
   })
   render(() => (
@@ -197,7 +197,7 @@ test('stopped containers can be left out', async () => {
 test('Settings has the Docker switches and the engine status', async () => {
   const fake = fakeApi({
     '/v1/projects': [project], '/v1/worktrees': [worktree], '/v1/git/status': {}, '/v1/github/prs': {},
-    '/v1/sessions': [], '/v1/sessions/running': { count: 0 }, '/v1/github/account': { connected: false }, '/v1/docker/info': INFO,
+    '/v1/sessions': [], '/v1/github/account': { connected: false }, '/v1/docker/info': INFO,
   })
   render(() => <StaticServiceProvider client={fake.api}><App /></StaticServiceProvider>)
   await screen.findByText('main', { selector: '.wt-name' })

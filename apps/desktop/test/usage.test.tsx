@@ -23,7 +23,7 @@ const limit = (extra: Partial<PlanLimit>): PlanLimit => ({
 function mount(limits: PlanLimit[]) {
   const fake = fakeApi({
     '/v1/projects': [project], '/v1/worktrees': [worktree], '/v1/git/status': {}, '/v1/github/prs': {},
-    '/v1/sessions': [], '/v1/sessions/running': { count: 0 }, '/v1/usage/limits': limits,
+    '/v1/sessions': [], '/v1/usage/limits': limits,
   })
   render(() => (
     <StaticServiceProvider client={fake.api}>

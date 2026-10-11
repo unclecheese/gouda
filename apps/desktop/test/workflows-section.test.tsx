@@ -30,7 +30,7 @@ const workflow = (file: string, name: string, layer: 'repo' | 'user', steps = 1)
 function mount(routes: Record<string, unknown>, worktrees: Worktree[] = [worktree]) {
   const fake = fakeApi({
     '/v1/projects': [project], '/v1/worktrees': worktrees, '/v1/git/status': {}, '/v1/github/prs': {},
-    '/v1/sessions': [], '/v1/sessions/running': { count: 0 },
+    '/v1/sessions': [],
     '/v1/workflow-runs?limit=10': [], '/v1/workflow-runs/worktrees': [], '/v1/workflows/catalog': { kinds: [] },
     ...routes,
   })

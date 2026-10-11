@@ -73,11 +73,16 @@ fn starts_hidden<S: AsRef<str>>(args: &[S], tray_shown: bool) -> bool {
     tray_shown && args.iter().any(|arg| arg.as_ref() == HIDDEN_ARG)
 }
 
+/// Takes Gouda out of the Dock and the app switcher, leaving it in the menu bar.
+fn leave_dock(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+}
+
 /// Hides the window and takes Gouda out of the Dock and the app switcher.
 fn hide_window(window: &Window) {
     let _ = window.hide();
-    #[cfg(target_os = "macos")]
-    let _ = window.app_handle().set_activation_policy(tauri::ActivationPolicy::Accessory);
+    leave_dock(window.app_handle());
 }
 
 /// Brings the window back, and Gouda back to the Dock.
@@ -138,7 +143,7 @@ fn service_config(data_dir: PathBuf, data_key: String) -> ServiceConfig {
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            if !starts_hidden(&args, app.try_state::<tray::Tray>().is_some()) {
+            if !starts_hidden(&args, tray::shown(app)) {
                 show_main_window(app);
             }
         }))
@@ -147,9 +152,9 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .menu(|app| menu::build(app))
         .on_menu_event(|app, event| match event.id().as_ref() {
-            "quit" | "tray-quit" => quit(app),
-            "tray-open" => show_main_window(app),
-            "tray-pause" => tray::toggle_pause(app),
+            "quit" | tray::QUIT => quit(app),
+            tray::OPEN => show_main_window(app),
+            tray::PAUSE => tray::toggle_pause(app),
             id => menu::forward(app, id),
         })
         .invoke_handler(tauri::generate_handler![service_endpoint, retry_service, confirm_quit, show_window, set_tray_status])
@@ -163,9 +168,8 @@ pub fn run() {
                 eprintln!("gouda: no menu-bar icon: {error}");
             }
             let args: Vec<String> = std::env::args().collect();
-            if starts_hidden(&args, app.try_state::<tray::Tray>().is_some()) {
-                #[cfg(target_os = "macos")]
-                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            if starts_hidden(&args, tray::shown(app.handle())) {
+                leave_dock(app.handle());
             } else {
                 show_main_window(app.handle());
             }
@@ -174,7 +178,7 @@ pub fn run() {
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let app = window.app_handle();
-                match close_action(QUIT_CONFIRMED.load(Ordering::SeqCst), app.try_state::<tray::Tray>().is_some()) {
+                match close_action(QUIT_CONFIRMED.load(Ordering::SeqCst), tray::shown(app)) {
                     CloseAction::Close => {}
                     CloseAction::Hide => {
                         api.prevent_close();

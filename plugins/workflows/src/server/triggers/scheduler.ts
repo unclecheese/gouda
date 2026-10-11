@@ -41,6 +41,16 @@ type Found = { key: ScheduleKey; project: Project; loaded: WorkflowListing; work
 /** A schedule switched on in a project that isn't paused. */
 type Armed = Omit<Found, 'project' | 'loaded'>
 
+/** Each schedule trigger in a project's listing, with the cadence it reads as. */
+function* schedulesIn(project: Project, loaded: WorkflowListing): Generator<Found> {
+  for (const workflow of loaded.workflows) {
+    for (const trigger of workflow.triggers ?? []) {
+      const cadence = trigger.on === 'schedule' && triggerCadence(trigger)
+      if (cadence) yield { key: { projectId: project.id, workflowId: workflow.id, triggerId: triggerId(trigger) }, project, loaded, workflow, trigger, cadence }
+    }
+  }
+}
+
 /** How the scheduler reads a schedule, so it knows when the cadence or zone it counted from changes. */
 const reading = (cadence: Cadence, timezone: string): string => JSON.stringify({ cadence, timezone })
 
@@ -128,14 +138,7 @@ export class Scheduler {
         if (this.#stopped) return
         const enabled = store.enabled(project.id)
         const paused = store.paused(project.id)
-        for (const workflow of loaded.workflows) {
-          for (const trigger of workflow.triggers ?? []) {
-            const cadence = trigger.on === 'schedule' && triggerCadence(trigger)
-            if (!cadence) continue
-            const key = { projectId: project.id, workflowId: workflow.id, triggerId: triggerId(trigger) }
-            this.#advance({ key, project, loaded, workflow, trigger, cadence }, !paused && enabled.has(triggerKey(workflow.id, key.triggerId)))
-          }
-        }
+        for (const found of schedulesIn(project, loaded)) this.#advance(found, !paused && enabled.has(triggerKey(found.key.workflowId, found.key.triggerId)))
       } catch (error) {
         console.error(error)
       }
@@ -165,12 +168,8 @@ export class Scheduler {
       const enabled = store.enabled(project.id)
       if (!enabled.size || store.paused(project.id)) continue
       try {
-        for (const workflow of (await this.listing(project)).workflows) {
-          for (const trigger of workflow.triggers ?? []) {
-            const cadence = trigger.on === 'schedule' && triggerCadence(trigger)
-            const key = { projectId: project.id, workflowId: workflow.id, triggerId: triggerId(trigger) }
-            if (cadence && enabled.has(triggerKey(workflow.id, key.triggerId))) armed.push({ key, workflow, trigger, cadence })
-          }
+        for (const found of schedulesIn(project, await this.listing(project))) {
+          if (enabled.has(triggerKey(found.key.workflowId, found.key.triggerId))) armed.push(found)
         }
       } catch (error) {
         console.error(error)

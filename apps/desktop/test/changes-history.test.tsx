@@ -77,6 +77,13 @@ test('a row shows its short SHA, subject, author, age and refs, and marks unpush
   expect(third.getByText('v1.2').closest('[data-kind]')?.getAttribute('data-kind')).toBe('tag')
 })
 
+test('without an origin no row is marked unpushed', async () => {
+  setup({ [`${base}/log`]: page([commit(1, { pushed: null }), commit(2, { pushed: null })]) })
+  await openHistory()
+  await screen.findByText('Commit 1')
+  expect(screen.queryByText('not pushed')).toBeNull()
+})
+
 test('a divider marks where the default branch begins', async () => {
   setup({ [`${base}/log`]: page([commit(1), commit(2), commit(3, { onBase: true }), commit(4, { onBase: true })]) })
   await openHistory()
@@ -113,6 +120,24 @@ test('a status with a new head reloads the first page, and one with the same hea
   fake.emit('git:status', { worktreeId: 'w1', status: { ...clean, head: 'f'.repeat(40) } })
   expect(await screen.findByText('Commit 0')).toBeTruthy()
   await waitFor(() => expect(loads()).toBe(2))
+})
+
+test('a push, fetch or publish reloads the first page though HEAD stays put', async () => {
+  const fake = setup({ [`${base}/log`]: page([commit(1, { pushed: false })]) })
+  await openHistory()
+  await screen.findByText('not pushed')
+  const loads = () => fake.calls.filter((c) => c.path === `${base}/log`).length
+
+  fake.routes[`${base}/log`] = page([commit(1)])
+  fake.emit('git:status', { worktreeId: 'w1', status: { ...clean, ahead: 0, behind: 2 } })
+  await waitFor(() => expect(screen.queryByText('not pushed')).toBeNull())
+  expect(loads()).toBe(2)
+
+  fake.emit('git:status', { worktreeId: 'w1', status: { ...clean, ahead: 0, behind: 2 } })
+  await Promise.resolve()
+  expect(loads()).toBe(2)
+  fake.emit('git:status', { worktreeId: 'w1', status: { ...clean, ahead: 0, behind: 2, upstream: null } })
+  await waitFor(() => expect(loads()).toBe(3))
 })
 
 test('a branch with no commits says so', async () => {
