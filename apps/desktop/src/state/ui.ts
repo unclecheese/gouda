@@ -10,6 +10,8 @@ export type UiState = {
   worktreeByProject: Record<string, string>
   /** Last selected session per worktree. */
   sessionByWorktree: Record<string, string>
+  /** The pull request open in the GitHub section, per project. */
+  pullByProject: Record<string, number>
   tool: ToolId
   section: SectionId | null
   railCollapsed: boolean
@@ -33,6 +35,7 @@ const DEFAULTS: UiState = {
   projectId: null,
   worktreeByProject: {},
   sessionByWorktree: {},
+  pullByProject: {},
   tool: 'agent',
   section: null,
   railCollapsed: false,

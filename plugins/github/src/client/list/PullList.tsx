@@ -1,0 +1,81 @@
+import { createMemo, createSignal, For, Show, type JSX } from 'solid-js'
+import { Button, EmptyState, SegmentedControl, Spinner, Tabs, TextInput } from '@gouda/ui/kit.tsx'
+import type { ListedPull, PullListFilter, PullListState } from '../../contract.ts'
+import type { GitHubApi } from '../api.ts'
+import { FILTERS, matchesSearch, STATES } from './model.ts'
+import { PullRow } from './PullRow.tsx'
+import { createPullList } from './state.ts'
+import './list.css'
+
+export type PullListProps = {
+  api: GitHubApi
+  projectId: string
+  /** `owner/name`. */
+  repo: string
+  selected: number | null
+  onSelect(number: number): void
+  onGoToWorktree(worktreeId: string): void
+  onReconnect(): void
+  /** More actions at the end of a row. */
+  rowActions?(pull: ListedPull): JSX.Element
+}
+
+/** The project's pull requests: Open, Closed and Merged tabs, the filters, a search box, and Load more for older pages. */
+export function PullList(props: PullListProps) {
+  const [state, setState] = createSignal<PullListState>('open')
+  const [filter, setFilter] = createSignal<PullListFilter>('all')
+  const [search, setSearch] = createSignal('')
+  const list = createPullList({ api: props.api, projectId: () => props.projectId, repo: () => props.repo, state, filter })
+  const shown = createMemo(() => (list.pulls() ?? []).filter((pull) => matchesSearch(pull, search())))
+
+  return (
+    <section class="gh-list" aria-label="Pull request list">
+      <div class="gh-list-bar">
+        <Tabs label="Pull request state" tabs={STATES} active={state()} onChange={setState} />
+        <SegmentedControl options={FILTERS} value={filter()} onChange={setFilter} />
+        <TextInput type="search" placeholder="Search by number, title, author or branch" aria-label="Search pull requests" value={search()} onInput={(e) => setSearch(e.currentTarget.value)} />
+      </div>
+      <Show
+        when={list.pulls()}
+        fallback={
+          <Show when={list.failure()} fallback={<div class="gh-list-loading"><Spinner /></div>}>
+            {(failure) => (
+              <EmptyState
+                icon="alert"
+                title="Couldn't load pull requests."
+                body={failure().text}
+                action={failure().code === 'reauth'
+                  ? <Button onClick={() => props.onReconnect()}>Reconnect GitHub</Button>
+                  : <Button icon="refresh" onClick={() => void list.reload()}>Try again</Button>}
+              />
+            )}
+          </Show>
+        }
+      >
+        <div class="gh-list-scroll">
+          <div class="gh-list-rows" role="list" aria-label="Pull requests">
+            <For each={shown()}>
+              {(pull) => (
+                <PullRow
+                  pull={pull}
+                  selected={props.selected === pull.number}
+                  onSelect={() => props.onSelect(pull.number)}
+                  onGoToWorktree={props.onGoToWorktree}
+                  actions={props.rowActions?.(pull)}
+                />
+              )}
+            </For>
+          </div>
+          <Show when={!shown().length}>
+            <p class="gh-list-empty">
+              {search().trim() ? `No pull requests match “${search().trim()}”.` : `No ${state()} pull requests here.`}
+            </p>
+          </Show>
+          <Show when={list.more()}>
+            <Button class="gh-list-more" disabled={list.loading()} onClick={() => void list.loadMore()}>Load more</Button>
+          </Show>
+        </div>
+      </Show>
+    </section>
+  )
+}

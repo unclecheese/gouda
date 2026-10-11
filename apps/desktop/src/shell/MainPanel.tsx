@@ -11,6 +11,7 @@ export type MainSlots = {
   changes: () => JSX.Element
   context: () => JSX.Element
   editor: () => JSX.Element
+  github: () => JSX.Element
   notes: () => JSX.Element
   pullRequest: () => JSX.Element
   terminal: () => JSX.Element
@@ -22,8 +23,6 @@ export type MainSlots = {
   workflowsTool: () => JSX.Element
   usage: () => JSX.Element
 }
-
-const SECTION_TITLES = { github: 'GitHub' } as const
 
 export function MainPanel(props: MainSlots) {
   const app = useApp()
@@ -44,14 +43,7 @@ export function MainPanel(props: MainSlots) {
         <Match when={app.ui.section === 'archive'}>{props.archive()}</Match>
         <Match when={app.ui.section === 'docker'}>{props.docker()}</Match>
         <Match when={app.ui.section === 'workflows'}>{props.workflows()}</Match>
-        <Match when={app.ui.section}>
-          {(section) => (
-            <ComingSoon
-              icon={section() as 'github'}
-              title={SECTION_TITLES[section() as keyof typeof SECTION_TITLES]}
-            />
-          )}
-        </Match>
+        <Match when={app.ui.section === 'github'}>{props.github()}</Match>
         <Match when={!app.worktree()}>
           <EmptyState icon="git-branch" title="No worktree selected" body="Pick a worktree from the sidebar, or add a project to get started." />
         </Match>
