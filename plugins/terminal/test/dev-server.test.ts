@@ -101,7 +101,7 @@ test('a server that never answers fails at the timeout, and its process group is
   const { svc, worktree } = await setup({ command: serve(`--delay=60000 --grandchild=${grandchild.path}`), readyTimeoutSeconds: 5 })
 
   const failed = await start(svc, worktree)
-  expect(failed.state).toBe('failed')
+  expect(failed).toMatchObject({ state: 'failed', exitCode: null })
   expect(failed.error).toMatch(/^The dev server wasn't ready within 5s\.\n\nbooting with/)
   expect(await gone(await grandchild.read())).toBe(true)
 })
@@ -119,6 +119,20 @@ test('a crash after it’s ready is recorded with the tail and not restarted, un
   events.close()
 
   expect((await start(svc, worktree)).state).toBe('ready')
+})
+
+test('a server killed after it’s ready says which signal killed it', async () => {
+  const pid = pidFile('server')
+  const { svc, worktree } = await setup({ command: serve(`--pidfile=${pid.path}`) })
+  const events = await svc.events()
+  expect((await start(svc, worktree)).state).toBe('ready')
+
+  process.kill(await pid.read(), 'SIGKILL')
+
+  const crashed = (await events.next((m) => m.channel === 'dev-server:changed' && (m.payload as DevServerStatus).state === 'crashed')).payload as DevServerStatus
+  events.close()
+  expect(crashed).toMatchObject({ state: 'crashed', exitCode: null })
+  expect(crashed.error).toMatch(/^The dev server was killed \(SIGKILL\)\.\n\nbooting with/)
 })
 
 test('starting twice at once starts one server', async () => {

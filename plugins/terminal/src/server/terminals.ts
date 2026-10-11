@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { constants } from 'node:os'
 import { basename } from 'node:path'
 import type { IPty } from 'node-pty'
 import type { WebSocket } from 'ws'
@@ -22,8 +23,8 @@ type Live = {
   exitCode: number | null
 }
 
-/** What a plugin running its own terminal hears: its output as it arrives, and its exit. */
-export type TerminalWatcher = { data?(text: string): void; exit?(code: number): void }
+/** What a plugin running its own terminal hears: its output as it arrives, and its exit, with the signal that ended it if one did. */
+export type TerminalWatcher = { data?(text: string): void; exit?(code: number, signal: NodeJS.Signals | null): void }
 
 export class Terminals {
   readonly #live = new Map<string, Live>()
@@ -75,12 +76,12 @@ export class Terminals {
       for (const ws of live.clients) if (ws.readyState === ws.OPEN) ws.send(chunk, { binary: true })
       for (const watcher of live.watchers) watcher.data?.(data)
     })
-    proc.onExit(({ exitCode }) => {
+    proc.onExit(({ exitCode, signal }) => {
       live.proc = null
       live.exitCode = exitCode
       live.terminal = { ...live.terminal, exited: true }
       this.#notify(live, { type: 'exit', code: exitCode })
-      for (const watcher of live.watchers) watcher.exit?.(exitCode)
+      for (const watcher of live.watchers) watcher.exit?.(exitCode, signalName(signal))
       this.#changed(worktreeId)
     })
     this.#changed(worktreeId)
@@ -197,6 +198,11 @@ export class Terminals {
   #changed(worktreeId: string): void {
     this.#events.publish('terminals:changed', { worktreeId })
   }
+}
+
+function signalName(signal: number | undefined): NodeJS.Signals | null {
+  if (!signal) return null
+  return (Object.entries(constants.signals).find(([, number]) => number === signal)?.[0] as NodeJS.Signals | undefined) ?? null
 }
 
 function clamp(value: unknown, fallback: number): number {

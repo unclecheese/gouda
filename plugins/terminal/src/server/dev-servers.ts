@@ -256,18 +256,21 @@ export class DevServers {
     this.#set(entry, { worktreeId, state: 'starting', url: known, port: portOf(known, allocated), terminalId: terminal.id, exitCode: null, error: null })
 
     // Written by the terminal's callbacks, so kept in an object the loop below reads afresh each time round.
-    const heard = { exitCode: null as number | null, output: '', url: null as string | null }
+    const heard = { exited: false, exitCode: null as number | null, signal: null as NodeJS.Signals | null, output: '', url: null as string | null }
+    const ended = () => (heard.signal ? `was killed (${heard.signal})` : `exited with code ${heard.exitCode}`)
     terminals.watch(terminal.id, {
       data: (text) => {
         if (settings.urlMode !== 'detect' || heard.url) return
         heard.output = (heard.output + text).slice(-DETECT_WINDOW)
         heard.url = detectUrl(heard.output)
       },
-      exit: (code) => {
-        heard.exitCode = code
+      exit: (code, signal) => {
+        heard.exited = true
+        heard.exitCode = signal ? null : code
+        heard.signal = signal
         if (!current() || entry.status.state !== 'ready') return
-        const error = this.#withTail(`The dev server exited with code ${code}.`, terminal.id)
-        this.#set(entry, { ...entry.status, state: 'crashed', exitCode: code, error })
+        const error = this.#withTail(`The dev server ${ended()}.`, terminal.id)
+        this.#set(entry, { ...entry.status, state: 'crashed', exitCode: heard.exitCode, error })
         // What it started may outlive it.
         void terminals.terminate(terminal.id, this.#deps.graceMs ?? STOP_GRACE_MS)
       },
@@ -275,17 +278,18 @@ export class DevServers {
 
     const deadline = Date.now() + settings.readyTimeoutSeconds * 1000
     const failed = async (message: string) => {
+      const exitCode = heard.exitCode
       await terminals.terminate(terminal.id, this.#deps.graceMs ?? STOP_GRACE_MS)
       if (!current()) return entry.status
-      return this.#fail(entry, { ...entry.status, state: 'failed', exitCode: heard.exitCode, error: this.#withTail(message, terminal.id) })
+      return this.#fail(entry, { ...entry.status, state: 'failed', exitCode, error: this.#withTail(message, terminal.id) })
     }
     for (;;) {
       if (!current()) return entry.status
-      if (heard.exitCode != null) return failed(`The dev server exited with code ${heard.exitCode} before it was ready.`)
+      if (heard.exited) return failed(`The dev server ${ended()} before it was ready.`)
       if (Date.now() >= deadline) return failed(`The dev server wasn't ready within ${settings.readyTimeoutSeconds}s.`)
       const url = known ?? heard.url
       if (url && !entry.status.url) this.#set(entry, { ...entry.status, url, port: portOf(url, allocated) })
-      if (url && (await answers(joinPath(url, settings.readyPath || '/'))) && heard.exitCode == null) break
+      if (url && (await answers(joinPath(url, settings.readyPath || '/'))) && !heard.exited) break
       await new Promise((r) => setTimeout(r, POLL_MS))
     }
     if (!current()) return entry.status
