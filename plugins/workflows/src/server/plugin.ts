@@ -129,7 +129,7 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
         drafts.close()
       })
       ctx.onQuitConcerns(async () => ({
-        runs: runner.state.liveRuns().filter((run) => run.id === run.rootRunId).map((run) => ({ id: run.id, name: run.name })),
+        runs: runner.state.liveRootRuns().map((run) => ({ id: run.id, name: run.name })),
         schedules: await scheduler.armed(),
       }))
       ctx.onArchive((worktree) => runner.cancelWorktreeRuns(worktree.id, 'The worktree was archived.'))

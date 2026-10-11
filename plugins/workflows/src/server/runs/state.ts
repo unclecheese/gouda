@@ -50,6 +50,11 @@ export class RunState {
     return this.#store.runsIn([...LIVE_RUN])
   }
 
+  /** Live runs a person or a schedule started, leaving out the child runs below them. */
+  liveRootRuns(): RunRecord[] {
+    return this.liveRuns().filter((run) => run.id === run.rootRunId)
+  }
+
   runs(worktreeId: string): WorkflowRun[] {
     return this.#store.runs(worktreeId)
   }
