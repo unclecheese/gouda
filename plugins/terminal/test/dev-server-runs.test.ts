@@ -163,6 +163,16 @@ test('a server a person adopts, or started themselves, is kept when the run fini
   expect(await t.status()).toEqual(started)
 })
 
+test('a run’s agent restarting a person’s server leaves it theirs, so the run finishing keeps it', async () => {
+  const t = await boot({ command: serve() })
+  expect(((await t.svc.post(`/v1/worktrees/${t.worktree.id}/dev-server/start`)).body as DevServerStatus).state).toBe('ready')
+
+  const runId = await t.run('agent', step('restart', 'agent', 'prompt = \'mcp:dev_server {"action":"restart"}\''))
+  expect((await t.until(runId, runIs('done'))).steps[0]!.status).toBe('done')
+  await new Promise((r) => setTimeout(r, 300))
+  expect((await t.status()).state).toBe('ready')
+})
+
 test('asking again finds the server: a second step reads it, and a step picked back up after a restart starts it once more', async () => {
   const dataDir = scratchDir()
   const server = pidFile('server')

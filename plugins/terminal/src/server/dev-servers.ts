@@ -185,9 +185,15 @@ export class DevServers {
     return entry.status
   }
 
+  /**
+   * Stops the server and starts it again, still whoever's it was, or `options.by`'s when it wasn't running. A
+   * person restarting it adopts it.
+   */
   async restart(worktreeId: string, options: { by: DevServerBy }): Promise<DevServerStatus> {
+    const owner = this.owner(worktreeId)
     await this.stop(worktreeId)
-    return this.ensure(worktreeId, options)
+    if (owner?.adopted || options.by.kind === 'user') this.adopt(worktreeId)
+    return this.ensure(worktreeId, { by: owner?.by ?? options.by })
   }
 
   /** The last `lines` lines of the server's output as plain text. Empty when it isn't running and hasn't failed. */
