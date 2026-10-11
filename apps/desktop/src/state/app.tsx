@@ -7,6 +7,7 @@ import { createDrafts } from '@gouda/plugin-agents/client/drafts.ts'
 import { createPeeks } from '@gouda/plugin-agents/client/peek.ts'
 import type { DatabaseAvailability } from '@gouda/plugin-database/contract.ts'
 import type { DockerWorktreeSummary } from '@gouda/plugin-docker/contract.ts'
+import type { DevServerConfigured } from '@gouda/plugin-terminal/contract.ts'
 import type { WorkflowNotice, WorkflowRunChanged } from '@gouda/plugin-workflows/contract.ts'
 import { createWorkflowEditors } from '@gouda/plugin-workflows/client/editor/model.ts'
 import type { Toast } from '@gouda/ui/kit.tsx'
@@ -93,6 +94,10 @@ function createApp(api: ApiClient) {
   const [databases, setDatabases] = createSignal<DatabaseAvailability>({})
   api.get<DatabaseAvailability>('/v1/database/available').then(setDatabases, () => {})
   const database = (worktreeId: string | undefined) => (worktreeId ? databases()[worktreeId] === true : false)
+  const [devServerProjects, setDevServerProjects] = createSignal<DevServerConfigured>([])
+  api.get<DevServerConfigured>('/v1/dev-server/configured').then(setDevServerProjects, () => {})
+  /** Whether the project has a dev server command, which is when its worktrees' Dev server tool shows. */
+  const devServer = (projectId: string | undefined) => (projectId ? devServerProjects().includes(projectId) : false)
   const [runWorktrees, setRunWorktrees] = createSignal<ReadonlySet<string>>(new Set())
   const noteWorkflowRun = (worktreeId: string) => {
     if (!runWorktrees().has(worktreeId)) setRunWorktrees(new Set([...runWorktrees(), worktreeId]))
@@ -117,6 +122,7 @@ function createApp(api: ApiClient) {
     api.on('agents:limits', (next: PlanLimit[]) => setLimits(next)),
     api.on('docker:summaries', (next: DockerWorktreeSummary[]) => setDockerSummaries(next)),
     api.on('database:available', (next: DatabaseAvailability) => setDatabases(next)),
+    api.on('dev-server:configured', (next: DevServerConfigured) => setDevServerProjects(next)),
     api.on('workflows:run-changed', (payload: WorkflowRunChanged) => noteWorkflowRun(payload.worktreeId)),
     api.on('workflows:notice', (notice: WorkflowNotice) => {
       notify(notice.kind === 'run-failed' || notice.kind === 'trigger-skipped' ? 'error' : 'info', notice.message)
@@ -150,6 +156,7 @@ function createApp(api: ApiClient) {
     limits,
     docker,
     database,
+    devServer,
     workflowRuns,
     noteWorkflowRun,
     workflowEditors,

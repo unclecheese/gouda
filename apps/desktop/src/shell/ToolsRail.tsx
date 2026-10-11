@@ -21,6 +21,7 @@ export const TOOLS: Tool[] = [
     ready: true,
     hidden: (app) => !app.workflowRuns(app.worktree()?.id) && !app.workflowEditors.shown(app.worktree()?.id ?? ''),
   },
+  { id: 'dev-server', icon: 'server', label: 'Dev server', ready: true, hidden: (app) => !app.devServer(app.worktree()?.projectId) },
   { id: 'api', icon: 'api', label: 'API', ready: false },
   { id: 'terminal', icon: 'terminal', label: 'Terminal', ready: true },
 ]
