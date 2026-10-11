@@ -12,8 +12,9 @@ import { workflowsPlugin } from '@gouda/plugin-workflows/server/plugin.ts'
 export const plugins = (): ServerPlugin[] => {
   const notes = notesPlugin()
   const github = githubPlugin()
-  const agents = agentsPlugin({ sections: [github.contextSection, notes.contextSection], tools: [...notes.agentTools, ...github.agentTools] })
+  const terminal = terminalPlugin()
+  const agents = agentsPlugin({ sections: [github.contextSection, notes.contextSection], tools: [...notes.agentTools, ...github.agentTools, ...terminal.agentTools] })
   const workflows = workflowsPlugin({ github, agents, notes })
-  const terminal = terminalPlugin({ workflows })
+  terminal.offerSteps(workflows)
   return [agents, changesPlugin({ busy: [agents.busy, workflows.busy] }), terminal, github, notes, dockerPlugin(), editorPlugin({ markers: [github.lineMarkers], terminals: terminal.terminals }), databasePlugin({ workflows }), workflows]
 }

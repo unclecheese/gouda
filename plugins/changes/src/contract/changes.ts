@@ -106,3 +106,29 @@ export type Stash = {
 
 /** What applying or popping a stash left: the worktree's status, and whether it conflicted, which keeps the stash. */
 export type StashApplied = { status: GitStatus; conflicted: boolean }
+
+/**
+ * A branch the worktree can switch to: a local one, or one only origin has (`remote: 'origin'`). One checked out in
+ * another worktree names it, with the id and name Gouda knows it by when it's one of Gouda's.
+ */
+export type Branch = {
+  name: string
+  remote: string | null
+  /** When its last commit was made, in milliseconds. */
+  updatedAt: number
+  worktreePath?: string
+  worktreeId?: string
+  worktreeName?: string
+}
+
+/** The worktree's branch, or null when HEAD is detached, and the branches it can switch to, local ones newest first, then origin's. */
+export type Branches = { current: string | null; branches: Branch[] }
+
+/**
+ * Switches the worktree to `branch`: a local one, origin's when `remote` names it, or a new one from `create.base`
+ * or from here. `stash` stashes the changes first, and `force` goes ahead while something works in the worktree.
+ */
+export type SwitchRequest = { branch: string; remote?: string; create?: { base?: string }; stash?: boolean; force?: boolean }
+
+/** The worktree's status after a switch, and the stash made before it, if any. */
+export type Switched = { status: GitStatus; stashed: string | null }

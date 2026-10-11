@@ -688,3 +688,56 @@
 .stash-branch {
   margin-left: auto;
 }
+.changes-branch-switch {
+  align-self: center;
+  min-width: 0;
+}
+.changes-branch-button {
+  max-width: 100%;
+  padding: 2px 4px;
+  margin: 0 -4px;
+  border-radius: 4px;
+}
+.changes-branch-button:hover:not(:disabled) {
+  background: var(--surface-high);
+}
+.changes-branch-button:disabled {
+  cursor: default;
+}
+.changes-branch-picker {
+  width: 300px;
+}
+.changes-branch-list {
+  max-height: 320px;
+  gap: 6px;
+}
+.changes-branch-group {
+  display: flex;
+  flex-direction: column;
+}
+.changes-branch-group > .g-label {
+  padding: 4px 8px 2px;
+}
+.changes-branch-row {
+  justify-content: space-between;
+}
+.changes-branch-row-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.changes-branch-row-age {
+  flex: none;
+  font-size: 11px;
+  color: var(--faint);
+}
+.changes-branch-create {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.changes-branch-create-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}

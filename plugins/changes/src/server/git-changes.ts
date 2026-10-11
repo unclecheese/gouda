@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto'
 import { lstat, readFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
+import { isSafeBranchName } from '@gouda/core/command/ref-safety.ts'
 import { buildPatch, diffLines, isChange, type PatchRefusal } from '@gouda/core/diff-lines.ts'
 import { exec } from '@gouda/server/exec.ts'
 import { operationIn, remoteFailure } from '@gouda/server/git.ts'
 import { badRequest, conflict, HttpError } from '@gouda/server/http.ts'
 import type { GitOperation } from '@gouda/protocol/domain.ts'
-import type { ChangedFile, CommitDetail, CommitFileChange, CommitLog, FileDiff, FileStatus, LinesRequest, LogCommit, Stash } from '../contract/changes.ts'
+import type { ChangedFile, CommitDetail, CommitFileChange, CommitLog, FileDiff, FileStatus, LinesRequest, LogCommit, Stash, SwitchRequest } from '../contract/changes.ts'
 import { splitPatch, type CommitFile } from './commit-message.ts'
 
 const UNTRACKED_COUNT_LIMIT = 2 * 1024 * 1024
@@ -38,10 +39,13 @@ export type GitFailureCode =
   | 'diff_stale'
   | 'stash_dirty'
   | 'stash_gone'
+  | 'switch_dirty'
+  | 'branch_in_use'
+  | 'branch_exists'
   | 'git_failed'
 
-/** What a failure's message names: the operation in progress, or what to do once the tree is clean. */
-export type GitFailureDetail = { operation?: GitOperation; next?: 'pull' | 'rebase' }
+/** What a failure's message names: the operation in progress, what to do once the tree is clean, or the worktree a branch is checked out in. */
+export type GitFailureDetail = { operation?: GitOperation; next?: 'pull' | 'rebase'; path?: string }
 
 export class GitFailure extends Error {
   readonly code: GitFailureCode
@@ -312,6 +316,53 @@ export class GitChanges {
 
   async #stashRef(root: string): Promise<string | null> {
     return (await this.#git(root, ['rev-parse', '--verify', '--quiet', 'refs/stash'], { ok: null })).stdout.trim() || null
+  }
+
+  /**
+   * What `git switch` takes to check out `request.branch`: the local branch, a new one tracking origin's copy when
+   * `remote` names origin, or a new one from `create.base` or HEAD. Refuses a name a shell could misread or git
+   * won't take, a branch or base that isn't there, and a new branch whose name is taken.
+   */
+  async switchArgs(root: string, request: Pick<SwitchRequest, 'branch' | 'remote' | 'create'>): Promise<string[]> {
+    const { branch, remote, create } = request
+    await this.#refuseBadName(root, branch)
+    if (remote != null && remote !== 'origin') throw badRequest('bad_branch', 'Only origin’s branches can be switched to.')
+    const local = await this.#exists(root, `refs/heads/${branch}`)
+    if (create || remote != null) {
+      if (local) throw new GitFailure('branch_exists')
+    } else if (!local) {
+      throw badRequest('bad_branch', `There’s no ${branch} branch.`)
+    }
+    if (remote != null) {
+      if (!(await this.#exists(root, `refs/remotes/origin/${branch}`))) throw badRequest('bad_branch', `origin has no ${branch} branch.`)
+      return ['-c', branch, '--track', `origin/${branch}`]
+    }
+    if (!create) return [branch]
+    if (create.base == null) return ['-c', branch]
+    await this.#refuseBadName(root, create.base, false)
+    if (!(await this.#exists(root, `${create.base}^{commit}`))) throw badRequest('bad_branch', `There’s no ${create.base} to start from.`)
+    return ['-c', branch, create.base]
+  }
+
+  /**
+   * Runs `git switch` with what `switchArgs` gave. Changes it would overwrite refuse it with `switch_dirty`, and a
+   * branch checked out in another worktree with `branch_in_use`, naming that worktree's path.
+   */
+  async switch(root: string, args: string[]): Promise<void> {
+    await this.#refuseOperation(root)
+    const result = await this.#git(root, ['switch', '-q', ...args], { ok: null, slow: true })
+    if (result.code === 0) return
+    const inUse = /already (?:used by worktree|checked out) at '([^']+)'/.exec(result.stderr)
+    if (inUse) throw new GitFailure('branch_in_use', result.stderr, false, { path: inUse[1] })
+    if (/would be overwritten by checkout|untracked working tree files would be (overwritten|removed)/i.test(result.stderr)) throw new GitFailure('switch_dirty', result.stderr)
+    if (/a branch named '[^']*' already exists/.test(result.stderr)) throw new GitFailure('branch_exists', result.stderr)
+    throw new GitFailure(failureCode(result.stderr, false), result.stderr.trim() || 'git switch failed.')
+  }
+
+  /** Refuses with `bad_branch` a name a shell could misread, git could read as an option, or git won't take as a branch's. */
+  async #refuseBadName(root: string, name: string, branch = true): Promise<void> {
+    const valid = isSafeBranchName(name) && !name.startsWith('-') && (!branch || (await this.#git(root, ['check-ref-format', '--branch', name], { ok: null })).code === 0)
+    if (!valid) throw badRequest('bad_branch', `“${name}” isn’t a valid branch name.`)
   }
 
   /** The commits `head` has that `ref` doesn't. */

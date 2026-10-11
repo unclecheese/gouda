@@ -115,6 +115,11 @@ export class Terminals {
     return () => live.watchers.delete(watcher)
   }
 
+  /** Whether anyone has the terminal open in a view. */
+  viewed(id: string): boolean {
+    return (this.#live.get(id)?.clients.size ?? 0) > 0
+  }
+
   /** Everything still in the terminal's scrollback, or null when there's no such terminal. */
   output(id: string): string | null {
     const live = this.#live.get(id)

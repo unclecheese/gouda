@@ -1,0 +1,66 @@
+import { realpathSync } from 'node:fs'
+import { resolve } from 'node:path'
+import type { Worktree } from '@gouda/protocol/domain.ts'
+import { badRequest, conflict, type HttpError } from '@gouda/server/http.ts'
+import type { ServiceContext } from '@gouda/server/service.ts'
+import type { Branch, Branches, SwitchRequest } from '../contract/changes.ts'
+
+function canonical(path: string): string {
+  try {
+    return realpathSync(path)
+  } catch {
+    return resolve(path)
+  }
+}
+
+/** The live Gouda worktree of the project at `path`, if any. */
+function worktreeAt(ctx: ServiceContext, projectId: string, path: string): Worktree | undefined {
+  const wanted = canonical(path)
+  return ctx.worktrees.list(projectId).find((w) => w.archivedAt == null && canonical(w.path) === wanted)
+}
+
+/**
+ * The worktree's branch and what it can switch to: local branches newest first, then origin's that have no local
+ * branch of the same name. Other remotes are left out. A branch checked out in another worktree names it.
+ */
+export async function branchesOf(ctx: ServiceContext, worktree: Worktree): Promise<Branches> {
+  const [current, refs, checkedOut] = await Promise.all([
+    ctx.git.currentBranch(worktree.path),
+    ctx.git.branchRefs(worktree.path),
+    ctx.git.worktrees(worktree.path),
+  ])
+  const here = canonical(worktree.path)
+  const elsewhere = new Map(checkedOut.filter((w) => w.branch != null && !w.bare && canonical(w.path) !== here).map((w) => [w.branch!, w.path]))
+  const local = new Set(refs.filter((ref) => ref.remote == null).map((ref) => ref.branch))
+  const branches = refs
+    .filter((ref) => ref.remote == null || (ref.remote === 'origin' && !local.has(ref.branch)))
+    .sort((a, b) => Number(a.remote != null) - Number(b.remote != null))
+    .map(({ branch, remote, updatedAt }): Branch => {
+      const path = remote == null ? elsewhere.get(branch) : undefined
+      if (!path) return { name: branch, remote, updatedAt }
+      const known = worktreeAt(ctx, worktree.projectId, path)
+      return { name: branch, remote, updatedAt, worktreePath: path, ...(known ? { worktreeId: known.id, worktreeName: known.name } : {}) }
+    })
+  return { current, branches }
+}
+
+/** `branch_in_use` for `branch`, checked out at `path`, naming the worktree Gouda knows there. */
+export function branchInUse(ctx: ServiceContext, worktree: Worktree, branch: string, path: string): HttpError {
+  const known = worktreeAt(ctx, worktree.projectId, path)
+  const name = known?.name ?? path
+  return conflict('branch_in_use', `${branch} is checked out in ${name}. Go there to work on it.`, known ? { worktreeId: known.id, worktreeName: known.name } : { worktreePath: path })
+}
+
+/** The body of a switch request, refusing one that names no branch. */
+export function switchRequest(body: unknown): SwitchRequest {
+  const { branch, remote, create, stash, force } = (body ?? {}) as Record<string, unknown>
+  if (typeof branch !== 'string' || !branch.trim()) throw badRequest('bad_branch', 'Name a branch to switch to.')
+  const base = (create as { base?: unknown } | null | undefined)?.base
+  return {
+    branch: branch.trim(),
+    ...(typeof remote === 'string' ? { remote } : {}),
+    ...(create != null && typeof create === 'object' ? { create: typeof base === 'string' && base.trim() ? { base: base.trim() } : {} } : {}),
+    stash: stash === true,
+    force: force === true,
+  }
+}

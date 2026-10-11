@@ -1,3 +1,4 @@
+import type { WorkflowRunChanged, WorkflowRunStatus } from '@gouda/plugin-workflows/contract.ts'
 import type { EventBus } from '@gouda/server/events.ts'
 import { conflict } from '@gouda/server/http.ts'
 import type { WorktreeStore } from '@gouda/server/worktrees.ts'
@@ -6,14 +7,20 @@ import type { DevServerStore } from './dev-server-store.ts'
 import { pickPort, portIsFree } from './ports.ts'
 import type { Terminals } from './terminals.ts'
 
-/** Who asked for a dev server. A person's ask adopts it, so nothing that started it automatically stops it. */
+/**
+ * Who asked for a dev server. A person's ask adopts it, so nothing that started it automatically stops it. A run is
+ * any run in a tree; the server belongs to the run at the top.
+ */
 export type DevServerBy = { kind: 'user' } | { kind: 'run'; runId: string } | { kind: 'agent'; sessionId: string }
 
 export const STOP_GRACE_MS = 5_000
+export const MAX_DEV_SERVERS = 6
 const POLL_MS = 250
 const PROBE_TIMEOUT_MS = 2_000
 const DETECT_WINDOW = 8_192
 const ERROR_TAIL_LINES = 20
+const ENDED: ReadonlySet<WorkflowRunStatus> = new Set(['done', 'completed-with-failures', 'failed', 'safety-rail', 'cancelled'])
+const STOPS: ReadonlySet<WorkflowRunStatus> = new Set(['done', 'cancelled'])
 
 // oxlint-disable-next-line no-control-regex
 const ANSI = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[()][0-9A-Za-z]|[=>78])/g
@@ -55,6 +62,10 @@ type Entry = {
   generation: number
   by: DevServerBy | null
   adopted: boolean
+  /** The live root runs that have asked for it since it started. */
+  runs: Set<string>
+  /** When it was last asked for, on a clock that only counts up, for choosing which to stop at the cap. */
+  usedAt: number
   starting: Promise<DevServerStatus> | null
   stopping: Promise<void> | null
 }
@@ -74,7 +85,10 @@ export type DevServersDeps = {
  */
 export class DevServers {
   readonly #entries = new Map<string, Entry>()
+  /** The root of each child run heard of, so a child's ask belongs to its tree. */
+  readonly #roots = new Map<string, string>()
   readonly #deps: DevServersDeps
+  #clock = 0
 
   constructor(deps: DevServersDeps) {
     this.#deps = deps
@@ -82,6 +96,11 @@ export class DevServers {
 
   status(worktreeId: string): DevServerStatus {
     return this.#entries.get(worktreeId)?.status ?? stopped(worktreeId)
+  }
+
+  /** Whether the worktree's project has a dev server command. */
+  configured(worktreeId: string): boolean {
+    return this.#deps.store.settings(this.#deps.worktrees.get(worktreeId).projectId).command.trim() !== ''
   }
 
   /** Who started the running server, and whether a person has since adopted it. Null while it's stopped. */
@@ -97,11 +116,14 @@ export class DevServers {
    */
   async ensure(worktreeId: string, options: { by: DevServerBy }): Promise<DevServerStatus> {
     const entry = this.#entry(worktreeId)
-    if (options.by.kind === 'user') entry.adopted = true
+    const by = options.by.kind === 'run' ? { kind: 'run' as const, runId: this.#roots.get(options.by.runId) ?? options.by.runId } : options.by
+    entry.usedAt = ++this.#clock
+    if (by.kind === 'user') entry.adopted = true
     if (entry.stopping) await entry.stopping
+    if (by.kind === 'run') entry.runs.add(by.runId)
     if (entry.starting) return entry.starting
     if (entry.status.state === 'ready') return entry.status
-    const starting = this.#start(worktreeId, entry, options.by).finally(() => {
+    const starting = this.#start(worktreeId, entry, by).finally(() => {
       if (entry.starting === starting) entry.starting = null
     })
     entry.starting = starting
@@ -111,7 +133,34 @@ export class DevServers {
   /** Marks the server as the person's, so nothing that started it automatically stops it. */
   adopt(worktreeId: string): void {
     const entry = this.#entries.get(worktreeId)
-    if (entry) entry.adopted = true
+    if (!entry) return
+    entry.adopted = true
+    entry.usedAt = ++this.#clock
+  }
+
+  /**
+   * Hears a run change. A root run that ends done or cancelled stops the server it started, unless a person adopted
+   * it or another live run asked for it, which then owns it. One that fails keeps it, so a retry finds it running.
+   */
+  runChanged(change: WorkflowRunChanged): void {
+    const { runId, rootRunId, status } = change
+    if (runId !== rootRunId) {
+      this.#roots.set(runId, rootRunId)
+      return
+    }
+    const startedBy = (entry: Entry) => entry.by?.kind === 'run' && entry.by.runId === rootRunId
+    if (!ENDED.has(status)) {
+      for (const entry of this.#entries.values()) if (startedBy(entry) && entry.status.state !== 'stopped') entry.runs.add(rootRunId)
+      return
+    }
+    for (const [child, root] of this.#roots) if (root === rootRunId) this.#roots.delete(child)
+    for (const [worktreeId, entry] of this.#entries) {
+      entry.runs.delete(rootRunId)
+      if (!startedBy(entry) || entry.adopted || !STOPS.has(status)) continue
+      const next = entry.runs.values().next().value
+      if (next) entry.by = { kind: 'run', runId: next }
+      else void this.stop(worktreeId)
+    }
   }
 
   /** Stops the server's whole process group and forgets its output. */
@@ -125,6 +174,7 @@ export class DevServers {
       if (terminalId) await this.#release(terminalId)
       entry.by = null
       entry.adopted = false
+      entry.runs.clear()
       this.#set(entry, stopped(worktreeId))
     })().finally(() => {
       if (entry.stopping === stopping) entry.stopping = null
@@ -141,7 +191,9 @@ export class DevServers {
 
   /** The last `lines` lines of the server's output as plain text. Empty when it isn't running and hasn't failed. */
   logs(worktreeId: string, lines = 100): string {
-    const terminalId = this.#entries.get(worktreeId)?.status.terminalId
+    const entry = this.#entries.get(worktreeId)
+    if (entry) entry.usedAt = ++this.#clock
+    const terminalId = entry?.status.terminalId
     const output = terminalId ? this.#deps.terminals.output(terminalId) : null
     return output ? tailOf(plainText(output), lines) : ''
   }
@@ -153,7 +205,7 @@ export class DevServers {
   #entry(worktreeId: string): Entry {
     let entry = this.#entries.get(worktreeId)
     if (!entry) {
-      entry = { status: stopped(worktreeId), generation: 0, by: null, adopted: false, starting: null, stopping: null }
+      entry = { status: stopped(worktreeId), generation: 0, by: null, adopted: false, runs: new Set(), usedAt: 0, starting: null, stopping: null }
       this.#entries.set(worktreeId, entry)
     }
     return entry
@@ -175,6 +227,8 @@ export class DevServers {
     if (worktree.archivedAt != null || worktree.provisioning) throw conflict('worktree_unavailable', 'That worktree is archived or still being created.')
     const settings = store.settings(worktree.projectId)
     if (!settings.command.trim()) throw conflict('no_dev_server', 'This project has no dev server command. Set one in Project settings.')
+    await this.#makeRoom(worktreeId)
+    entry.by = by
     const generation = ++entry.generation
     const current = () => entry.generation === generation
     const leftover = entry.status.terminalId
@@ -191,7 +245,6 @@ export class DevServers {
       title: 'dev server',
       env: { PORT: port, GOUDA_DEV_PORT: port },
     })
-    entry.by = by
     const known = this.#knownUrl(settings, allocated)
     this.#set(entry, { worktreeId, state: 'starting', url: known, port: portOf(known, allocated), terminalId: terminal.id, exitCode: null, error: null })
 
@@ -231,6 +284,24 @@ export class DevServers {
     if (!current()) return entry.status
     this.#set(entry, { ...entry.status, state: 'ready' })
     return entry.status
+  }
+
+  /**
+   * Below the cap, nothing. At it, stops the least recently used server that no live run is asking for and no view
+   * has open, and refuses when every one is in use. Counted before any wait, so starts at the same moment queue up.
+   */
+  async #makeRoom(worktreeId: string): Promise<void> {
+    const max = MAX_DEV_SERVERS
+    const live = [...this.#entries.entries()].filter(([id, entry]) =>
+      id !== worktreeId && !entry.stopping && (entry.starting || entry.status.state === 'starting' || entry.status.state === 'ready'))
+    if (live.length < max) return
+    const idle = live
+      .filter(([, entry]) => entry.runs.size === 0 && !(entry.status.terminalId && this.#deps.terminals.viewed(entry.status.terminalId)))
+      .sort(([, a], [, b]) => a.usedAt - b.usedAt)
+    if (idle.length <= live.length - max) {
+      throw conflict('dev_servers_busy', `${max} dev servers are already running, and each one is in use. Stop one, then try again.`)
+    }
+    await Promise.all(idle.slice(0, live.length - max + 1).map(([id]) => this.stop(id)))
   }
 
   /** The URL before the server has said anything: Gouda's port with the path, or the fixed URL. Null in detect mode. */
