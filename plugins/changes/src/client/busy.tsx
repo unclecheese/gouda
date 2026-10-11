@@ -2,22 +2,22 @@ import { createSignal, Show } from 'solid-js'
 import { ApiError } from '@gouda/ui/errors.ts'
 import { Button } from '@gouda/ui/kit.tsx'
 
-/** The server refused because Claude or a workflow run is working in the worktree; sending it again with `force` goes ahead. */
-const isBusy = (error: unknown): error is ApiError => error instanceof ApiError && error.code === 'worktree_busy'
-
 type Held = { message: string; verb: string; retry(): void }
 
 export type BusyHold = ReturnType<typeof createBusyHold>
 
-/** An action the server held back because something's working in the worktree, waiting to be confirmed or cancelled. */
-export function createBusyHold() {
+/**
+ * An action the server refused with `code`, waiting to be confirmed or cancelled: by default because Claude or a
+ * workflow run is working in the worktree. Sending it again with `force` goes ahead.
+ */
+export function createBusyHold(code = 'worktree_busy') {
   const [held, setHeld] = createSignal<Held | null>(null)
   return {
     held,
     clear: () => setHeld(null),
-    /** Holds the action when `error` says the worktree is busy, and says whether it did. Confirming clears it and runs `retry`, which sends it with `force`. */
+    /** Holds the action when `error` has the hold's code, and says whether it did. Confirming clears it and runs `retry`, which sends it with `force`. */
     hold(error: unknown, verb: string, retry: () => void): boolean {
-      if (!isBusy(error)) return false
+      if (!(error instanceof ApiError && error.code === code)) return false
       setHeld({ message: error.message, verb, retry: () => {
         setHeld(null)
         retry()
@@ -27,7 +27,7 @@ export function createBusyHold() {
   }
 }
 
-/** Asks whether to go ahead anyway with the action `hold` holds, after the server said what's working in the worktree. */
+/** Asks whether to go ahead anyway with the action `hold` holds, after the server said why it refused. */
 export function BusyConfirm(props: { hold: BusyHold }) {
   return (
     <Show when={props.hold.held()}>

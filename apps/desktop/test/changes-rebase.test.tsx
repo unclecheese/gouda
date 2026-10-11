@@ -20,6 +20,7 @@ const conflictedFile = { path: 'src/a.txt', staged: null, unstaged: 'conflicted'
 function setup(files: unknown[], git: Partial<GitStatus>, routes: Record<string, unknown> = {}) {
   const fake = fakeApi({
     [base]: { files },
+    [`${base}/conflicts`]: { operation: 'rebase', sides: { ours: { label: 'origin/main' }, theirs: { label: 'Your commit' } }, files: [{ path: 'src/a.txt', kind: 'both-modified', binary: false, markers: 1, line: 3 }] },
     [`POST ${base}/fetch`]: { status: clean },
     ...routes,
   })
@@ -112,8 +113,11 @@ test('a rebase in progress shows a banner listing the conflicted files, each ope
   expect(within(banner).getByText('1 conflicted')).toBeTruthy()
   expect((within(banner).getByRole('button', { name: 'Continue' }) as HTMLButtonElement).disabled).toBe(true)
 
-  fireEvent.click(await within(banner).findByTitle('Open src/a.txt in the editor'))
-  expect(onOpenInEditor).toHaveBeenCalledWith('src/a.txt')
+  const open = await within(banner).findByTitle('Open src/a.txt in the editor')
+  await waitFor(() => {
+    fireEvent.click(open)
+    expect(onOpenInEditor).toHaveBeenLastCalledWith('src/a.txt', 3)
+  })
 })
 
 test('remote actions say why they can’t run while a rebase is in progress', async () => {

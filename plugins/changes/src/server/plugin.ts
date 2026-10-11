@@ -4,7 +4,7 @@ import { badRequest, conflict, HttpError } from '@gouda/server/http.ts'
 import { pushWorktree } from '@gouda/server/push.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
-import type { CommitLog, CommitMessage, LinesRequest, StashApplied, Switched } from '../contract/changes.ts'
+import type { CommitLog, CommitMessage, LinesRequest, StashApplied, Switched, TakeRequest } from '../contract/changes.ts'
 import { branchesOf, branchInUse, switchRequest } from './branches.ts'
 import { cleanCommitMessage, COMMIT_MESSAGE_SYSTEM, commitFiles, commitPrompt, commitScope, readable, splitByBudget } from './commit-message.ts'
 import { failing } from './failures.ts'
@@ -70,7 +70,8 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
       app.post('/v1/worktrees/:id/changes/stage', async (c) => {
         const { id, path } = operable(ctx, c.req.param('id'))
         const paths = await pathsOf(c.req)
-        await locks.hold(id, () => failing(git.stage(path, paths)))
+        const force = await forced(c.req)
+        await locks.hold(id, () => failing(git.stage(path, paths, force)))
         refresh(id)
         return c.body(null, 204)
       })
@@ -155,6 +156,25 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
         const worktree = operable(ctx, c.req.param('id'))
         return locks.hold(worktree.id, async () => {
           await failing(git.abort(worktree.path))
+          return c.json({ status: await changed(worktree) })
+        })
+      })
+      app.get('/v1/worktrees/:id/changes/conflicts', async (c) => c.json(await failing(git.conflicts(rootOf(c.req.param('id'))))))
+      app.post('/v1/worktrees/:id/changes/conflicts/take', async (c) => {
+        const worktree = operable(ctx, c.req.param('id'))
+        const request = takeRequest(await c.req.json().catch(() => null))
+        return locks.hold(worktree.id, async () => {
+          refuseBusy(worktree, busy, request.force === true)
+          await failing(git.take(worktree.path, request.path, request.side))
+          return c.json({ status: await changed(worktree) })
+        })
+      })
+      app.post('/v1/worktrees/:id/changes/conflicts/restart', async (c) => {
+        const worktree = operable(ctx, c.req.param('id'))
+        const body = ((await c.req.json().catch(() => null)) ?? {}) as { path?: unknown; force?: unknown }
+        return locks.hold(worktree.id, async () => {
+          refuseBusy(worktree, busy, body.force === true)
+          await failing(git.restart(worktree.path, String(body.path ?? '')))
           return c.json({ status: await changed(worktree) })
         })
       })
@@ -264,6 +284,13 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
 function nothingToStash(error: unknown): null {
   if (error instanceof HttpError && error.code === 'nothing_to_stash') return null
   throw error
+}
+
+/** The body of a take request, refusing a side that isn't ours or theirs. */
+function takeRequest(body: unknown): TakeRequest {
+  const { path, side, force } = (body ?? {}) as Record<string, unknown>
+  if (side !== 'ours' && side !== 'theirs') throw badRequest('bad_side', 'Keep ours or theirs.')
+  return { path: String(path ?? ''), side, force: force === true }
 }
 
 /** The body of a lines request, refusing an action on the wrong side or rows that aren't a list of numbers. */
