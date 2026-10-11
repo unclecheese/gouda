@@ -1,13 +1,27 @@
 import { createHash } from 'node:crypto'
-import { lstat, readFile } from 'node:fs/promises'
+import { lstat, readFile, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { isSafeBranchName } from '@gouda/core/command/ref-safety.ts'
+import { conflictKind, conflictMarkers, conflictSides, type ConflictFacts, type ConflictKind, type ConflictSides, type NamedCommit } from '@gouda/core/conflicts.ts'
 import { buildPatch, diffLines, isChange, type PatchRefusal } from '@gouda/core/diff-lines.ts'
 import { exec } from '@gouda/server/exec.ts'
 import { operationIn, remoteFailure } from '@gouda/server/git.ts'
 import { badRequest, conflict, HttpError } from '@gouda/server/http.ts'
 import type { GitOperation } from '@gouda/protocol/domain.ts'
-import type { ChangedFile, CommitDetail, CommitFileChange, CommitLog, FileDiff, FileStatus, LinesRequest, LogCommit, Stash, SwitchRequest } from '../contract/changes.ts'
+import type {
+  ChangedFile,
+  CommitDetail,
+  CommitFileChange,
+  CommitLog,
+  ConflictFile,
+  Conflicts,
+  FileDiff,
+  FileStatus,
+  LinesRequest,
+  LogCommit,
+  Stash,
+  SwitchRequest,
+} from '../contract/changes.ts'
 import { splitPatch, type CommitFile } from './commit-message.ts'
 
 const UNTRACKED_COUNT_LIMIT = 2 * 1024 * 1024
@@ -49,10 +63,16 @@ export type GitFailureCode =
   | 'branch_in_use'
   | 'branch_exists'
   | 'conflicts_unresolved'
+  | 'conflict_markers'
+  | 'not_conflicted'
+  | 'no_stage'
   | 'git_failed'
 
-/** What a failure's message names: the operation in progress, what to do once the tree is clean, or the worktree a branch is checked out in. */
-export type GitFailureDetail = { operation?: GitOperation; next?: 'pull' | 'rebase'; path?: string }
+/**
+ * What a failure's message names: the operation in progress, what to do once the tree is clean, the worktree a branch
+ * is checked out in, or the file with conflict markers left and how many.
+ */
+export type GitFailureDetail = { operation?: GitOperation; next?: 'pull' | 'rebase'; path?: string; markers?: number }
 
 export class GitFailure extends Error {
   readonly code: GitFailureCode
@@ -157,8 +177,19 @@ export class GitChanges {
     if (result.code !== 0) throw new GitFailure(INDEX_LOCKED.test(result.stderr) ? 'worktree_busy' : 'diff_stale', result.stderr)
   }
 
-  async stage(root: string, paths: string[]): Promise<void> {
-    await this.#git(root, ['add', '-A', '--', ...literal(safePaths(root, paths))])
+  /** Stages `paths`, refusing with `conflict_markers` a conflicted one that still has markers in it, unless `force`. */
+  async stage(root: string, paths: string[], force = false): Promise<void> {
+    const safe = safePaths(root, paths)
+    if (!force) await this.#refuseMarkers(root, safe)
+    await this.#git(root, ['add', '-A', '--', ...literal(safe)])
+  }
+
+  async #refuseMarkers(root: string, paths: string[]): Promise<void> {
+    for (const entry of await this.#unmerged(root)) {
+      if (!paths.includes(entry.path)) continue
+      const { count } = await markersIn(join(root, entry.path))
+      if (count) throw new GitFailure('conflict_markers', '', false, { path: entry.path, markers: count })
+    }
   }
 
   async unstage(root: string, paths: string[]): Promise<void> {
@@ -448,8 +479,11 @@ export class GitChanges {
 
   /** The operation stopped partway in the worktree, read from its git dir. */
   async operation(root: string): Promise<GitOperation | null> {
-    const gitDir = (await this.#git(root, ['rev-parse', '--absolute-git-dir'])).stdout.trim()
-    return (await operationIn(gitDir)).operation
+    return (await operationIn(await this.#gitDir(root))).operation
+  }
+
+  async #gitDir(root: string): Promise<string> {
+    return (await this.#git(root, ['rev-parse', '--absolute-git-dir'])).stdout.trim()
   }
 
   /**
@@ -481,6 +515,98 @@ export class GitChanges {
     const operation = await this.operation(root)
     if (!operation) throw new GitFailure('no_operation')
     await this.#git(root, [operation, '--abort'], { slow: true })
+  }
+
+  /** The conflicted files, what each side did to them and how many marker blocks they have left, and what git's two sides are. */
+  async conflicts(root: string): Promise<Conflicts> {
+    const [entries, { operation, sides }] = await Promise.all([this.#unmerged(root), this.#sides(root)])
+    const files = await Promise.all(entries.map(async (entry): Promise<ConflictFile> => {
+      const binary = await this.#binary(root, entry)
+      const { count, line } = binary ? { count: 0, line: null } : await markersIn(join(root, entry.path))
+      return { path: entry.path, kind: entry.kind, binary, markers: count, line }
+    }))
+    return { operation, sides, files }
+  }
+
+  /** Resolves the conflicted file at `path` whole with git's `side` of it, or deletes it when that side has none. */
+  async take(root: string, path: string, side: keyof ConflictSides): Promise<void> {
+    const entry = await this.#conflict(root, path)
+    const target = literal([entry.path])
+    if (!entry[side]) return void (await this.#git(root, ['rm', '-q', '--', ...target]))
+    await this.#git(root, ['checkout', `--${side}`, '--', ...target])
+    await this.#git(root, ['add', '--', ...target])
+  }
+
+  /**
+   * Writes the conflicted file at `path` back as the conflict first left it, from the index's copies, with markers
+   * named for each side and the base between them. A side with no copy leaves nothing to merge.
+   */
+  async restart(root: string, path: string): Promise<void> {
+    const entry = await this.#conflict(root, path)
+    if (!entry.ours || !entry.theirs) throw new GitFailure('no_stage')
+    if (await this.#binary(root, entry)) throw badRequest('whole_file_only', 'A binary file can only be resolved by keeping one side.')
+    const base = entry.base ?? (await this.#git(root, ['hash-object', '-w', '--stdin'], { input: '' })).stdout.trim()
+    const { sides } = await this.#sides(root)
+    const labels = ['-L', sides.ours.label, '-L', 'base', '-L', sides.theirs.label]
+    // Exits with how many conflicts it wrote, up to 127, and higher on an error.
+    const merged = await this.#bytes(root, ['merge-file', '-p', '--zdiff3', ...labels, '--object-id', entry.ours, base, entry.theirs], { ok: null })
+    if (merged.code > 127) throw new GitFailure('git_failed', merged.stderr.trim() || 'git merge-file failed.')
+    await writeFile(join(root, entry.path), merged.stdout)
+  }
+
+  async #conflict(root: string, path: string): Promise<Unmerged> {
+    const safe = safePath(root, path)
+    const entry = (await this.#unmerged(root)).find((candidate) => candidate.path === safe)
+    if (!entry) throw new GitFailure('not_conflicted')
+    return entry
+  }
+
+  async #unmerged(root: string): Promise<Unmerged[]> {
+    return parseUnmerged((await this.#git(root, ['--no-optional-locks', 'status', '--porcelain=v2', '-z', '--untracked-files=no'])).stdout)
+  }
+
+  /** Whether any copy of the conflicted file has a NUL in its first 8000 bytes, which is how git tells a binary file. */
+  async #binary(root: string, entry: Unmerged): Promise<boolean> {
+    for (const blob of [entry.ours, entry.theirs, entry.base]) {
+      if (blob && (await this.#bytes(root, ['cat-file', 'blob', blob])).stdout.subarray(0, 8000).includes(0)) return true
+    }
+    return false
+  }
+
+  /** The operation stopped in the worktree, and git's two sides of its conflicts, each named for what it is. */
+  async #sides(root: string): Promise<{ operation: GitOperation | null; sides: ConflictSides }> {
+    const gitDir = await this.#gitDir(root)
+    const { operation, branch: rebasing } = await operationIn(gitDir)
+    const [branch, head] = await Promise.all([this.branch(root), this.#named(root, 'HEAD')])
+    const facts: ConflictFacts = { operation, branch: rebasing ?? branch, head: head?.sha ?? null }
+    if (operation === 'rebase') {
+      const onto = (await readFirst([join(gitDir, 'rebase-merge', 'onto'), join(gitDir, 'rebase-apply', 'onto')]))?.trim()
+      facts.onto = onto ? { sha: onto, name: await this.#refAt(root, onto) } : null
+      facts.other = await this.#named(root, 'REBASE_HEAD')
+    } else if (operation === 'merge') {
+      const merged = await this.#named(root, 'MERGE_HEAD')
+      const message = (await readFirst([join(gitDir, 'MERGE_MSG')])) ?? ''
+      facts.other = merged && { sha: merged.sha, name: mergedBranch(message) ?? (await this.#refAt(root, merged.sha)) }
+    } else if (operation) {
+      facts.other = await this.#named(root, operation === 'cherry-pick' ? 'CHERRY_PICK_HEAD' : 'REVERT_HEAD')
+    }
+    return { operation, sides: conflictSides(facts) }
+  }
+
+  /** The commit `ref` names, with its subject, or null when there's no such ref. */
+  async #named(root: string, ref: string): Promise<NamedCommit | null> {
+    const out = (await this.#git(root, ['log', '-1', '--no-show-signature', '--format=%H%x1f%s', ref, '--'], { ok: null })).stdout.trim()
+    if (!out) return null
+    const [sha = '', subject = ''] = out.split('\x1f')
+    return { sha, subject }
+  }
+
+  /** The short name of a branch pointing at `sha`, a remote one first, or null when none does. */
+  async #refAt(root: string, sha: string): Promise<string | null> {
+    const out = (await this.#git(root, ['for-each-ref', `--points-at=${sha}`, '--format=%(refname)', 'refs/remotes', 'refs/heads'], { ok: null })).stdout
+    const refs = out.split('\n').filter((ref) => ref && !ref.endsWith('/HEAD'))
+    const ref = refs.find((name) => name.startsWith('refs/remotes/')) ?? refs[0]
+    return ref ? ref.replace(/^refs\/(remotes|heads)\//, '') : null
   }
 
   /** Rebases onto `onto`. Stopping at a conflict isn't a failure: the rebase waits in progress to be continued or aborted. */
@@ -580,6 +706,44 @@ export class GitChanges {
     if (ok && !ok.includes(result.code)) throw new GitFailure(failureCode(result.stderr, network), result.stderr.trim() || `git ${args[0]} failed.`, network)
     return result
   }
+}
+
+/** An unmerged file: its kind, and the blobs of its base, ours and theirs, null where a side has none. */
+type Unmerged = { path: string; kind: ConflictKind; base: string | null; ours: string | null; theirs: string | null }
+
+/** The unmerged entries of `status --porcelain=v2 -z`. */
+function parseUnmerged(out: string): Unmerged[] {
+  const entries = out.split('\0')
+  const unmerged: Unmerged[] = []
+  const blob = (sha = '') => (/^0*$/.test(sha) ? null : sha)
+  for (let i = 0; i < entries.length; i++) {
+    const fields = entries[i]!.split(' ')
+    // A rename's old path follows it as an entry of its own.
+    if (fields[0] === '2') i++
+    const kind = fields[0] === 'u' ? conflictKind(fields[1] ?? '') : null
+    if (kind) unmerged.push({ path: fields.slice(10).join(' '), kind, base: blob(fields[7]), ours: blob(fields[8]), theirs: blob(fields[9]) })
+  }
+  return unmerged
+}
+
+/** How many conflict blocks the file at `path` has, none when it's gone or binary. */
+async function markersIn(path: string): Promise<{ count: number; line: number | null }> {
+  const bytes = await readFile(path).catch(() => null)
+  return !bytes || bytes.subarray(0, 8000).includes(0) ? { count: 0, line: null } : conflictMarkers(bytes.toString('utf8'))
+}
+
+/** The branch a merge's message names: `Merge branch 'x'` or `Merge remote-tracking branch 'origin/x'`. */
+function mergedBranch(message: string): string | null {
+  return /^Merge (?:remote-tracking )?branch '([^']+)'/.exec(message)?.[1] ?? null
+}
+
+/** The text of the first of `paths` that can be read, or null when none can. */
+async function readFirst(paths: string[]): Promise<string | null> {
+  for (const path of paths) {
+    const text = await readFile(path, 'utf8').catch(() => null)
+    if (text != null) return text
+  }
+  return null
 }
 
 /** What git says when another git process holds the index. */
