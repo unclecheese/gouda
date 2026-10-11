@@ -6,7 +6,7 @@ import { afterEach, expect, test } from 'vitest'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import type { WorkflowRun, WorkflowRunDetail, WorkflowTriggers } from '@gouda/plugin-workflows/contract.ts'
 import { workflowsPlugin } from '@gouda/plugin-workflows/server/plugin.ts'
-import { waitFor } from '@gouda/server/test/helpers.ts'
+import { followed, waitFor } from '@gouda/server/test/helpers.ts'
 import { git } from '@gouda/server/test/repos.ts'
 import { bootGitHub, graphqlCalls, widgetsProject } from './support.ts'
 import { stubDetail, type StubContext } from './stub-github.ts'
@@ -184,7 +184,7 @@ test('a pull request a branch switch links starts no pr-opened run, while one op
   await t.switchOn()
   env.gh.state.pulls.set('acme/widgets', [{ number: 9, title: 'Theirs', state: 'open', head: 'theirs', sha: 'sha9' }])
   git(t.worktree.path, 'switch', '-q', '-c', 'theirs')
-  await env.svc.get(`/v1/worktrees/${t.worktree.id}/status`)
+  await followed(env.svc, t.worktree, 'theirs')
   const events = await env.svc.events()
   await env.svc.post('/v1/github/sync', {})
   expect((await events.next((m) => m.channel === 'github:pr-linked')).payload).toMatchObject({ pr: { number: 9 }, via: 'follow' })
@@ -197,7 +197,7 @@ test('a pull request a branch switch links starts no pr-opened run, while one op
   git(t.worktree.path, 'remote', 'set-url', '--push', 'origin', origin)
   git(t.worktree.path, 'switch', '-q', '-c', 'mine', 'main')
   git(t.worktree.path, 'commit', '-q', '--allow-empty', '-m', 'Mine')
-  await env.svc.get(`/v1/worktrees/${t.worktree.id}/status`)
+  await followed(env.svc, t.worktree, 'mine')
   expect((await env.svc.post(`/v1/worktrees/${t.worktree.id}/pull-request`, { title: 'Mine' })).status).toBe(200)
   const [run] = await waitFor(async () => (await t.runs()).length ? t.runs() : null)
   expect(run!.trigger).toMatchObject({ on: 'pr-opened', event: { pr: { head: 'mine' } } })

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import type { Project, PullRequest, Worktree } from '@gouda/protocol/domain.ts'
-import { addProject, createWorktree, waitFor } from '@gouda/server/test/helpers.ts'
+import { addProject, createWorktree, followed, waitFor } from '@gouda/server/test/helpers.ts'
 import { git, initRepo } from '@gouda/server/test/repos.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
 import type { GitHubAccount } from '../src/contract.ts'
@@ -193,7 +193,7 @@ test('a worktree that switches branch drops its pull request at once, and links 
   const events = await svc.events()
 
   git(feature.path, 'switch', '-q', '-c', 'theirs')
-  await svc.get(`/v1/worktrees/${feature.id}/status`)
+  await followed(svc, feature, 'theirs')
   expect((await prs())[feature.id]).toBeUndefined()
   await svc.post('/v1/github/sync', {})
   expect((await events.next((m) => m.channel === 'github:pr-linked')).payload).toMatchObject({ worktreeId: feature.id, pr: { number: 12 }, via: 'follow' })
@@ -207,7 +207,7 @@ test('a pull request opened on a branch after a worktree switched to it is annou
   const project = await projectWithRemote()
   const feature = await createWorktree(svc, project, { name: 'feature' })
   git(feature.path, 'switch', '-q', '-c', 'theirs')
-  await svc.get(`/v1/worktrees/${feature.id}/status`)
+  await followed(svc, feature, 'theirs')
   await svc.post('/v1/github/sync', {})
   const events = await svc.events()
 

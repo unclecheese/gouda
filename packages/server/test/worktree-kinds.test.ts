@@ -3,7 +3,7 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import type { Project, Worktree, WorktreeOrigin } from '@gouda/protocol/domain.ts'
-import { addProject, createWorktree } from './helpers.ts'
+import { addProject, createWorktree, followed } from './helpers.ts'
 import { git, initRepo } from './repos.ts'
 import { bootService, type TestService } from './testkit.ts'
 
@@ -67,8 +67,7 @@ test('an archived project folder restores without touching git, and can be delet
 test("the project folder's branch follows what is checked out there", async () => {
   const { project, folder } = await setup()
   git(project.repoPath, 'checkout', '-q', '-b', 'spike')
-  expect((await svc.get(`/v1/worktrees/${folder.id}/status`)).body.branch).toBe('spike')
-  expect((await list(project)).find((w) => w.id === folder.id)).toMatchObject({ branch: 'spike', name: 'spike' })
+  expect(await followed(svc, folder, 'spike')).toMatchObject({ branch: 'spike', name: 'spike' })
 })
 
 test("a project folder you named keeps its name when the branch changes", async () => {
@@ -76,8 +75,7 @@ test("a project folder you named keeps its name when the branch changes", async 
   await svc.post(`/v1/worktrees/${folder.id}/archive`)
   const named = (await svc.post(`/v1/projects/${project.id}/worktrees`, { kind: 'folder', name: 'Hotfixes' })).body as Worktree
   git(project.repoPath, 'checkout', '-q', '-b', 'spike')
-  expect((await svc.get(`/v1/worktrees/${named.id}/status`)).body.branch).toBe('spike')
-  expect((await list(project)).find((w) => w.id === named.id)).toMatchObject({ branch: 'spike', name: 'Hotfixes' })
+  expect(await followed(svc, named, 'spike')).toMatchObject({ branch: 'spike', name: 'Hotfixes' })
 })
 
 test("a linked worktree's branch follows a switch made in a terminal, keeping a name you gave it", async () => {
@@ -88,10 +86,8 @@ test("a linked worktree's branch follows a switch made in a terminal, keeping a 
   const events = await svc.events()
   git(plain.path, 'switch', '-q', '-c', 'spike')
   git(named.path, 'switch', '-q', '-c', 'other')
-  expect((await svc.get(`/v1/worktrees/${plain.id}/status`)).body.branch).toBe('spike')
-  expect((await svc.get(`/v1/worktrees/${named.id}/status`)).body.branch).toBe('other')
-  expect((await list(project)).find((w) => w.id === plain.id)).toMatchObject({ branch: 'spike', name: 'spike' })
-  expect((await list(project)).find((w) => w.id === named.id)).toMatchObject({ branch: 'other', name: 'Named' })
+  expect(await followed(svc, plain, 'spike')).toMatchObject({ branch: 'spike', name: 'spike' })
+  expect(await followed(svc, named, 'other')).toMatchObject({ branch: 'other', name: 'Named' })
   expect((await events.next((m) => m.channel === 'worktrees:followed' && (m.payload as { worktreeId: string }).worktreeId === plain.id)).payload)
     .toEqual({ projectId: project.id, worktreeId: plain.id, branch: 'spike', from: 'loose' })
   events.close()
@@ -109,7 +105,7 @@ test('restoring a worktree restores the branch it was last on', async () => {
   const { project } = await setup()
   const worktree = await createWorktree(svc, project, { name: 'feature' })
   git(worktree.path, 'switch', '-q', '-c', 'spike')
-  await svc.get(`/v1/worktrees/${worktree.id}/status`)
+  await followed(svc, worktree, 'spike')
   expect((await svc.post(`/v1/worktrees/${worktree.id}/archive`)).status).toBe(200)
   const restored = await svc.post(`/v1/worktrees/${worktree.id}/restore`)
   expect(restored.status).toBe(200)
