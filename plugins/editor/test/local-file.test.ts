@@ -11,20 +11,27 @@ import { bootService, type TestService } from '@gouda/server/testkit'
 import { MAX_LOCAL_FILE_BYTES, type LocalFile } from '../src/contract/editor.ts'
 import { editorPlugin } from '../src/server/plugin.ts'
 
-/** Runs just before the route opens a file, standing in for another process changing it. */
+/** Run just after the route resolves a path and just before it opens a file, standing in for another process changing it. */
+let afterRealpath: ((path: string) => void) | null = null
 let beforeOpen: ((path: string) => void) | null = null
 
 vi.mock('node:fs/promises', async (original) => {
   const fs = await original<typeof import('node:fs/promises')>()
+  const realpath = (async (path: string) => {
+    const resolved = await fs.realpath(path)
+    afterRealpath?.(resolved)
+    return resolved
+  }) as typeof fs.realpath
   const open: typeof fs.open = (path, ...rest) => {
     beforeOpen?.(String(path))
     return fs.open(path, ...rest)
   }
-  return { ...fs, open, default: { ...fs, open } }
+  return { ...fs, realpath, open, default: { ...fs, realpath, open } }
 })
 
 let svc: TestService
 afterEach(async () => {
+  afterRealpath = null
   beforeOpen = null
   await svc?.close()
 })
@@ -204,6 +211,20 @@ test('a file swapped for a link to a key just before it opens is refused', async
   const path = join(scratch, 'query.sql')
   beforeOpen = (opened) => {
     if (opened !== path) return
+    rmSync(path)
+    symlinkSync(join(home, '.ssh', 'id_ed25519'), path)
+  }
+  expect(await peek(path)).toMatchObject(SENSITIVE)
+})
+
+test('a file swapped for a link to a key just after its path resolves is refused', async () => {
+  const { home, scratch, peek } = await setup()
+  mkdirSync(join(home, '.ssh'))
+  writeFileSync(join(home, '.ssh', 'id_ed25519'), 'PRIVATE KEY')
+  const path = join(scratch, 'query.sql')
+  afterRealpath = (resolved) => {
+    if (resolved !== path) return
+    afterRealpath = null
     rmSync(path)
     symlinkSync(join(home, '.ssh', 'id_ed25519'), path)
   }
