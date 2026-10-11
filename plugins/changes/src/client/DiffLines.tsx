@@ -1,5 +1,6 @@
 import { For, Show, type JSX } from 'solid-js'
-import type { DiffGap, DiffLine, DiffRow } from './model.ts'
+import type { DiffLine } from '@gouda/core/diff-lines.ts'
+import type { DiffGap, DiffRow } from './model.ts'
 import './changes.css'
 
 const SIGN: Record<DiffLine['kind'], string> = { add: '+', del: '-', context: ' ', hunk: '', note: '' }

@@ -1,6 +1,7 @@
 import { createMemo, createSignal, For, Show } from 'solid-js'
 import { Badge, Button, IconButton } from '@gouda/ui/kit.tsx'
-import { diffLines, withGaps, type DiffLine, type DiffRow } from '@gouda/plugin-changes/client/model.ts'
+import { diffLines, type DiffLine } from '@gouda/core/diff-lines.ts'
+import { withGaps, type DiffRow } from '@gouda/plugin-changes/client/model.ts'
 import type { PullFile, Thread } from '../../contract.ts'
 import { HtmlBody } from './HtmlBody.tsx'
 import { createDraft } from './lazy.ts'
