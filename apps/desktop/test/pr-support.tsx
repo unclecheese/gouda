@@ -24,7 +24,7 @@ export function pullDetail(extra: { pull?: Partial<NonNullable<PullDetail['pull'
       number: 7, title: 'Add widgets', body: null, bodyHtml: null, lastEditedAt: null, state: 'open', draft: false, author: 'octocat', headSha: 'abc123', headRef: 'feature', baseRef: 'main',
       updatedAt: Date.now() - 3 * 3_600_000, mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN', reviewDecision: null, autoMergeEnabled: false, ...pull,
     },
-    labels: [], reviews: [], requestedReviewers: [], comments: [], commits: [], checks: [], threads: [],
+    labels: [], reviews: [], requestedReviewers: [], requestedTeams: [], comments: [], commits: [], checks: [], threads: [],
     ...rest,
   }
 }
@@ -54,6 +54,7 @@ export function mountShell(routes: Record<string, unknown> = {}, options: { tool
     [PR_PATH]: pullDetail(),
     [MERGE_SETTINGS_PATH]: mergeSettings(),
     [`${PR_PATH}/files`]: { files: [], completeness: { kind: 'complete' } },
+    [`${PR_PATH}/pending-comments`]: [],
     ...routes,
   })
   render(() => (

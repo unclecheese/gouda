@@ -55,7 +55,7 @@ export type StubDetail = {
   autoMergeRequest: { mergeMethod: string } | null
   labels: Array<{ name: string; color: string | null }>
   reviews: Array<{ id: string; author: Actor; state: string; bodyHTML: string | null; submittedAt: string | null }>
-  reviewRequests: Array<{ id: string; requestedReviewer: { login?: string; name?: string } | null }>
+  reviewRequests: Array<{ id: string; requestedReviewer: { login?: string; name?: string; slug?: string } | null }>
   comments: Array<{ id: string; author: Actor; bodyHTML: string | null; createdAt: string | null }>
   commits: Array<{ commit: { oid: string; messageHeadline: string; committedDate: string | null; author: { name: string | null; user: { login: string } | null } | null } }>
   reviewThreads: StubThread[]
@@ -146,6 +146,8 @@ export async function stubGitHub() {
   const state = {
     tokenResponses: [] as Array<Record<string, unknown>>,
     validToken: 'gho_test',
+    /** Who the token belongs to. */
+    login: 'octocat',
     pulls: new Map<string, StubPull[]>(),
     /** Branch names by repo, for the base picker. */
     branches: new Map<string, string[]>(),
@@ -158,6 +160,8 @@ export async function stubGitHub() {
     blobs: new Map<string, string>(),
     labels: new Map<string, Array<{ name: string; color: string }>>(),
     mentionable: new Map<string, string[]>(),
+    /** An org's teams, by org login. An owner with none set isn't an org. */
+    teams: new Map<string, Array<{ slug: string; name: string }>>(),
     /** Merge settings by repo, over the defaults: every method allowed, merge commits by default. */
     repoSettings: new Map<string, Partial<StubRepoSettings>>(),
     /** Branches deleted, as `owner/repo:branch`. */
@@ -285,9 +289,14 @@ export async function stubGitHub() {
       const f = state.failures.splice(failure, 1)[0]!
       return send(res, f.status, f.body ?? { message: 'Stub failure' }, f.headers)
     }
-    if (url.pathname === '/user') return send(res, 200, { login: 'octocat', avatar_url: 'https://avatars/octocat.png' })
+    if (url.pathname === '/user') return send(res, 200, { login: state.login, avatar_url: `https://avatars/${state.login}.png` })
     if (url.pathname === '/graphql') return graphql(res, body)
     const json = () => (body ? JSON.parse(body) : {})
+    const org = /^\/orgs\/([^/]+)\/teams$/.exec(url.pathname)
+    if (org) {
+      const teams = state.teams.get(org[1]!)
+      return teams ? send(res, 200, teams) : send(res, 404, { message: 'Not Found' })
+    }
 
     const repoPath = /^\/repos\/([^/]+\/[^/]+)(\/.*)$/.exec(url.pathname)
     if (!repoPath) return send(res, 404, { message: 'Not Found' })
@@ -388,16 +397,29 @@ export async function stubGitHub() {
     if (rest === '/labels') return send(res, 200, state.labels.get(repo) ?? [])
     if ((m = /^\/pulls\/(\d+)\/requested_reviewers$/.exec(rest))) {
       const detail = detailOf(m[1]!)!
-      const logins = json().reviewers as string[]
-      if (method === 'POST') for (const login of logins) detail.reviewRequests.push({ id: `RR_${login}`, requestedReviewer: { login } })
-      else detail.reviewRequests = detail.reviewRequests.filter((r) => !logins.includes(r.requestedReviewer?.login ?? ''))
-      return send(res, method === 'POST' ? 201 : 200, { requested_reviewers: detail.reviewRequests.map((r) => ({ login: r.requestedReviewer?.login })) })
+      const { reviewers: logins = [], team_reviewers: slugs = [] } = json() as { reviewers?: string[]; team_reviewers?: string[] }
+      const known = state.teams.get(repo.split('/')[0]!) ?? []
+      if (method === 'POST') {
+        for (const login of logins) detail.reviewRequests.push({ id: `RR_${login}`, requestedReviewer: { login } })
+        for (const slug of slugs) detail.reviewRequests.push({ id: `RT_${slug}`, requestedReviewer: { slug, name: known.find((t) => t.slug === slug)?.name ?? slug } })
+      } else {
+        detail.reviewRequests = detail.reviewRequests.filter((r) => !logins.includes(r.requestedReviewer?.login ?? '') && !slugs.includes(r.requestedReviewer?.slug ?? ''))
+      }
+      const requested = detail.reviewRequests.map((r) => r.requestedReviewer)
+      return send(res, method === 'POST' ? 201 : 200, {
+        requested_reviewers: requested.filter((r) => r?.login).map((r) => ({ login: r!.login })),
+        requested_teams: requested.filter((r) => r?.slug).map((r) => ({ slug: r!.slug, name: r!.name })),
+      })
     }
     if ((m = /^\/pulls\/(\d+)\/reviews$/.exec(rest)) && method === 'POST') {
       const detail = detailOf(m[1]!)
-      const { event, body: text } = json() as { event: string; body: string }
+      const { event, body: text, comments = [] } = json() as { event: string; body: string; comments?: Array<{ path: string; line: number; side: string; body: string }> }
       const word = event === 'APPROVE' ? 'APPROVED' : event === 'REQUEST_CHANGES' ? 'CHANGES_REQUESTED' : 'COMMENTED'
       detail?.reviews.push({ id: `R_${detail.reviews.length + 1}`, author: { login: 'octocat' }, state: word, bodyHTML: text ? `<p>${text}</p>` : '', submittedAt: '2026-10-05T00:00:00Z' })
+      for (const c of comments) {
+        const n = (detail?.reviewThreads.length ?? 0) + 1
+        detail?.reviewThreads.push({ id: `T_review${n}`, isResolved: false, path: c.path, line: c.line, diffSide: c.side, comments: [{ id: `TC_review${n}`, databaseId: 8000 + n, author: { login: 'octocat' }, bodyHTML: `<p>${c.body}</p>`, createdAt: '2026-10-05T00:00:00Z' }] })
+      }
       return send(res, 200, { id: 1, state: word })
     }
     if ((m = /^\/pulls\/(\d+)\/comments$/.exec(rest)) && method === 'POST') {

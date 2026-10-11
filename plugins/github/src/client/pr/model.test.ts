@@ -3,7 +3,7 @@ import type { PullDetail, Thread } from '../../contract.ts'
 import { splitJobLog, stripTimestamps, actionFailure, checksState, checksSummary, checkStatusWord, conversationEntries, hasRenderableBody, mergeReason, reviewAction, reviewDecision } from './model.ts'
 
 const baseDetail = (overrides: Partial<PullDetail> = {}): PullDetail => ({
-  pull: null, labels: [], reviews: [], requestedReviewers: [], comments: [], commits: [], checks: [], threads: [], ...overrides,
+  pull: null, labels: [], reviews: [], requestedReviewers: [], requestedTeams: [], comments: [], commits: [], checks: [], threads: [], ...overrides,
 })
 
 const thread = (id: string): Thread => ({

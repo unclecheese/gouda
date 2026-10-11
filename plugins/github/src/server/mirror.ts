@@ -1,6 +1,6 @@
 import type { SQLInputValue } from 'node:sqlite'
 import type { Database, Row } from '@gouda/server/db.ts'
-import type { Comment, FilesCompleteness, Label, PullDetail, PullText, Thread } from '../contract.ts'
+import type { Comment, FilesCompleteness, Label, PullDetail, PullText, RequestedReviewers, Team, Thread } from '../contract.ts'
 import type { PullComposite } from './pr-fetch.ts'
 
 const ms = (s: string | null) => (s ? Date.parse(s) : null)
@@ -10,7 +10,7 @@ export type MirroredFile = { path: string; status: string | null; additions: num
 
 export type PullRef = { nodeId: string; headSha: string | null; state: string; draft: boolean; autoMergeEnabled: boolean }
 
-const CHILD_TABLES = ['pr_labels', 'pr_reviews', 'pr_review_requests', 'pr_comments', 'pr_commits', 'pr_threads', 'pr_checks'] as const
+const CHILD_TABLES = ['pr_labels', 'pr_reviews', 'pr_review_requests', 'pr_team_requests', 'pr_comments', 'pr_commits', 'pr_threads', 'pr_checks'] as const
 
 const checkSignature = (rows: Array<{ name: string; status: string | null }>) =>
   rows.map((r) => `${r.name}=${r.status ?? ''}`).sort().join('\n')
@@ -69,6 +69,8 @@ export class PrMirror {
       insert('pr_reviews', ['id', 'author', 'state', 'body', 'submitted_at'], pr.reviews.map((r) => [r.id, r.author?.login ?? null, r.state, r.bodyHTML, ms(r.submittedAt)]))
       const requested = [...new Set(pr.reviewRequests.map((r) => r.requestedReviewer?.login).filter((login): login is string => !!login))]
       insert('pr_review_requests', ['login'], requested.map((login) => [login]))
+      const teams = new Map(pr.reviewRequests.flatMap((r) => (r.requestedReviewer?.slug ? [[r.requestedReviewer.slug, r.requestedReviewer.name ?? null] as const] : [])))
+      insert('pr_team_requests', ['slug', 'name'], [...teams].map(([slug, name]) => [slug, name]))
       insert('pr_comments', ['id', 'author', 'body', 'created_at'], pr.comments.map((c) => [c.id, c.author?.login ?? null, c.bodyHTML, ms(c.createdAt)]))
       insert('pr_commits', ['sha', 'message', 'author', 'author_login', 'committed_at'], pr.commits.map(({ commit }) => [
         commit.oid, commit.messageHeadline, commit.author?.name ?? commit.author?.user?.login ?? null, commit.author?.user?.login ?? null, ms(commit.committedDate),
@@ -160,6 +162,7 @@ export class PrMirror {
       labels: rows('pr_labels').map((r) => ({ name: r.name as string, color: str(r.color) })),
       reviews: rows('pr_reviews').map((r) => ({ id: r.id as string, author: str(r.author), state: str(r.state), body: str(r.body), submittedAt: num(r.submitted_at) })),
       requestedReviewers: rows('pr_review_requests').map((r) => r.login as string),
+      requestedTeams: rows('pr_team_requests').map(toTeam),
       comments: rows('pr_comments').map(toComment),
       commits: rows('pr_commits').map((r) => ({ sha: r.sha as string, message: r.message as string, author: str(r.author), authorLogin: str(r.author_login), committedAt: num(r.committed_at) })),
       checks: rows('pr_checks').map((r) => ({ name: r.name as string, status: str(r.status), url: str(r.url), runId: num(r.run_id) })),
@@ -209,14 +212,17 @@ export class PrMirror {
     return key(before) !== key(labels)
   }
 
-  /** Replaces the requested reviewers with GitHub's answer. Says whether they changed. */
-  replaceReviewers(repo: string, number: number, logins: string[]): boolean {
-    const before = this.read(repo, number)?.requestedReviewers ?? []
+  /** Replaces the requested reviewers and teams with GitHub's answer. Says whether they changed. */
+  replaceReviewers(repo: string, number: number, { reviewers, teams }: RequestedReviewers): boolean {
+    const before = this.read(repo, number)
+    const key = (logins: string[], slugs: Team[]) => [...logins, ...slugs.map((t) => `@${t.slug}`)].sort().join('\n')
     this.#db.transaction(() => {
       this.#db.run('DELETE FROM pr_review_requests WHERE repo = ? AND number = ?', repo, number)
-      logins.forEach((login, position) => this.#db.run('INSERT INTO pr_review_requests (repo, number, position, login) VALUES (?, ?, ?, ?)', repo, number, position, login))
+      this.#db.run('DELETE FROM pr_team_requests WHERE repo = ? AND number = ?', repo, number)
+      reviewers.forEach((login, position) => this.#db.run('INSERT INTO pr_review_requests (repo, number, position, login) VALUES (?, ?, ?, ?)', repo, number, position, login))
+      teams.forEach((team, position) => this.#db.run('INSERT INTO pr_team_requests (repo, number, position, slug, name) VALUES (?, ?, ?, ?, ?)', repo, number, position, team.slug, team.name))
     })
-    return [...before].sort().join('\n') !== [...logins].sort().join('\n')
+    return key(before?.requestedReviewers ?? [], before?.requestedTeams ?? []) !== key(reviewers, teams)
   }
 }
 
@@ -232,4 +238,5 @@ const toFile = (r: Row): MirroredFile => ({
 
 const str = (v: unknown) => (v == null ? null : String(v))
 const num = (v: unknown) => (v == null ? null : Number(v))
+const toTeam = (r: Row): Team => ({ slug: r.slug as string, name: str(r.name) ?? (r.slug as string) })
 const toComment = (r: Row): Comment => ({ id: r.id as string, author: str(r.author), body: str(r.body), createdAt: num(r.created_at) })

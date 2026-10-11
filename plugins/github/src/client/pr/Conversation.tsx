@@ -4,7 +4,7 @@ import { Avatar, Badge, Button, IconButton, Kbd } from '@gouda/ui/kit.tsx'
 import type { PullCommit, Thread, ThreadComment } from '../../contract.ts'
 import { HtmlBody, htmlText } from './HtmlBody.tsx'
 import { createDraft, createNear } from './lazy.ts'
-import { avatarUrl, conversationEntries, hasRenderableBody, reviewAction, threadComments, type ConversationEntry } from './model.ts'
+import { avatarUrl, conversationEntries, hasRenderableBody, pendingPlace, reviewAction, threadComments, type ConversationEntry } from './model.ts'
 import type { Pull } from './state.ts'
 
 const NOT_DRAWN = 'Shown when you scroll to it.'
@@ -26,9 +26,11 @@ export function Conversation(props: { pull: Pull; onOpen(url: string): void; sni
     if (!body || busy()) return
     if (await props.pull.run('comment', () => props.pull.post('/comments', { body }))) setComment('')
   }
+  const pending = () => props.pull.pending()
+  const canSay = () => !!review().trim() || pending().length > 0
   const submitReview = async (event: 'COMMENT' | 'APPROVE' | 'REQUEST_CHANGES') => {
     const body = review().trim()
-    if ((event !== 'APPROVE' && !body) || busy()) return
+    if ((event !== 'APPROVE' && !canSay()) || busy()) return
     if (await props.pull.run('review', () => props.pull.post('/reviews', { event, body }))) setReview('')
   }
 
@@ -37,11 +39,31 @@ export function Conversation(props: { pull: Pull; onOpen(url: string): void; sni
       <Composer placeholder="Leave a comment…" value={comment()} onInput={setComment} onSubmit={() => void submitComment()} busy={busy()}>
         <Button variant="filled" disabled={busy() || !comment().trim()} onClick={() => void submitComment()}>Comment</Button>
       </Composer>
-      <Composer placeholder="Leave a review comment…" value={review()} onInput={setReview} onSubmit={() => void submitReview('COMMENT')} busy={busy()}>
-        <Button disabled={busy()} onClick={() => void submitReview('APPROVE')}>Approve</Button>
-        <Button disabled={busy() || !review().trim()} onClick={() => void submitReview('REQUEST_CHANGES')}>Request changes</Button>
-        <Button variant="filled" disabled={busy() || !review().trim()} onClick={() => void submitReview('COMMENT')}>Comment</Button>
-      </Composer>
+      <div class="pr-review" role="group" aria-label="Your review">
+        <Show when={pending().length}>
+          <div class="pr-pending">
+            <span class="g-label">{pending().length} pending comment{pending().length === 1 ? '' : 's'}</span>
+            <ul class="pr-pending-list">
+              <For each={pending()}>
+                {(comment) => (
+                  <li class="pr-pending-row">
+                    <button type="button" class="pr-link" title={comment.path} onClick={() => props.pull.openFile(comment.path, { side: comment.side, number: comment.line })}>
+                      {pendingPlace(comment)}
+                    </button>
+                    <span class="pr-pending-body">{comment.body}</span>
+                    <IconButton icon="trash" title="Discard" size={12} onClick={() => props.pull.discardPending(comment.id)} />
+                  </li>
+                )}
+              </For>
+            </ul>
+          </div>
+        </Show>
+        <Composer placeholder="Leave a review comment…" value={review()} onInput={setReview} onSubmit={() => void submitReview('COMMENT')} busy={busy()}>
+          <Button disabled={busy()} onClick={() => void submitReview('APPROVE')}>Approve</Button>
+          <Button disabled={busy() || !canSay()} onClick={() => void submitReview('REQUEST_CHANGES')}>Request changes</Button>
+          <Button variant="filled" disabled={busy() || !canSay()} onClick={() => void submitReview('COMMENT')}>Comment</Button>
+        </Composer>
+      </div>
       <ol class="pr-timeline" aria-label="Pull request conversation">
         <For each={keys()} fallback={<li class="muted">No comments or commits.</li>}>
           {(key) => (

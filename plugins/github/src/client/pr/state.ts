@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createResource, createSignal, onCleanup } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
-import type { MergeMethod, MergeSettings, PrSynced, PullBranch, PullConflicts, PullDetail, PullFiles } from '../../contract.ts'
+import type { MergeMethod, MergeSettings, PendingComment, PrSynced, PullBranch, PullConflicts, PullDetail, PullFiles } from '../../contract.ts'
 import type { GitHubApi } from '../api.ts'
 import { actionFailure, reviewDecision, type ActionFailure } from './model.ts'
 
@@ -39,7 +39,15 @@ export function createPull(scope: PullScope) {
       setFilesFailed(true)
     }
   }
-  const reload = () => Promise.all([load(), loadFiles()])
+  const [pending, setPending] = createStore<{ list: PendingComment[] }>({ list: [] })
+  const loadPending = async () => {
+    try {
+      setPending('list', reconcile(await api.get<PendingComment[]>(path('/pending-comments')), { key: 'id' }))
+    } catch {
+      // The last list read stays until the next one answers.
+    }
+  }
+  const reload = () => Promise.all([load(), loadFiles(), loadPending()])
   void reload()
 
   const listeners: Array<() => void> = []
@@ -114,6 +122,17 @@ export function createPull(scope: PullScope) {
       api.post(path('/viewed'), { path: file, viewed }).catch((error) => {
         setActionFailed(actionFailure(error))
         void loadFiles()
+      })
+    },
+    /** The line comments held for the next review, oldest first. */
+    pending: () => pending.list,
+    loadPending,
+    /** Drops a pending comment at once, then tells the service. */
+    discardPending: (id: number) => {
+      setPending('list', (list) => list.filter((c) => c.id !== id))
+      api.del(path(`/pending-comments/${id}`)).catch((error) => {
+        setActionFailed(actionFailure(error))
+        void loadPending()
       })
     },
     reviewDecision: createMemo(() => reviewDecision(detail()?.reviews ?? [])),

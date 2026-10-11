@@ -1,5 +1,5 @@
 import { HttpError } from '@gouda/server/http.ts'
-import type { Comment, Label, MergeMethod, PullText } from '../contract.ts'
+import type { Comment, Label, MergeMethod, PullText, RequestedReviewers, Team } from '../contract.ts'
 import { validationMessage } from './client.ts'
 import { failure, ghError, notLoaded } from './errors.ts'
 import { branchFacts, branchRefusal } from './merge-settings.ts'
@@ -11,6 +11,35 @@ export type PullKey = { repo: string; number: number }
 
 export type ReviewEvent = 'APPROVE' | 'REQUEST_CHANGES' | 'COMMENT'
 export type LineComment = { path: string; line: number; side: 'LEFT' | 'RIGHT'; body: string }
+/** A line comment that goes out with a review. With `startLine` and `startSide` it spans the lines from there to `line`. */
+export type ReviewComment = LineComment & { startLine?: number | null; startSide?: 'LEFT' | 'RIGHT' | null }
+/** People by login and teams by slug. */
+export type Reviewers = { logins?: string[]; teams?: string[] }
+
+const reviewComment = ({ path, line, side, startLine, startSide, body }: ReviewComment) => ({
+  path,
+  line,
+  side,
+  ...(startLine != null ? { start_line: startLine, start_side: startSide ?? side } : {}),
+  body,
+})
+
+/** A review GitHub turned down, in words: its own-pull and one-pending-review refusals get Gouda's, anything else keeps GitHub's. */
+async function reviewRefusal(res: Response): Promise<HttpError> {
+  const reason = await validationMessage(res)
+  if (/your own pull request/i.test(reason)) {
+    return new HttpError(422, 'own_pull', "GitHub doesn't let you approve or request changes on your own pull request. Leave a Comment review instead.")
+  }
+  if (/one pending review/i.test(reason)) {
+    return new HttpError(422, 'pending_review_exists', 'You already have a pending review on this pull request on github.com. Submit or discard it there first.')
+  }
+  return new HttpError(422, 'review_rejected', reason)
+}
+
+const reviewersBody = ({ logins = [], teams = [] }: Reviewers) => ({
+  ...(logins.length ? { reviewers: logins } : {}),
+  ...(teams.length ? { team_reviewers: teams } : {}),
+})
 
 const TEXT_FIELDS = ['title', 'body'] as const
 const FULL_BODY = 'application/vnd.github.full+json'
@@ -153,19 +182,27 @@ export class PullWrites {
     return this.#labels(repo, number, await this.#pulls.client.restOk(token, `/repos/${repo}/issues/${number}/labels/${encodeURIComponent(name)}`, { method: 'DELETE' }))
   }
 
-  async requestReviewer(pull: PullKey, login: string): Promise<string[]> {
+  async requestReviewers(pull: PullKey, reviewers: Reviewers): Promise<RequestedReviewers> {
     const { repo, number, token } = await mirroredTarget(this.#pulls, pull)
-    return this.#reviewers(repo, number, await this.#pulls.client.restOk(token, `/repos/${repo}/pulls/${number}/requested_reviewers`, { method: 'POST', body: { reviewers: [login] } }))
+    return this.#reviewers(repo, number, await this.#pulls.client.restOk(token, `/repos/${repo}/pulls/${number}/requested_reviewers`, { method: 'POST', body: reviewersBody(reviewers) }))
   }
 
-  async removeReviewer(pull: PullKey, login: string): Promise<string[]> {
+  async removeReviewers(pull: PullKey, reviewers: Reviewers): Promise<RequestedReviewers> {
     const { repo, number, token } = await mirroredTarget(this.#pulls, pull)
-    return this.#reviewers(repo, number, await this.#pulls.client.restOk(token, `/repos/${repo}/pulls/${number}/requested_reviewers`, { method: 'DELETE', body: { reviewers: [login] } }))
+    return this.#reviewers(repo, number, await this.#pulls.client.restOk(token, `/repos/${repo}/pulls/${number}/requested_reviewers`, { method: 'DELETE', body: reviewersBody(reviewers) }))
   }
 
-  async review(pull: PullKey, event: ReviewEvent, body: string): Promise<void> {
-    const { repo, number, token } = await mirroredTarget(this.#pulls, pull)
-    await this.#pulls.client.restOk(token, `/repos/${repo}/pulls/${number}/reviews`, { method: 'POST', body: { event, body } })
+  /** Submits a review at the pull's head commit: the verdict, its body and its line comments, all in one. */
+  async review(pull: PullKey, event: ReviewEvent, body: string, comments: ReviewComment[] = []): Promise<void> {
+    const { repo, number, ref, token } = await mirroredTarget(this.#pulls, pull)
+    if (!ref.headSha) throw notLoaded('head_sha_unknown')
+    const res = await this.#pulls.client.rest(token, `/repos/${repo}/pulls/${number}/reviews`, {
+      method: 'POST',
+      body: { event, body, commit_id: ref.headSha, comments: comments.map(reviewComment) },
+    })
+    if (res.status === 422) throw await reviewRefusal(res)
+    const error = ghError(res)
+    if (error) throw error
     this.#pulls.written(repo, number)
   }
 
@@ -241,10 +278,14 @@ export class PullWrites {
     return labels
   }
 
-  async #reviewers(repo: string, number: number, res: Response): Promise<string[]> {
-    const logins = ((await res.json()) as { requested_reviewers?: Array<{ login: string }> }).requested_reviewers?.map((u) => u.login) ?? []
-    this.#pulls.mirror.replaceReviewers(repo, number, logins)
+  async #reviewers(repo: string, number: number, res: Response): Promise<RequestedReviewers> {
+    const body = (await res.json()) as { requested_reviewers?: Array<{ login: string }>; requested_teams?: Team[] }
+    const requested = {
+      reviewers: body.requested_reviewers?.map((u) => u.login) ?? [],
+      teams: body.requested_teams?.map((t) => ({ slug: t.slug, name: t.name ?? t.slug })) ?? [],
+    }
+    this.#pulls.mirror.replaceReviewers(repo, number, requested)
     this.#pulls.synced(repo, number)
-    return logins
+    return requested
   }
 }

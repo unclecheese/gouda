@@ -18,6 +18,7 @@ import { openGitHubDatabase } from './db.ts'
 import { pullRequestRanges, type PullPatch } from './line-markers.ts'
 import { MergeSettingsCache } from './merge-settings.ts'
 import { PrMirror } from './mirror.ts'
+import { PendingComments } from './pending.ts'
 import { filesResource, PullService, type WorktreePull } from './pulls.ts'
 import { actionsRoutes, bodyOf, pullRoutes, repoRoutes } from './routes.ts'
 import { discoveredPull, linkPulls, PrLinks, pullRequestRef } from './pr-sync.ts'
@@ -292,7 +293,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         const input = (await bodyOf(c)) as CreatePullInput
         return c.json(await createWorktreePull(creating, c.req.param('id'), input))
       })
-      pullRoutes(ctx, pulls, writes)
+      pullRoutes(ctx, pulls, writes, new PendingComments(db, accounts, options.now ?? Date.now))
       actionsRoutes(ctx, pulls)
       repoRoutes(ctx, pulls, new MergeSettingsCache(pulls, options.now ?? Date.now))
     },

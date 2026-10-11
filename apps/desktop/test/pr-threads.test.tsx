@@ -69,7 +69,7 @@ test('any line takes a new comment on its side', async () => {
   fireEvent.click(within(line('four')).getByLabelText('Comment on this line'))
   const box = await within(diff()).findByLabelText('Comment on this line…')
   fireEvent.input(box, { target: { value: 'Why remove this?' } })
-  fireEvent.click(within(diff()).getByText('Comment', { selector: 'button' }))
+  fireEvent.click(within(diff()).getByText('Comment now'))
   await waitFor(() => expect(fake.calls).toContainEqual({ method: 'POST', path: `${PR_PATH}/review-comments`, body: { body: 'Why remove this?', path: 'src/a.ts', line: 4, side: 'LEFT' } }))
   await waitFor(() => expect(within(diff()).queryByLabelText('Comment on this line…')).toBeNull())
 

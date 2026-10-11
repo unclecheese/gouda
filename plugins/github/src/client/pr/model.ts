@@ -1,4 +1,4 @@
-import type { Check, Comment, PullCommit, PullDetail, Review, Thread } from '../../contract.ts'
+import type { Check, Comment, PendingComment, PullCommit, PullDetail, Review, Thread } from '../../contract.ts'
 
 // The pull request tool's rules: the review decision, the checks rollup, and the
 // sentences action failures read as.
@@ -109,6 +109,12 @@ export function checksSummary(checks: readonly Pick<Check, 'status'>[]): string 
   if (needsAction) return `${counted(needsAction)} ${needsAction === 1 ? 'needs' : 'need'} action`
   if (running) return `${counted(running)} running`
   return 'All checks passed'
+}
+
+/** Where a pending comment will land: the file's name and its line, or its span of lines. */
+export function pendingPlace(comment: PendingComment): string {
+  const name = comment.path.split('/').pop() || comment.path
+  return comment.startLine != null ? `${name}, lines ${comment.startLine}–${comment.line}` : `${name}, line ${comment.line}`
 }
 
 export const avatarUrl = (login: string, size = 40) => `https://github.com/${encodeURIComponent(login)}.png?size=${size}`
