@@ -38,6 +38,9 @@ export function ChangesView(props: {
   onPulled?(): void
   onRebased?(): void
   onOpenInEditor?: OpenInEditor
+  /** The project's GitHub repo, as `owner/name`, which a commit's Open on GitHub opens it on. */
+  githubRepo?: string | null
+  onOpenUrl?(url: string): void
 }) {
   const [files, setFiles] = createSignal<ChangedFile[] | null>(null)
   const [selected, setSelected] = createSignal<Selection | null>(null)
@@ -194,7 +197,14 @@ export function ChangesView(props: {
       <BusyConfirm hold={held} />
       <Tabs tabs={TABS} active={tab()} onChange={setTab} label="Changes views" />
       <Show when={tab() === 'history'}>
-        <HistoryView api={props.api} worktreeId={props.worktreeId} onError={props.onError} />
+        <HistoryView
+          api={props.api}
+          worktreeId={props.worktreeId}
+          githubRepo={props.githubRepo}
+          onOpenUrl={props.onOpenUrl}
+          onOpenInEditor={props.onOpenInEditor}
+          onError={props.onError}
+        />
       </Show>
       <div class="changes-body" hidden={tab() !== 'changes'}>
         <Show when={files()} fallback={<div class="changes-loading"><Spinner /></div>}>

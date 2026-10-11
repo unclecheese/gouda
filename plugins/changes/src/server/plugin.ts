@@ -59,6 +59,11 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
         const page = await failing(git.log(worktree.path, { head: c.req.query('head') || undefined, skip, limit, baseRef }))
         return c.json({ ...page, base } satisfies CommitLog)
       })
+      app.get('/v1/worktrees/:id/changes/commits/:sha', async (c) => c.json(await failing(git.commitDetail(rootOf(c.req.param('id')), c.req.param('sha')))))
+      app.get('/v1/worktrees/:id/changes/commits/:sha/diff', async (c) => {
+        const diff = await failing(git.commitDiff(rootOf(c.req.param('id')), c.req.param('sha'), c.req.query('path') ?? '', c.req.query('from')))
+        return c.json({ diff })
+      })
       app.post('/v1/worktrees/:id/changes/stage', async (c) => {
         const { id, path } = operable(ctx, c.req.param('id'))
         const paths = await pathsOf(c.req)
