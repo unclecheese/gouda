@@ -176,7 +176,7 @@ export function WorkflowsSection(props: {
         </label>
       </Show>
       <Show when={hasSchedules()}>
-        <p class="workflows-help">Schedules run only while Gouda is open, and catch up once when it opens.</p>
+        <p class="workflows-help">Schedules run while Gouda is open or in the menu bar. A missed slot runs once when the Mac wakes or Gouda opens.</p>
       </Show>
       <div class="workflows-scroll">
         <Show when={props.worktreeId} fallback={<p class="workflows-empty">Choose a project to see its workflows.</p>}>

@@ -2,13 +2,14 @@ mod keychain;
 mod menu;
 mod node;
 mod service;
+mod tray;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use service::{Endpoint, ServiceConfig, Supervisor};
-use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, Window, WindowEvent};
 
 // Quitting is deferred to the renderer, which warns when sessions are mid-turn. A second quit within
 // a few seconds goes through regardless, so a wedged renderer can't hold the app open.
@@ -42,6 +43,53 @@ fn quit(app: &AppHandle) {
     if request_quit(app) {
         app.exit(0);
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum CloseAction {
+    Close,
+    Hide,
+    AskToQuit,
+}
+
+/// What closing the window does. It hides Gouda to the menu bar, so sessions, runs and schedules carry on.
+/// Without a menu-bar icon a hidden Gouda would be out of reach, so closing asks to quit as ⌘Q does.
+fn close_action(quit_confirmed: bool, tray_shown: bool) -> CloseAction {
+    if quit_confirmed {
+        CloseAction::Close
+    } else if tray_shown {
+        CloseAction::Hide
+    } else {
+        CloseAction::AskToQuit
+    }
+}
+
+/// Hides the window and takes Gouda out of the Dock and the app switcher.
+fn hide_window(window: &Window) {
+    let _ = window.hide();
+    #[cfg(target_os = "macos")]
+    let _ = window.app_handle().set_activation_policy(tauri::ActivationPolicy::Accessory);
+}
+
+/// Brings the window back, and Gouda back to the Dock.
+fn show_main_window(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+#[tauri::command]
+fn show_window(app: AppHandle) {
+    show_main_window(&app);
+}
+
+#[tauri::command]
+fn set_tray_status(app: AppHandle, status: tray::TrayStatus) {
+    tray::update(&app, &status);
 }
 
 #[tauri::command]
@@ -80,31 +128,42 @@ fn service_config(data_dir: PathBuf, data_key: String) -> ServiceConfig {
 
 pub fn run() {
     let app = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.set_focus();
-            }
-        }))
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main_window(app)))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .menu(|app| menu::build(app))
         .on_menu_event(|app, event| match event.id().as_ref() {
-            "quit" => quit(app),
+            "quit" | "tray-quit" => quit(app),
+            "tray-open" => show_main_window(app),
+            "tray-pause" => tray::toggle_pause(app),
             id => menu::forward(app, id),
         })
-        .invoke_handler(tauri::generate_handler![service_endpoint, retry_service, confirm_quit])
+        .invoke_handler(tauri::generate_handler![service_endpoint, retry_service, confirm_quit, show_window, set_tray_status])
         .setup(|app| {
             let dir = data_dir();
             std::fs::create_dir_all(&dir)?;
             let key = keychain::data_key(&dir, !cfg!(debug_assertions));
             let supervisor = Supervisor::start(app.handle().clone(), service_config(dir, key));
             app.manage(supervisor);
+            if let Err(error) = tray::build(app.handle()) {
+                eprintln!("gouda: no menu-bar icon: {error}");
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                if !request_quit(window.app_handle()) {
-                    api.prevent_close();
+                let app = window.app_handle();
+                match close_action(QUIT_CONFIRMED.load(Ordering::SeqCst), app.try_state::<tray::Tray>().is_some()) {
+                    CloseAction::Close => {}
+                    CloseAction::Hide => {
+                        api.prevent_close();
+                        hide_window(window);
+                    }
+                    CloseAction::AskToQuit => {
+                        if !request_quit(app) {
+                            api.prevent_close();
+                        }
+                    }
                 }
             }
         })
@@ -118,6 +177,8 @@ pub fn run() {
             }
         }
         RunEvent::Exit => handle.state::<Supervisor>().stop(),
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { .. } => show_main_window(handle),
         _ => {}
     });
 }
@@ -146,5 +207,21 @@ mod tests {
     #[test]
     fn a_clock_that_steps_back_counts_as_moments_ago() {
         assert!(quit_goes_ahead(false, 1_700_000_000_000, 1_699_999_999_000));
+    }
+
+    #[test]
+    fn closing_the_window_hides_gouda_to_the_menu_bar() {
+        assert_eq!(close_action(false, true), CloseAction::Hide);
+    }
+
+    #[test]
+    fn closing_without_a_menu_bar_icon_asks_to_quit() {
+        assert_eq!(close_action(false, false), CloseAction::AskToQuit);
+    }
+
+    #[test]
+    fn closing_once_a_quit_is_confirmed_closes() {
+        assert_eq!(close_action(true, true), CloseAction::Close);
+        assert_eq!(close_action(true, false), CloseAction::Close);
     }
 }

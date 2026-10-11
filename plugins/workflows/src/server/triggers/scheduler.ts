@@ -38,6 +38,8 @@ export type SchedulerOptions = {
 
 /** A schedule trigger as the default branch has it, with its project, the listing it's in and its cadence. */
 type Found = { key: ScheduleKey; project: Project; loaded: WorkflowListing; workflow: LoadedWorkflow; trigger: WorkflowTrigger; cadence: Cadence }
+/** A schedule switched on in a project that isn't paused. */
+type Armed = Omit<Found, 'project' | 'loaded'>
 
 /** How the scheduler reads a schedule, so it knows when the cadence or zone it counted from changes. */
 const reading = (cadence: Cadence, timezone: string): string => JSON.stringify({ cadence, timezone })
@@ -142,20 +144,39 @@ export class Scheduler {
 
   /** How many schedules are switched on in projects that aren't paused, as each project's default branch has them. */
   async armed(): Promise<number> {
+    return (await this.#armedSchedules()).length
+  }
+
+  /** The switched-on schedule in a project that isn't paused that's due soonest, once the scheduler has counted it. */
+  async next(): Promise<{ workflow: string; at: number } | null> {
+    let next: { workflow: string; at: number } | null = null
+    for (const { key, workflow, trigger, cadence } of await this.#armedSchedules()) {
+      const state = this.#options.store.schedule(key)
+      if (state?.cadence !== reading(cadence, triggerTimezone(trigger))) continue
+      if (!next || state.nextDueAt < next.at) next = { workflow: workflow.name, at: state.nextDueAt }
+    }
+    return next
+  }
+
+  async #armedSchedules(): Promise<Armed[]> {
     const { ctx, store } = this.#options
-    let count = 0
+    const armed: Armed[] = []
     for (const project of ctx.projects.list()) {
       const enabled = store.enabled(project.id)
       if (!enabled.size || store.paused(project.id)) continue
       try {
         for (const workflow of (await this.listing(project)).workflows) {
-          count += (workflow.triggers ?? []).filter((trigger) => trigger.on === 'schedule' && triggerCadence(trigger) && enabled.has(triggerKey(workflow.id, triggerId(trigger)))).length
+          for (const trigger of workflow.triggers ?? []) {
+            const cadence = trigger.on === 'schedule' && triggerCadence(trigger)
+            const key = { projectId: project.id, workflowId: workflow.id, triggerId: triggerId(trigger) }
+            if (cadence && enabled.has(triggerKey(workflow.id, key.triggerId))) armed.push({ key, workflow, trigger, cadence })
+          }
         }
       } catch (error) {
         console.error(error)
       }
     }
-    return count
+    return armed
   }
 
   /** The workflows the project's default branch has committed, as the scheduler runs them now, with the personal ones. */

@@ -385,7 +385,7 @@ test('a schedule’s row says its cadence and zone, when it next runs and how it
   const toggle = await screen.findByRole<HTMLInputElement>('switch', { name: 'Every day at 09:00 (Pacific/Auckland)' })
   expect(toggle.checked).toBe(true)
   expect(scheduleRow().querySelector('.workflows-trigger-schedule')!.textContent).toBe(' · next Tue 09:00 · last: started')
-  expect(screen.getByText('Schedules run only while Gouda is open, and catch up once when it opens.')).toBeTruthy()
+  expect(screen.getByText('Schedules run while Gouda is open or in the menu bar. A missed slot runs once when the Mac wakes or Gouda opens.')).toBeTruthy()
 
   fake.routes['/v1/worktrees/w1/workflow-triggers'] = { paused: false, triggers: [nightly({ enabled: false, schedule: { ...nightly().schedule!, nextDueAt: null, last: null } })] } satisfies WorkflowTriggers
   fake.emit('workflows:triggers-changed', { projectId: 'p1' })
@@ -406,7 +406,7 @@ test('without a schedule the section doesn’t say when schedules run', async ()
   mount({ ...scheduleRoutes(triggered('user:nightly', 'review')) })
   await openWorkflows()
   await screen.findByRole('switch', { name: 'When a PR opens' })
-  expect(screen.queryByText('Schedules run only while Gouda is open, and catch up once when it opens.')).toBeNull()
+  expect(screen.queryByText('Schedules run while Gouda is open or in the menu bar. A missed slot runs once when the Mac wakes or Gouda opens.')).toBeNull()
 })
 
 test('a schedule’s History lists its recent slots, and a started one opens its run', async () => {

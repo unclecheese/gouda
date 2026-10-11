@@ -138,7 +138,7 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
       })
       workflowRoutes(ctx, { kinds, runner, drafts, home, claude: options.claude ?? claudeGenerator(ctx.env, () => ctx.settings.get().claudePath) })
       runActionRoutes(ctx, runner)
-      triggerRoutes(ctx, { triggers, store: triggerStore, scheduler })
+      triggerRoutes(ctx, { triggers, store: triggerStore, scheduler, runner })
       // After every plugin listed before this one has started, so a contributed kind's handler is ready to run.
       void runner.reconcile()
       stopScheduler = scheduler.start()

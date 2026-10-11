@@ -8,6 +8,7 @@ import { Shell } from './shell/Shell.tsx'
 import { findInFiles } from './state/editor.ts'
 import { runCommand } from './state/commands.ts'
 import { shortcutCommand, shortcutOf, type Shortcut } from './state/shortcuts.ts'
+import { TrayStatus } from './state/tray.ts'
 
 export function App() {
   const service = useService()
@@ -32,6 +33,7 @@ export function App() {
       {(api) => (
         <AppProvider api={api}>
           <Shortcuts />
+          <Show when={'__TAURI_INTERNALS__' in window}><TrayStatus /></Show>
           <Shell />
         </AppProvider>
       )}

@@ -1,19 +1,30 @@
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
-import type { PauseWorkflowTriggers, RunScheduleNow, RunScheduleNowResult, SetWorkflowTrigger } from '../../contract.ts'
+import type { PauseAllWorkflowTriggers, PauseWorkflowTriggers, RunScheduleNow, RunScheduleNowResult, SetWorkflowTrigger, WorkflowsSummary } from '../../contract.ts'
+import type { WorkflowRunner } from '../runs/runner.ts'
 import type { Scheduler } from './scheduler.ts'
 import type { TriggerService } from './service.ts'
 import type { TriggerStore } from './store.ts'
 
-export type TriggerRoutesOptions = { triggers: TriggerService; store: TriggerStore; scheduler: Scheduler }
+export type TriggerRoutesOptions = { triggers: TriggerService; store: TriggerStore; scheduler: Scheduler; runner: WorkflowRunner }
 
 /**
  * The trigger switches, and each schedule's history and Run now. They live on the worktree's project,
  * and are read through the worktree whose workflows they belong to.
  */
-export function triggerRoutes(ctx: ServiceContext, { triggers, store, scheduler }: TriggerRoutesOptions): void {
+export function triggerRoutes(ctx: ServiceContext, { triggers, store, scheduler, runner }: TriggerRoutesOptions): void {
   const { app } = ctx
+
+  const summary = async (): Promise<WorkflowsSummary> => {
+    const projects = ctx.projects.list()
+    const paused = projects.filter((project) => store.paused(project.id)).length
+    return {
+      runs: runner.state.liveRuns().filter((run) => run.id === run.rootRunId).map(({ id, name, worktreeId }) => ({ id, name, worktreeId })),
+      next: await scheduler.next(),
+      paused: paused === 0 ? 'none' : paused === projects.length ? 'all' : 'some',
+    }
+  }
 
   /** Refuses a schedule only the worktree's branch has, since schedules run what the default branch has committed. */
   const onDefaultBranch = async (worktree: Worktree, workflowId: string, triggerId: string) => {
@@ -45,6 +56,18 @@ export function triggerRoutes(ctx: ServiceContext, { triggers, store, scheduler 
     store.setPaused(worktree.projectId, body.paused)
     triggers.changed(worktree.projectId)
     return c.json(await triggers.triggers(worktree))
+  })
+
+  app.get('/v1/workflows/summary', async (c) => c.json(await summary()))
+
+  app.post('/v1/workflow-triggers/pause', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as Partial<PauseAllWorkflowTriggers>
+    if (typeof body.paused !== 'boolean') throw badRequest('invalid_body', 'Say whether triggers are paused.')
+    for (const project of ctx.projects.list()) {
+      store.setPaused(project.id, body.paused)
+      triggers.changed(project.id)
+    }
+    return c.json(await summary())
   })
 
   app.get('/v1/worktrees/:id/workflow-triggers/history', async (c) => {

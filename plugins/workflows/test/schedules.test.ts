@@ -4,10 +4,10 @@ import { expect, test } from 'vitest'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import { openDatabase } from '@gouda/server/db.ts'
 import { EventBus } from '@gouda/server/events.ts'
-import { waitFor } from '@gouda/server/test/helpers.ts'
-import { git } from '@gouda/server/test/repos.ts'
+import { addProject, waitFor } from '@gouda/server/test/helpers.ts'
+import { git, initRepo } from '@gouda/server/test/repos.ts'
 import { WorktreeStore } from '@gouda/server/worktrees.ts'
-import type { RunScheduleNowResult, WorkflowNotice, WorkflowRun, WorkflowScheduleHistory, WorkflowTriggers } from '../src/contract.ts'
+import type { RunScheduleNowResult, WorkflowNotice, WorkflowRun, WorkflowScheduleHistory, WorkflowsSummary, WorkflowTriggers } from '../src/contract.ts'
 import { TriggerStore, type ScheduleKey } from '../src/server/triggers/store.ts'
 import { boot, scripted, tempFolder } from './support.ts'
 
@@ -329,6 +329,29 @@ test('the triggers listing says a schedule’s cadence and zone, when it next ru
   await t.pause(false)
   await t.switch(false)
   expect((await t.listed()).schedule!.nextDueAt).toBeNull()
+})
+
+test('the summary lists live runs and the schedule that runs next, and pausing from it pauses every project', async () => {
+  const t = await setup()
+  const summary = async () => (await t.svc.get('/v1/workflows/summary')).body as WorkflowsSummary
+  expect(await summary()).toEqual({ runs: [], next: null, paused: 'none' })
+
+  await t.switch(true)
+  const runId = await t.start(t.write('hang', `format_version = 1\nname = "Long haul"\n${scripted('wait', 'hang = true')}`))
+  await t.until(runId, (run) => run.status === 'running')
+  expect(await summary()).toEqual({ runs: [{ id: runId, name: 'Long haul', worktreeId: t.worktree.id }], next: { workflow: 'Nightly', at: MONDAY_8AM + HOUR }, paused: 'none' })
+
+  const other = await addProject(t.svc, await initRepo())
+  await t.pause(true)
+  expect(await summary()).toMatchObject({ next: null, paused: 'some' })
+
+  const paused = await t.svc.post('/v1/workflow-triggers/pause', { paused: true })
+  expect(paused.body).toMatchObject({ next: null, paused: 'all' })
+  const otherWorktree = ((await t.svc.get(`/v1/worktrees?projectId=${other.id}`)).body as Worktree[])[0]!
+  expect(((await t.svc.get(`/v1/worktrees/${otherWorktree.id}/workflow-triggers`)).body as WorkflowTriggers).paused).toBe(true)
+
+  expect((await t.svc.post('/v1/workflow-triggers/pause', { paused: false })).body).toMatchObject({ next: { workflow: 'Nightly' }, paused: 'none' })
+  expect((await t.svc.post('/v1/workflow-triggers/pause', {})).status).toBe(400)
 })
 
 test('a schedule’s history lists its slots, newest first, with the worktree each started run is in', async () => {
