@@ -86,6 +86,9 @@ importers:
       '@gouda/plugin-github':
         specifier: workspace:*
         version: link:../../plugins/github
+      '@gouda/plugin-linear':
+        specifier: workspace:*
+        version: link:../../plugins/linear
       '@gouda/plugin-notes':
         specifier: workspace:*
         version: link:../../plugins/notes

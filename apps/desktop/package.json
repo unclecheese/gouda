@@ -19,6 +19,7 @@
     "@gouda/plugin-docker": "workspace:*",
     "@gouda/plugin-editor": "workspace:*",
     "@gouda/plugin-github": "workspace:*",
+    "@gouda/plugin-linear": "workspace:*",
     "@gouda/plugin-notes": "workspace:*",
     "@gouda/plugin-sources": "workspace:*",
     "@gouda/plugin-terminal": "workspace:*",

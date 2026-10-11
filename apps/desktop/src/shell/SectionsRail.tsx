@@ -6,6 +6,7 @@ import type { SectionId } from '../state/ui.ts'
 /** `label` fits under the rail's icon; `name` is the section's full name where there's room. */
 export const SECTIONS: Array<{ id: SectionId; icon: IconName; label: string; name?: string }> = [
   { id: 'github', icon: 'github', label: 'GitHub' },
+  { id: 'issues', icon: 'circle-dot', label: 'Issues' },
   { id: 'docker', icon: 'docker', label: 'Docker' },
   { id: 'workflows', icon: 'workflows', label: 'Flows', name: 'Workflows' },
   { id: 'archive', icon: 'archive', label: 'Archive' },

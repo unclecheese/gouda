@@ -34,3 +34,92 @@
   border-radius: 8px;
   background: var(--surface-low);
 }
+.src-grow {
+  flex: 1;
+}
+.src-loading {
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  color: var(--faint);
+}
+.src-issues {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.src-issues > .g-empty,
+.src-issues > .src-loading {
+  margin: auto;
+}
+.src-list {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.src-list > .g-empty {
+  margin: auto;
+}
+.src-list-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 10px 8px;
+  border-bottom: 1px solid var(--stroke-soft);
+}
+.src-list-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+}
+.src-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.src-empty {
+  margin: 0;
+  padding: 16px 10px;
+  font-size: 11.5px;
+  color: var(--faint);
+  text-align: center;
+}
+.src-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 6px;
+  border-radius: 8px;
+  transition: background var(--ease);
+}
+.src-item:hover {
+  background: var(--surface-high);
+}
+.src-item-main {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 4px 7px 10px;
+}
+.src-mapping {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.src-scopes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+.src-scope {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink);
+}

@@ -52,6 +52,12 @@ const ICONS = {
   copy: [{ tag: 'rect', width: 14, height: 14, x: 8, y: 8, rx: 2 }, 'M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2'],
   send: ['M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z', 'm21.854 2.147-10.94 10.939'],
   ellipsis: [{ tag: 'circle', cx: 12, cy: 12, r: 1 }, { tag: 'circle', cx: 19, cy: 12, r: 1 }, { tag: 'circle', cx: 5, cy: 12, r: 1 }],
+  circle: [{ tag: 'circle', cx: 12, cy: 12, r: 10 }],
+  'circle-dashed': ['M10.1 2.182a10 10 0 0 1 3.8 0', 'M13.9 21.818a10 10 0 0 1-3.8 0', 'M17.609 3.721a10 10 0 0 1 2.69 2.7', 'M2.182 13.9a10 10 0 0 1 0-3.8', 'M20.279 17.609a10 10 0 0 1-2.7 2.69', 'M21.818 10.1a10 10 0 0 1 0 3.8', 'M3.721 6.391a10 10 0 0 1 2.7-2.69', 'M6.391 20.279a10 10 0 0 1-2.69-2.7'],
+  'circle-dot': [{ tag: 'circle', cx: 12, cy: 12, r: 10 }, { tag: 'circle', cx: 12, cy: 12, r: 1 }],
+  'circle-check': [{ tag: 'circle', cx: 12, cy: 12, r: 10 }, 'm9 12 2 2 4-4'],
+  'circle-x': [{ tag: 'circle', cx: 12, cy: 12, r: 10 }, 'm15 9-6 6', 'm9 9 6 6'],
+  'circle-help': [{ tag: 'circle', cx: 12, cy: 12, r: 10 }, 'M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3', 'M12 17h.01'],
 } satisfies Record<string, Shape[]>
 
 export type IconName = keyof typeof ICONS
