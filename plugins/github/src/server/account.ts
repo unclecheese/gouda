@@ -1,6 +1,6 @@
 import type { Database } from '@gouda/server/db.ts'
+import { decryptSecret, encryptSecret } from '@gouda/server/secrets.ts'
 import type { GitHubAccount } from '../contract.ts'
-import { decryptSecret, encryptSecret } from './secret-box.ts'
 
 /** The one connected GitHub account, its token encrypted under the data key. */
 export class AccountStore {

@@ -12,6 +12,8 @@ export function fakeApi(given: Record<string, unknown>) {
     '/v1/docker/summaries': [],
     '/v1/database/available': {},
     '/v1/dev-server/configured': [],
+    '/v1/sources/providers': [],
+    '/v1/sources/connections': [],
     ...given,
   }
   const handlers = new Map<string, Set<EventHandler>>()

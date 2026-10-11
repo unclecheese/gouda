@@ -1,0 +1,20 @@
+{
+  "name": "@gouda/plugin-sources",
+  "private": true,
+  "type": "module",
+  "description": "Issue and error sources such as Linear and Rollbar: connections, their sealed keys, and the Services settings.",
+  "exports": {
+    "./*": "./src/*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@gouda/plugin-agents": "workspace:*",
+    "@gouda/server": "workspace:*",
+    "@gouda/ui": "workspace:*",
+    "hono": "catalog:",
+    "solid-js": "catalog:"
+  }
+}
