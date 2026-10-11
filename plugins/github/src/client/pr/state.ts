@@ -1,12 +1,11 @@
 import { createEffect, createMemo, createResource, createSignal, onCleanup } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
-import type { MergeMethod, MergeSettings, PendingComment, PrSynced, PullBranch, PullConflicts, PullDetail, PullFiles } from '../../contract.ts'
+import { MERGE_METHODS, type MergeMethod, type MergeSettings, type PendingComment, type PrSynced, type PullBranch, type PullConflicts, type PullDetail, type PullFiles, type Side } from '../../contract.ts'
 import type { GitHubApi } from '../api.ts'
 import { actionFailure, reviewDecision, type ActionFailure } from './model.ts'
 
 export type PullScope = { api: GitHubApi; repo: string; number: number }
 
-const ALL_METHODS: MergeMethod[] = ['merge', 'squash', 'rebase']
 /** How often a pull whose mergeability GitHub is still working out is read again. */
 const UNKNOWN_REPOLL_MS = 3_000
 
@@ -66,9 +65,9 @@ export function createPull(scope: PullScope) {
     () => (conflicting() ? { base: detail()?.pull?.baseRef ?? '' } : false),
     ({ base }) => api.get<PullConflicts>(path(`/conflicts?base=${encodeURIComponent(base)}`)).catch((): PullConflicts => ({ available: false, files: [] })),
   )
-  const [fileRequest, setFileRequest] = createSignal<{ path: string; line?: { side: 'LEFT' | 'RIGHT'; number: number }; at: number } | null>(null)
+  const [fileRequest, setFileRequest] = createSignal<{ path: string; line?: { side: Side; number: number }; at: number } | null>(null)
   const [mergeSettings] = createResource(() => api.get<MergeSettings>(`/v1/github/repos/${repo}/merge-settings`).catch(() => null))
-  const mergeMethods = () => mergeSettings()?.methods ?? ALL_METHODS
+  const mergeMethods = () => mergeSettings()?.methods ?? MERGE_METHODS
   const [chosenMethod, setMergeMethod] = createSignal<MergeMethod | null>(null)
   const mergeMethod = (): MergeMethod => {
     const chosen = chosenMethod()
@@ -145,7 +144,7 @@ export function createPull(scope: PullScope) {
     conflicts: () => (conflicts.loading ? undefined : conflicts()),
     conflictsLoading: () => conflicts.loading,
     /** Asks the diff to show a file; the time makes asking twice scroll twice. */
-    openFile: (file: string, line?: { side: 'LEFT' | 'RIGHT'; number: number }) => setFileRequest({ path: file, line, at: Date.now() }),
+    openFile: (file: string, line?: { side: Side; number: number }) => setFileRequest({ path: file, line, at: Date.now() }),
     fileRequest,
     mergeSettings: () => mergeSettings() ?? null,
     mergeMethods,

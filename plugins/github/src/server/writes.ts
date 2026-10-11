@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { HttpError } from '@gouda/server/http.ts'
-import type { Comment, Label, MergeMethod, PullText, RequestedReviewers, Team } from '../contract.ts'
+import type { Comment, Label, MergeMethod, PullText, RequestedReviewers, ReviewEvent, Side, Team } from '../contract.ts'
 import { validationMessage } from './client.ts'
 import { failure, ghError, notLoaded } from './errors.ts'
 import { branchFacts, branchRefusal } from './merge-settings.ts'
@@ -10,10 +10,9 @@ import type { PullService } from './pulls.ts'
 /** A pull request as the mirror keys it: lower-case `owner/name` and a number. */
 export type PullKey = { repo: string; number: number }
 
-export type ReviewEvent = 'APPROVE' | 'REQUEST_CHANGES' | 'COMMENT'
-export type LineComment = { path: string; line: number; side: 'LEFT' | 'RIGHT'; body: string }
+export type LineComment = { path: string; line: number; side: Side; body: string }
 /** A line comment that goes out with a review. With `startLine` and `startSide` it spans the lines from there to `line`. */
-export type ReviewComment = LineComment & { startLine?: number | null; startSide?: 'LEFT' | 'RIGHT' | null }
+export type ReviewComment = LineComment & { startLine?: number | null; startSide?: Side | null }
 /** People by login and teams by slug. */
 export type Reviewers = { logins?: string[]; teams?: string[] }
 

@@ -62,7 +62,19 @@ export type FilesCompleteness = { kind: 'complete' } | { kind: 'incomplete'; rec
 export type PullFiles = { files: PullFile[]; completeness: FilesCompleteness }
 export type PullConflicts = { available: boolean; files: string[] }
 
-export type MergeMethod = 'merge' | 'squash' | 'rebase'
+export const MERGE_METHODS = ['merge', 'squash', 'rebase'] as const
+export type MergeMethod = (typeof MERGE_METHODS)[number]
+
+const MERGEABLE_STATES: ReadonlySet<string> = new Set(['CLEAN', 'UNSTABLE', 'HAS_HOOKS'])
+/** Merge states GitHub will merge from. A pull read before GitHub reported one is let through, and GitHub decides. */
+export const canMerge = (status: string | null): boolean => status == null || MERGEABLE_STATES.has(status)
+
+export const REVIEW_EVENTS = ['APPROVE', 'REQUEST_CHANGES', 'COMMENT'] as const
+export type ReviewEvent = (typeof REVIEW_EVENTS)[number]
+
+/** The side of a diff a line comment sits on: the old version's lines, or the new version's. */
+export const SIDES = ['LEFT', 'RIGHT'] as const
+export type Side = (typeof SIDES)[number]
 /** What the repo lets a pull merge with, the method the viewer merges with by default, and what it does after. */
 export type MergeSettings = { methods: MergeMethod[]; defaultMethod: MergeMethod; autoMergeAllowed: boolean; deleteBranchOnMerge: boolean; defaultBranch: string | null }
 /** A pull's head branch, and whether Gouda offers to delete it: merged, from the repo itself, not its default branch, still there, and not deleted by GitHub on merge. */
@@ -76,9 +88,9 @@ export type PendingComment = {
   id: number
   path: string
   line: number
-  side: 'LEFT' | 'RIGHT'
+  side: Side
   startLine: number | null
-  startSide: 'LEFT' | 'RIGHT' | null
+  startSide: Side | null
   body: string
   createdAt: number
 }
