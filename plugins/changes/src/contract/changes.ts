@@ -1,5 +1,5 @@
 import type { PatchAction } from '@gouda/core/diff-lines.ts'
-import type { Usage } from '@gouda/protocol/domain.ts'
+import type { GitStatus, Usage } from '@gouda/protocol/domain.ts'
 
 export type FileStatus = 'modified' | 'added' | 'deleted' | 'renamed' | 'untracked' | 'conflicted'
 
@@ -68,12 +68,12 @@ export type CommitLog = {
   more: boolean
 }
 
-/** A file a commit changed, against its first parent. */
+/** A file a commit changed, against its first parent. Only a stash has `untracked` files: the ones it saved beside its changes. */
 export type CommitFileChange = {
   path: string
   /** For a rename, where it came from. */
   from?: string
-  status: Exclude<FileStatus, 'untracked' | 'conflicted'>
+  status: Exclude<FileStatus, 'conflicted'>
   additions: number
   deletions: number
   /** The worktree has the file now, so Open in editor can reach it. */
@@ -91,3 +91,18 @@ export type CommitDetail = {
   message: string
   files: CommitFileChange[]
 }
+
+/** A stash in the repo's one list, which every worktree of the repo shares. */
+export type Stash = {
+  sha: string
+  /** Its place in the list, newest first, which moves whenever any worktree stashes or drops. */
+  index: number
+  /** The branch it was made on, or null when HEAD was detached. */
+  branch: string | null
+  message: string
+  /** When it was made, in milliseconds. */
+  at: number
+}
+
+/** What applying or popping a stash left: the worktree's status, and whether it conflicted, which keeps the stash. */
+export type StashApplied = { status: GitStatus; conflicted: boolean }
