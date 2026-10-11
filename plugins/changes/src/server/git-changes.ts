@@ -1,10 +1,12 @@
+import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
+import { buildPatch, diffLines } from '@gouda/core/diff-lines.ts'
 import { exec } from '@gouda/server/exec.ts'
 import { operationIn, remoteFailure } from '@gouda/server/git.ts'
 import { badRequest, conflict } from '@gouda/server/http.ts'
 import type { GitOperation } from '@gouda/protocol/domain.ts'
-import type { ChangedFile, FileStatus } from '../contract/changes.ts'
+import type { ChangedFile, FileDiff, FileStatus, LinesRequest } from '../contract/changes.ts'
 import { splitPatch, type CommitFile } from './commit-message.ts'
 
 const UNTRACKED_COUNT_LIMIT = 2 * 1024 * 1024
@@ -27,6 +29,8 @@ export type GitFailureCode =
   | 'no_upstream'
   | 'auth'
   | 'timeout'
+  | 'worktree_busy'
+  | 'diff_stale'
   | 'git_failed'
 
 /** What a failure's message names: the operation in progress, or what to do once the tree is clean. */
@@ -53,8 +57,24 @@ export type GitTimeouts = { localMs: number; networkMs: number }
 
 const TIMEOUTS: GitTimeouts = { localMs: 30_000, networkMs: 120_000 }
 
-/** `ok` is the exit codes that succeed, or null for any. `network` is for a command that talks to a remote, and `slow` for one that may run as long. */
-type GitOptions = { ok?: number[] | null; network?: boolean; slow?: boolean }
+/**
+ * `ok` is the exit codes that succeed, or null for any. `network` is for a command that talks to a remote, and `slow`
+ * for one that may run as long. `input` goes to its stdin.
+ */
+type GitOptions = { ok?: number[] | null; network?: boolean; slow?: boolean; input?: string | Buffer }
+
+/**
+ * Diff flags no user config can change, so the diff shown and the patch built from it are the same text: no colour,
+ * external diff or textconv, three lines of context, a/ and b/ prefixes, and blank context lines kept as a space.
+ */
+const FIXED_DIFF = ['-c', 'diff.suppressBlankEmpty=false', 'diff', '--no-color', '--no-ext-diff', '--no-textconv', '-U3', '--src-prefix=a/', '--dst-prefix=b/', '--no-relative']
+
+const APPLY: Record<LinesRequest['action'], string[]> = { stage: ['--cached'], unstage: ['--cached', '-R'], discard: ['-R'] }
+
+const REFUSALS = {
+  bad_lines: 'Select at least one added or removed line.',
+  whole_hunk_only: 'Lines next to a missing final newline go with their whole hunk.',
+}
 
 export class GitChanges {
   readonly #env: NodeJS.ProcessEnv
@@ -81,13 +101,38 @@ export class GitChanges {
     return files.sort((a, b) => a.path.localeCompare(b.path))
   }
 
-  async diff(root: string, path: string, staged: boolean): Promise<string> {
+  /** The file's diff, staged or in the working tree. A staged rename passes its old path `from`, so it diffs as a rename. */
+  async diff(root: string, path: string, staged: boolean, from?: string): Promise<FileDiff> {
+    return fileDiff(await this.#fixedDiff(root, path, staged, from), staged && from != null)
+  }
+
+  /**
+   * Stages, unstages or discards the selected rows of the diff the client was shown, refusing with `diff_stale` when
+   * the file's diff no longer matches its digest, or when the patch no longer applies.
+   */
+  async lines(root: string, request: LinesRequest): Promise<void> {
+    const staged = request.side === 'staged'
+    if (request.action === 'discard') await this.#refuseOperation(root)
+    const current = fileDiff(await this.#fixedDiff(root, request.path, staged, request.from), staged && request.from != null)
+    if (current.digest !== request.digest) throw new GitFailure('diff_stale')
+    // Discarding part of a new file would leave the rest of it as a file git still doesn't track.
+    if (!current.lineControls || (request.action === 'discard' && /^new file mode /m.test(current.diff))) {
+      throw badRequest('whole_file_only', 'Only the whole file can be changed.')
+    }
+    const built = buildPatch(current.diff, request.lines, request.action)
+    if ('refused' in built) throw badRequest(built.refused, REFUSALS[built.refused])
+    const result = await this.#git(root, ['apply', ...APPLY[request.action], '--recount', '--whitespace=nowarn', '-'], { ok: null, input: built.patch })
+    if (result.code !== 0) throw new GitFailure(INDEX_LOCKED.test(result.stderr) ? 'worktree_busy' : 'diff_stale', result.stderr)
+  }
+
+  async #fixedDiff(root: string, path: string, staged: boolean, from?: string): Promise<Buffer> {
     const safe = safePath(root, path)
     if (!staged && (await this.#isUntracked(root, safe))) {
-      return (await this.#git(root, ['diff', '--no-index', '--no-color', '--', '/dev/null', safe], { ok: [0, 1] })).stdout
+      return (await this.#bytes(root, [...FIXED_DIFF, '--no-index', '--', '/dev/null', safe], { ok: [0, 1] })).stdout
     }
-    const args = staged ? ['diff', '--cached', '--no-color', '--', ...literal([safe])] : ['diff', '--no-color', '--', ...literal([safe])]
-    return (await this.#git(root, args)).stdout
+    const renamed = staged && from != null
+    const paths = renamed ? [safe, safePath(root, from)] : [safe]
+    return (await this.#bytes(root, [...FIXED_DIFF, ...(staged ? ['--cached'] : []), renamed ? '-M' : '--no-renames', '--', ...literal(paths)])).stdout
   }
 
   async stage(root: string, paths: string[]): Promise<void> {
@@ -274,16 +319,45 @@ export class GitChanges {
   }
 
   /** Runs git, failing with a `GitFailure` on a timeout or an exit code outside `ok`. */
-  async #git(root: string, args: string[], { ok = [0], network = false, slow = false }: GitOptions = {}) {
-    const timeoutMs = network || slow ? this.#timeouts.networkMs : this.#timeouts.localMs
-    const result = await exec('git', args, { cwd: root, env: this.#env, timeoutMs })
+  async #git(root: string, args: string[], options: GitOptions = {}) {
+    return this.#checked(args, options, await exec('git', args, { cwd: root, env: this.#env, timeoutMs: this.#timeoutOf(options), input: options.input }))
+  }
+
+  /** Runs git like `#git`, keeping its output as bytes. */
+  async #bytes(root: string, args: string[], options: GitOptions = {}) {
+    return this.#checked(args, options, await exec('git', args, { cwd: root, env: this.#env, timeoutMs: this.#timeoutOf(options), input: options.input, raw: true }))
+  }
+
+  #timeoutOf({ network = false, slow = false }: GitOptions): number {
+    return network || slow ? this.#timeouts.networkMs : this.#timeouts.localMs
+  }
+
+  #checked<T extends { code: number; stderr: string; timedOut: boolean }>(args: string[], { ok = [0], network = false }: GitOptions, result: T): T {
     if (result.timedOut) throw new GitFailure('timeout', result.stderr, network)
     if (ok && !ok.includes(result.code)) throw new GitFailure(failureCode(result.stderr, network), result.stderr.trim() || `git ${args[0]} failed.`, network)
     return result
   }
 }
 
+/** What git says when another git process holds the index. */
+const INDEX_LOCKED = /Unable to create '[^']*index\.lock': File exists/
+
+/** The diff's text and digest, and whether its lines can be staged one by one. */
+function fileDiff(bytes: Buffer, stagedRename: boolean): FileDiff {
+  const digest = createHash('sha256').update(bytes).digest('hex')
+  let diff: string
+  try {
+    diff = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    return { diff: bytes.toString(), digest, lineControls: false }
+  }
+  const changes = diffLines(diff).some((row) => row.kind === 'add' || row.kind === 'del')
+  const wholeFile = stagedRename || /^(deleted file mode |rename from |copy from |diff --cc |Binary files |GIT binary patch)/m.test(diff)
+  return { diff, digest, lineControls: changes && !wholeFile }
+}
+
 function failureCode(stderr: string, network: boolean): GitFailureCode {
+  if (INDEX_LOCKED.test(stderr)) return 'worktree_busy'
   if (/Not possible to fast-forward|Diverging branches can't be fast-forwarded/i.test(stderr)) return 'pull_not_fast_forward'
   if (/would be overwritten by merge|untracked working tree files would be (overwritten|removed)/i.test(stderr)) return 'pull_conflict'
   return (network && remoteFailure(stderr)) || 'git_failed'

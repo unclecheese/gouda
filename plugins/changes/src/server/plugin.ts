@@ -1,10 +1,10 @@
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import { claudeGenerator, type ClaudeGenerator, type ClaudeReply } from '@gouda/server/claude.ts'
-import { HttpError } from '@gouda/server/http.ts'
+import { badRequest, HttpError } from '@gouda/server/http.ts'
 import { pushWorktree } from '@gouda/server/push.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
-import type { CommitMessage } from '../contract/changes.ts'
+import type { CommitMessage, LinesRequest } from '../contract/changes.ts'
 import { cleanCommitMessage, COMMIT_MESSAGE_SYSTEM, commitFiles, commitPrompt, commitScope, readable, splitByBudget } from './commit-message.ts'
 import { failing } from './failures.ts'
 import { GitChanges, type GitTimeouts } from './git-changes.ts'
@@ -39,25 +39,40 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
       app.get('/v1/worktrees/:id/changes', async (c) => c.json({ files: await failing(git.list(rootOf(c.req.param('id')))) }))
       app.get('/v1/worktrees/:id/changes/diff', async (c) => {
         const staged = c.req.query('staged') === '1'
-        return c.json({ diff: await failing(git.diff(rootOf(c.req.param('id')), c.req.query('path') ?? '', staged)) })
+        return c.json(await failing(git.diff(rootOf(c.req.param('id')), c.req.query('path') ?? '', staged, c.req.query('from'))))
       })
       app.post('/v1/worktrees/:id/changes/stage', async (c) => {
         const { id, path } = operable(ctx, c.req.param('id'))
-        await failing(git.stage(path, await pathsOf(c.req)))
+        const paths = await pathsOf(c.req)
+        await locks.hold(id, () => failing(git.stage(path, paths)))
         refresh(id)
         return c.body(null, 204)
       })
       app.post('/v1/worktrees/:id/changes/unstage', async (c) => {
         const { id, path } = operable(ctx, c.req.param('id'))
-        await failing(git.unstage(path, await pathsOf(c.req)))
+        const paths = await pathsOf(c.req)
+        await locks.hold(id, () => failing(git.unstage(path, paths)))
         refresh(id)
         return c.body(null, 204)
+      })
+      app.post('/v1/worktrees/:id/changes/lines', async (c) => {
+        const worktree = operable(ctx, c.req.param('id'))
+        const request = linesRequest(await c.req.json())
+        return locks.hold(worktree.id, async () => {
+          if (request.action !== 'discard') {
+            await failing(git.lines(worktree.path, request))
+            refresh(worktree.id)
+            return c.body(null, 204)
+          }
+          refuseBusy(worktree, busy, request.force === true)
+          await failing(git.lines(worktree.path, request))
+          return c.json({ status: await changed(worktree) })
+        })
       })
       app.post('/v1/worktrees/:id/changes/commit', async (c) => {
         const { id, path } = operable(ctx, c.req.param('id'))
         const body = (await c.req.json()) as { message?: unknown; all?: unknown; amend?: unknown }
-        const commit = () => failing(git.commit(path, String(body.message ?? ''), body.all === true, body.amend === true))
-        const sha = body.amend === true ? await locks.hold(id, commit) : await commit()
+        const sha = await locks.hold(id, () => failing(git.commit(path, String(body.message ?? ''), body.all === true, body.amend === true)))
         refresh(id)
         return c.json({ sha })
       })
@@ -152,4 +167,13 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
       app.get('/v1/worktrees/:id/changes/head', async (c) => c.json(await failing(git.head(operable(ctx, c.req.param('id')).path))))
     },
   }
+}
+
+/** The body of a lines request, refusing an action on the wrong side or rows that aren't a list of numbers. */
+function linesRequest(body: unknown): LinesRequest {
+  const { path, from, side, action, digest, lines, force } = (body ?? {}) as Record<string, unknown>
+  const valid = (side === 'staged' && action === 'unstage') || (side === 'unstaged' && (action === 'stage' || action === 'discard'))
+  if (!valid) throw badRequest('bad_action', 'Stage or discard from the working tree, and unstage from what’s staged.')
+  if (!Array.isArray(lines) || !lines.every((line) => typeof line === 'number')) throw badRequest('bad_lines', 'Select at least one added or removed line.')
+  return { path: String(path ?? ''), from: from == null ? undefined : String(from), side, action, digest: String(digest ?? ''), lines, force: force === true }
 }

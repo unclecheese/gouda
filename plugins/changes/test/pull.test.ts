@@ -228,6 +228,10 @@ test('while one git action runs in a worktree, another that changes it is refuse
     await post('discard', { paths: ['README.md'], force: true }),
     await post('discard-all', { force: true }),
     await post('commit', { message: 'Reworded', amend: true }),
+    await post('commit', { message: 'Mine', all: true }),
+    await post('stage', { paths: ['README.md'] }),
+    await post('unstage', { paths: ['README.md'] }),
+    await post('lines', { path: 'README.md', side: 'unstaged', action: 'stage', digest: 'any', lines: [2] }),
   ]) {
     expect(res.status).toBe(409)
     expect(res.body).toEqual({ error: 'worktree_busy', message: 'Another git action is running.' })
