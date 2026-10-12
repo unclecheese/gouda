@@ -1,11 +1,14 @@
 import { createServer, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import type { DetailNode } from '../src/server/detail.ts'
 
 /** Who a key belongs to, as Linear's `viewer` describes them. Null for an application's token. */
 export type StubViewer = { name: string; organization: { name: string } } | null
 
-/** A Linear issue as the `Issues` query returns it. */
-export type StubIssue = {
+/** What only the `IssueDetail` query asks for. */
+type StubDetailFields = Omit<DetailNode, keyof StubIssueFields>
+
+type StubIssueFields = {
   id: string
   identifier: string
   title: string
@@ -16,8 +19,11 @@ export type StubIssue = {
   updatedAt: string
   state: { name: string; type: string; color: string }
   assignee: { name: string } | null
-  labels: { nodes: Array<{ name: string; color: string }> }
+  labels: { nodes: Array<{ id?: string; name: string; color: string }> }
 }
+
+/** A Linear issue as the `Issues` query returns it, and with whatever it holds of the rest, as `IssueDetail` does. */
+export type StubIssue = StubIssueFields & Partial<StubDetailFields>
 
 /** What a workspace holds, found by the key that reads it. */
 export type StubWorkspace = {
@@ -25,6 +31,24 @@ export type StubWorkspace = {
   projects: Array<{ id: string; name: string }>
   /** Answered to every `Issues` query whatever its filter: tests check the filter sent. */
   issues: StubIssue[]
+}
+
+const NO_DETAIL: StubDetailFields = {
+  description: null,
+  estimate: null,
+  dueDate: null,
+  createdAt: '2026-09-01T00:00:00.000Z',
+  creator: null,
+  team: null,
+  project: null,
+  cycle: null,
+  attachments: { nodes: [] },
+  parent: null,
+  children: { nodes: [] },
+  relations: { nodes: [] },
+  inverseRelations: { nodes: [] },
+  comments: { nodes: [] },
+  history: { nodes: [] },
 }
 
 const PRIORITY_LABELS = ['No priority', 'Urgent', 'High', 'Medium', 'Low']
@@ -60,6 +84,8 @@ export async function stubLinear() {
     /** Every request with one of these keys is answered with its status instead. */
     failFor: new Map<string, 401 | 403 | 500>(),
     requests: [] as Array<{ query: string; variables: Record<string, unknown>; authorization: string | null }>,
+    /** Every comment posted, as `commentCreate` was sent it. */
+    comments: [] as Array<{ authorization: string; input: { issueId: string; body: string; id?: string; parentId?: string } }>,
   }
   const send = (res: ServerResponse, status: number, body: unknown) => {
     res.writeHead(status, { 'content-type': 'application/json' })
@@ -85,6 +111,21 @@ export async function stubLinear() {
       if (/^\s*query Viewer\b/.test(query)) return send(res, 200, { data: { viewer: state.keys.get(authorization) } })
       if (/^\s*query Scopes\b/.test(query)) return send(res, 200, { data: { teams: { nodes: workspace.teams }, projects: { nodes: workspace.projects } } })
       if (/^\s*query Issues\b/.test(query)) return send(res, 200, { data: { issues: { nodes: workspace.issues } } })
+      if (/^\s*query IssueDetail\b/.test(query)) {
+        const { team, number } = (variables.filter ?? {}) as { team?: { key?: { eqIgnoreCase?: string } }; number?: { eq?: number } }
+        const identifier = `${team?.key?.eqIgnoreCase?.toUpperCase()}-${number?.eq}`
+        const found = workspace.issues.filter((issue) => issue.identifier === identifier)
+        return send(res, 200, { data: { issues: { nodes: found.map((issue) => ({ ...NO_DETAIL, ...issue })) } } })
+      }
+      if (/^\s*mutation CommentCreate\b/.test(query)) {
+        const input = variables.input as (typeof state.comments)[number]['input']
+        const issue = workspace.issues.find((i) => i.id === input.issueId)
+        if (!issue) return send(res, 200, { data: null, errors: [{ message: 'Entity not found' }] })
+        state.comments.push({ authorization, input })
+        const comment = { id: input.id ?? `comment-${state.comments.length}`, body: input.body, createdAt: new Date().toISOString(), user: state.keys.get(authorization) ?? null, parent: input.parentId ? { id: input.parentId } : null }
+        issue.comments = { nodes: [...(issue.comments?.nodes ?? []), comment] }
+        return send(res, 200, { data: { commentCreate: { success: true } } })
+      }
       send(res, 400, { errors: [{ message: `The stub doesn't answer ${query}` }] })
     })
   })

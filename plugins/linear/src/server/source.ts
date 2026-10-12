@@ -1,9 +1,16 @@
 import { HttpError } from '@gouda/server/http.ts'
 import type { SourceProvider } from '@gouda/plugin-sources/server/provider.ts'
+import type { LinearIssueDetail } from '../contract.ts'
 import { linearQuery } from './client.ts'
+import { COMMENT_MUTATION, DETAIL_QUERY, identifierFilter, issueDetail, type DetailData } from './detail.ts'
 import { compareIssues, issueItem, issuesFilter, ISSUES_QUERY, myIssuesFilter, scopesOf, SCOPES_QUERY, type IssuesData, type ScopesData } from './issues.ts'
 
+/** Linear's detail stays this fresh before it's read again. */
+export const DETAIL_TTL_MS = 600_000
+
 const VIEWER_QUERY = 'query Viewer { viewer { name organization { name } } }'
+
+type CommentData = { commentCreate: { success: boolean } }
 
 type Viewer = { viewer: { name: string; organization: { name: string } } | null }
 
@@ -36,5 +43,18 @@ export function linearSource(options: LinearSourceOptions = {}): SourceProvider 
       return issues.nodes.map((node) => issueItem(conn.id, node))
     },
     compare: compareIssues,
+    async detail(conn, identifier) {
+      const filter = identifierFilter(identifier)
+      if (!filter) return null
+      const { issues } = await linearQuery<DetailData>(apiBase, conn.secret, DETAIL_QUERY, { filter })
+      return issues.nodes[0] ? issueDetail(conn.id, issues.nodes[0]) : null
+    },
+    detailTtlMs: DETAIL_TTL_MS,
+    // Linear keys comments on the issue's UUID, and takes the idempotency key as the new comment's id.
+    async comment(conn, item, { body, parentId, idempotencyKey }) {
+      const input = { issueId: (item.detail as LinearIssueDetail).id, body, id: idempotencyKey, ...(parentId ? { parentId } : {}) }
+      const { commentCreate } = await linearQuery<CommentData>(apiBase, conn.secret, COMMENT_MUTATION, { input })
+      if (!commentCreate.success) throw new HttpError(502, 'linear_unavailable', "Linear didn't post that comment. Try again.")
+    },
   }
 }

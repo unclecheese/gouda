@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from 
 import { Alert, Button, EmptyState, IconButton, SegmentedControl, Spinner, TextInput } from '@gouda/ui/kit.tsx'
 import { sameItem, type ProjectSource, type SourceConnection, type SourceFailure, type SourceItem, type SourceItemKey } from '../contract.ts'
 import type { SourcesApi } from './api.ts'
+import { ItemDetail } from './ItemDetail.tsx'
 import { createProjectSources, createSourceList } from './state.ts'
 import type { SourceView } from './view.ts'
 import './sources.css'
@@ -11,6 +12,7 @@ export type IssuesSectionProps = {
   projectId: string
   /** The providers Gouda can show, in switch order. */
   views: SourceView[]
+  /** The item open beside the list. */
   selected: SourceItemKey | null
   onSelect(item: SourceItemKey): void
   /** Opens Settings, where a turned-down key is replaced. */
@@ -20,7 +22,7 @@ export type IssuesSectionProps = {
   onOpen(url: string): void
 }
 
-/** The Issues section: a switch between the providers the project maps, and the chosen one's items. */
+/** The Issues section: a switch between the providers the project maps, the chosen one's items, and the one picked from them. */
 export function IssuesSection(props: IssuesSectionProps) {
   const { connections, mapping, providers } = createProjectSources(props.api, () => props.projectId)
   const mapped = createMemo(() => props.views.filter((view) => providers().has(view.provider)))
@@ -47,17 +49,37 @@ export function IssuesSection(props: IssuesSectionProps) {
           }
         >
           {(shown) => (
-            <IssueList
-              {...props}
-              view={shown}
-              connections={connections()!}
-              mapping={mapping()!}
-              switcher={
-                <Show when={mapped().length > 1}>
-                  <SegmentedControl options={mapped().map((v) => ({ value: v.provider, label: v.label }))} value={shown.provider} onChange={setChosen} />
+            <>
+              <IssueList
+                {...props}
+                view={shown}
+                connections={connections()!}
+                mapping={mapping()!}
+                switcher={
+                  <Show when={mapped().length > 1}>
+                    <SegmentedControl options={mapped().map((v) => ({ value: v.provider, label: v.label }))} value={shown.provider} onChange={setChosen} />
+                  </Show>
+                }
+              />
+              <div class="src-detail">
+                <Show
+                  when={props.selected?.provider === shown.provider ? props.selected : null}
+                  keyed
+                  fallback={<EmptyState icon="circle-dot" title="Choose an issue" body="Pick an issue to read it here." />}
+                >
+                  {(key) => (
+                    <ItemDetail
+                      api={props.api}
+                      view={shown}
+                      itemKey={key}
+                      onOpen={props.onOpen}
+                      onReconnect={props.onReconnect}
+                      onOpenItem={(identifier) => props.onSelect({ ...key, identifier })}
+                    />
+                  )}
                 </Show>
-              }
-            />
+              </div>
+            </>
           )}
         </Show>
       </Show>
