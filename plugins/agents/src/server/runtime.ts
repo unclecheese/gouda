@@ -65,8 +65,8 @@ export type RuntimeDeps = {
   env: NodeJS.ProcessEnv
   /** Tracks each agent's process group, so the service stops it when it closes. */
   processes?: ProcessRegistry
-  /** The permission mode a session a person starts runs in, or null for the one Claude starts it in. */
-  defaultMode?(): string | null
+  /** The permission mode a session Gouda starts for a person runs in. A picked-up session keeps the one Claude reports. */
+  defaultMode?(): string
   /** Opens Gouda's tools to a session's Claude while its driver runs. */
   grantTools?(caller: AgentToolCaller): ToolAccess
   /** How a tool call reads in the transcript, for calls to Gouda's own tools. */
@@ -129,7 +129,7 @@ export class AgentRuntime {
 
   /** Starts a session, or picks up a Claude Code session started elsewhere and replays its history. */
   create(worktreeId: string, from?: NewSession): Session {
-    const session = this.#insert(worktreeId, { ...from, mode: this.#deps.defaultMode?.() ?? undefined })
+    const session = this.#insert(worktreeId, { ...from, mode: from?.acpSessionId ? undefined : this.#deps.defaultMode?.() })
     void this.#ensureDriver(session.id).catch(() => undefined)
     return session
   }

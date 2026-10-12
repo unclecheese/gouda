@@ -99,12 +99,28 @@ test('a new session starts in the mode chosen in Settings, which is Default unti
   expect(modesSet(agentState).map((m) => m.modeId)).toEqual(['default', 'plan'])
 })
 
-test('a Claude Code session picked up in Gouda starts in the mode chosen in Settings', async () => {
-  const { svc } = await boot({ claudeSessions: [{ id: 'ext-1', title: 'Fix the header', updatedAt: 1 }] })
+test('a Claude Code session picked up in Gouda keeps the mode Claude reports, whatever Settings chose', async () => {
+  const { svc, agentState } = await boot({ agentEnv: { FAKE_AGENT_MODE: 'plan' }, claudeSessions: [{ id: 'ext-1', title: 'Fix the header', updatedAt: 1 }] })
   await svc.patch('/v1/settings', { claudePermissionMode: 'bypassPermissions' })
   const res = await svc.post(`/v1/worktrees/${(await primaryWorktree(svc)).id}/sessions`, { resume: 'ext-1' })
   const session = await withModes(svc, (res.body as Session).id)
-  expect(session.mode).toBe('bypassPermissions')
+  expect(session.mode).toBe('plan')
+  expect(modesSet(agentState)).toEqual([])
+})
+
+test('a chosen mode Claude no longer offers says so, and the session shows the mode Claude runs it in', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'gouda-modes-'))
+  const agentState = await mkdtemp(join(tmpdir(), 'gouda-agent-'))
+  const first = await boot({ dataDir, agentState })
+  const session = await withModes(first.svc, (await newSession(first.svc, await primaryWorktree(first.svc))).id)
+  await first.svc.put(`/v1/sessions/${session.id}/mode`, { mode: 'auto' })
+  await first.svc.service.close()
+
+  const second = await boot({ dataDir, agentState, agentEnv: { FAKE_AGENT_NO_AUTO: '1' } })
+  const events = await turn(second.svc, session.id, 'mode')
+  expect(events).toContainEqual(expect.objectContaining({ type: 'assistant_message', text: 'mode default' }))
+  expect(events).toContainEqual(expect.objectContaining({ type: 'diagnostic', level: 'warning', message: expect.stringContaining('Auto') }))
+  expect((await sessionNamed(second.svc, session.id))?.mode).toBe('default')
 })
 
 test('a default the model doesn’t offer leaves the session in the mode Claude started it in', async () => {

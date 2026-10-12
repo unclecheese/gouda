@@ -4,6 +4,7 @@ import type { Agent, Client, CreateElicitationRequest, CreateElicitationResponse
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { Readable, Writable } from 'node:stream'
+import { permissionModeName } from '@gouda/protocol/domain.ts'
 import { scrubbedEnv } from '@gouda/server/child-env.ts'
 import { track, type ProcessRegistry } from '@gouda/server/processes.ts'
 import type { AgentEvent } from '../contract/events.ts'
@@ -207,12 +208,17 @@ export async function startAcpSession(launch: AcpLaunch, options: DriverOptions)
     }
     replaying = false
     // Claude starts every session, a loaded one too, in the mode its own settings name.
-    if (modes && options.mode && options.mode !== modes.currentModeId && modes.availableModes.some((m) => m.id === options.mode)) {
-      try {
-        await agent.setSessionMode!({ sessionId: acpSessionId!, modeId: options.mode })
-        modes = { ...modes, currentModeId: options.mode }
-      } catch (error) {
-        await options.onEvent({ type: 'diagnostic', level: 'warning', message: `Claude couldn't switch to the ${options.mode} permission mode. ${error instanceof Error ? error.message : String(error)}` })
+    if (modes && options.mode && options.mode !== modes.currentModeId) {
+      const named = (id: string) => permissionModeName({ id, name: modes!.availableModes.find((m) => m.id === id)?.name ?? id })
+      if (!modes.availableModes.some((m) => m.id === options.mode)) {
+        await options.onEvent({ type: 'diagnostic', level: 'warning', message: `Claude doesn’t offer the ${named(options.mode)} permission mode in this session, so it runs in ${named(modes.currentModeId)}.` })
+      } else {
+        try {
+          await agent.setSessionMode!({ sessionId: acpSessionId!, modeId: options.mode })
+          modes = { ...modes, currentModeId: options.mode }
+        } catch (error) {
+          await options.onEvent({ type: 'diagnostic', level: 'warning', message: `Claude couldn't switch to the ${options.mode} permission mode. ${error instanceof Error ? error.message : String(error)}` })
+        }
       }
     }
     if (modes) await options.onEvent(normalizeAcpModes(modes))
