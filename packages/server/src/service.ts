@@ -75,14 +75,32 @@ export type ServiceOptions = {
   killGraceMs?: number
   /** How long a worktree's create, post-create or remove command may run, for tests. */
   scriptTimeoutMs?: number
+  /** How long each plugin's close step may take before shutdown moves on to the next, for tests. */
+  closerTimeoutMs?: number
 }
 
 export const VERSION = '0.1.0'
+const CLOSER_TIMEOUT_MS = 10_000
 
 const tokensMatch = (a: string, b: string): boolean => {
   const left = Buffer.from(a)
   const right = Buffer.from(b)
   return left.length === right.length && timingSafeEqual(left, right)
+}
+
+/** Runs one close step, logging it rather than throwing when it fails or outlasts `ms`. */
+async function closeStep(fn: () => void | Promise<void>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`A shutdown step took longer than ${ms}ms.`)), ms)
+  })
+  try {
+    await Promise.race([(async () => fn())(), timeout])
+  } catch (error) {
+    console.error('A shutdown step failed:', error)
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 export function createService(options: ServiceOptions) {
@@ -98,6 +116,7 @@ export function createService(options: ServiceOptions) {
   const sockets: Array<{ pattern: RegExp; handler: SocketHandler }> = []
   const quitConcerns: QuitConcernsSource[] = []
   const app = new Hono()
+  let closed = false
 
   app.use('/v1/*', cors({ origin: (origin) => origin, allowHeaders: ['authorization', 'content-type'], allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] }))
   app.use('/v1/*', async (c, next) => {
@@ -105,6 +124,10 @@ export function createService(options: ServiceOptions) {
     const header = c.req.header('authorization') ?? ''
     const presented = header.startsWith('Bearer ') ? header.slice(7) : ''
     if (!tokensMatch(presented, token)) return c.json({ error: 'unauthorized' }, 401)
+    return next()
+  })
+  app.use('/v1/*', async (c, next) => {
+    if (closed) return c.json({ error: 'shutting_down', message: 'The service is shutting down.' }, 503)
     return next()
   })
   app.onError((error, c) => {
@@ -228,7 +251,6 @@ export function createService(options: ServiceOptions) {
 
   let server: Server | null = null
   let baseUrl: string | null = null
-  let closed = false
   let wss: WebSocketServer | null = null
 
   return {
@@ -246,6 +268,11 @@ export function createService(options: ServiceOptions) {
         const url = new URL(req.url ?? '/', 'http://127.0.0.1')
         if (!tokensMatch(url.searchParams.get('token') ?? '', token)) {
           socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n')
+          socket.destroy()
+          return
+        }
+        if (closed) {
+          socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n')
           socket.destroy()
           return
         }
@@ -276,13 +303,14 @@ export function createService(options: ServiceOptions) {
       if (closed) return
       closed = true
       keepAwake.close()
-      for (const fn of closers.reverse()) await fn()
+      for (const fn of closers.reverse()) await closeStep(fn, options.closerTimeoutMs ?? CLOSER_TIMEOUT_MS)
       await processes.killAll()
       process.off('exit', killChildren)
       for (const client of wss?.clients ?? []) client.terminate()
       wss?.close()
-      await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()))
+      const stopped = new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()))
       server?.closeAllConnections?.()
+      await stopped
       db.close()
       lock.release()
     },

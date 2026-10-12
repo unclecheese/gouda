@@ -5,6 +5,7 @@ import { HANDSHAKE_PREFIX, REFUSED_PREFIX, type Handshake } from '@gouda/protoco
 import { DataDirLockedError, retryWhileLocked } from '@gouda/server/data-lock.ts'
 import { caffeinate } from '@gouda/server/keep-awake.ts'
 import { createService } from '@gouda/server/service.ts'
+import { shutdown } from '@gouda/server/shutdown.ts'
 import { loginEnv } from '@gouda/server/login-env.ts'
 import { plugins } from './plugins.ts'
 
@@ -30,14 +31,13 @@ const handshake: Handshake = await service.listen(Number(process.env.GOUDA_PORT 
 process.stdout.write(`${HANDSHAKE_PREFIX}${JSON.stringify(handshake)}\n`)
 
 let closing = false
-const shutdown = async () => {
+const stop = () => {
   if (closing) return
   closing = true
-  await service.close()
-  process.exit(0)
+  void shutdown(service)
 }
-process.on('SIGTERM', shutdown)
-process.on('SIGINT', shutdown)
+process.on('SIGTERM', stop)
+process.on('SIGINT', stop)
 // The shell owns our stdin; when it goes away, so do we.
-process.stdin.on('end', shutdown)
+process.stdin.on('end', stop)
 process.stdin.resume()
