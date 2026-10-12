@@ -23,6 +23,8 @@ export type SourceProviderInfo = {
   fields: SourceField[]
   /** Where to find the key. */
   hint: string
+  /** One connection is one project at the source, so a Gouda project maps the connection whole rather than picking its scopes. */
+  wholeConnection?: boolean
 }
 
 /** A team or project at a source that a Gouda project can show items from. */

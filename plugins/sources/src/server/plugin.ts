@@ -261,7 +261,7 @@ export function sourcesPlugin(options: SourcesPluginOptions): SourcesPlugin {
       })
 
       const { app } = ctx
-      app.get('/v1/sources/providers', (c) => c.json(providers.map(({ id, label, fields, hint }): SourceProviderInfo => ({ id, label, fields, hint }))))
+      app.get('/v1/sources/providers', (c) => c.json(providers.map(({ id, label, fields, hint, wholeConnection }): SourceProviderInfo => ({ id, label, fields, hint, ...(wholeConnection ? { wholeConnection } : {}) }))))
       app.get('/v1/sources/connections', (c) => c.json(connections.list()))
       app.post('/v1/sources/connections', async (c) => {
         const body = await bodyOf(c)
@@ -348,6 +348,16 @@ export function sourcesPlugin(options: SourcesPluginOptions): SourcesPlugin {
         if (parentId !== undefined && typeof parentId !== 'string') throw badRequest('invalid_parent', 'Reply to a comment by its id.')
         await comment(provider, connectionId, identifier, { body: body.trim(), parentId, idempotencyKey: randomUUID() })
         return c.json(await readDetail(provider, connectionId, identifier, true), 201)
+      })
+      app.get('/v1/sources/:provider/items/:identifier/parts/:part', async (c) => {
+        const provider = providerOf(c.req.param('provider'))
+        const connectionId = connectionFor(c, provider)
+        const part = provider.part?.bind(provider)
+        if (!part) throw badRequest('no_parts', `Gouda can't read parts of ${provider.label} items.`)
+        const item = await readDetail(provider, connectionId, c.req.param('identifier'), false)
+        const found = await use(connectionId, (conn) => part(conn, item, c.req.param('part')))
+        if (found == null) throw notFound('That part')
+        return c.json(found)
       })
       app.get('/v1/sources/:provider/items/:identifier/seed', async (c) => {
         const provider = providerOf(c.req.param('provider'))

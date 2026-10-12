@@ -45,6 +45,8 @@ export type SourceProvider = SourceConnector & {
    * same `idempotencyKey` posts once.
    */
   comment?(conn: OpenConnection, item: SourceDetail, comment: { body: string; parentId?: string; idempotencyKey: string }): Promise<void>
+  /** One piece of `item` too big to keep with it, such as one Rollbar occurrence, read when it's asked for. Null when the source has no such piece. */
+  part?(conn: OpenConnection, item: SourceDetail, id: string): Promise<unknown>
 }
 
 export const needsAuth = (message: string) => new HttpError(401, 'needs_auth', message)
