@@ -100,7 +100,7 @@ test('the head counts what is left, keeps one side throughout, and Mark resolved
 })
 
 test('Mark resolved with markers left says how many and offers Mark resolved anyway', async () => {
-  const message = 'src/a.txt still has 2 conflict markers.'
+  const message = 'src/a.txt still has 2 conflicts.'
   const fake = await openConflicted({
     'POST /v1/worktrees/w1/changes/stage': (body: { force?: boolean }) => {
       if (!body.force) throw new ApiError(409, 'conflict_markers', message)

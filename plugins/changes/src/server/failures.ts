@@ -27,7 +27,7 @@ function message(failure: GitFailure): string {
   if (failure.code === 'rebase_dirty') return `Commit or discard your changes first, then ${failure.detail.next ?? 'rebase'}.`
   if (failure.code === 'conflict_markers') {
     const count = failure.detail.markers ?? 0
-    return `${failure.detail.path} still has ${count} conflict marker${count === 1 ? '' : 's'}.`
+    return `${failure.detail.path} still has ${count} conflict${count === 1 ? '' : 's'}.`
   }
   if (failure.code === 'branch_exists') {
     const { branch, tracks } = failure.detail

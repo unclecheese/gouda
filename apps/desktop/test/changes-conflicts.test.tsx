@@ -111,7 +111,7 @@ test('a binary or delete/modify conflict only offers keeping a side', async () =
 })
 
 test('Mark resolved shows the marker refusal, and Mark resolved anyway stages the file', async () => {
-  const message = 'src/a.txt still has 2 conflict markers.'
+  const message = 'src/a.txt still has 2 conflicts.'
   const { calls } = await openCard({}, {
     [`POST ${base}/stage`]: (body: { force?: boolean }) => {
       if (!body.force) throw new ApiError(409, 'conflict_markers', message)

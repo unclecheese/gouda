@@ -142,6 +142,21 @@ test('after a stash pop, taking theirs keeps the stashed work, and restart label
   expect(await read(repo)).toBe('# stashed\n')
 })
 
+test('after a stash pop, keeping a side and marking the file resolved both leave it staged', async () => {
+  const { repo, worktree } = await poppedStash()
+  expect((await post(worktree.id, 'conflicts/take', { path: 'README.md', side: 'theirs' })).status).toBe(200)
+  const taken = porcelain(repo)
+
+  git(repo, 'reset', '-q', '--hard')
+  attempt(repo, 'stash', 'pop', '-q')
+  expect(porcelain(repo)).toBe('UU README.md')
+  await writeFile(join(repo, 'README.md'), '# stashed\n')
+  expect((await post(worktree.id, 'stage', { paths: ['README.md'] })).status).toBe(204)
+
+  expect(taken).toBe('M  README.md')
+  expect(porcelain(repo)).toBe(taken)
+})
+
 test('a rebase past its first commit names ours as what it replays onto plus the commits replayed so far', async () => {
   const origin = await bareRepo()
   const { project } = await setup(origin)
@@ -294,7 +309,7 @@ test('marking a file resolved refuses while it still has markers, and force stag
 
   const refused = await post(worktree.id, 'stage', { paths: ['README.md'] })
   expect(refused.status).toBe(409)
-  expect(refused.body).toEqual({ error: 'conflict_markers', message: 'README.md still has 1 conflict marker.' })
+  expect(refused.body).toEqual({ error: 'conflict_markers', message: 'README.md still has 1 conflict.' })
   expect(porcelain(repo)).toBe('UU README.md')
 
   expect((await post(worktree.id, 'stage', { paths: ['README.md'], force: true })).status).toBe(204)
