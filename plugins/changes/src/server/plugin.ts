@@ -67,8 +67,10 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
         const baseRef = await ctx.git.baseRef(worktree.path, base, baseRemote)
         const skip = queryInt(c.req.query('skip'), 0, Number.MAX_SAFE_INTEGER, 0)
         const limit = queryInt(c.req.query('limit'), 1, MAX_LOG_PAGE, LOG_PAGE)
-        const page = await failing(git.log(worktree.path, { head: c.req.query('head') || undefined, skip, limit, baseRef }))
-        return c.json({ ...page, base } satisfies CommitLog)
+        const remote = await ctx.git.pushRemote(worktree.path)
+        const pushRemote = (await ctx.git.remote(worktree.path, remote)) ? remote : null
+        const page = await failing(git.log(worktree.path, { head: c.req.query('head') || undefined, skip, limit, baseRef, pushRemote }))
+        return c.json({ ...page, base, pushRemote } satisfies CommitLog)
       })
       app.get('/v1/worktrees/:id/changes/commits/:sha', async (c) => c.json(await failing(git.commitDetail(rootOf(c.req.param('id')), c.req.param('sha')))))
       app.get('/v1/worktrees/:id/changes/commits/:sha/diff', async (c) => {

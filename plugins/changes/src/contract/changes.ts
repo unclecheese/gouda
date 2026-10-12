@@ -52,7 +52,7 @@ export type LogCommit = {
   at: number
   /** Full names of the local branches, origin branches and tags pointing at it. */
   refs: string[]
-  /** One of origin's branches has it, or null when there's no origin to push to. */
+  /** One of the push remote's branches has it, or null when there's no such remote to push to. */
   pushed: boolean | null
   /** The default branch has it: origin's copy, or the local one without an origin. */
   onBase: boolean
@@ -64,6 +64,8 @@ export type CommitLog = {
   head: string | null
   /** The default branch `onBase` is measured against. */
   base: string
+  /** The remote the checked-out branch pushes to, which `pushed` is read against, or null when the repo has no such remote. */
+  pushRemote: string | null
   commits: LogCommit[]
   /** There are older commits past this page. */
   more: boolean

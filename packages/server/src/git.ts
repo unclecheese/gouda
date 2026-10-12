@@ -113,6 +113,11 @@ export class Git {
     }))
   }
 
+  /** The repo's remote called `name`, or null when it has none by that name. */
+  async remote(cwd: string, name: string): Promise<GitRemote | null> {
+    return (await this.remotes(cwd)).find((remote) => remote.name === name) ?? null
+  }
+
   /** The remote `gh repo set-default` marked as the base, else origin. */
   async baseRemote(cwd: string): Promise<string> {
     const config = await this.#remoteConfig(cwd)

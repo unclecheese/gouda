@@ -230,17 +230,19 @@ export class GitChanges {
     return { sha: out.slice(0, cut), message: out.slice(cut + 1).trimEnd() }
   }
 
-  /** A page of history from `head`, or from HEAD when it's left out. `baseRef` is what `onBase` is measured against. */
-  async log(root: string, options: { head?: string; skip: number; limit: number; baseRef: string | null }): Promise<Omit<CommitLog, 'base'>> {
+  /**
+   * A page of history from `head`, or from HEAD when it's left out. `baseRef` is what `onBase` is measured against, and
+   * `pushRemote` the remote `pushed` is, or null when there's none to push to.
+   */
+  async log(root: string, options: { head?: string; skip: number; limit: number; baseRef: string | null; pushRemote: string | null }): Promise<Omit<CommitLog, 'base' | 'pushRemote'>> {
     const head = options.head ? await this.#commit(root, options.head) : (await this.#git(root, ['rev-parse', '--verify', '--quiet', 'HEAD'], { ok: null })).stdout.trim() || null
     if (!head) return { head: null, commits: [], more: false }
     const format = '--format=%H%x1f%P%x1f%an%x1f%at%x1f%D%x1f%s%x1e'
     const args = ['log', '--no-color', format, ...DECORATED, `--skip=${options.skip}`, `--max-count=${options.limit + 1}`, head]
-    const hasOrigin = (await this.#git(root, ['remote', 'get-url', 'origin'], { ok: null })).code === 0
     const [out, offBase, unpushed] = await Promise.all([
       this.#git(root, args),
       options.baseRef ? this.#notOn(root, head, options.baseRef) : null,
-      hasOrigin ? this.#notOn(root, head, '--remotes=origin') : null,
+      options.pushRemote ? this.#notOn(root, head, `--remotes=${options.pushRemote}`) : null,
     ])
     const commits = out.stdout.split('\x1e').map((record) => record.replace(/^\n/, '')).filter(Boolean).map((record): LogCommit => {
       const [sha = '', parents = '', author = '', at = '', refs = '', subject = ''] = record.split('\x1f')

@@ -113,7 +113,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       head: (worktreeId) => {
         const { ctx } = live().creating
         const status = ctx.gitStatus.latest(worktreeId)
-        return { branch: status?.branch ?? ctx.worktrees.get(worktreeId).branch, needsPush: !status || needsPush(status) }
+        return { branch: status?.branch ?? ctx.worktrees.get(worktreeId).branch, remote: status?.remote ?? 'origin', needsPush: !status || needsPush(status) }
       },
       threadPlace: (threadId) => started?.mirror.threadPlace(threadId) ?? null,
     }),
