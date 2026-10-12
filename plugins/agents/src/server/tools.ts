@@ -14,6 +14,8 @@ export type AgentToolContext = AgentToolCaller & {
   signal: AbortSignal
   /** For a tool that asks, what the user allowed: what `asked` made of this call's input, or the input itself. */
   allowed?: unknown
+  /** Claude's own id for the call, the one its transcript row carries, when Claude sent it. */
+  toolCallId?: string
 }
 
 /**

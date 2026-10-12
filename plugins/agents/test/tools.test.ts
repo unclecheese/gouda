@@ -24,7 +24,7 @@ const lookup = agentTool({
   input: z.object({ word: z.string() }),
   risk: 'read',
   row: ({ word }) => ({ verb: 'look', subject: `up ${word}` }),
-  handler: ({ word }, { sessionId, worktreeId, origin }) => ({ word, sessionId, worktreeId, origin }),
+  handler: ({ word }, { sessionId, worktreeId, origin, toolCallId }) => ({ word, sessionId, worktreeId, origin, toolCallId }),
 })
 
 const broken = agentTool({
@@ -89,14 +89,14 @@ test('new and loaded sessions get Gouda’s MCP server with a token of their own
   expect(starts[0]!.mcpServers).not.toEqual(starts[1]!.mcpServers)
 })
 
-test('a tool call reaches the tool with the session and its worktree, and reads as a friendly row', async () => {
+test('a tool call reaches the tool with the session, its worktree and the call’s own id, and reads as a friendly row', async () => {
   const { svc, worktree } = await boot()
   const session = await newSession(svc, worktree)
 
   const call = await callTool(svc, session.id, 'lookup', { word: 'cheese' })
 
   expect(call).toMatchObject({ status: 'completed', title: 'Look up cheese', verb: 'look', subject: 'up cheese' })
-  expect(JSON.parse(call.output!)).toEqual({ word: 'cheese', sessionId: session.id, worktreeId: worktree.id, origin: null })
+  expect(JSON.parse(call.output!)).toEqual({ word: 'cheese', sessionId: session.id, worktreeId: worktree.id, origin: null, toolCallId: call.id })
   expect(JSON.stringify(await transcript(svc, session.id))).not.toContain('mcp__gouda__')
 })
 
