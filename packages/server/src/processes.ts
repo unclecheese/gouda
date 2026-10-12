@@ -183,6 +183,7 @@ export class ProcessRegistry {
   #snapshots: Promise<void> = Promise.resolve()
   #timer: ReturnType<typeof setInterval> | null = null
   #saved = ''
+  #closing = false
 
   constructor(options: { file?: string; graceMs?: number; snapshotMs?: number } = {}) {
     this.#file = options.file ?? null
@@ -199,6 +200,11 @@ export class ProcessRegistry {
   /** Tracks the process group `pid` leads, and what it starts, until it is released or stopped. */
   add(pid: number | undefined): Tracking {
     if (!pid) return { release: () => {}, stop: async () => {} }
+    // A timer can still spawn while the service closes; once everything is being stopped, so is anything new.
+    if (this.#closing) {
+      const stopped = terminateGroup(pid, this.#graceMs)
+      return { release: () => {}, stop: () => stopped }
+    }
     const tracked: Tracked = { pgid: pid, started: null, members: null }
     this.#tracked.add(tracked)
     if (!this.#timer) {
@@ -228,6 +234,7 @@ export class ProcessRegistry {
 
   /** Stops every group still tracked, and what it started, waiting out the grace before SIGKILL. */
   async killAll(): Promise<void> {
+    this.#closing = true
     await this.#snapshot()
     await Promise.all([...this.#tracked].map((tracked) => this.#end(tracked)))
   }

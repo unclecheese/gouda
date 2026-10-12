@@ -98,3 +98,16 @@ test('the mirror drops a child once it exits', async () => {
   release()
   expect(mirrored(dataDir)).toEqual([])
 })
+
+test('a child added once the registry has started stopping everything is stopped too', async () => {
+  const registry = new ProcessRegistry({ graceMs: 500 })
+  registry.add(group("trap '' TERM; while :; do sleep 1; done"))
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  const stopping = registry.killAll()
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  const pgid = group('sleep 600')
+  registry.add(pgid)
+  await stopping
+
+  await waitFor(async () => !alive(pgid), 2_000)
+})
