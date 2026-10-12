@@ -76,7 +76,7 @@ Same token roles, swapped values: **Fjord** (slate, accent `#4fc3f7`), **Paper**
 - Window: 12px radius, 1px `stroke`, flat panes split by `stroke-soft` hairlines. No inset/rounded content panel.
 - **Title bar:** traffic lights · sidebar toggle · centered breadcrumb `gouda / project / worktree` · `⌘K jump to…` pill · notifications bell with `accent` count badge.
 - **Projects rail (outer):** 54×50 tiles, initials, 4px left color bar per project, `warn` dot when any worktree needs input. Active: `surface-low` + inset 1px `stroke`.
-- **Sections rail (inner):** GitHub, Docker, Workflows, Archive. 54px items, 18px icons, 2px stroke, optional 9px uppercase labels.
+- **Sections rail (inner):** GitHub, Issues, Docker, Workflows, Archive. 54px items, 18px icons, 2px stroke, optional 9px uppercase labels.
 - **Collapsed mode:** the sidebar toggle hides the projects rail; the current project tile moves to the top of the sections rail. Hovering it opens a 230px menu listing projects (✓ for current, warn dot) and "Add project".
 - **Sidebar:** header (project name + chevron, `~/code/<slug>` path, cog + pencil-square icon buttons) · My Work | Reviews segmented control · grouped worktree list (In progress, Awaiting feedback, Merged, Archived).
 - **Main:** header (worktree name + chevron, branch pill, `#PR ↗` link; right: dev server pill, usage meter, filled `new` button) · session tab strip · transcript · composer.
