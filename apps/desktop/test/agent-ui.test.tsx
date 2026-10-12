@@ -208,7 +208,7 @@ test('queued prompts show after the turn as queued, and each can be removed', ()
 function fakeApi() {
   const handlers = new Map<string, Set<(payload: any) => void>>()
   const api = {
-    get: vi.fn(async () => []),
+    get: vi.fn(async (_path: string): Promise<unknown> => []),
     blob: vi.fn(async () => new Blob()),
     post: vi.fn(async () => ({ queued: true })),
     put: vi.fn(async () => null),
@@ -427,4 +427,17 @@ test('the permission picker goes back to the session’s mode when changing it f
   expect(api.put).toHaveBeenCalledWith('/v1/sessions/s1/mode', { mode: 'plan' })
   await waitFor(() => expect(onError).toHaveBeenCalled())
   expect(picker.value).toBe('acceptEdits')
+})
+
+test('queued prompts are read again when the events socket comes back, so ones a restarted service never had go', async () => {
+  const { api, emit } = fakeApi()
+  api.get.mockImplementation(async (path) => (path === '/v1/sessions/s1/queue' ? [{ id: 'q1', text: 'then the tests' }] : []))
+  const transcripts = createTranscripts(api)
+  transcripts.queued('s1')
+  await waitFor(() => expect(transcripts.queued('s1')).toEqual([{ id: 'q1', text: 'then the tests' }]))
+
+  api.get.mockImplementation(async () => [])
+  emit('socket:reconnected', null)
+  await waitFor(() => expect(transcripts.queued('s1')).toEqual([]))
+  transcripts.dispose()
 })

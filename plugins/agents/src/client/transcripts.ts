@@ -4,7 +4,8 @@ import type { AgentsApi } from './api.ts'
 
 /**
  * Transcripts keyed by session, loaded on first view and kept current from `agents:event`, with the
- * prompts each session has queued, kept current from `agents:queue`.
+ * prompts each session has queued, kept current from `agents:queue` and read again when the events socket
+ * comes back, since a service that restarted meanwhile has none of the queue it held.
  */
 export function createTranscripts(api: AgentsApi) {
   const [state, setState] = createStore<Record<string, AgentEventRecord[]>>({})
@@ -29,6 +30,18 @@ export function createTranscripts(api: AgentsApi) {
   const offQueue = api.on('agents:queue', ({ sessionId, queue }: QueueChanged) => {
     heard.add(sessionId)
     setQueues(sessionId, queue)
+  })
+  const readQueue = (sessionId: string) => {
+    heard.delete(sessionId)
+    api.get<QueuedPrompt[]>(`/v1/sessions/${sessionId}/queue`)
+      // A change heard while the read was in flight is newer than what it read.
+      .then((queue) => {
+        if (!heard.has(sessionId)) setQueues(sessionId, queue)
+      })
+      .catch(() => undefined)
+  }
+  const offSocket = api.on('socket:reconnected', () => {
+    for (const sessionId of Object.keys(queues)) readQueue(sessionId)
   })
 
   const load = async (sessionId: string) => {
@@ -58,19 +71,14 @@ export function createTranscripts(api: AgentsApi) {
     queued(sessionId: string): QueuedPrompt[] {
       if (!queues[sessionId]) {
         setQueues(sessionId, [])
-        heard.delete(sessionId)
-        api.get<QueuedPrompt[]>(`/v1/sessions/${sessionId}/queue`)
-          // A change heard while the read was in flight is newer than what it read.
-          .then((queue) => {
-            if (!heard.has(sessionId)) setQueues(sessionId, queue)
-          })
-          .catch(() => undefined)
+        readQueue(sessionId)
       }
       return queues[sessionId] ?? []
     },
     dispose() {
       off()
       offQueue()
+      offSocket()
     },
   }
 }
