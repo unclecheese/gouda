@@ -635,6 +635,7 @@ export class GitChanges {
       const onto = (await readFirst([join(gitDir, 'rebase-merge', 'onto'), join(gitDir, 'rebase-apply', 'onto')]))?.trim()
       facts.onto = onto ? { sha: onto, name: await this.#refAt(root, onto) } : null
       facts.other = await this.#named(root, 'REBASE_HEAD')
+      if (onto && facts.head) facts.replayed = Number((await this.#git(root, ['rev-list', '--count', `${onto}..${facts.head}`], { ok: null })).stdout.trim()) || 0
     } else if (operation === 'merge') {
       const merged = await this.#named(root, 'MERGE_HEAD')
       const message = (await readFirst([join(gitDir, 'MERGE_MSG')])) ?? ''

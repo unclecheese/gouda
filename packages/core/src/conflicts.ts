@@ -33,6 +33,8 @@ export type ConflictFacts = {
   head: string | null
   /** What a rebase replays onto. */
   onto?: NamedCommit | null
+  /** How many commits a rebase has replayed onto `onto` so far, which HEAD has on top of it. */
+  replayed?: number
   /** The commit a merge brings in, a rebase or cherry-pick replays, or a revert undoes. */
   other?: NamedCommit | null
 }
@@ -48,19 +50,28 @@ function refSide(commit: NamedCommit | null | undefined, fallback: string): Conf
   return commit ? { label: commit.name || short(commit.sha), sha: commit.sha } : { label: fallback }
 }
 
+/** What a rebase has built so far: what it replays onto, plus the commits it's replayed on top. */
+function rebasedSide(facts: ConflictFacts): ConflictSide {
+  const onto = refSide(facts.onto, 'Upstream')
+  const replayed = facts.replayed ?? 0
+  if (!replayed || !facts.head) return onto
+  return { label: `${onto.label} + ${replayed} replayed commit${replayed === 1 ? '' : 's'}`, sha: facts.head }
+}
+
 /**
  * Names git's ours and theirs for what they are, so neither reads as "ours" when it's the opposite: during a rebase,
- * ours is what's being rebased onto and theirs is your own commit. With no operation, as after a stash that
- * conflicted, they're your changes and the stash.
+ * ours is what's being rebased onto, with the commits replayed so far, and theirs is your own commit. With no
+ * operation, as after a stash that conflicted, ours is the branch and theirs is the stashed changes.
  */
 export function conflictSides(facts: ConflictFacts): ConflictSides {
-  if (!facts.operation) return { ours: { label: 'Your changes' }, theirs: { label: 'Stash' } }
   const current: ConflictSide = { label: facts.branch ?? (facts.head ? short(facts.head) : 'HEAD'), ...(facts.head ? { sha: facts.head } : {}) }
   switch (facts.operation) {
+    case null:
+      return { ours: current, theirs: { label: 'Stashed changes' } }
     case 'merge':
       return { ours: current, theirs: refSide(facts.other, 'Merged branch') }
     case 'rebase':
-      return { ours: refSide(facts.onto, 'Upstream'), theirs: commitSide('Your commit', facts.other) }
+      return { ours: rebasedSide(facts), theirs: commitSide('Your commit', facts.other) }
     case 'cherry-pick':
       return { ours: current, theirs: commitSide('Picked commit', facts.other) }
     case 'revert':

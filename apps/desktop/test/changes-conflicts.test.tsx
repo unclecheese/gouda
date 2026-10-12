@@ -19,7 +19,7 @@ const stash: Stash = { sha, index: 0, branch: 'feature', message: 'Stash 1', at:
 const detail: CommitDetail = { sha, parents: ['b'.repeat(40)], author: 'Ada', email: 'ada@example.com', at: Date.now(), message: 'On feature: Stash 1', files: [] }
 const stashConflicts: Conflicts = {
   operation: null,
-  sides: { ours: { label: 'Your changes' }, theirs: { label: 'Stash' } },
+  sides: { ours: { label: 'feature' }, theirs: { label: 'Stashed changes' } },
   files: [{ path: 'src/a.txt', kind: 'both-modified', binary: false, markers: 1, line: 1 }],
 }
 

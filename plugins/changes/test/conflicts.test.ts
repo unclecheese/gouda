@@ -7,7 +7,7 @@ import { git, initRepo } from '@gouda/server/test/repos.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
 import type { Conflicts } from '../src/contract/changes.ts'
 import { changesPlugin, type ChangesPluginOptions } from '../src/server/plugin.ts'
-import { bareRepo, commit, pushTheirs } from './remote.ts'
+import { bareRepo, commit, otherClone, pushTheirs } from './remote.ts'
 
 let svc: TestService
 afterEach(async () => svc?.close())
@@ -89,19 +89,59 @@ test('a cherry-pick and a revert name the commit they bring in', async () => {
   expect((await conflicts(worktree.id)).sides.theirs).toEqual({ label: `Revert of ${reverted.slice(0, 7)} Add README.md`, sha: reverted })
 })
 
-test('a stash pop that conflicts names your changes and the stash', async () => {
+/** A stash of README.md popped onto a commit that changes it too, leaving it conflicted with no operation. */
+async function poppedStash() {
   const { repo, worktree } = await setup()
   await writeFile(join(repo, 'README.md'), '# stashed\n')
   const sha = (await post(worktree.id, 'stash')).body.sha as string
   await writeFile(join(repo, 'README.md'), '# committed\n')
   git(repo, 'commit', '-qam', 'Clash')
   expect((await post(worktree.id, `stashes/${sha}/pop`)).body).toMatchObject({ conflicted: true })
+  return { repo, worktree }
+}
+
+test('a stash pop that conflicts names the branch as ours and the stashed changes as theirs', async () => {
+  const { repo, worktree } = await poppedStash()
 
   expect(await conflicts(worktree.id)).toEqual({
     operation: null,
-    sides: { ours: { label: 'Your changes' }, theirs: { label: 'Stash' } },
+    sides: { ours: { label: 'main', sha: git(repo, 'rev-parse', 'HEAD') }, theirs: { label: 'Stashed changes' } },
     files: [{ path: 'README.md', kind: 'both-modified', binary: false, markers: 1, line: 1 }],
   })
+})
+
+test('after a stash pop, taking theirs keeps the stashed work, and restart labels the branch and the stash', async () => {
+  const { repo, worktree } = await poppedStash()
+
+  expect((await post(worktree.id, 'conflicts/restart', { path: 'README.md' })).status).toBe(200)
+  const restarted = await read(repo)
+  expect(restarted).toMatch(/^<<<<<<< main$/m)
+  expect(restarted).toMatch(/^>>>>>>> Stashed changes$/m)
+
+  expect((await post(worktree.id, 'conflicts/take', { path: 'README.md', side: 'theirs' })).status).toBe(200)
+  expect(await read(repo)).toBe('# stashed\n')
+})
+
+test('a rebase past its first commit names ours as what it replays onto plus the commits replayed so far', async () => {
+  const origin = await bareRepo()
+  const { project } = await setup(origin)
+  const worktree = await createWorktree(svc, project, { name: 'feature', base: 'main' })
+  await commit(worktree.path, 'README.md', 'mine 1\n')
+  await commit(worktree.path, 'a.txt', 'mine a\n')
+  await pushTheirs(origin, 'README.md', 'theirs\n')
+  const other = await otherClone(origin)
+  await commit(other, 'a.txt', 'theirs a\n')
+  git(other, 'push', '-q', 'origin', 'main')
+  expect((await post(worktree.id, 'rebase')).body.status).toMatchObject({ operation: 'rebase', conflicted: 1 })
+  const onto = git(origin, 'rev-parse', 'main')
+  expect((await conflicts(worktree.id)).sides.ours).toEqual({ label: 'origin/main', sha: onto })
+
+  await post(worktree.id, 'conflicts/take', { path: 'README.md', side: 'theirs' })
+  expect((await post(worktree.id, 'continue')).body.status).toMatchObject({ operation: 'rebase', conflicted: 1 })
+
+  const head = git(worktree.path, 'rev-parse', 'HEAD')
+  expect(head).not.toBe(onto)
+  expect((await conflicts(worktree.id)).sides.ours).toEqual({ label: 'origin/main + 1 replayed commit', sha: head })
 })
 
 test('nothing conflicted lists no files', async () => {
