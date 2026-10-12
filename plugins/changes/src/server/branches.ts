@@ -20,27 +20,32 @@ function worktreeAt(ctx: ServiceContext, projectId: string, path: string): Workt
 }
 
 /**
- * The worktree's branch and what it can switch to: local branches newest first, then origin's that have no local
- * branch of the same name. Other remotes are left out. A branch checked out in another worktree names it.
+ * The worktree's branch and what it can switch to: local branches newest first, then each remote's that have no local
+ * branch of the same name, the base remote's first and the rest in config order. A branch checked out in another
+ * worktree names it.
  */
 export async function branchesOf(ctx: ServiceContext, worktree: Worktree): Promise<Branches> {
-  const [current, refs, checkedOut] = await Promise.all([
+  const [current, refs, checkedOut, configured] = await Promise.all([
     ctx.git.currentBranch(worktree.path),
     ctx.git.branchRefs(worktree.path),
     ctx.git.worktrees(worktree.path),
+    ctx.git.remotes(worktree.path),
   ])
+  const base = ctx.projects.get(worktree.projectId).baseRemote
+  const remotes = configured.map((r) => r.name).sort((a, b) => Number(b === base) - Number(a === base))
   const here = canonical(worktree.path)
   const elsewhere = new Map(checkedOut.filter((w) => w.branch != null && !w.bare && canonical(w.path) !== here).map((w) => [w.branch!, w.path]))
   const local = new Set(refs.filter((ref) => ref.remote == null).map((ref) => ref.branch))
+  const rank = (remote: string | null) => (remote == null ? -1 : remotes.indexOf(remote))
   const branches = refs
-    .filter((ref) => ref.remote == null || (ref.remote === 'origin' && !local.has(ref.branch)))
-    .sort((a, b) => Number(a.remote != null) - Number(b.remote != null))
+    .filter((ref) => ref.remote == null || (remotes.includes(ref.remote) && !local.has(ref.branch)))
+    .sort((a, b) => rank(a.remote) - rank(b.remote))
     .map(({ branch, remote, updatedAt }): Branch => {
       const path = remote == null ? elsewhere.get(branch) : undefined
       if (!path) return { name: branch, remote, updatedAt }
       return { name: branch, remote, updatedAt, worktree: branchWorktree(ctx, worktree.projectId, path) }
     })
-  return { current, branches }
+  return { current, remotes, branches }
 }
 
 /** The worktree at `path`, with Gouda's id and name for it when it's one of the project's. */

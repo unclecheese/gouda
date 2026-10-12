@@ -13,9 +13,9 @@ export type BranchChoice = { branch: string; remote?: string; create?: { base?: 
 const matches = (terms: string[], branch: Branch) => terms.every((term) => `${branch.name} ${branch.worktree?.name ?? ''}`.toLowerCase().includes(term))
 
 /**
- * The branches the worktree can switch to, filtered as you type: local ones newest first, ones only origin has, and
- * ones checked out in another worktree, which offer to go there instead. A free branch can also open in a new
- * worktree, and Create branch starts a new one from here or from a base.
+ * The branches the worktree can switch to, filtered as you type: local ones newest first, a group for each remote's,
+ * the base remote first, and ones checked out in another worktree, which offer to go there instead. A free branch can
+ * also open in a new worktree, and Create branch starts a new one from here or from a base.
  */
 export function BranchPicker(props: {
   api: ChangesApi
@@ -39,7 +39,7 @@ export function BranchPicker(props: {
     const branches = (listed?.branches ?? []).filter((branch) => branch.name !== listed?.current && matches(terms, branch))
     return {
       local: branches.filter((branch) => branch.remote == null && !branch.worktree).slice(0, LIMIT),
-      origin: branches.filter((branch) => branch.remote != null).slice(0, LIMIT),
+      remotes: (listed?.remotes ?? []).map((remote) => ({ remote, branches: branches.filter((branch) => branch.remote === remote).slice(0, LIMIT) })),
       elsewhere: branches.filter((branch) => branch.worktree).slice(0, LIMIT),
     }
   })
@@ -102,7 +102,7 @@ export function BranchPicker(props: {
           <Show when={!loaded.loading} fallback={<div class="g-picker-empty"><Spinner /></div>}>
             <Show when={loaded.error}>{(error) => <div class="g-picker-empty" role="alert">Couldn't load branches: {messageOf(error())}</div>}</Show>
             {group('Local', found().local, row)}
-            {group('Origin', found().origin, row)}
+            <For each={found().remotes}>{({ remote, branches }) => group(remote, branches, row)}</For>
             {group('In another worktree', found().elsewhere, (branch) => (
               <div class="g-picker-row">
                 <button
