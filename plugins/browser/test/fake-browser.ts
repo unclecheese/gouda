@@ -185,7 +185,7 @@ export class FakeContext extends EventEmitter {
 
   async #routed(url: string, page: FakePage | null): Promise<'continue' | 'abort'> {
     for (const handler of this.#routes) {
-      let decision: 'continue' | 'abort' = 'continue'
+      const route = { decision: 'continue' as 'continue' | 'abort' }
       await handler({
         request: () => ({
           url: () => url,
@@ -194,10 +194,10 @@ export class FakeContext extends EventEmitter {
             return { page: () => page }
           },
         }),
-        fallback: async () => void (decision = 'continue'),
-        abort: async () => void (decision = 'abort'),
+        fallback: async () => void (route.decision = 'continue'),
+        abort: async () => void (route.decision = 'abort'),
       })
-      if (decision === 'abort') return 'abort'
+      if (route.decision === 'abort') return 'abort'
     }
     return 'continue'
   }
