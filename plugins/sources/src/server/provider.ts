@@ -1,5 +1,5 @@
 import { HttpError } from '@gouda/server/http.ts'
-import type { SourceItem, SourceProviderInfo, SourceScope } from '../contract.ts'
+import type { SourceDetail, SourceItem, SourceProviderInfo, SourceScope } from '../contract.ts'
 
 /** A connection's key, lent to a provider for one call. */
 export type OpenConnection = { id: string; secret: string }
@@ -29,8 +29,15 @@ export type SourceProvider = SourceConnector & {
   compare(a: SourceItem, b: SourceItem): number
   /** The items assigned to whoever connected, for sources that have them. */
   mine?(conn: OpenConnection, scopes: string[]): Promise<SourceItem[]>
-  /** Retrying with the same `idempotencyKey` posts once. */
-  comment?(conn: OpenConnection, identifier: string, body: string, idempotencyKey: string): Promise<void>
+  /** One item read in full, or null when the source has no such item. */
+  detail(conn: OpenConnection, identifier: string): Promise<SourceDetail | null>
+  /** How long a detail is served from the cache before it's read again. */
+  detailTtlMs: number
+  /**
+   * Posts a comment on `item`, read in full so the source's own id for it is at hand. Retrying with the
+   * same `idempotencyKey` posts once.
+   */
+  comment?(conn: OpenConnection, item: SourceDetail, comment: { body: string; parentId?: string; idempotencyKey: string }): Promise<void>
 }
 
 export const needsAuth = (message: string) => new HttpError(401, 'needs_auth', message)

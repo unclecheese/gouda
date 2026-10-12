@@ -42,7 +42,7 @@ export const scopesOf = (data: ScopesData): SourceScope[] => [
 ]
 
 const ACTIVE = { state: { type: { nin: ['completed', 'canceled'] } } }
-const IDENTIFIER = /^([a-z][a-z0-9]*)-(\d+)$/i
+export const IDENTIFIER = /^([a-z][a-z0-9]*)-(\d+)$/i
 const NUMBER = /^#?(\d+)$/
 
 /** Issues in any of the mapped teams or projects. */
@@ -72,6 +72,9 @@ function searchFilter(query: string) {
 
 /** The active issues in `scopes`, or with `query`, any issue in them that matches it. */
 export const issuesFilter = (scopes: string[], query?: string) => ({ and: [scopeFilter(scopes), query ? searchFilter(query) : ACTIVE] })
+
+/** The active issues in `scopes` assigned to whoever the key belongs to. */
+export const myIssuesFilter = (scopes: string[]) => ({ and: [scopeFilter(scopes), { assignee: { isMe: { eq: true } } }, ACTIVE] })
 
 export function issueItem(connectionId: string, node: IssueNode): SourceItem<LinearIssueSummary> {
   return {

@@ -7,7 +7,7 @@ import type { ServiceContext } from '@gouda/server/service.ts'
 import type { CandidateCommit, CreatePullInput, PullCandidate } from '../contract.ts'
 import type { GitHubClient } from './client.ts'
 import { noGitHubRepo } from './errors.ts'
-import { discoveredPull, publicPull, type PrLinks } from './pr-sync.ts'
+import { discoveredPull, publicPull, pushRepos, sameRepo, type PrLinks } from './pr-sync.ts'
 
 const MAX_COMMITS = 100
 
@@ -46,9 +46,10 @@ export async function pullCandidate(ctx: ServiceContext, worktreeId: string, bas
 export type WorktreePullDeps = { ctx: ServiceContext; client: GitHubClient; token(): Promise<string>; links: PrLinks }
 
 /**
- * Opens a pull request from the worktree's branch, pushing it first when origin doesn't have all of
- * it, and links it to the worktree straight away. When GitHub turns it down because one is already
- * open from the branch, that one is linked and GitHub's words still come back.
+ * Opens a pull request from the worktree's branch, pushing it first when its push remote doesn't have all
+ * of it, and links it to the worktree straight away. A branch that pushes to a fork goes in as `owner:branch`.
+ * When GitHub turns it down because one is already open from the branch, that one is linked and GitHub's
+ * words still come back.
  */
 export async function createWorktreePull(deps: WorktreePullDeps, worktreeId: string, input: CreatePullInput): Promise<PullRequest> {
   const { ctx, client, links } = deps
@@ -56,7 +57,8 @@ export async function createWorktreePull(deps: WorktreePullDeps, worktreeId: str
   if (!title) throw badRequest('empty_title', 'A pull request needs a title.')
   const base = pullBase(ctx, worktreeId, input.base)
   const worktree = ctx.worktrees.get(worktreeId)
-  const repo = ctx.projects.get(worktree.projectId).githubRepo
+  const project = ctx.projects.get(worktree.projectId)
+  const repo = project.githubRepo
   if (!repo) throw noGitHubRepo()
   if (links.all()[worktree.id]) throw conflict('pull_linked', 'This worktree already has a pull request.')
   const token = await deps.token()
@@ -66,11 +68,13 @@ export async function createWorktreePull(deps: WorktreePullDeps, worktreeId: str
     await pushWorktree(ctx, worktree)
     void ctx.gitStatus.refresh(worktree)
   }
-  const head = status.branch
+  const branch = status.branch
+  const from = (await pushRepos(ctx.git, project, [branch])).get(branch) ?? repo
+  const head = sameRepo(from, repo) ? branch : `${from.split('/')[0]}:${branch}`
   const body = typeof input.body === 'string' ? input.body : ''
   const pr = await client.createPull(token, repo, { head, base, title, body, draft: input.draft === true }).catch(async (error: unknown) => {
     if (error instanceof HttpError && error.code === 'pull_rejected') {
-      const open = discoveredPull(await client.openPullsFor(token, repo, head).catch(() => []), repo, head)
+      const open = discoveredPull(await client.openPullsFor(token, repo, branch, from).catch(() => []), repo, branch, from)
       if (open) links.link(worktree.id, open)
     }
     throw error

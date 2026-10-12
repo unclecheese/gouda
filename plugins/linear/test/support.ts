@@ -10,9 +10,12 @@ import { stubLinear } from './stub-linear.ts'
 export type StubLinear = Awaited<ReturnType<typeof stubLinear>>
 
 /** A service with the sources plugin and Linear pointed at a fresh stub, nothing connected yet. */
-export async function bootLinear(options: { dataDir?: string; stub?: StubLinear } = {}) {
+export async function bootLinear(options: { dataDir?: string; stub?: StubLinear; now?: () => number } = {}) {
   const linear = options.stub ?? await stubLinear()
-  const svc: TestService = await bootService({ dataDir: options.dataDir, plugins: [sourcesPlugin({ providers: [linearSource({ apiBase: linear.base })] })] })
+  const svc: TestService = await bootService({
+    dataDir: options.dataDir,
+    plugins: [sourcesPlugin({ providers: [linearSource({ apiBase: linear.base })], now: options.now })],
+  })
   return {
     svc,
     linear,

@@ -1,6 +1,6 @@
-import { createEffect, createSignal, on, onCleanup } from 'solid-js'
+import { createEffect, createResource, createSignal, on, onCleanup } from 'solid-js'
 import { ApiError, messageOf } from '@gouda/ui/errors.ts'
-import type { SourceItemList } from '../contract.ts'
+import type { CachedSourceDetail, ProjectSource, ProjectSourcesChanged, SourceCommentRequest, SourceConnection, SourceItemKey, SourceItemList } from '../contract.ts'
 import type { SourcesApi } from './api.ts'
 
 /** The list reads again on window focus at most this often. */
@@ -9,15 +9,32 @@ const SEARCH_DELAY_MS = 250
 
 export type ListFailure = { code: string; text: string }
 
+const failureOf = (error: unknown): ListFailure =>
+  error instanceof ApiError ? { code: error.code, text: error.message } : { code: 'unknown', text: messageOf(error) }
+
+/** The connections, and what a project maps of them, kept current as Settings and Project settings change them. */
+export function createProjectSources(api: SourcesApi, projectId: () => string) {
+  const [connections, { mutate: setConnections }] = createResource(() => api.get<SourceConnection[]>('/v1/sources/connections'))
+  const [mapping, { mutate: setMapping }] = createResource(projectId, (id) => api.get<ProjectSource[]>(`/v1/projects/${encodeURIComponent(id)}/sources`))
+  onCleanup(api.on('sources:connections', (next: SourceConnection[]) => setConnections(next)))
+  onCleanup(api.on('sources:projects', (changed: ProjectSourcesChanged) => {
+    if (changed.projectId === projectId()) setMapping(changed.sources)
+  }))
+  const providers = () => new Set((mapping() ?? []).map((row) => connections()?.find((c) => c.id === row.connectionId)?.provider))
+  return { connections, mapping, providers }
+}
+
 /**
- * One project's items from one provider, read on opening, when the search or mapping changes, on window
- * focus (throttled) and on `reload`. A total failure replaces the list rather than emptying it.
+ * One project's items from one provider, or with `mine` just those assigned to whoever connected, read on
+ * opening, when the search or mapping changes, on window focus (throttled) and on `reload`. A total failure
+ * replaces the list rather than emptying it.
  */
 export function createSourceList(scope: {
   api: SourcesApi
   projectId: () => string
   provider: () => string
   query: () => string
+  mine?: boolean
   /** Changes whenever the project's mapping does. */
   mapping: () => unknown
 }) {
@@ -34,16 +51,15 @@ export function createSourceList(scope: {
     loadedAt = Date.now()
     const q = searched()
     try {
-      const got = await scope.api.get<SourceItemList>(
-        `/v1/projects/${encodeURIComponent(scope.projectId())}/sources/${encodeURIComponent(scope.provider())}/items${q ? `?q=${encodeURIComponent(q)}` : ''}`,
-      )
+      const base = `/v1/projects/${encodeURIComponent(scope.projectId())}/sources/${encodeURIComponent(scope.provider())}`
+      const got = await scope.api.get<SourceItemList>(scope.mine ? `${base}/mine` : `${base}/items${q ? `?q=${encodeURIComponent(q)}` : ''}`)
       if (mine !== generation) return
       setList(got)
       setFailure(null)
     } catch (error) {
       if (mine !== generation) return
       setList(null)
-      setFailure(error instanceof ApiError ? { code: error.code, text: error.message } : { code: 'unknown', text: messageOf(error) })
+      setFailure(failureOf(error))
     } finally {
       if (mine === generation) setLoading(false)
     }
@@ -76,4 +92,67 @@ export function createSourceList(scope: {
   })
 
   return { list, failure, loading, reload }
+}
+
+/**
+ * One item read in full: from the service's cache while it's fresh, else read again. A refresh that
+ * fails keeps what's on screen and says why, whether the service answered with its kept copy or not
+ * at all.
+ */
+export function createSourceDetail(scope: { api: SourcesApi; key: SourceItemKey }) {
+  const { provider, connectionId, identifier } = scope.key
+  const base = `/v1/sources/${encodeURIComponent(provider)}/items/${encodeURIComponent(identifier)}`
+  const connection = `connection=${encodeURIComponent(connectionId)}`
+  const [item, setItem] = createSignal<CachedSourceDetail | null>(null)
+  const [failure, setFailure] = createSignal<ListFailure | null>(null)
+  const [refreshFailure, setRefreshFailure] = createSignal<ListFailure | null>(null)
+  const [refreshing, setRefreshing] = createSignal(false)
+  const [posting, setPosting] = createSignal(false)
+  const [postFailure, setPostFailure] = createSignal<string | null>(null)
+  let generation = 0
+
+  const load = async (refresh: boolean) => {
+    const mine = ++generation
+    setRefreshing(true)
+    try {
+      const got = await scope.api.get<CachedSourceDetail>(`${base}?${connection}${refresh ? '&refresh=1' : ''}`)
+      if (mine !== generation) return
+      setItem(got)
+      setFailure(null)
+      setRefreshFailure(null)
+    } catch (error) {
+      if (mine !== generation) return
+      if (item()) setRefreshFailure(failureOf(error))
+      else setFailure(failureOf(error))
+    } finally {
+      if (mine === generation) setRefreshing(false)
+    }
+  }
+
+  const comment = async (body: string, parentId?: string): Promise<boolean> => {
+    setPosting(true)
+    setPostFailure(null)
+    try {
+      const got = await scope.api.post<CachedSourceDetail>(`${base}/comments?${connection}`, { body, ...(parentId ? { parentId } : {}) } satisfies SourceCommentRequest)
+      generation++
+      setItem(got)
+      setRefreshFailure(null)
+      setRefreshing(false)
+      return true
+    } catch (error) {
+      setPostFailure(failureOf(error).text)
+      return false
+    } finally {
+      setPosting(false)
+    }
+  }
+
+  /** Why the issue on screen may be out of date. */
+  const stale = (): ListFailure | null => {
+    const kept = item()?.stale
+    return refreshFailure() ?? (kept ? { code: kept.error, text: kept.message } : null)
+  }
+
+  void load(false)
+  return { item, failure, stale, refreshing, posting, postFailure, refresh: () => load(true), comment }
 }

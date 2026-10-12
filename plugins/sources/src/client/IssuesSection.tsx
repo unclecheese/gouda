@@ -1,8 +1,9 @@
-import { createEffect, createMemo, createResource, createSignal, For, onCleanup, Show, type JSX } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from 'solid-js'
 import { Alert, Button, EmptyState, IconButton, SegmentedControl, Spinner, TextInput } from '@gouda/ui/kit.tsx'
-import type { ProjectSource, ProjectSourcesChanged, SourceConnection, SourceItem } from '../contract.ts'
+import { sameItem, type ProjectSource, type SourceConnection, type SourceFailure, type SourceItem, type SourceItemKey } from '../contract.ts'
 import type { SourcesApi } from './api.ts'
-import { createSourceList } from './state.ts'
+import { ItemDetail } from './ItemDetail.tsx'
+import { createProjectSources, createSourceList } from './state.ts'
 import type { SourceView } from './view.ts'
 import './sources.css'
 
@@ -11,6 +12,9 @@ export type IssuesSectionProps = {
   projectId: string
   /** The providers Gouda can show, in switch order. */
   views: SourceView[]
+  /** The item open beside the list. */
+  selected: SourceItemKey | null
+  onSelect(item: SourceItemKey): void
   /** Opens Settings, where a turned-down key is replaced. */
   onReconnect(): void
   /** Opens the project's settings, where its sources are mapped. */
@@ -18,20 +22,12 @@ export type IssuesSectionProps = {
   onOpen(url: string): void
 }
 
-/** The Issues section: a switch between the providers the project maps, and the chosen one's items. */
+/** The Issues section: a switch between the providers the project maps, the chosen one's items, and the one picked from them. */
 export function IssuesSection(props: IssuesSectionProps) {
-  const [connections, { mutate: setConnections }] = createResource(() => props.api.get<SourceConnection[]>('/v1/sources/connections'))
-  const [mapping, { mutate: setMapping }] = createResource(() => props.projectId, (id) => props.api.get<ProjectSource[]>(`/v1/projects/${encodeURIComponent(id)}/sources`))
-  onCleanup(props.api.on('sources:connections', (next: SourceConnection[]) => setConnections(next)))
-  onCleanup(props.api.on('sources:projects', (changed: ProjectSourcesChanged) => {
-    if (changed.projectId === props.projectId) setMapping(changed.sources)
-  }))
-
-  const mapped = createMemo(() => {
-    const providers = new Set((mapping() ?? []).map((row) => connections()?.find((c) => c.id === row.connectionId)?.provider))
-    return props.views.filter((view) => providers.has(view.provider))
-  })
-  const [chosen, setChosen] = createSignal<string | null>(null)
+  const { connections, mapping, providers } = createProjectSources(props.api, () => props.projectId)
+  const mapped = createMemo(() => props.views.filter((view) => providers().has(view.provider)))
+  const [chosen, setChosen] = createSignal<string | null>(props.selected?.provider ?? null)
+  createEffect(on(() => props.selected?.provider, (provider) => provider && setChosen(provider), { defer: true }))
   const view = createMemo(() => mapped().find((v) => v.provider === chosen()) ?? mapped()[0])
   createEffect(() => {
     if (view() && view()!.provider !== chosen()) setChosen(view()!.provider)
@@ -53,17 +49,37 @@ export function IssuesSection(props: IssuesSectionProps) {
           }
         >
           {(shown) => (
-            <IssueList
-              {...props}
-              view={shown}
-              connections={connections()!}
-              mapping={mapping()!}
-              switcher={
-                <Show when={mapped().length > 1}>
-                  <SegmentedControl options={mapped().map((v) => ({ value: v.provider, label: v.label }))} value={shown.provider} onChange={setChosen} />
+            <>
+              <IssueList
+                {...props}
+                view={shown}
+                connections={connections()!}
+                mapping={mapping()!}
+                switcher={
+                  <Show when={mapped().length > 1}>
+                    <SegmentedControl options={mapped().map((v) => ({ value: v.provider, label: v.label }))} value={shown.provider} onChange={setChosen} />
+                  </Show>
+                }
+              />
+              <div class="src-detail">
+                <Show
+                  when={props.selected?.provider === shown.provider ? props.selected : null}
+                  keyed
+                  fallback={<EmptyState icon="circle-dot" title="Choose an issue" body="Pick an issue to read it here." />}
+                >
+                  {(key) => (
+                    <ItemDetail
+                      api={props.api}
+                      view={shown}
+                      itemKey={key}
+                      onOpen={props.onOpen}
+                      onReconnect={props.onReconnect}
+                      onOpenItem={(identifier) => props.onSelect({ ...key, identifier })}
+                    />
+                  )}
                 </Show>
-              }
-            />
+              </div>
+            </>
           )}
         </Show>
       </Show>
@@ -80,9 +96,8 @@ function IssueList(props: IssuesSectionProps & { view: SourceView; connections: 
     query: search,
     mapping: () => props.mapping,
   })
-  const labelOf = (connectionId: string) => props.connections.find((c) => c.id === connectionId)?.label ?? 'A workspace'
-  const workspaceOf = (connectionId: string) => labelOf(connectionId).replace(`${props.view.label} · `, '')
-  const several = createMemo(() => new Set((source.list()?.items ?? []).map((item) => item.connectionId)).size > 1)
+  const labelOf = (connectionId: string) => labelIn(props.connections, connectionId)
+  const workspaceOf = createWorkspaceOf(() => props.connections, () => props.view, () => source.list()?.items ?? [])
 
   return (
     <section class="src-list" aria-label={`${props.view.label} issues`}>
@@ -114,19 +129,20 @@ function IssueList(props: IssuesSectionProps & { view: SourceView; connections: 
         {(list) => (
           <div class="src-list-scroll">
             <For each={list().failures}>
-              {(failure) => (
-                <Alert
-                  tone="warn"
-                  title={failure.error === 'needs_auth' ? `${labelOf(failure.connectionId)} needs a new key.` : `Couldn't load ${labelOf(failure.connectionId)}.`}
-                  actions={failure.error === 'needs_auth' ? <Button variant="quiet" onClick={() => props.onReconnect()}>Reconnect</Button> : undefined}
-                >
-                  {failure.message}
-                </Alert>
-              )}
+              {(failure) => <FailureAlert failure={failure} label={labelOf(failure.connectionId)} onReconnect={props.onReconnect} />}
             </For>
             <div class="src-rows" role="list" aria-label={`${props.view.label} issues`}>
               <For each={list().items}>
-                {(item) => <IssueRow item={item} view={props.view} workspace={several() ? workspaceOf(item.connectionId) : null} onOpen={props.onOpen} />}
+                {(item) => (
+                  <IssueRow
+                    item={item}
+                    view={props.view}
+                    workspace={workspaceOf(item.connectionId)}
+                    selected={sameItem(props.selected, item)}
+                    onSelect={props.onSelect}
+                    onOpen={props.onOpen}
+                  />
+                )}
               </For>
             </div>
             <Show when={!list().items.length}>
@@ -139,11 +155,46 @@ function IssueList(props: IssuesSectionProps & { view: SourceView; connections: 
   )
 }
 
-function IssueRow(props: { item: SourceItem; view: SourceView; workspace: string | null; onOpen(url: string): void }) {
+export const labelIn = (connections: SourceConnection[], connectionId: string) => connections.find((c) => c.id === connectionId)?.label ?? 'A workspace'
+
+/** Names an item's workspace, but only while the list mixes several. */
+export function createWorkspaceOf(connections: () => SourceConnection[], view: () => SourceView, items: () => SourceItem[]) {
+  const several = createMemo(() => new Set(items().map((item) => item.connectionId)).size > 1)
+  return (connectionId: string): string | null => (several() ? labelIn(connections(), connectionId).replace(`${view().label} · `, '') : null)
+}
+
+/** A workspace that couldn't list its items, above the others'. */
+export function FailureAlert(props: { failure: SourceFailure; label: string; onReconnect(): void }) {
+  const turnedDown = () => props.failure.error === 'needs_auth'
   return (
-    <div class="src-item" role="listitem">
-      <div class="src-item-main"><props.view.Row item={props.item} workspace={props.workspace} /></div>
-      <IconButton icon="external-link" title={`Open in ${props.view.label}`} size={13} onClick={() => props.onOpen(props.item.url)} />
+    <Alert
+      tone="warn"
+      title={turnedDown() ? `${props.label} needs a new key.` : `Couldn't load ${props.label}.`}
+      actions={turnedDown() ? <Button variant="quiet" onClick={() => props.onReconnect()}>Reconnect</Button> : undefined}
+    >
+      {props.failure.message}
+    </Alert>
+  )
+}
+
+/** One item in a list. Picking it selects it; with `onOpen` it also offers to open it at its source. */
+export function IssueRow(props: {
+  item: SourceItem
+  view: SourceView
+  workspace: string | null
+  selected: boolean
+  onSelect(item: SourceItemKey): void
+  onOpen?(url: string): void
+}) {
+  const ref = (): SourceItemKey => ({ provider: props.item.provider, connectionId: props.item.connectionId, identifier: props.item.identifier })
+  return (
+    <div class="src-item" role="listitem" data-selected={props.selected ? '' : undefined}>
+      <button type="button" class="src-item-main" onClick={() => props.onSelect(ref())}>
+        <props.view.Row item={props.item} workspace={props.workspace} />
+      </button>
+      <Show when={props.onOpen}>
+        {(open) => <IconButton icon="external-link" title={`Open in ${props.view.label}`} size={13} onClick={() => open()(props.item.url)} />}
+      </Show>
     </div>
   )
 }

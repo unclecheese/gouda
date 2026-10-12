@@ -25,7 +25,7 @@ import { listQuery, PullLists } from './pull-list.ts'
 import { PendingComments } from './pending.ts'
 import { filesResource, PullService, type WorktreePull } from './pulls.ts'
 import { actionsRoutes, bodyOf, pullRoutes, repoRoutes } from './routes.ts'
-import { discoveredPull, linkPulls, PrLinks, pullRequestRef } from './pr-sync.ts'
+import { discoveredPull, linkPulls, PrLinks, pullRequestRef, pushRepos } from './pr-sync.ts'
 import { pullRequestTools } from './tools.ts'
 import { PullWrites } from './writes.ts'
 
@@ -222,7 +222,8 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
           for (const project of projects) {
             const worktrees = ctx.worktrees.list(project.id)
             try {
-              Object.assign(next, linkPulls(worktrees, await lists.refresh(project.githubRepo!), project.githubRepo!))
+              const heads = await pushRepos(ctx.git, project, worktrees.filter((w) => w.archivedAt == null).map((w) => w.branch))
+              Object.assign(next, linkPulls(worktrees, await lists.refresh(project.githubRepo!), project.githubRepo!, heads))
               for (const worktree of worktrees) looked.set(worktree.id, worktree.branch)
             } catch (error) {
               if (error instanceof GitHubUnauthorized) throw error
@@ -244,11 +245,13 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       if (interval > 0) void sync()
       const discover = async (worktreeId: string) => {
         const worktree = ctx.worktrees.get(worktreeId)
-        const repo = ctx.projects.get(worktree.projectId).githubRepo
+        const project = ctx.projects.get(worktree.projectId)
+        const repo = project.githubRepo
         if (!repo || worktree.archivedAt != null || links.all()[worktreeId]) return
         const token = await accounts.token()
-        if (!token) return
-        const pr = discoveredPull(await client.openPullsFor(token, repo, worktree.branch), repo, worktree.branch)
+        const head = (await pushRepos(ctx.git, project, [worktree.branch])).get(worktree.branch)
+        if (!token || !head) return
+        const pr = discoveredPull(await client.openPullsFor(token, repo, worktree.branch, head), repo, worktree.branch, head)
         if (pr && !links.all()[worktreeId] && ctx.worktrees.get(worktreeId).branch === worktree.branch) links.link(worktreeId, pr)
       }
       const discovering = new Set<Promise<void>>()
