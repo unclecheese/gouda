@@ -30,10 +30,14 @@ export async function bootWithAgents(options: {
   plugins?: ServerPlugin[] | ((agents: AgentsPlugin) => ServerPlugin[])
   /** Stands in for spawning `caffeinate`. */
   keepAwake?: KeepAwakeSpawn
+  /** How long a session sits idle before its Claude stops. */
+  idleMs?: number
+  /** How many sessions' Claudes run at once before idle ones stop. */
+  maxDrivers?: number
 } = {}) {
   const agentState = options.agentState ?? (await mkdtemp(join(tmpdir(), 'gouda-fake-agent-')))
   const fake = { launch: () => ({ file: process.execPath, args: [FAKE_AGENT], env: { FAKE_AGENT_STATE: agentState, ...options.agentEnv } }) }
-  const agents = agentsPlugin({ ...(options.launch ?? fake), listClaudeSessions: async () => options.claudeSessions ?? [], sections: options.sections, tools: options.tools })
+  const agents = agentsPlugin({ ...(options.launch ?? fake), listClaudeSessions: async () => options.claudeSessions ?? [], sections: options.sections, tools: options.tools, idleMs: options.idleMs, maxDrivers: options.maxDrivers })
   const others = typeof options.plugins === 'function' ? options.plugins(agents) : (options.plugins ?? [])
   const svc = await bootService({ dataDir: options.dataDir, keepAwake: options.keepAwake, plugins: [agents, ...others] })
   return { svc, agentState, agents }
@@ -60,6 +64,23 @@ export const promptsReceived = (agentState: string): { sessionId: string; text: 
   const file = join(agentState, 'prompts.jsonl')
   if (!existsSync(file)) return []
   return readFileSync(file, 'utf8').split('\n').slice(0, -1).map((line) => JSON.parse(line) as { sessionId: string; text: string })
+}
+
+/** The fake agent's own id for each session it started or loaded, with the pid of the process it ran in. */
+export const agentProcesses = (agentState: string): { sessionId: string; pid: number }[] => {
+  const file = join(agentState, 'processes.jsonl')
+  if (!existsSync(file)) return []
+  return readFileSync(file, 'utf8').split('\n').slice(0, -1).map((line) => JSON.parse(line) as { sessionId: string; pid: number })
+}
+
+/** Whether a process is still there. Signal 0 only checks; nothing is sent. */
+export const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
 }
 
 export async function primaryWorktree(svc: TestService): Promise<Worktree> {
