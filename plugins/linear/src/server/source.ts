@@ -36,7 +36,7 @@ export type LinearSourceOptions = {
   apiBase?: string
 }
 
-export function linearSource(options: LinearSourceOptions = {}): SourceProvider {
+export function linearSource(options: LinearSourceOptions = {}): SourceProvider<LinearIssueSummary, LinearIssueDetail> {
   const apiBase = options.apiBase ?? 'https://api.linear.app'
   return {
     id: 'linear',
@@ -79,10 +79,10 @@ export function linearSource(options: LinearSourceOptions = {}): SourceProvider 
     },
     detailTtlMs: DETAIL_TTL_MS,
     inScopes(item, scopes) {
-      return (item.detail as LinearIssueDetail).scopeIds.some((id) => scopes.includes(id))
+      return item.detail.scopeIds.some((id) => scopes.includes(id))
     },
     summarize(item) {
-      const issue = item.detail as LinearIssueDetail
+      const issue = item.detail
       return {
         id: `linear:${item.connectionId}:${item.identifier}`,
         kind: 'Linear issue',
@@ -95,13 +95,13 @@ export function linearSource(options: LinearSourceOptions = {}): SourceProvider 
     seed(item) {
       return {
         name: `${item.identifier} ${item.title}`,
-        branch: (item.summary as LinearIssueSummary).branchName,
+        branch: item.summary.branchName,
         prompt: `Work on Linear issue ${item.identifier}. Its details are in your context; read more with issue_detail.`,
       }
     },
     // Linear keys comments on the issue's UUID, and takes the idempotency key as the new comment's id.
     async comment(conn, item, { body, parentId, idempotencyKey }) {
-      const input = { issueId: (item.detail as LinearIssueDetail).id, body, id: linearCommentId(idempotencyKey), ...(parentId ? { parentId } : {}) }
+      const input = { issueId: item.detail.id, body, id: linearCommentId(idempotencyKey), ...(parentId ? { parentId } : {}) }
       const { commentCreate } = await linearQuery<CommentData>(apiBase, conn.secret, COMMENT_MUTATION, { input })
       if (!commentCreate.success) throw new HttpError(502, 'linear_unavailable', "Linear didn't post that comment. Try again.")
     },

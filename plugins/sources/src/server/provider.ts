@@ -18,39 +18,39 @@ export type SourceConnector = SourceProviderInfo & {
 }
 
 /**
- * A source of issues or errors. Every call is made with one connection; one that the source turns down
- * throws `needsAuth`, which marks the connection.
+ * A source of issues or errors, whose items carry summaries of type `S` and details of type `D`. Every call
+ * is made with one connection; one that the source turns down throws `needsAuth`, which marks the connection.
  */
-export type SourceProvider = SourceConnector & {
+export type SourceProvider<S = unknown, D = unknown> = SourceConnector & {
   /** The teams or projects a Gouda project can show items from. */
   scopes(conn: OpenConnection): Promise<SourceScope[]>
   /** The active items in `scopes`, or with `query`, the items in them that match it. */
-  list(conn: OpenConnection, scopes: string[], query?: string): Promise<SourceItem[]>
+  list(conn: OpenConnection, scopes: string[], query?: string): Promise<SourceItem<S>[]>
   /** How a list from several connections is ordered. */
-  compare(a: SourceItem, b: SourceItem): number
+  compare(a: SourceItem<S>, b: SourceItem<S>): number
   /** The items assigned to whoever connected, for sources that have them. */
-  mine?(conn: OpenConnection, scopes: string[]): Promise<SourceItem[]>
+  mine?(conn: OpenConnection, scopes: string[]): Promise<SourceItem<S>[]>
   /** The items with these identifiers, wherever they are in the connection's workspace. Ones it has no such item for are left out. */
-  lookup?(conn: OpenConnection, identifiers: string[]): Promise<SourceItem[]>
+  lookup?(conn: OpenConnection, identifiers: string[]): Promise<SourceItem<S>[]>
   /** The form of `identifier` the source names its item by, such as `ENG-42` for `eng-42`, so one item is cached once. */
   canonical(identifier: string): string
   /** One item read in full, or null when the source has no such item. */
-  detail(conn: OpenConnection, identifier: string): Promise<SourceDetail | null>
+  detail(conn: OpenConnection, identifier: string): Promise<SourceDetail<D, S> | null>
   /** How long a detail is served from the cache before it's read again. */
   detailTtlMs: number
   /** Whether `item` is in any of `scopes`, the teams or projects a Gouda project maps of its connection. */
-  inScopes(item: SourceDetail, scopes: string[]): boolean
+  inScopes(item: SourceDetail<D, S>, scopes: string[]): boolean
   /** What Claude is told about `item` while it's linked to Claude's worktree. Text the user didn't write goes in `body`. */
-  summarize(item: SourceDetail): ContextItem
+  summarize(item: SourceDetail<D, S>): ContextItem
   /** How a worktree started from `item` is named and branched. A branch Gouda would refuse is derived from the name instead. */
-  seed(item: SourceDetail): SourceSeed
+  seed(item: SourceDetail<D, S>): SourceSeed
   /**
    * Posts a comment on `item`, read in full so the source's own id for it is at hand. Retrying with the
    * same `idempotencyKey` posts once.
    */
-  comment?(conn: OpenConnection, item: SourceDetail, comment: { body: string; parentId?: string; idempotencyKey: string }): Promise<void>
+  comment?(conn: OpenConnection, item: SourceDetail<D, S>, comment: { body: string; parentId?: string; idempotencyKey: string }): Promise<void>
   /** One piece of `item` too big to keep with it, such as one Rollbar occurrence, read when it's asked for. Null when the source has no such piece. */
-  part?(conn: OpenConnection, item: SourceDetail, id: string): Promise<unknown>
+  part?(conn: OpenConnection, item: SourceDetail<D, S>, id: string): Promise<unknown>
 }
 
 export const needsAuth = (message: string) => new HttpError(401, 'needs_auth', message)
