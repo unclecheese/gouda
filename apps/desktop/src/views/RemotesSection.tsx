@@ -3,9 +3,13 @@ import type { Project, ProjectRemotes, RemotesChanged } from '@gouda/protocol/do
 import { messageOf } from '@gouda/ui/errors.ts'
 import { Icon } from '@gouda/ui/icons.tsx'
 import { Button, Chip, ConfirmButton, Label, TextInput } from '@gouda/ui/kit.tsx'
+import type { ParentRemote } from '@gouda/plugin-github/contract.ts'
 import { useApp } from '../state/app.tsx'
 
-/** The Remotes section of Project settings. Its changes apply straight away, read live from git, so they don't wait for save. */
+/**
+ * The Remotes section of Project settings. Its changes apply straight away, read live from git, so they don't wait for
+ * save. While pull requests go to origin and another remote holds the repo origin was forked from, it offers that one.
+ */
 export function RemotesSection(props: { project: Project }) {
   const app = useApp()
   const path = () => `/v1/projects/${props.project.id}/remotes`
@@ -14,8 +18,12 @@ export function RemotesSection(props: { project: Project }) {
   const [adding, setAdding] = createSignal(false)
   const [name, setName] = createSignal('')
   const [url, setUrl] = createSignal('')
+  const [parent, setParent] = createSignal<string | null>(null)
 
-  const load = () => app.api.get<ProjectRemotes>(path()).then(setRemotes, (e) => setError(messageOf(e)))
+  const load = () => {
+    void app.api.get<ParentRemote>(`/v1/projects/${props.project.id}/parent-remote`).then(({ remote }) => setParent(remote), () => setParent(null))
+    return app.api.get<ProjectRemotes>(path()).then(setRemotes, (e) => setError(messageOf(e)))
+  }
   void load()
   onCleanup(app.api.on('git:remotes', (payload: RemotesChanged) => payload.projectId === props.project.id && void load()))
 
@@ -70,6 +78,14 @@ export function RemotesSection(props: { project: Project }) {
           </div>
         )}
       </For>
+      <Show when={parent() !== remotes()?.base && parent()}>
+        {(remote) => (
+          <div class="project-remote-parent">
+            <span class="g-field-hint">{remote()} looks like origin's parent. Use it for pull requests?</span>
+            <Button variant="quiet" onClick={() => void useForPulls(remote())}>Use {remote()}</Button>
+          </div>
+        )}
+      </Show>
       <Show when={remotes()?.remotes.length === 0}>
         <span class="g-field-hint">This repo has no remotes.</span>
       </Show>
