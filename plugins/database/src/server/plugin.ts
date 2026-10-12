@@ -2,7 +2,7 @@ import type { Context } from 'hono'
 import type { WorkflowsPlugin } from '@gouda/plugin-workflows/server/plugin.ts'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import { claudeGenerator, type ClaudeGenerator } from '@gouda/server/claude.ts'
-import { badRequest, conflict, HttpError, notFound } from '@gouda/server/http.ts'
+import { badRequest, HttpError, notFound } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import {
   MAX_COMPLETIONS,
@@ -29,6 +29,7 @@ import { connectionUrl, hasConnectionSource } from './connection-url.ts'
 import { cellOf, column, deleteStatement, insertStatement, keyOf, primaryKey, updateStatement, valuesOf, type Statement } from './edits.ts'
 import { DatabaseEngine, errorMessage, type CatalogTable } from './engine.ts'
 import { generateInput, stripSqlFences, systemPrompt } from './generate.ts'
+import { connectRefusal } from './refusal.ts'
 import { readSchema } from './schema.ts'
 import { DatabaseStore, patchSettings, saveQueryInput } from './store.ts'
 import { generateStep, queryStep, type DatabaseStepServices } from './workflow-steps.ts'
@@ -147,9 +148,11 @@ export function databasePlugin(options: DatabasePluginOptions = {}): ServerPlugi
       })
       app.post('/v1/worktrees/:id/database/connect', async (c) => {
         const worktree = ctx.worktrees.get(c.req.param('id'))
-        const url = await connectionUrl(worktree, ctx.env, urlCommand(worktree))
-        if (!url) throw conflict('no_database', "No database found. Set a connection URL command in Project settings, or add DATABASE_URL to the worktree's .env.")
-        return c.json((await run(() => engine.connect(worktree.id, url))) satisfies DatabaseConnection)
+        const target = await connectionUrl(worktree, ctx.env, urlCommand(worktree))
+        const connection = await engine.connect(worktree.id, target.url).catch((error: unknown) => {
+          throw connectRefusal(error, target)
+        })
+        return c.json(connection satisfies DatabaseConnection)
       })
       app.post('/v1/worktrees/:id/database/disconnect', async (c) => {
         await engine.disconnect(ctx.worktrees.get(c.req.param('id')).id)

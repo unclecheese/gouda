@@ -12,7 +12,7 @@ afterEach(() => {
 
 const base = '/v1/worktrees/w1/changes'
 const head = 'a'.repeat(40)
-const clean: GitStatus = { branch: 'feature', head, dirty: false, modified: 0, untracked: 0, ahead: 0, behind: 0, upstream: 'origin/feature', operation: null, conflicted: 0 }
+const clean: GitStatus = { branch: 'feature', head, dirty: false, modified: 0, untracked: 0, ahead: 0, behind: 0, upstream: 'origin/feature', remote: 'origin', operation: null, conflicted: 0 }
 
 const commit = (n: number, fields: Partial<LogCommit> = {}): LogCommit => ({
   sha: String(n).repeat(40).slice(0, 40),

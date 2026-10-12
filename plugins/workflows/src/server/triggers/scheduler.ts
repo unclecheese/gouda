@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import type { Project, Worktree, WorktreeOrigin } from '@gouda/protocol/domain.ts'
+import { NO_EXT_TRANSPORT } from '@gouda/server/git.ts'
 import { conflict, HttpError, notFound } from '@gouda/server/http.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
@@ -418,24 +419,24 @@ export class Scheduler {
   }
 
   /**
-   * Origin's copy of the default branch, fetched first, when the project has an origin that has it, else the
-   * local one. When the fetch fails, the local one, with a note saying so for the slot.
+   * The base remote's copy of the default branch, fetched first, when the project has that remote and it has the
+   * branch, else the local one. When the fetch fails, the local one, with a note saying so for the slot.
    */
   async #base(project: Project): Promise<{ base: string; note: string | null }> {
     const { git } = this.#options.ctx
-    if (await git.remoteUrl(project.repoPath)) {
+    if (await git.remoteUrl(project.repoPath, project.baseRemote)) {
       try {
-        await git.run(project.repoPath, ['fetch', '--quiet', 'origin', project.defaultBranch], { timeoutMs: FETCH_TIMEOUT_MS })
+        await git.run(project.repoPath, [...NO_EXT_TRANSPORT, 'fetch', '--quiet', project.baseRemote, project.defaultBranch], { timeoutMs: FETCH_TIMEOUT_MS })
       } catch {
-        return { base: project.defaultBranch, note: `Couldn’t fetch origin; ran from the local ${project.defaultBranch}.` }
+        return { base: project.defaultBranch, note: `Couldn’t fetch ${project.baseRemote}; ran from the local ${project.defaultBranch}.` }
       }
     }
     return { base: await this.#ref(project), note: null }
   }
 
-  /** Origin's copy of the default branch as last fetched, when there is one, else the local one. */
+  /** The base remote's copy of the default branch as last fetched, when there is one, else the local one. */
   async #ref(project: Project): Promise<string> {
-    const remote = `origin/${project.defaultBranch}`
+    const remote = `${project.baseRemote}/${project.defaultBranch}`
     return (await this.#options.ctx.git.tryRun(project.repoPath, ['rev-parse', '--verify', '--quiet', `refs/remotes/${remote}`])) ? remote : project.defaultBranch
   }
 }

@@ -17,7 +17,7 @@ test('a fresh worktree reports a clean status', async () => {
   svc = await bootService()
   const worktree = await primary(svc, await initRepo())
   const status = (await svc.get(`/v1/worktrees/${worktree.id}/status`)).body as GitStatus
-  expect(status).toEqual({ branch: 'main', head: expect.stringMatching(/^[0-9a-f]{40}$/), dirty: false, modified: 0, untracked: 0, ahead: 0, behind: 0, upstream: null, operation: null, conflicted: 0 })
+  expect(status).toEqual({ branch: 'main', head: expect.stringMatching(/^[0-9a-f]{40}$/), dirty: false, modified: 0, untracked: 0, ahead: 0, behind: 0, upstream: null, remote: 'origin', operation: null, conflicted: 0 })
 })
 
 test('moving HEAD publishes a status even when the counts read the same', async () => {

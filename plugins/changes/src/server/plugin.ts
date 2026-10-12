@@ -1,10 +1,11 @@
 import { followsCheckout, WORKTREE_OWNED, type Worktree } from '@gouda/protocol/domain.ts'
+import { isSafeBranchName } from '@gouda/core/command/ref-safety.ts'
 import { claudeGenerator, type ClaudeGenerator, type ClaudeReply } from '@gouda/server/claude.ts'
 import { badRequest, conflict, HttpError } from '@gouda/server/http.ts'
 import { pushWorktree } from '@gouda/server/push.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
-import type { CommitLog, CommitMessage, LinesRequest, StashApplied, Switched } from '../contract/changes.ts'
+import type { CommitLog, CommitMessage, LinesRequest, StashApplied, Switched, TakeRequest } from '../contract/changes.ts'
 import { branchesOf, branchInUse, switchRequest } from './branches.ts'
 import { cleanCommitMessage, COMMIT_MESSAGE_SYSTEM, commitFiles, commitPrompt, commitScope, readable, splitByBudget } from './commit-message.ts'
 import { failing } from './failures.ts'
@@ -19,6 +20,13 @@ const MAX_LOG_PAGE = 200
 function queryInt(text: string | undefined, min: number, max: number, fallback: number): number {
   const value = Number(text)
   return text && Number.isInteger(value) ? Math.min(max, Math.max(min, value)) : fallback
+}
+
+/** The branch a rebase or merge takes in: the one asked for, such as a pull request's base, else the default branch. */
+function baseOf(base: unknown, defaultBranch: string): string {
+  if (base == null) return defaultBranch
+  if (typeof base !== 'string' || !isSafeBranchName(base) || base.startsWith('-')) throw badRequest('bad_branch', 'That isn’t a branch git can use.')
+  return base
 }
 
 export type ChangesPluginOptions = {
@@ -43,7 +51,7 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
       const rootOf = (id: string) => ctx.worktrees.get(id).path
       const refresh = (id: string) => void ctx.gitStatus.refresh(ctx.worktrees.get(id))
       const pathsOf = async (req: { json(): Promise<unknown> }) => ((await req.json()) as { paths?: unknown }).paths as string[]
-      const flags = async (req: { json(): Promise<unknown> }) => ((await req.json().catch(() => null)) ?? {}) as { force?: unknown; rebase?: unknown }
+      const flags = async (req: { json(): Promise<unknown> }) => ((await req.json().catch(() => null)) ?? {}) as { force?: unknown; rebase?: unknown; base?: unknown; remote?: unknown; all?: unknown }
       const forced = async (req: { json(): Promise<unknown> }) => (await flags(req)).force === true
       // Published even when the counts read the same, so the editor reloads files the operation rewrote.
       const changed = async (worktree: Worktree) => (await ctx.gitStatus.refresh(worktree, { force: true })) ?? (await ctx.gitStatus.status(worktree.id))
@@ -55,8 +63,8 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
       })
       app.get('/v1/worktrees/:id/changes/log', async (c) => {
         const worktree = ctx.worktrees.get(c.req.param('id'))
-        const base = ctx.projects.get(worktree.projectId).defaultBranch
-        const baseRef = await ctx.git.baseRef(worktree.path, base)
+        const { defaultBranch: base, baseRemote } = ctx.projects.get(worktree.projectId)
+        const baseRef = await ctx.git.baseRef(worktree.path, base, baseRemote)
         const skip = queryInt(c.req.query('skip'), 0, Number.MAX_SAFE_INTEGER, 0)
         const limit = queryInt(c.req.query('limit'), 1, MAX_LOG_PAGE, LOG_PAGE)
         const page = await failing(git.log(worktree.path, { head: c.req.query('head') || undefined, skip, limit, baseRef }))
@@ -70,7 +78,8 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
       app.post('/v1/worktrees/:id/changes/stage', async (c) => {
         const { id, path } = operable(ctx, c.req.param('id'))
         const paths = await pathsOf(c.req)
-        await locks.hold(id, () => failing(git.stage(path, paths)))
+        const force = await forced(c.req)
+        await locks.hold(id, () => failing(git.stage(path, paths, force)))
         refresh(id)
         return c.body(null, 204)
       })
@@ -102,14 +111,20 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
         refresh(id)
         return c.json({ sha })
       })
+      // Push to… names the remote, which then stays the branch's push remote.
       app.post('/v1/worktrees/:id/changes/push', async (c) => {
         const worktree = ctx.worktrees.get(c.req.param('id'))
-        await pushWorktree(ctx, worktree, { force: await forced(c.req) })
+        const body = await flags(c.req)
+        const remote = body.remote == null ? undefined : String(body.remote)
+        if (remote != null && !(await ctx.git.remotes(worktree.path)).some((r) => r.name === remote)) throw badRequest('bad_remote', `There's no remote called ${remote}.`)
+        await pushWorktree(ctx, worktree, { force: body.force === true, remote })
         return c.json({ status: await ctx.gitStatus.status(worktree.id) })
       })
+      // The push remote and the base remote, or with `all`, every remote.
       app.post('/v1/worktrees/:id/changes/fetch', async (c) => {
         const worktree = operable(ctx, c.req.param('id'))
-        await failing(git.fetch(worktree.path))
+        if ((await flags(c.req)).all === true) await failing(git.fetchAll(worktree.path))
+        else await failing(git.fetch(worktree.path, [await ctx.git.pushRemote(worktree.path), ctx.projects.get(worktree.projectId).baseRemote]))
         return c.json({ status: await ctx.gitStatus.status(worktree.id) })
       })
       app.post('/v1/worktrees/:id/changes/pull', async (c) => {
@@ -117,19 +132,23 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
         const body = await flags(c.req)
         return locks.hold(worktree.id, async () => {
           refuseBusy(worktree, busy, body.force === true)
-          await failing(git.pull(worktree.path, body.rebase === true))
+          await failing(git.pull(worktree.path, { remote: await ctx.git.pushRemote(worktree.path), rebase: body.rebase === true }))
           return c.json({ status: await changed(worktree) })
         })
       })
-      app.post('/v1/worktrees/:id/changes/rebase', async (c) => {
-        const worktree = operable(ctx, c.req.param('id'))
-        const force = await forced(c.req)
-        return locks.hold(worktree.id, async () => {
-          refuseBusy(worktree, busy, force)
-          await failing(git.rebaseOn(worktree.path, ctx.projects.get(worktree.projectId).defaultBranch))
-          return c.json({ status: await changed(worktree) })
+      for (const route of ['rebase', 'merge'] as const) {
+        app.post(`/v1/worktrees/:id/changes/${route}`, async (c) => {
+          const worktree = operable(ctx, c.req.param('id'))
+          const body = await flags(c.req)
+          const project = ctx.projects.get(worktree.projectId)
+          const base = baseOf(body.base, project.defaultBranch)
+          return locks.hold(worktree.id, async () => {
+            refuseBusy(worktree, busy, body.force === true)
+            await failing(route === 'rebase' ? git.rebaseOn(worktree.path, base, project.baseRemote) : git.mergeIn(worktree.path, base, project.baseRemote))
+            return c.json({ status: await changed(worktree) })
+          })
         })
-      })
+      }
       app.post('/v1/worktrees/:id/changes/continue', async (c) => {
         const worktree = operable(ctx, c.req.param('id'))
         return locks.hold(worktree.id, async () => {
@@ -148,6 +167,25 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
         const worktree = operable(ctx, c.req.param('id'))
         return locks.hold(worktree.id, async () => {
           await failing(git.abort(worktree.path))
+          return c.json({ status: await changed(worktree) })
+        })
+      })
+      app.get('/v1/worktrees/:id/changes/conflicts', async (c) => c.json(await failing(git.conflicts(rootOf(c.req.param('id'))))))
+      app.post('/v1/worktrees/:id/changes/conflicts/take', async (c) => {
+        const worktree = operable(ctx, c.req.param('id'))
+        const request = takeRequest(await c.req.json().catch(() => null))
+        return locks.hold(worktree.id, async () => {
+          refuseBusy(worktree, busy, request.force === true)
+          await failing(git.take(worktree.path, request.path, request.side))
+          return c.json({ status: await changed(worktree) })
+        })
+      })
+      app.post('/v1/worktrees/:id/changes/conflicts/restart', async (c) => {
+        const worktree = operable(ctx, c.req.param('id'))
+        const body = ((await c.req.json().catch(() => null)) ?? {}) as { path?: unknown; force?: unknown }
+        return locks.hold(worktree.id, async () => {
+          refuseBusy(worktree, busy, body.force === true)
+          await failing(git.restart(worktree.path, String(body.path ?? '')))
           return c.json({ status: await changed(worktree) })
         })
       })
@@ -257,6 +295,13 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
 function nothingToStash(error: unknown): null {
   if (error instanceof HttpError && error.code === 'nothing_to_stash') return null
   throw error
+}
+
+/** The body of a take request, refusing a side that isn't ours or theirs. */
+function takeRequest(body: unknown): TakeRequest {
+  const { path, side, force } = (body ?? {}) as Record<string, unknown>
+  if (side !== 'ours' && side !== 'theirs') throw badRequest('bad_side', 'Keep ours or theirs.')
+  return { path: String(path ?? ''), side, force: force === true }
 }
 
 /** The body of a lines request, refusing an action on the wrong side or rows that aren't a list of numbers. */

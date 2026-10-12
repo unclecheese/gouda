@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, realpathSync } from 'node:fs'
 import { basename } from 'node:path'
-import type { Project } from '@gouda/protocol/domain.ts'
+import type { Project, ProjectRemotes } from '@gouda/protocol/domain.ts'
 import { allocateColour } from '@gouda/core/colour.ts'
-import { githubRepoFromRemote, slugify } from '@gouda/core/slug.ts'
+import { isAllowedRemoteUrl, isSafeRemoteName } from '@gouda/core/remotes.ts'
+import { slugify } from '@gouda/core/slug.ts'
 import type { Database, Row } from './db.ts'
 import type { EventBus } from './events.ts'
 import type { Git } from './git.ts'
@@ -21,13 +22,14 @@ const toProject = (row: Row): Project => ({
   iconPath: (row.icon_path as string | null) ?? null,
   iconBackground: row.icon_background === 1,
   githubRepo: (row.github_repo as string | null) ?? null,
+  baseRemote: row.base_remote as string,
   defaultBranch: row.default_branch as string,
   postCreateCommand: (row.post_create_command as string | null) ?? null,
   order: row.sort as number,
   createdAt: row.created_at as number,
 })
 
-export type ProjectPatch = { name?: unknown; postCreateCommand?: unknown; colour?: unknown; label?: unknown; iconPath?: unknown; iconBackground?: unknown }
+export type ProjectPatch = { name?: unknown; postCreateCommand?: unknown; colour?: unknown; label?: unknown; iconPath?: unknown; iconBackground?: unknown; baseRemote?: unknown }
 
 export class ProjectStore {
   readonly #db: Database
@@ -63,7 +65,7 @@ export class ProjectStore {
     }
 
     const name = input.name?.trim() || basename(repoPath)
-    const remote = await this.#git.remoteUrl(repoPath)
+    const baseRemote = await this.#git.baseRemote(repoPath)
     const project: Project = {
       id: randomUUID(),
       name,
@@ -73,8 +75,9 @@ export class ProjectStore {
       label: null,
       iconPath: await findIcon(repoPath),
       iconBackground: false,
-      githubRepo: remote ? githubRepoFromRemote(remote) : null,
-      defaultBranch: await this.#git.defaultBranch(repoPath),
+      githubRepo: await this.#githubRepo(repoPath, baseRemote),
+      baseRemote,
+      defaultBranch: await this.#git.defaultBranch(repoPath, baseRemote),
       postCreateCommand: null,
       order: (this.#db.get<{ n: number }>('SELECT COALESCE(MAX(sort), -1) + 1 AS n FROM projects')?.n) ?? 0,
       createdAt: Date.now(),
@@ -82,10 +85,10 @@ export class ProjectStore {
     const branch = (await this.#git.currentBranch(repoPath)) ?? project.defaultBranch
     this.#db.transaction(() => {
       this.#db.run(
-        `INSERT INTO projects (id, name, slug, repo_path, colour, label, icon_path, icon_scanned, github_repo, default_branch, post_create_command, sort, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
+        `INSERT INTO projects (id, name, slug, repo_path, colour, label, icon_path, icon_scanned, github_repo, base_remote, default_branch, post_create_command, sort, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
         project.id, project.name, project.slug, project.repoPath, project.colour, project.label, project.iconPath, project.githubRepo,
-        project.defaultBranch, project.postCreateCommand, project.order, project.createdAt,
+        project.baseRemote, project.defaultBranch, project.postCreateCommand, project.order, project.createdAt,
       )
       this.#worktrees.insertPrimary(project, branch)
     })
@@ -94,7 +97,7 @@ export class ProjectStore {
     return project
   }
 
-  update(id: string, input: ProjectPatch): Project {
+  async update(id: string, input: ProjectPatch): Promise<Project> {
     const project = this.get(id)
     const name = typeof input.name === 'string' && input.name.trim() ? input.name.trim() : project.name
     const postCreate = 'postCreateCommand' in input
@@ -117,12 +120,60 @@ export class ProjectStore {
       if (typeof input.iconBackground !== 'boolean') throw badRequest('invalid_icon_background', 'iconBackground is true or false.')
       iconBackground = input.iconBackground
     }
+    if ('baseRemote' in input) await this.#setBaseRemote(project, input.baseRemote)
     this.#db.run(
       'UPDATE projects SET name = ?, slug = ?, post_create_command = ?, colour = ?, label = ?, icon_path = ?, icon_background = ? WHERE id = ?',
       name, slugify(name), postCreate, colour, label, iconPath, iconBackground ? 1 : 0, id,
     )
     this.#events.publish('projects:changed')
     return this.get(id)
+  }
+
+  /** The project's remotes, read live from git. The GitHub repo is re-read from them on the way, in case they changed outside Gouda. */
+  async remotes(id: string): Promise<ProjectRemotes> {
+    const project = this.get(id)
+    const remotes = (await this.#git.remotes(project.repoPath)).map(({ name, fetchUrl, githubRepo }) => ({ name, url: fetchUrl, githubRepo }))
+    this.#rederive(project, remotes.find((r) => r.name === project.baseRemote)?.githubRepo ?? null)
+    return { base: project.baseRemote, remotes }
+  }
+
+  async addRemote(id: string, input: { name?: unknown; url?: unknown }): Promise<ProjectRemotes> {
+    const project = this.get(id)
+    const name = typeof input.name === 'string' ? input.name.trim() : ''
+    const url = typeof input.url === 'string' ? input.url.trim() : ''
+    if (!isSafeRemoteName(name)) throw badRequest('bad_remote_name', `"${name}" isn't a usable remote name.`)
+    if (!isAllowedRemoteUrl(url)) throw badRequest('bad_remote_url', 'Remote URLs start with https://, ssh:// or git://, look like user@host:path, or are absolute paths.')
+    if ((await this.#git.remotes(project.repoPath)).some((r) => r.name === name)) throw conflict('remote_exists', `There's already a remote called ${name}.`)
+    await this.#git.run(project.repoPath, ['remote', 'add', '--', name, url])
+    return this.remotes(id)
+  }
+
+  /** Removes a remote, with its remote-tracking branches. The base remote can't go: pull requests would have nowhere to go. */
+  async removeRemote(id: string, name: string): Promise<ProjectRemotes> {
+    const project = this.get(id)
+    if (name === project.baseRemote) throw conflict('remote_in_use', `Pull requests go to ${name}. Use another remote for pull requests first.`)
+    if (!(await this.#git.remotes(project.repoPath)).some((r) => r.name === name)) throw notFound('Remote')
+    await this.#git.run(project.repoPath, ['remote', 'remove', '--', name])
+    return this.remotes(id)
+  }
+
+  async #setBaseRemote(project: Project, input: unknown): Promise<void> {
+    const remote = typeof input === 'string' ? (await this.#git.remotes(project.repoPath)).find((r) => r.name === input) : undefined
+    if (!remote) throw badRequest('unknown_remote', `${String(input)} isn't one of this project's remotes.`)
+    if (remote.name === project.baseRemote) return
+    const defaultBranch = await this.#git.defaultBranch(project.repoPath, remote.name)
+    this.#db.run('UPDATE projects SET base_remote = ?, github_repo = ?, default_branch = ? WHERE id = ?', remote.name, remote.githubRepo, defaultBranch, project.id)
+  }
+
+  /** Keeps the stored GitHub repo the base remote's, telling everyone when it moves. */
+  #rederive(project: Project, githubRepo: string | null): void {
+    if (githubRepo === project.githubRepo) return
+    this.#db.run('UPDATE projects SET github_repo = ? WHERE id = ?', githubRepo, project.id)
+    this.#events.publish('projects:changed')
+  }
+
+  async #githubRepo(repoPath: string, remote: string): Promise<string | null> {
+    return (await this.#git.remotes(repoPath)).find((r) => r.name === remote)?.githubRepo ?? null
   }
 
   /** Looks for icons in projects added before icons existed. Each project is only ever scanned once. */

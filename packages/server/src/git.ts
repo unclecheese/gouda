@@ -1,5 +1,7 @@
 import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
+import { maskCredentials } from '@gouda/core/remotes.ts'
+import { githubRepoFromRemote } from '@gouda/core/slug.ts'
 import { parseWorktreeList, type DiscoveredWorktree } from '@gouda/core/worktrees/list.ts'
 import type { GitOperation, GitStatus } from '@gouda/protocol/domain.ts'
 import { exec } from './exec.ts'
@@ -13,18 +15,27 @@ export class GitError extends Error {
   }
 }
 
+/** Goes before a git command that talks to a remote, so no remote URL can run a command through the `ext::` transport. */
+export const NO_EXT_TRANSPORT = ['-c', 'protocol.ext.allow=never']
+
+/** A remote as git config has it, with credentials masked in its URLs. */
+export type GitRemote = { name: string; fetchUrl: string; pushUrl: string; githubRepo: string | null }
+
 export type PushFailure = 'rejected' | 'lease_stale' | 'no_remote' | 'auth'
 
 /** A push that failed for a reason the user can act on. Anything else fails as a `GitError`. */
 export class PushError extends Error {
   readonly reason: PushFailure
+  /** The remote the push went to. */
+  readonly remote: string
   readonly stderr: string
-  /** For a rejected push: origin's copy was once this branch, which was rebased or amended since. */
+  /** For a rejected push: the remote's copy was once this branch, which was rebased or amended since. */
   readonly rewritten: boolean
 
-  constructor(reason: PushFailure, stderr = '', rewritten = false) {
+  constructor(reason: PushFailure, remote: string, stderr = '', rewritten = false) {
     super(`git push failed: ${reason}`)
     this.reason = reason
+    this.remote = remote
     this.stderr = stderr
     this.rewritten = rewritten
   }
@@ -70,18 +81,19 @@ export class Git {
     return this.tryRun(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD'])
   }
 
-  async defaultBranch(cwd: string): Promise<string> {
-    const remoteHead = await this.tryRun(cwd, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'])
-    if (remoteHead) return remoteHead.replace(/^origin\//, '')
+  /** What `remote`'s HEAD points at, else main, master or develop, whichever exists locally. */
+  async defaultBranch(cwd: string, remote = 'origin'): Promise<string> {
+    const remoteHead = await this.tryRun(cwd, ['symbolic-ref', '--quiet', '--short', `refs/remotes/${remote}/HEAD`])
+    if (remoteHead?.startsWith(`${remote}/`)) return remoteHead.slice(remote.length + 1)
     for (const candidate of ['main', 'master', 'develop']) {
       if (await this.tryRun(cwd, ['rev-parse', '--verify', '--quiet', `refs/heads/${candidate}`])) return candidate
     }
     return (await this.currentBranch(cwd)) ?? 'main'
   }
 
-  /** The ref a branch's own commits are counted against: origin's copy of `base` when there is one, the local branch otherwise. */
-  async baseRef(cwd: string, base: string): Promise<string | null> {
-    for (const ref of [`refs/remotes/origin/${base}`, `refs/heads/${base}`]) {
+  /** The ref a branch's own commits are counted against: `remote`'s copy of `base` when there is one, the local branch otherwise. */
+  async baseRef(cwd: string, base: string, remote = 'origin'): Promise<string | null> {
+    for (const ref of [`refs/remotes/${remote}/${base}`, `refs/heads/${base}`]) {
       if (await this.tryRun(cwd, ['rev-parse', '--verify', '--quiet', ref])) return ref
     }
     return null
@@ -89,6 +101,50 @@ export class Git {
 
   remoteUrl(cwd: string, remote = 'origin'): Promise<string | null> {
     return this.tryRun(cwd, ['remote', 'get-url', remote])
+  }
+
+  /** The repo's remotes, in config order. A remote's GitHub repo is read from its URL as written, else as `insteadOf` rewrites it. */
+  async remotes(cwd: string): Promise<GitRemote[]> {
+    const config = await this.#remoteConfig(cwd)
+    return Promise.all([...config].filter(([, keys]) => keys.url).map(async ([name, keys]) => {
+      const url = keys.url!
+      const githubRepo = githubRepoFromRemote(url) ?? githubRepoFromRemote((await this.remoteUrl(cwd, name)) ?? '')
+      return { name, fetchUrl: maskCredentials(url), pushUrl: maskCredentials(keys.pushurl ?? url), githubRepo }
+    }))
+  }
+
+  /** The remote `gh repo set-default` marked as the base, else origin. */
+  async baseRemote(cwd: string): Promise<string> {
+    const config = await this.#remoteConfig(cwd)
+    return [...config].find(([, keys]) => keys['gh-resolved'] === 'base' && keys.url)?.[0] ?? 'origin'
+  }
+
+  /** Each remote's settings, by name, in config order. */
+  async #remoteConfig(cwd: string): Promise<Map<string, Record<string, string>>> {
+    const out = await exec('git', ['config', '-z', '--get-regexp', '^remote\\.'], { cwd, env: this.#env })
+    const remotes = new Map<string, Record<string, string>>()
+    for (const entry of out.code === 0 ? out.stdout.split('\0') : []) {
+      const cut = entry.indexOf('\n')
+      const key = cut < 0 ? entry : entry.slice(0, cut)
+      const dot = key.lastIndexOf('.')
+      if (!key.startsWith('remote.') || dot <= 7) continue
+      const name = key.slice(7, dot)
+      const keys = remotes.get(name) ?? {}
+      keys[key.slice(dot + 1)] ??= cut < 0 ? '' : entry.slice(cut + 1)
+      remotes.set(name, keys)
+    }
+    return remotes
+  }
+
+  /**
+   * Where `branch` pushes to: `branch.<b>.pushRemote`, then `remote.pushDefault`, then origin. The remote the branch
+   * tracks is skipped, so a branch cut from `upstream/main` still publishes to origin. Left out, `branch` is the one checked out.
+   */
+  async pushRemote(cwd: string, branch?: string | null): Promise<string> {
+    const name = branch === undefined ? await this.currentBranch(cwd) : branch
+    return (name && (await this.tryRun(cwd, ['config', '--get', `branch.${name}.pushRemote`])))
+      || (await this.tryRun(cwd, ['config', '--get', 'remote.pushDefault']))
+      || 'origin'
   }
 
   async branchExists(cwd: string, branch: string): Promise<boolean> {
@@ -121,7 +177,7 @@ export class Git {
 
   /** Brings origin's copy of `branch` up to date, as its remote-tracking branch. */
   async fetchBranch(cwd: string, branch: string): Promise<void> {
-    await this.run(cwd, ['fetch', '--no-tags', '--quiet', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { timeoutMs: 120_000 })
+    await this.run(cwd, [...NO_EXT_TRANSPORT, 'fetch', '--no-tags', '--quiet', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { timeoutMs: 120_000 })
   }
 
   async worktrees(cwd: string): Promise<DiscoveredWorktree[]> {
@@ -129,30 +185,34 @@ export class Git {
   }
 
   /**
-   * Pushes the current branch to the branch of the same name on origin, with the user's own credentials,
+   * Pushes the current branch to the branch of the same name on its push remote, with the user's own credentials,
    * and makes that its upstream. Whatever the branch tracked before, such as the base it was cut from, is left alone.
-   * `force` replaces origin's copy only while it's still what the last fetch saw of it.
+   * `force` replaces the remote's copy only while it's still what the last fetch saw of it. `remote` pushes there
+   * instead, and keeps it as the branch's push remote from then on; it has to be one of the repo's remotes.
    */
-  async push(cwd: string, options: { force?: boolean } = {}): Promise<void> {
+  async push(cwd: string, options: { force?: boolean; remote?: string } = {}): Promise<void> {
     const branch = await this.currentBranch(cwd)
     if (!branch) throw new GitError(['push'], 'HEAD is detached, so there is no branch to push.')
-    if (!(await this.remoteUrl(cwd))) throw new PushError('no_remote')
-    const seen = options.force ? ((await this.tryRun(cwd, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`])) ?? '') : null
+    const current = await this.pushRemote(cwd, branch)
+    const remote = options.remote ?? current
+    if (!(await this.remoteUrl(cwd, remote))) throw new PushError('no_remote', remote)
+    if (remote !== current) await this.run(cwd, ['config', `branch.${branch}.pushRemote`, remote])
+    const seen = options.force ? ((await this.tryRun(cwd, ['rev-parse', '--verify', '--quiet', `refs/remotes/${remote}/${branch}`])) ?? '') : null
     const lease = seen == null ? [] : [`--force-with-lease=refs/heads/${branch}:${seen}`]
-    const args = ['push', '--set-upstream', ...lease, 'origin', `HEAD:refs/heads/${branch}`]
+    const args = [...NO_EXT_TRANSPORT, 'push', '--set-upstream', ...lease, remote, `HEAD:refs/heads/${branch}`]
     const result = await exec('git', args, { cwd, env: this.#env, timeoutMs: 120_000 })
     if (result.code === 0) return
     const reason = pushFailure(result.stderr)
     if (!reason) throw new GitError(args, result.stderr)
-    throw new PushError(reason, result.stderr, reason === 'rejected' && (await this.#rewritten(cwd, branch)))
+    throw new PushError(reason, remote, result.stderr, reason === 'rejected' && (await this.#rewritten(cwd, branch, remote)))
   }
 
   /**
-   * Whether the branch dropped commits it once shared with origin's copy, by a rebase or an amend.
-   * Origin's copy as last fetched has to be off HEAD's history, and every commit on it once on the local branch.
+   * Whether the branch dropped commits it once shared with `remote`'s copy, by a rebase or an amend.
+   * The copy as last fetched has to be off HEAD's history, and every commit on it once on the local branch.
    */
-  async #rewritten(cwd: string, branch: string): Promise<boolean> {
-    const theirs = `refs/remotes/origin/${branch}`
+  async #rewritten(cwd: string, branch: string, remote: string): Promise<boolean> {
+    const theirs = `refs/remotes/${remote}/${branch}`
     if ((await this.tryRun(cwd, ['rev-parse', '--verify', '--quiet', theirs])) == null) return false
     if ((await this.tryRun(cwd, ['merge-base', '--is-ancestor', theirs, 'HEAD'])) != null) return false
     const past = (await this.tryRun(cwd, ['log', '--walk-reflogs', '--format=%H', '-n', '100', `refs/heads/${branch}`]))?.split('\n').filter(Boolean) ?? []
@@ -162,7 +222,7 @@ export class Git {
 
   async status(cwd: string): Promise<GitStatus> {
     const out = await this.run(cwd, ['--no-optional-locks', 'status', '--porcelain=v2', '--branch', '--untracked-files=all'])
-    const status: GitStatus = { branch: null, head: null, dirty: false, modified: 0, untracked: 0, ahead: 0, behind: 0, upstream: null, operation: null, conflicted: 0 }
+    const status: GitStatus = { branch: null, head: null, dirty: false, modified: 0, untracked: 0, ahead: 0, behind: 0, upstream: null, remote: null, operation: null, conflicted: 0 }
     for (const line of out.split('\n')) {
       if (line.startsWith('# branch.head ')) {
         const head = line.slice(14)
@@ -190,16 +250,19 @@ export class Git {
       status.operation = stopped.operation
       status.branch ??= stopped.branch
     }
-    if (status.branch && status.upstream !== `origin/${status.branch}`) Object.assign(status, await this.#againstOrigin(cwd, status.branch))
+    if (status.branch) {
+      status.remote = await this.pushRemote(cwd, status.branch)
+      if (status.upstream !== `${status.remote}/${status.branch}`) Object.assign(status, await this.#againstPush(cwd, status.branch, status.remote))
+    }
     return status
   }
 
-  /** How the branch stands against origin's copy of it, which is where a push sends it, whatever it tracks. */
-  async #againstOrigin(cwd: string, branch: string): Promise<Pick<GitStatus, 'upstream' | 'ahead' | 'behind'>> {
-    const counts = await this.tryRun(cwd, ['rev-list', '--left-right', '--count', `HEAD...refs/remotes/origin/${branch}`])
+  /** How the branch stands against `remote`'s copy of it, which is where a push sends it, whatever it tracks. */
+  async #againstPush(cwd: string, branch: string, remote: string): Promise<Pick<GitStatus, 'upstream' | 'ahead' | 'behind'>> {
+    const counts = await this.tryRun(cwd, ['rev-list', '--left-right', '--count', `HEAD...refs/remotes/${remote}/${branch}`])
     if (!counts) return { upstream: null, ahead: 0, behind: 0 }
     const [ahead, behind] = counts.split(/\s+/).map(Number)
-    return { upstream: `origin/${branch}`, ahead: ahead ?? 0, behind: behind ?? 0 }
+    return { upstream: `${remote}/${branch}`, ahead: ahead ?? 0, behind: behind ?? 0 }
   }
 }
 
@@ -212,7 +275,17 @@ export async function operationIn(gitDir: string): Promise<{ operation: GitOpera
     const head = await readFile(join(gitDir, dir, 'head-name'), 'utf8').catch(() => '')
     return { operation: 'rebase', branch: head.trim().startsWith('refs/heads/') ? head.trim().slice(11) : null }
   }
-  return { operation: (await exists(join(gitDir, 'MERGE_HEAD'))) ? 'merge' : null, branch: null }
+  for (const [file, operation] of HEADS) {
+    if (await exists(join(gitDir, file))) return { operation, branch: null }
+  }
+  return { operation: null, branch: null }
 }
+
+/** The file each operation that isn't a rebase leaves in the git dir while it's stopped. */
+const HEADS: Array<[string, GitOperation]> = [
+  ['MERGE_HEAD', 'merge'],
+  ['CHERRY_PICK_HEAD', 'cherry-pick'],
+  ['REVERT_HEAD', 'revert'],
+]
 
 const exists = (path: string) => stat(path).then(() => true, () => false)

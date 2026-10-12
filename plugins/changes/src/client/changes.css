@@ -91,6 +91,11 @@
   color: var(--ink-2);
   white-space: nowrap;
 }
+.changes-operation-note {
+  padding: 0 14px 8px 35px;
+  font-size: 11px;
+  color: var(--warn-ink);
+}
 .changes-operation-actions {
   margin-left: auto;
   display: flex;
@@ -381,6 +386,53 @@
   padding: 16px;
   color: var(--faint);
   font-size: 12px;
+}
+.conflict-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.conflict-card p {
+  margin: 0;
+}
+.conflict-kind {
+  color: var(--ink);
+}
+.conflict-sides {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+}
+.conflict-sides dt {
+  color: var(--faint);
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+.conflict-sides dd {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+}
+.conflict-markers {
+  color: var(--faint);
+}
+.conflict-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.conflict-actions .g-button {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .diff-body {
   flex: 1;

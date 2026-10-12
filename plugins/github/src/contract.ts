@@ -9,6 +9,12 @@ export type DevicePoll =
   | { status: 'denied' | 'expired' }
   | { status: 'connected'; account: GitHubAccount }
 
+/**
+ * `GET /v1/projects/:id/parent-remote`: the remote holding the repo origin was forked from, while the project's pull
+ * requests still go to origin, or null. It's the setup `gh repo fork` makes, which the client offers to switch to once.
+ */
+export type ParentRemote = { remote: string | null }
+
 export type Pull = {
   number: number
   title: string

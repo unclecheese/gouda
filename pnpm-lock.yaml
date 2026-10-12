@@ -89,6 +89,9 @@ importers:
       '@gouda/plugin-notes':
         specifier: workspace:*
         version: link:../../plugins/notes
+      '@gouda/plugin-sources':
+        specifier: workspace:*
+        version: link:../../plugins/sources
       '@gouda/plugin-terminal':
         specifier: workspace:*
         version: link:../../plugins/terminal
@@ -162,9 +165,15 @@ importers:
       '@gouda/plugin-github':
         specifier: workspace:*
         version: link:../../plugins/github
+      '@gouda/plugin-linear':
+        specifier: workspace:*
+        version: link:../../plugins/linear
       '@gouda/plugin-notes':
         specifier: workspace:*
         version: link:../../plugins/notes
+      '@gouda/plugin-sources':
+        specifier: workspace:*
+        version: link:../../plugins/sources
       '@gouda/plugin-terminal':
         specifier: workspace:*
         version: link:../../plugins/terminal
@@ -467,9 +476,6 @@ importers:
       dompurify:
         specifier: ^3.4.12
         version: 3.4.16
-      jose:
-        specifier: ^6.2.12
-        version: 6.2.12
       solid-js:
         specifier: 'catalog:'
         version: 1.9.15
@@ -480,6 +486,15 @@ importers:
       '@gouda/plugin-workflows':
         specifier: workspace:*
         version: link:../workflows
+
+  plugins/linear:
+    dependencies:
+      '@gouda/plugin-sources':
+        specifier: workspace:*
+        version: link:../sources
+      '@gouda/server':
+        specifier: workspace:*
+        version: link:../../packages/server
 
   plugins/notes:
     dependencies:
@@ -504,6 +519,24 @@ importers:
       zod:
         specifier: 'catalog:'
         version: 4.6.5
+
+  plugins/sources:
+    dependencies:
+      '@gouda/plugin-agents':
+        specifier: workspace:*
+        version: link:../agents
+      '@gouda/server':
+        specifier: workspace:*
+        version: link:../../packages/server
+      '@gouda/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      hono:
+        specifier: 'catalog:'
+        version: 4.13.13
+      solid-js:
+        specifier: 'catalog:'
+        version: 1.9.15
 
   plugins/terminal:
     dependencies:

@@ -5,6 +5,25 @@ export type DatabaseConnection = { database: string }
 
 export type DatabaseTable = { schema: string; name: string }
 
+/** Where a worktree's connection URL came from: the project's connection URL command, the worktree's `.env`, or the service's environment. */
+export type DatabaseUrlSource = 'command' | 'env-file' | 'environment'
+
+/**
+ * Why connecting failed, as the refusal's body: its code and what the tool needs to say so in plain words. `detail` is
+ * the driver's or command's own message. Neither the password nor the URL is ever in it.
+ */
+export type DatabaseRefusal =
+  | { error: 'no_database' }
+  | { error: 'database_unreachable'; host: string; port: number; source: DatabaseUrlSource; detail: string }
+  | { error: 'database_auth'; user: string; source: DatabaseUrlSource; detail: string }
+  | { error: 'database_missing'; database: string; source: DatabaseUrlSource; detail: string }
+  | { error: 'database_url_failed'; source: DatabaseUrlSource; detail: string }
+  | { error: 'database_error'; source: DatabaseUrlSource; detail: string }
+
+/** "the connection URL command", ".env" or "the environment". */
+export const urlSourceLabel = (source: DatabaseUrlSource): string =>
+  source === 'command' ? 'the connection URL command' : source === 'env-file' ? '.env' : 'the environment'
+
 export type DatabaseColumn = { name: string; dataType: string; nullable: boolean; primaryKey: boolean }
 
 /** A page of a table's rows, ordered by its primary key, and how many rows it has in all. */

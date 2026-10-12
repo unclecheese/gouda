@@ -7,9 +7,10 @@ import './database.css'
 
 /**
  * The Database section of Project settings. It registers a save with the dialog, which sends only the
- * fields that changed and resolves false, keeping the dialog open, when the service refuses them.
+ * fields that changed and resolves false, keeping the dialog open, when the service refuses them. With `focus`, it
+ * focuses the connection URL command once loaded, which scrolls the section into view.
  */
-export function DatabaseSettings(props: { api: DatabaseSettingsApi; projectId: string; register(save: () => Promise<boolean>): void }) {
+export function DatabaseSettings(props: { api: DatabaseSettingsApi; projectId: string; register(save: () => Promise<boolean>): void; focus?: boolean }) {
   const path = `/v1/projects/${props.projectId}/database/settings`
   const [stored, setStored] = createSignal<Settings | null>(null)
   const [edits, setEdits] = createSignal<Partial<Settings>>({})
@@ -43,7 +44,7 @@ export function DatabaseSettings(props: { api: DatabaseSettingsApi; projectId: s
       <Show when={error()}><span class="g-field-error">{error()}</span></Show>
       <Show when={stored()}>
         <Field label="Connection URL command" hint="Leave blank to use DATABASE_URL from the worktree's .env or the environment.">
-          <TextInput placeholder="./scripts/db-url.sh" value={value('urlCommand')} onInput={(e) => edit('urlCommand', e.currentTarget.value)} />
+          <TextInput autofocus={props.focus} placeholder="./scripts/db-url.sh" value={value('urlCommand')} onInput={(e) => edit('urlCommand', e.currentTarget.value)} />
         </Field>
         <div class="g-field">
           <Label>Schema source</Label>

@@ -21,6 +21,8 @@ export type UiState = {
   palette: { at: string | null } | null
   /** The project whose settings dialog is open. */
   projectSettingsId: string | null
+  /** The section that dialog opened at. */
+  projectSettingsSection: 'database' | null
   /** The project the new-worktree dialog is open for. */
   newWorktreeProjectId: string | null
   /** The worktree the resume-session dialog is open for. */
@@ -45,6 +47,7 @@ const DEFAULTS: UiState = {
   settingsOpen: false,
   palette: null,
   projectSettingsId: null,
+  projectSettingsSection: null,
   newWorktreeProjectId: null,
   resumeWorktreeId: null,
   createPullWorktreeId: null,
@@ -54,7 +57,7 @@ const DEFAULTS: UiState = {
 function load(): UiState {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<UiState>
-    return { ...DEFAULTS, ...saved, settingsOpen: false, palette: null, projectSettingsId: null, newWorktreeProjectId: null, resumeWorktreeId: null, createPullWorktreeId: null, branchPickerWorktreeId: null }
+    return { ...DEFAULTS, ...saved, settingsOpen: false, palette: null, projectSettingsId: null, projectSettingsSection: null, newWorktreeProjectId: null, resumeWorktreeId: null, createPullWorktreeId: null, branchPickerWorktreeId: null }
   } catch {
     return { ...DEFAULTS }
   }

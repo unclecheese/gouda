@@ -22,6 +22,7 @@ export function Changes() {
               projectId={project().id}
               git={app.data.git[worktree().id]}
               defaultBranch={project().defaultBranch}
+              baseRemote={project().baseRemote}
               branchActions={
                 <Show when={app.canCreatePull(worktree().id)}>
                   <Button icon="pr" onClick={() => app.setUi('createPullWorktreeId', worktree().id)}>Create pull request…</Button>
@@ -32,6 +33,7 @@ export function Changes() {
               onPushed={() => app.notify('info', 'Pushed.')}
               onPulled={() => app.notify('info', 'Pulled.')}
               onRebased={() => app.notify('info', 'Rebased.')}
+              onMerged={() => app.notify('info', 'Merged.')}
               onStash={(event) => app.notify('info', STASHED[event])}
               origin={worktree().origin}
               beforeSwitch={() => saveDocuments(app.api, worktree().id)}

@@ -3,11 +3,13 @@ import { diffLines, isChange } from '@gouda/core/diff-lines.ts'
 import type { GitStatus } from '@gouda/protocol/domain.ts'
 import { ApiError } from '@gouda/ui/errors.ts'
 import { Button, ConfirmButton, EmptyState, IconButton, Label, Spinner, Tabs } from '@gouda/ui/kit.tsx'
-import type { ChangedFile, FileDiff, FileStatus, LinesRequest } from '../contract/changes.ts'
+import type { ConflictSides } from '@gouda/core/conflicts.ts'
+import type { ChangedFile, Conflicts, FileDiff, FileStatus, LinesRequest } from '../contract/changes.ts'
 import type { ChangesApi } from './api.ts'
 import { BranchBar, type BranchSwitching } from './BranchBar.tsx'
-import { BusyConfirm, createBusyHold } from './busy.tsx'
+import { BusyConfirm, createBusyHold, type BusyHold } from './busy.tsx'
 import { CommitBox, type CommitRequest } from './CommitBox.tsx'
+import { ConflictCard } from './ConflictCard.tsx'
 import { DiffFrame } from './DiffFrame.tsx'
 import { DiffLines } from './DiffLines.tsx'
 import { FileSummary } from './FileSummary.tsx'
@@ -34,8 +36,10 @@ export function ChangesView(props: BranchSwitching & {
   /** The worktree's project, whose worktrees share one list of stashes. */
   projectId: string
   git?: GitStatus
-  /** The project's default branch, which Rebase on <default> rebases onto. */
+  /** The project's default branch, which Rebase on <default> rebases onto and Merge <default> merges in. */
   defaultBranch: string
+  /** The remote whose copy of the default branch Rebase on <default> and Merge <default> take in. */
+  baseRemote?: string
   /** Further actions on the branch bar, before its remote actions. */
   branchActions?: JSX.Element
   onError(error: unknown): void
@@ -43,6 +47,7 @@ export function ChangesView(props: BranchSwitching & {
   onPushed?(): void
   onPulled?(): void
   onRebased?(): void
+  onMerged?(): void
   onStash?(event: StashEvent): void
   onOpenInEditor?: OpenInEditor
   /** The project's GitHub repo, as `owner/name`, which a commit's Open on GitHub opens it on. */
@@ -55,10 +60,22 @@ export function ChangesView(props: BranchSwitching & {
   const [notice, setNotice] = createSignal<string | null>(null)
   const [busy, setBusy] = createSignal(false)
   const [tab, setTab] = createSignal<Tab>('changes')
+  const [stashKept, setStashKept] = createSignal(false)
+  const [conflicts, setConflicts] = createSignal<Conflicts | null>(null)
   const held = createBusyHold()
+  const markers = createBusyHold('conflict_markers')
   const base = () => `/v1/worktrees/${props.worktreeId}/changes`
   const grouped = createMemo(() => sections(files() ?? []))
   const conflicted = createMemo(() => (files() ?? []).filter((file) => file.unstaged === 'conflicted').map((file) => file.path))
+  const conflictOf = (path: string) => conflicts()?.files.find((file) => file.path === path)
+  // A conflicted file shows a card in place of git's combined diff.
+  const isConflicted = (sel: Selection) => sel.side === 'unstaged' && (files() ?? []).some((file) => file.path === sel.path && file.unstaged === 'conflicted')
+  const card = createMemo(() => {
+    const sel = selected()
+    const file = sel && isConflicted(sel) ? conflictOf(sel.path) : undefined
+    const sides = conflicts()?.sides
+    return file && sides ? { file, sides } : null
+  })
   // Discarding mid-rebase or mid-merge would leave the operation stranded, so it waits until that's done.
   const discardable = () => !props.git?.operation
 
@@ -66,6 +83,7 @@ export function ChangesView(props: BranchSwitching & {
     try {
       const { files: next } = await props.api.get<{ files: ChangedFile[] }>(base())
       setFiles(next)
+      setConflicts(next.some((file) => file.unstaged === 'conflicted') ? await props.api.get<Conflicts>(`${base()}/conflicts`) : null)
       const sel = selected()
       if (sel && !sections(next)[sel.side].some((e) => e.file.path === sel.path)) {
         const other: Side = sel.side === 'staged' ? 'unstaged' : 'staged'
@@ -82,7 +100,7 @@ export function ChangesView(props: BranchSwitching & {
 
   const loadDiff = async () => {
     const sel = selected()
-    if (!sel) return setDiff(null)
+    if (!sel || isConflicted(sel)) return setDiff(null)
     const from = renamedFrom(sel)
     const query = `?path=${encodeURIComponent(sel.path)}${sel.side === 'staged' ? '&staged=1' : ''}${from ? `&from=${encodeURIComponent(from)}` : ''}`
     try {
@@ -95,9 +113,15 @@ export function ChangesView(props: BranchSwitching & {
   createEffect(on(() => props.worktreeId, () => {
     setFiles(null)
     setSelected(null)
+    setStashKept(false)
+    setConflicts(null)
     held.clear()
+    markers.clear()
     void load()
   }))
+  createEffect(on(() => props.git?.conflicted ?? 0, (count) => {
+    if (!count) setStashKept(false)
+  }, { defer: true }))
   createEffect(on(selected, () => {
     setNotice(null)
     void loadDiff()
@@ -118,40 +142,36 @@ export function ChangesView(props: BranchSwitching & {
       await load()
     }
   }
-  const toggle = (entry: Entry, side: Side) =>
-    act(() => props.api.post(`${base()}/${side === 'staged' ? 'unstage' : 'stage'}`, { paths: [entry.file.path] }))
-  const toggleAll = (side: Side) => {
-    const paths = grouped()[side].map((e) => e.file.path)
-    if (paths.length) void act(() => props.api.post(`${base()}/${side === 'staged' ? 'unstage' : 'stage'}`, { paths }))
-  }
-
-  // Asks again, naming what's working in the worktree, before sending it with `force`.
-  const discard = (route: 'discard' | 'discard-all', body?: { paths: string[]; from?: string }) => {
-    held.clear()
-    const send = (force: boolean): Promise<void> =>
+  // Sends `body` to `route`, and when `hold` holds the refusal, asks again before sending it with `force`.
+  const send = (hold: BusyHold, verb: string, route: string, body?: object, done?: () => void) => {
+    hold.clear()
+    const post = (force: boolean): Promise<void> =>
       act(async () => {
         try {
           await props.api.post(`${base()}/${route}`, force ? { ...body, force: true } : body)
+          done?.()
         } catch (error) {
-          if (!held.hold(error, 'Discard', () => void send(true))) throw error
+          if (!hold.hold(error, verb, () => void post(true))) throw error
         }
       })
-    void send(false)
+    void post(false)
   }
-  const stash = (message: string) => {
-    held.clear()
-    const body = message ? { message } : {}
-    const send = (force: boolean): Promise<void> =>
-      act(async () => {
-        try {
-          await props.api.post(`${base()}/stash`, force ? { ...body, force: true } : body)
-          props.onStash?.('stashed')
-        } catch (error) {
-          if (!held.hold(error, 'Stash', () => void send(true))) throw error
-        }
-      })
-    void send(false)
+  // Marking a conflicted file resolved refuses while it still has markers, naming how many, until confirmed.
+  const toggle = (entry: Entry, side: Side) => {
+    if (side === 'staged') return void act(() => props.api.post(`${base()}/unstage`, { paths: [entry.file.path] }))
+    send(markers, entry.status === 'conflicted' ? 'Mark resolved' : 'Stage', 'stage', { paths: [entry.file.path] })
   }
+  const toggleAll = (side: Side) => {
+    const paths = grouped()[side].map((e) => e.file.path)
+    if (!paths.length) return
+    if (side === 'staged') void act(() => props.api.post(`${base()}/unstage`, { paths }))
+    else send(markers, 'Stage', 'stage', { paths })
+  }
+
+  const discard = (route: 'discard' | 'discard-all', body?: { paths: string[]; from?: string }) => send(held, 'Discard', route, body)
+  const stash = (message: string) => send(held, 'Stash', 'stash', message ? { message } : {}, () => props.onStash?.('stashed'))
+  const take = (path: string, side: keyof ConflictSides) => send(held, 'Keep', 'conflicts/take', { path, side })
+  const restart = (path: string) => send(held, 'Reset', 'conflicts/restart', { path })
   const discardFile = (file: ChangedFile) => discard('discard', file.from ? { paths: [file.path], from: file.from } : { paths: [file.path] })
 
   // Sends the rows of the diff on screen with its digest. A diff that changed since is refused, and the notice says so
@@ -189,18 +209,17 @@ export function ChangesView(props: BranchSwitching & {
 
   return (
     <div class="changes">
-      <Show when={props.git?.operation}>
-        {(operation) => (
-          <OperationBanner
-            api={props.api}
-            worktreeId={props.worktreeId}
-            operation={operation()}
-            conflicted={props.git?.conflicted ?? 0}
-            files={conflicted()}
-            onOpen={props.onOpenInEditor && ((path) => props.onOpenInEditor?.(path))}
-            onDone={() => void load()}
-          />
-        )}
+      <Show when={props.git?.operation || props.git?.conflicted}>
+        <OperationBanner
+          api={props.api}
+          worktreeId={props.worktreeId}
+          operation={props.git?.operation ?? null}
+          conflicted={props.git?.conflicted ?? 0}
+          files={conflicted()}
+          stashKept={stashKept()}
+          onOpen={props.onOpenInEditor && ((path) => props.onOpenInEditor?.(path, conflictOf(path)?.line ?? undefined))}
+          onDone={() => void load()}
+        />
       </Show>
       <Show when={props.git}>
         {(git) => (
@@ -210,6 +229,7 @@ export function ChangesView(props: BranchSwitching & {
             projectId={props.projectId}
             git={git()}
             defaultBranch={props.defaultBranch}
+            baseRemote={props.baseRemote}
             actions={props.branchActions}
             origin={props.origin}
             beforeSwitch={props.beforeSwitch}
@@ -220,10 +240,12 @@ export function ChangesView(props: BranchSwitching & {
             onPushed={props.onPushed}
             onPulled={props.onPulled}
             onRebased={props.onRebased}
+            onMerged={props.onMerged}
           />
         )}
       </Show>
       <BusyConfirm hold={held} />
+      <BusyConfirm hold={markers} />
       <Tabs tabs={TABS} active={tab()} onChange={setTab} label="Changes views" />
       <Show when={tab() === 'stashes'}>
         <StashesView
@@ -234,6 +256,7 @@ export function ChangesView(props: BranchSwitching & {
           onOpenInEditor={props.onOpenInEditor}
           onError={props.onError}
           onStash={props.onStash}
+          onConflicted={(action) => setStashKept(action === 'pop')}
         />
       </Show>
       <Show when={tab() === 'history'}>
@@ -309,17 +332,33 @@ export function ChangesView(props: BranchSwitching & {
                 <div class="changes-diff">
                   <Show when={selected()} fallback={<EmptyState icon="changes" title="Select a file" body="Pick a file to see its diff." />}>
                     {(sel) => (
-                      <DiffView
-                        path={sel().path}
-                        side={sel().side}
-                        status={grouped()[sel().side].find((e) => e.file.path === sel().path)?.status}
-                        diff={diff()}
-                        notice={notice()}
-                        busy={busy()}
-                        discardable={sel().side === 'unstaged' && discardable() && grouped().unstaged.find((e) => e.file.path === sel().path)?.status !== 'untracked'}
-                        onLines={applyLines}
-                        onOpen={props.onOpenInEditor && ((line) => props.onOpenInEditor?.(sel().path, line, sel().side === 'staged' ? 'index' : undefined))}
-                      />
+                      <Show
+                        when={card()}
+                        fallback={
+                          <DiffView
+                            path={sel().path}
+                            side={sel().side}
+                            status={grouped()[sel().side].find((e) => e.file.path === sel().path)?.status}
+                            diff={diff()}
+                            notice={notice()}
+                            busy={busy()}
+                            discardable={sel().side === 'unstaged' && discardable() && grouped().unstaged.find((e) => e.file.path === sel().path)?.status !== 'untracked'}
+                            onLines={applyLines}
+                            onOpen={props.onOpenInEditor && ((line) => props.onOpenInEditor?.(sel().path, line, sel().side === 'staged' ? 'index' : undefined))}
+                          />
+                        }
+                      >
+                        {(conflict) => (
+                          <ConflictCard
+                            file={conflict().file}
+                            sides={conflict().sides}
+                            busy={busy()}
+                            onOpen={props.onOpenInEditor && ((line) => props.onOpenInEditor?.(sel().path, line))}
+                            onTake={(side) => take(sel().path, side)}
+                            onRestart={() => restart(sel().path)}
+                          />
+                        )}
+                      </Show>
                     )}
                   </Show>
                 </div>
@@ -416,7 +455,7 @@ function DiffView(props: {
   diff: FileDiff | null
   notice: string | null
   busy: boolean
-  /** Whether hunks can be discarded: the working tree's side, outside a rebase or merge, of a file git tracks. */
+  /** Whether hunks can be discarded: the working tree's side, outside an operation, of a file git tracks. */
   discardable: boolean
   onLines(action: LinesAction, lines: number[]): void
   onOpen?(line?: number): void

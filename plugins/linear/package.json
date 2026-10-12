@@ -1,0 +1,17 @@
+{
+  "name": "@gouda/plugin-linear",
+  "private": true,
+  "type": "module",
+  "description": "Linear as a source: a personal API key per workspace, checked against Linear's GraphQL API.",
+  "exports": {
+    "./*": "./src/*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@gouda/plugin-sources": "workspace:*",
+    "@gouda/server": "workspace:*"
+  }
+}

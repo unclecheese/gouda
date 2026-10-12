@@ -10,12 +10,24 @@ export type Project = {
   iconPath: string | null
   /** Whether the icon sits on the project colour, for transparent icons that disappear on the dark rail. */
   iconBackground: boolean
+  /** The GitHub repo of the base remote, re-read whenever the base remote or the remotes change. */
   githubRepo: string | null
+  /** The remote pull requests are opened and listed on, and the default branch comes from. */
+  baseRemote: string
   defaultBranch: string
   postCreateCommand: string | null
   order: number
   createdAt: number
 }
+
+/** A remote of a project's repo, read live from git config, its URL's credentials masked. */
+export type ProjectRemote = { name: string; url: string; githubRepo: string | null }
+
+/** `GET /v1/projects/:id/remotes`: the project's remotes, and which is its base remote. */
+export type ProjectRemotes = { base: string; remotes: ProjectRemote[] }
+
+/** `git:remotes`, when a project's remotes change. Every worktree in it shares them. */
+export type RemotesChanged = { projectId: string }
 
 export type ProvisioningState = { status: 'running' | 'failed'; log: string; error?: string }
 
@@ -92,18 +104,20 @@ export type Session = {
 export const startedByPerson = (session: Session): boolean => !session.origin
 
 /** A git operation that stopped partway and waits to be continued or aborted. */
-export type GitOperation = 'rebase' | 'merge'
+export type GitOperation = 'rebase' | 'merge' | 'cherry-pick' | 'revert'
 
 /** How each operation reads: as a title, "Rebase in progress", and as a tag, "rebasing". */
 export const GIT_OPERATION_LABELS: Record<GitOperation, { title: string; tag: string }> = {
   rebase: { title: 'Rebase in progress', tag: 'rebasing' },
   merge: { title: 'Merge in progress', tag: 'merging' },
+  'cherry-pick': { title: 'Cherry-pick in progress', tag: 'cherry-picking' },
+  revert: { title: 'Revert in progress', tag: 'reverting' },
 }
 
 /** Why nothing else can change the branch while `operation` is stopped partway. */
 export const operationInProgress = (operation: GitOperation): string => `A ${operation} is in progress. Continue or abort it first.`
 
-/** Why a worktree can't switch branches, or null when it can. `operation` is the rebase or merge in progress there. */
+/** Why a worktree can't switch branches, or null when it can. `operation` is the operation in progress there. */
 export function switchBlocked(worktree: Pick<Worktree, 'origin'>, operation: GitOperation | null | undefined): string | null {
   if (!followsCheckout(worktree)) return WORKTREE_OWNED
   return operation ? operationInProgress(operation) : null
@@ -119,14 +133,16 @@ export type GitStatus = {
   untracked: number
   ahead: number
   behind: number
-  /** origin's copy of the branch, which `ahead` and `behind` count against. Null until the branch is pushed. */
+  /** The push remote's copy of the branch, which `ahead` and `behind` count against. Null until the branch is pushed. */
   upstream: string | null
+  /** Where the branch pushes to: `branch.<b>.pushRemote`, then `remote.pushDefault`, then origin. Null when HEAD is detached. */
+  remote: string | null
   operation: GitOperation | null
   /** Files with unresolved conflicts, counted in `modified` too. */
   conflicted: number
 }
 
-/** Whether origin is missing any of the branch: it was never pushed, or has commits since. */
+/** Whether the push remote is missing any of the branch: it was never pushed, or has commits since. */
 export const needsPush = (status: GitStatus): boolean => status.upstream == null || status.ahead > 0
 
 export type PullRequestState = 'open' | 'draft' | 'merged' | 'closed'

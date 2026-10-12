@@ -5,7 +5,7 @@ import { Button, Dialog, Field, Label, TextInput } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
 import { inTauri } from '../state/dialogs.ts'
 
-export function SettingsDialog(props: { github: () => JSX.Element; docker: () => JSX.Element }) {
+export function SettingsDialog(props: { github: () => JSX.Element; services: () => JSX.Element; docker: () => JSX.Element }) {
   const app = useApp()
   const [settings, { mutate }] = createResource(() => app.api.get<Settings>('/v1/settings'))
   const [error, setError] = createSignal<string | null>(null)
@@ -27,6 +27,10 @@ export function SettingsDialog(props: { github: () => JSX.Element; docker: () =>
       <section style={{ display: 'flex', 'flex-direction': 'column', gap: '10px' }}>
         <Label>GitHub</Label>
         {props.github()}
+      </section>
+      <section style={{ display: 'flex', 'flex-direction': 'column', gap: '10px' }}>
+        <Label>Services</Label>
+        {props.services()}
       </section>
       <Show when={settings()}>
         {(s) => (
