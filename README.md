@@ -13,13 +13,16 @@ pnpm install
 pnpm dev          # Tauri shell + Vite renderer; the shell supervises the Node service
 pnpm test         # vitest across every package
 pnpm typecheck
+GOUDA_BROWSER_SMOKE=1 pnpm vitest run plugins/browser/test/smoke.test.ts   # Claude's browser against the real Chrome
 ```
 
 `GOUDA_DATA_DIR` overrides the data folder (`~/Library/Application Support/Gouda`).
 
 ## Letting Claude use a browser
 
-Gouda's Claude sessions load your own MCP servers, from your user and project config, beside Gouda's. To let Claude open a worktree's dev server in a browser, add one once:
+Claude has a headless browser of Gouda's own, with no setup: its `browser_open`, `browser_snapshot`, `browser_click`, `browser_type`, `browser_screenshot` and `browser_console` tools drive the Google Chrome or Chromium already installed, or the browser path in Settings. Nothing is downloaded. Each session gets a private context, local addresses open freely, and any other site asks first.
+
+Gouda's Claude sessions also load your own MCP servers, from your user and project config, beside Gouda's. To use another browser server instead, add one once:
 
 ```sh
 claude mcp add --scope user playwright -- npx @playwright/mcp@latest

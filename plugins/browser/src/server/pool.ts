@@ -167,7 +167,7 @@ export class BrowserPool {
 
   async close(): Promise<void> {
     this.#closed = true
-    await Promise.allSettled([...this.#creating.values()])
+    await Promise.allSettled(this.#creating.values())
     await Promise.allSettled([...this.#entries.values()].map((entry) => this.#close(entry)))
     const browser = this.#browser
     this.#browser = null
