@@ -34,7 +34,7 @@ let closing = false
 const stop = () => {
   if (closing) return
   closing = true
-  void shutdown(service)
+  void shutdown(service, Number(process.env.GOUDA_SHUTDOWN_DEADLINE_MS) || undefined)
 }
 process.on('SIGTERM', stop)
 process.on('SIGINT', stop)

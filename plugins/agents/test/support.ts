@@ -39,12 +39,14 @@ export async function bootWithAgents(options: {
   /** Stands in for reading Claude's plan usage. */
   readUsage?: UsageReader
   usageTiming?: Partial<UsageTiming>
+  /** How long a stopping child's process group gets after SIGTERM before SIGKILL. */
+  killGraceMs?: number
 } = {}) {
   const agentState = options.agentState ?? (await mkdtemp(join(tmpdir(), 'gouda-fake-agent-')))
   const fake = { launch: () => ({ file: process.execPath, args: [FAKE_AGENT], env: { FAKE_AGENT_STATE: agentState, ...options.agentEnv } }) }
   const agents = agentsPlugin({ ...(options.launch ?? fake), listClaudeSessions: async () => options.claudeSessions ?? [], sections: options.sections, tools: options.tools, idleMs: options.idleMs, maxDrivers: options.maxDrivers, readUsage: options.readUsage && (() => options.readUsage!), usageTiming: options.usageTiming })
   const others = typeof options.plugins === 'function' ? options.plugins(agents) : (options.plugins ?? [])
-  const svc = await bootService({ dataDir: options.dataDir, keepAwake: options.keepAwake, plugins: [agents, ...others] })
+  const svc = await bootService({ dataDir: options.dataDir, keepAwake: options.keepAwake, killGraceMs: options.killGraceMs, plugins: [agents, ...others] })
   return { svc, agentState, agents }
 }
 

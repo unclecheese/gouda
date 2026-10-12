@@ -51,6 +51,8 @@
 // FAKE_AGENT_GRANDCHILD names a file the agent writes the pid of a child of its own to, a `sleep` standing in for
 // the claude CLI and its MCP servers, which ignores the agent's stdin closing.
 //
+// FAKE_AGENT_STUBBORN=1 makes the agent ignore its stdin closing and SIGTERM, staying up until SIGKILL.
+//
 // FAKE_AGENT_LATE_COST adds that much more to the running total in a usage update a moment after each such
 // turn's response, the way a background task Claude left running reports its cost once the turn has ended.
 import { spawn } from 'node:child_process'
@@ -453,6 +455,11 @@ if (process.env.FAKE_AGENT_GRANDCHILD) {
   const grandchild = spawn('sleep', ['600'], { stdio: 'ignore' })
   grandchild.unref()
   writeFileSync(process.env.FAKE_AGENT_GRANDCHILD, String(grandchild.pid))
+}
+
+if (process.env.FAKE_AGENT_STUBBORN === '1') {
+  process.on('SIGTERM', () => {})
+  setInterval(() => {}, 1_000)
 }
 
 const stream = acp.ndJsonStream(Writable.toWeb(process.stdout) as WritableStream<Uint8Array>, Readable.toWeb(process.stdin) as unknown as ReadableStream<Uint8Array>)

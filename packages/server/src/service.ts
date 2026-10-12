@@ -17,6 +17,7 @@ import { openDatabase, type Database } from './db.ts'
 import { HttpError, notFound } from './http.ts'
 import { KeepAwake, type KeepAwakeSpawn } from './keep-awake.ts'
 import { CHILDREN_FILE, ProcessRegistry } from './processes.ts'
+import { CLOSER_TIMEOUT_MS } from './shutdown.ts'
 import { SettingsStore } from './settings.ts'
 import { Git } from './git.ts'
 import { findIcon, iconDataUrl } from './project-icons.ts'
@@ -82,7 +83,6 @@ export type ServiceOptions = {
 }
 
 export const VERSION = '0.1.0'
-const CLOSER_TIMEOUT_MS = 10_000
 
 const tokensMatch = (a: string, b: string): boolean => {
   const left = Buffer.from(a)

@@ -15,6 +15,11 @@ const MAX_BACKOFF: Duration = Duration::from_secs(30);
 // A run that lasted this long resets the backoff, so one crash a day doesn't stretch to 30s.
 const HEALTHY_RUN: Duration = Duration::from_secs(60);
 const KILL_ESCALATION: Duration = Duration::from_secs(5);
+// How long the service's own shutdown may take before it SIGKILLs its children and exits, passed to it in
+// GOUDA_SHUTDOWN_DEADLINE_MS. Quitting waits a little longer than that before SIGKILLing the service's group, since the
+// children it stops on the way out (agents, terminals, dev servers) live in groups of their own that the kill misses.
+const SERVICE_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(15);
+const STOP_ESCALATION: Duration = SERVICE_SHUTDOWN_DEADLINE.saturating_add(Duration::from_secs(3));
 // Quick exits in a row before the supervisor gives up and asks the user to retry.
 const MAX_QUICK_FAILURES: u32 = 5;
 // The service's process group, kept in the data folder so a later launch can sweep a group an unclean exit left behind.
@@ -78,6 +83,11 @@ fn kill_group(pgid: i32, grace: Duration) {
     if unsafe { libc::kill(-pgid, libc::SIGTERM) } != 0 {
         return;
     }
+    escalate(pgid, grace);
+}
+
+/// SIGKILLs whatever is left of a signalled process group after `grace`.
+fn escalate(pgid: i32, grace: Duration) {
     let deadline = Instant::now() + grace;
     while Instant::now() < deadline {
         if unsafe { libc::kill(-pgid, 0) } != 0 {
@@ -156,7 +166,7 @@ impl<R: Runtime> Supervisor<R> {
         if let Some(mut child) = state.child.take() {
             let pgid = child.id() as i32;
             unsafe { libc::kill(-pgid, libc::SIGTERM) };
-            let deadline = Instant::now() + KILL_ESCALATION;
+            let deadline = Instant::now() + STOP_ESCALATION;
             while Instant::now() < deadline {
                 if let Ok(Some(_)) = child.try_wait() {
                     return;
@@ -228,13 +238,18 @@ impl<R: Runtime> Supervisor<R> {
                     return;
                 }
                 match state.child.take() {
-                    Some(mut child) => (Some(child.id() as i32), child.wait().ok()),
+                    Some(mut child) => {
+                        // Children that outlive the service, like `docker events`, would otherwise linger with ppid 1.
+                        // They're signalled before the leader is reaped, while it still holds the group's id.
+                        let pgid = child.id() as i32;
+                        unsafe { libc::kill(-pgid, libc::SIGTERM) };
+                        (Some(pgid), child.wait().ok())
+                    }
                     None => (None, None),
                 }
             };
-            // Children that outlive the service, like `docker events`, would otherwise linger with ppid 1.
             if let Some(pgid) = pgid {
-                kill_group(pgid, KILL_ESCALATION);
+                escalate(pgid, KILL_ESCALATION);
             }
             if let Some(failure) = refused {
                 self.give_up(failure);
@@ -276,6 +291,7 @@ impl<R: Runtime> Supervisor<R> {
             .arg(&config.entry)
             .env("GOUDA_DATA_DIR", &config.data_dir)
             .env("GOUDA_DATA_KEY", &config.data_key)
+            .env("GOUDA_SHUTDOWN_DEADLINE_MS", SERVICE_SHUTDOWN_DEADLINE.as_millis().to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -379,6 +395,37 @@ exit 1
         }
         assert!(respawned, "the service was never restarted");
         assert_eq!(std::fs::read_to_string(dir.join("verdict")).unwrap().trim(), "gone");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stopping_waits_out_the_service_shutdown_deadline_it_was_given_before_killing_it() {
+        let dir = scratch_dir("stop");
+        // Takes longer than a short escalation to shut down, as a service stopping live agents can.
+        let node = script(
+            &dir,
+            r#"[ "$1" = "-v" ] && { echo v24.0.0; exit 0; }
+dir=$(dirname "$0")
+echo "$GOUDA_SHUTDOWN_DEADLINE_MS" > "$dir/deadline"
+trap 'sleep 6; echo clean > "$dir/verdict"; exit 0' TERM
+echo 'GOUDA_SERVICE_READY {"port":1,"token":"t"}'
+while :; do sleep 0.1; done
+"#,
+        );
+        let app = tauri::test::mock_app();
+        let config = ServiceConfig {
+            preferred_node: Some(node),
+            watch: false,
+            entry: dir.join("main.ts"),
+            data_dir: dir.clone(),
+            data_key: "key".into(),
+        };
+        let supervisor = Supervisor::start(app.handle().clone(), config);
+        let ready = until(Duration::from_secs(10), || matches!(supervisor.endpoint(), Ok(Some(_))));
+        supervisor.stop();
+        assert!(ready, "the service never handed over its endpoint");
+        assert_eq!(std::fs::read_to_string(dir.join("deadline")).unwrap().trim(), SERVICE_SHUTDOWN_DEADLINE.as_millis().to_string());
+        assert_eq!(std::fs::read_to_string(dir.join("verdict")).map(|v| v.trim().to_string()).ok(), Some("clean".to_string()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
