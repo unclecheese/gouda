@@ -4,6 +4,7 @@ import { cancelledOutcome, type StepKindContribution, type StepValidator } from 
 import { scrubbedEnv } from '@gouda/server/child-env.ts'
 import type { EventBus } from '@gouda/server/events.ts'
 import { runShell } from '@gouda/server/exec.ts'
+import type { ProcessRegistry } from '@gouda/server/processes.ts'
 import type { WorktreeStore } from '@gouda/server/worktrees.ts'
 import type { DevServerStatus } from '../contract.ts'
 import type { DevServers } from './dev-servers.ts'
@@ -55,7 +56,7 @@ const COMMAND_OUTPUT_SCHEMA = {
   required: ['exitCode', 'passed', 'stdout', 'stderr', 'truncated'],
 }
 
-export type CommandStepServices = { worktrees: WorktreeStore; env: NodeJS.ProcessEnv }
+export type CommandStepServices = { worktrees: WorktreeStore; env: NodeJS.ProcessEnv; processes: ProcessRegistry }
 
 /** `terminal:command`: one shell command in the worktree, streamed and captured. `services` is null until the plugin inits. */
 export function commandStep(services: () => CommandStepServices | null): StepKindContribution {
@@ -97,6 +98,7 @@ export function commandStep(services: () => CommandStepServices | null): StepKin
         env: { ...scrubbedEnv(ready.env), ...extra },
         timeoutMs,
         signal: ctx.signal,
+        processes: ready.processes,
         onStdout: (text) => ctx.emit({ at: Date.now(), event: { type: 'stdout', text } }),
         onStderr: (text) => ctx.emit({ at: Date.now(), event: { type: 'stderr', text } }),
       })

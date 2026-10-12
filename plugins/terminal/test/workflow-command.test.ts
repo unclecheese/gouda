@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
@@ -12,20 +12,32 @@ import { terminalPlugin } from '../src/server/plugin.ts'
 
 const running: TestService[] = []
 const homes: string[] = []
+const groups: number[] = []
 afterEach(async () => {
   await Promise.all(running.splice(0).map((svc) => svc.close()))
   for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true })
+  for (const pgid of groups.splice(0)) signalGroup(pgid, 'SIGKILL')
 })
 
-async function boot(env: Record<string, string> = {}) {
-  const home = mkdtempSync(join(tmpdir(), 'gouda-home-'))
-  homes.push(home)
+const signalGroup = (pgid: number, signal: NodeJS.Signals | 0): boolean => {
+  try {
+    process.kill(-pgid, signal)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function boot(env: Record<string, string> = {}, options: { dataDir?: string; home?: string; worktree?: Worktree } = {}) {
+  const home = options.home ?? mkdtempSync(join(tmpdir(), 'gouda-home-'))
+  if (!options.home) homes.push(home)
   const workflows = workflowsPlugin({ home })
-  const svc = await bootService({ plugins: [terminalPlugin({ workflows }), workflows], env: { ...process.env, SHELL: '/bin/sh', ...env } })
+  const svc = await bootService({ dataDir: options.dataDir, killGraceMs: 200, plugins: [terminalPlugin({ workflows }), workflows], env: { ...process.env, SHELL: '/bin/sh', ...env } })
   running.push(svc)
+  if (options.worktree) return { svc, worktree: options.worktree, home }
   const project = await addProject(svc, await initRepo())
   const worktree = ((await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[])[0]!
-  return { svc, worktree }
+  return { svc, worktree, home }
 }
 
 const workflow = (worktree: Worktree, file: string, steps: Array<{ id: string; with: string }>, header = '') => {
@@ -170,6 +182,32 @@ test('a command that outlives its timeout fails the step', async () => {
   const detail = await run(svc, worktree, id)
   expect(detail.status).toBe('failed')
   expect(detail.steps[0]!.error).toBe('The command did not finish within 1000ms.')
+})
+
+test('a command that ignores SIGTERM is gone once the service closes, and runs once more when it starts again', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'gouda-restart-'))
+  homes.push(dataDir)
+  const first = await boot({}, { dataDir })
+  const pidFile = join(dataDir, 'pids')
+  const leaders = () => (existsSync(pidFile) ? readFileSync(pidFile, 'utf8').split('\n').filter(Boolean).map(Number) : [])
+  const id = workflow(first.worktree, 'stubborn', [{ id: 'hold', with: `command = "echo $$ >> ${pidFile}; trap '' TERM; sleep 600"` }])
+  expect((await first.svc.post(`/v1/worktrees/${first.worktree.id}/workflow-runs`, { workflowId: id })).status).toBe(201)
+  const [leader] = await waitFor(async () => leaders().length === 1 && leaders())
+  groups.push(leader!)
+
+  running.splice(running.indexOf(first.svc), 1)
+  await first.svc.close()
+  expect(signalGroup(leader!, 0)).toBe(false)
+
+  const second = await boot({}, { dataDir, home: first.home, worktree: first.worktree })
+  const [, again] = await waitFor(async () => leaders().length === 2 && leaders())
+  groups.push(again!)
+  expect(signalGroup(again!, 0)).toBe(true)
+  await new Promise((resolve) => setTimeout(resolve, 500))
+  expect(leaders()).toHaveLength(2)
+  await second.svc.close()
+  running.splice(running.indexOf(second.svc), 1)
+  expect(signalGroup(again!, 0)).toBe(false)
 })
 
 test('stdout and stderr stream as step events while the command runs', async () => {
