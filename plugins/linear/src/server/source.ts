@@ -1,7 +1,7 @@
 import { HttpError } from '@gouda/server/http.ts'
 import type { SourceProvider } from '@gouda/plugin-sources/server/provider.ts'
 import { linearQuery } from './client.ts'
-import { compareIssues, issueItem, issuesFilter, ISSUES_QUERY, scopesOf, SCOPES_QUERY, type IssuesData, type ScopesData } from './issues.ts'
+import { compareIssues, issueItem, issuesFilter, ISSUES_QUERY, myIssuesFilter, scopesOf, SCOPES_QUERY, type IssuesData, type ScopesData } from './issues.ts'
 
 const VIEWER_QUERY = 'query Viewer { viewer { name organization { name } } }'
 
@@ -29,6 +29,10 @@ export function linearSource(options: LinearSourceOptions = {}): SourceProvider 
     },
     async list(conn, scopes, query) {
       const { issues } = await linearQuery<IssuesData>(apiBase, conn.secret, ISSUES_QUERY, { filter: issuesFilter(scopes, query) })
+      return issues.nodes.map((node) => issueItem(conn.id, node))
+    },
+    async mine(conn, scopes) {
+      const { issues } = await linearQuery<IssuesData>(apiBase, conn.secret, ISSUES_QUERY, { filter: myIssuesFilter(scopes) })
       return issues.nodes.map((node) => issueItem(conn.id, node))
     },
     compare: compareIssues,

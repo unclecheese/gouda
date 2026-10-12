@@ -85,9 +85,13 @@ export function sourcesPlugin(options: SourcesPluginOptions): ServerPlugin {
        * Every mapped connection's items, ordered together. One that fails is reported beside the others' items;
        * when all fail, the failure is the answer, so it never looks like an empty list.
        */
-      const listItems = async (projectId: string, provider: SourceProvider, query: string | undefined): Promise<SourceItemList> => {
+      const listItems = async (
+        projectId: string,
+        provider: SourceProvider,
+        read: (conn: OpenConnection, scopes: string[]) => Promise<SourceItem[]>,
+      ): Promise<SourceItemList> => {
         const scoped = [...mapping.scopesFor(projectId, provider.id)]
-        const settled = await Promise.allSettled(scoped.map(([id, scopes]) => use(id, (conn) => provider.list(conn, scopes, query))))
+        const settled = await Promise.allSettled(scoped.map(([id, scopes]) => use(id, (conn) => read(conn, scopes))))
         const items: SourceItem[] = []
         const failed: Array<{ connectionId: string; error: HttpError }> = []
         settled.forEach((result, i) => {
@@ -154,7 +158,15 @@ export function sourcesPlugin(options: SourcesPluginOptions): ServerPlugin {
       app.get('/v1/projects/:id/sources/:provider/items', async (c) => {
         const projectId = ctx.projects.get(c.req.param('id')).id
         const query = c.req.query('q')?.trim() || undefined
-        return c.json(await listItems(projectId, providerOf(c.req.param('provider')), query))
+        const provider = providerOf(c.req.param('provider'))
+        return c.json(await listItems(projectId, provider, (conn, scopes) => provider.list(conn, scopes, query)))
+      })
+      app.get('/v1/projects/:id/sources/:provider/mine', async (c) => {
+        const projectId = ctx.projects.get(c.req.param('id')).id
+        const provider = providerOf(c.req.param('provider'))
+        const mine = provider.mine?.bind(provider)
+        if (!mine) throw badRequest('no_mine', `${provider.label} doesn't assign items to people.`)
+        return c.json(await listItems(projectId, provider, mine))
       })
     },
   }
