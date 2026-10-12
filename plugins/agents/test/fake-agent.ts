@@ -18,6 +18,7 @@
 //   nojson           replies without a json block, and still has none when told to carry on
 //   slowjson <value> replies without a json block, then gives <value> in one when told to carry on
 //   refuse           declines the request
+//   screenshot <b64> another MCP server's tool, as Playwright's screenshot is, completes with the PNG <b64> as an image
 //   costs <n>        reports the session's running cost <n> times in the turn, a cent and a thousand tokens of context more each time
 //   mcp:<tool> <json> calls <tool> on the session's `gouda` MCP server with <json> as its input, as a real MCP
 //                    client over HTTP with the token it was given, naming the call's id as Claude Code does, and
@@ -178,6 +179,15 @@ class FakeAgent implements acp.Agent {
         return { stopReason: 'end_turn' }
       }
       switch (command) {
+        case 'screenshot': {
+          const toolCallId = 'shot-1'
+          await this.#update(sessionId, { sessionUpdate: 'tool_call', toolCallId, title: 'mcp__playwright__browser_take_screenshot', kind: 'other', status: 'pending', rawInput: {} })
+          await this.#update(sessionId, {
+            sessionUpdate: 'tool_call_update', toolCallId, status: 'completed',
+            content: [{ type: 'content', content: { type: 'text', text: 'Took the screenshot.' } }, { type: 'content', content: { type: 'image', data: value, mimeType: 'image/png' } }],
+          })
+          break
+        }
         case 'echo': {
           const mid = Math.ceil(value.length / 2)
           await this.#say(sessionId, value.slice(0, mid), 'm1')

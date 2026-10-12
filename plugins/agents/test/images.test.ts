@@ -7,7 +7,7 @@ import type { Project } from '@gouda/protocol/domain.ts'
 import type { TestService } from '@gouda/server/testkit'
 import { createWorktree } from '@gouda/server/test/helpers.ts'
 import { agentTool, WithImages } from '../src/server/tools.ts'
-import { bootWithAgents, callTool, newSession, primaryWorktree, transcript } from './support.ts'
+import { bootWithAgents, callTool, newSession, primaryWorktree, transcript, turn } from './support.ts'
 
 let svc: TestService | undefined
 afterEach(async () => {
@@ -138,4 +138,15 @@ test('archiving a worktree deletes the images only it showed', async () => {
 
   expect((await image(svc, sha(png(1)))).status).toBe(404)
   expect((await image(svc, sha(PNG))).status).toBe(200)
+})
+
+test('an image from another MCP server’s tool reaches its transcript row, and the route serves its bytes', async () => {
+  const { svc, worktree } = await boot()
+  const session = await newSession(svc, worktree)
+
+  const events = await turn(svc, session.id, `screenshot ${PNG.toString('base64')}`)
+
+  const call = events.flatMap((e) => (e.type === 'tool' ? [e.tool] : [])).at(-1)
+  expect(call).toMatchObject({ status: 'completed', images: [{ id: sha(PNG), mimeType: 'image/png' }] })
+  expect(Buffer.from(await (await image(svc, sha(PNG))).arrayBuffer())).toEqual(PNG)
 })
