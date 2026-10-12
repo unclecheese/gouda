@@ -15,6 +15,7 @@
     "@codemirror/language-data": "catalog:",
     "@codemirror/state": "catalog:",
     "@codemirror/view": "catalog:",
+    "@gouda/core": "workspace:*",
     "@gouda/protocol": "workspace:*",
     "@lezer/highlight": "catalog:",
     "codemirror": "catalog:",

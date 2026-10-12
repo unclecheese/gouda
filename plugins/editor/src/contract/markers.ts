@@ -1,5 +1,5 @@
-/** What a gutter marker says about a line. */
-export type LineMarkerKind = 'pull-request' | 'uncommitted'
+/** What a gutter marker says about a line. The Editor marks `conflict` lines from the text itself; the server never does. */
+export type LineMarkerKind = 'conflict' | 'pull-request' | 'uncommitted'
 
 /** Inclusive, 1-based line numbers in the file as it is on disk. */
 export type LineRange = { from: number; to: number }
