@@ -41,8 +41,11 @@ export type SourceItem<Summary = unknown> = {
   summary: Summary
 }
 
-/** What names one item: identifiers repeat across workspaces, so the connection is part of it. */
+/** Which item is meant, across every source and workspace. */
 export type SourceItemKey = { provider: string; connectionId: string; identifier: string }
+
+export const sameItem = (a: SourceItemKey | null | undefined, b: SourceItemKey): boolean =>
+  !!a && a.provider === b.provider && a.connectionId === b.connectionId && a.identifier === b.identifier
 
 /** One item read in full, in the provider's own shape, beside its summary. */
 export type SourceDetail<Detail = unknown, Summary = unknown> = SourceItem<Summary> & { detail: Detail }

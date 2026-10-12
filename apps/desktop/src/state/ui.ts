@@ -3,7 +3,7 @@ import type { SourceItemKey } from '@gouda/plugin-sources/contract.ts'
 
 export type ToolId = 'agent' | 'pr' | 'changes' | 'notes' | 'context' | 'editor' | 'database' | 'api' | 'terminal' | 'docker' | 'workflows' | 'dev-server'
 export type SectionId = 'github' | 'issues' | 'docker' | 'workflows' | 'archive'
-export type SidebarMode = 'mine' | 'reviews'
+export type SidebarMode = 'mine' | 'reviews' | 'issues'
 
 export type UiState = {
   projectId: string | null
