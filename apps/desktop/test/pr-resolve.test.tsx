@@ -8,7 +8,7 @@ beforeEach(() => localStorage.clear())
 afterEach(cleanup)
 
 const CHANGES = '/v1/worktrees/feature/changes'
-const clean: GitStatus = { branch: 'feature', head: 'c0ffee1', dirty: false, modified: 0, untracked: 0, ahead: 2, behind: 0, upstream: 'origin/feature', operation: null, conflicted: 0 }
+const clean: GitStatus = { branch: 'feature', head: 'c0ffee1', dirty: false, modified: 0, untracked: 0, ahead: 2, behind: 0, upstream: 'origin/feature', remote: 'origin', operation: null, conflicted: 0 }
 const merging: GitStatus = { ...clean, operation: 'merge', conflicted: 1, modified: 1, dirty: true }
 
 const conflicting = (baseRef = 'main') => ({

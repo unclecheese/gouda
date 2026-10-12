@@ -10,7 +10,7 @@ beforeEach(() => globalThis.localStorage?.clear?.())
 afterEach(cleanup)
 
 const NEW = '/v1/worktrees/w1/pull-request/new'
-const status: GitStatus = { branch: 'feature/widget-list', head: 'c0ffee1', dirty: false, modified: 0, untracked: 0, ahead: 0, behind: 0, upstream: null, operation: null, conflicted: 0 }
+const status: GitStatus = { branch: 'feature/widget-list', head: 'c0ffee1', dirty: false, modified: 0, untracked: 0, ahead: 0, behind: 0, upstream: null, remote: 'origin', operation: null, conflicted: 0 }
 const commit = (subject: string, body = '') => ({ sha: subject, subject, body })
 const candidate = (extra: Partial<PullCandidate> = {}): PullCandidate =>
   ({ head: 'feature/widget-list', base: 'main', needsPush: true, commits: [commit('Add the widget list', 'It was missing.')], ...extra })

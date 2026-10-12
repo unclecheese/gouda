@@ -13,7 +13,7 @@ afterEach(cleanup)
 
 const base = '/v1/worktrees/w1/changes'
 
-const clean: GitStatus = { branch: 'feature', head: 'c0ffee1', dirty: false, modified: 0, untracked: 0, ahead: 0, behind: 0, upstream: 'origin/feature', operation: null, conflicted: 0 }
+const clean: GitStatus = { branch: 'feature', head: 'c0ffee1', dirty: false, modified: 0, untracked: 0, ahead: 0, behind: 0, upstream: 'origin/feature', remote: 'origin', operation: null, conflicted: 0 }
 const rebasing: Partial<GitStatus> = { operation: 'rebase', conflicted: 1, modified: 1, dirty: true }
 const conflictedFile = { path: 'src/a.txt', staged: null, unstaged: 'conflicted', additions: 0, deletions: 0 }
 
@@ -46,11 +46,13 @@ test('the menu offers every remote action, with the git each runs', async () => 
   const items = await menuItems()
   expect(items.map((i) => [i.textContent, i.title, i.disabled])).toEqual([
     ['Fetch', 'git fetch origin', false],
+    ['Fetch all remotes', 'git fetch --all --prune', false],
     ['Pull', 'git fetch origin && git merge --ff-only origin/feature', false],
     ['Pull with rebase', 'git fetch origin && git rebase origin/feature', false],
     ['Rebase on main', 'git fetch origin && git rebase origin/main', false],
     ['Merge main into this branch', 'git fetch origin && git merge --no-edit origin/main', false],
     ['Push', 'git push --set-upstream origin HEAD:feature', false],
+    ['Push to…', 'git push --set-upstream <remote> HEAD:feature && git config branch.feature.pushRemote <remote>', false],
     ['Force push', 'git push --force-with-lease --set-upstream origin HEAD:feature', false],
   ])
   expect(screen.getByRole('menu').querySelector('.g-menu-separator')).toBeTruthy()

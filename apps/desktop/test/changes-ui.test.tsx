@@ -13,7 +13,7 @@ afterEach(cleanup)
 
 const base = '/v1/worktrees/w1/changes'
 
-const clean: GitStatus = { branch: 'feature', head: 'c0ffee1', dirty: false, modified: 0, untracked: 0, ahead: 0, behind: 0, upstream: 'origin/feature', operation: null, conflicted: 0 }
+const clean: GitStatus = { branch: 'feature', head: 'c0ffee1', dirty: false, modified: 0, untracked: 0, ahead: 0, behind: 0, upstream: 'origin/feature', remote: 'origin', operation: null, conflicted: 0 }
 
 function setup(files: unknown[], git?: Partial<GitStatus>, routes: Record<string, unknown> = {}) {
   const fake = fakeApi({
@@ -116,7 +116,7 @@ test('the menu offers fetch, pull and push, with what each runs, and can pull', 
     ['Pull', 'git fetch origin && git merge --ff-only origin/feature', false],
     ['Push', 'origin has every commit on this branch.', true],
   ])
-  fireEvent.click(items[1]!)
+  fireEvent.click(items.find((item) => item.textContent === 'Pull')!)
   await waitFor(() => expect(onPulled).toHaveBeenCalled())
   expect(calls).toContainEqual({ method: 'POST', path: `${base}/pull`, body: undefined })
 })

@@ -51,7 +51,7 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
       const rootOf = (id: string) => ctx.worktrees.get(id).path
       const refresh = (id: string) => void ctx.gitStatus.refresh(ctx.worktrees.get(id))
       const pathsOf = async (req: { json(): Promise<unknown> }) => ((await req.json()) as { paths?: unknown }).paths as string[]
-      const flags = async (req: { json(): Promise<unknown> }) => ((await req.json().catch(() => null)) ?? {}) as { force?: unknown; rebase?: unknown; base?: unknown }
+      const flags = async (req: { json(): Promise<unknown> }) => ((await req.json().catch(() => null)) ?? {}) as { force?: unknown; rebase?: unknown; base?: unknown; remote?: unknown; all?: unknown }
       const forced = async (req: { json(): Promise<unknown> }) => (await flags(req)).force === true
       // Published even when the counts read the same, so the editor reloads files the operation rewrote.
       const changed = async (worktree: Worktree) => (await ctx.gitStatus.refresh(worktree, { force: true })) ?? (await ctx.gitStatus.status(worktree.id))
@@ -111,14 +111,20 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
         refresh(id)
         return c.json({ sha })
       })
+      // Push to… names the remote, which then stays the branch's push remote.
       app.post('/v1/worktrees/:id/changes/push', async (c) => {
         const worktree = ctx.worktrees.get(c.req.param('id'))
-        await pushWorktree(ctx, worktree, { force: await forced(c.req) })
+        const body = await flags(c.req)
+        const remote = body.remote == null ? undefined : String(body.remote)
+        if (remote != null && !(await ctx.git.remotes(worktree.path)).some((r) => r.name === remote)) throw badRequest('bad_remote', `There's no remote called ${remote}.`)
+        await pushWorktree(ctx, worktree, { force: body.force === true, remote })
         return c.json({ status: await ctx.gitStatus.status(worktree.id) })
       })
+      // The push remote and the base remote, or with `all`, every remote.
       app.post('/v1/worktrees/:id/changes/fetch', async (c) => {
         const worktree = operable(ctx, c.req.param('id'))
-        await failing(git.fetch(worktree.path))
+        if ((await flags(c.req)).all === true) await failing(git.fetchAll(worktree.path))
+        else await failing(git.fetch(worktree.path, [await ctx.git.pushRemote(worktree.path), ctx.projects.get(worktree.projectId).baseRemote]))
         return c.json({ status: await ctx.gitStatus.status(worktree.id) })
       })
       app.post('/v1/worktrees/:id/changes/pull', async (c) => {
@@ -126,7 +132,7 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
         const body = await flags(c.req)
         return locks.hold(worktree.id, async () => {
           refuseBusy(worktree, busy, body.force === true)
-          await failing(git.pull(worktree.path, body.rebase === true))
+          await failing(git.pull(worktree.path, { remote: await ctx.git.pushRemote(worktree.path), rebase: body.rebase === true }))
           return c.json({ status: await changed(worktree) })
         })
       })
