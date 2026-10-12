@@ -1,10 +1,9 @@
 import { branchFromName } from '@gouda/core/command/branch-name.ts'
 import { truncateBytes } from '@gouda/plugin-agents/server/context.ts'
-import { HttpError } from '@gouda/server/http.ts'
 import type { SourceDetail, SourceItem } from '@gouda/plugin-sources/contract.ts'
 import type { SourceProvider } from '@gouda/plugin-sources/server/provider.ts'
 import type { RollbarItemDetail, RollbarItemSummary, RollbarOccurrence } from '../contract.ts'
-import { rollbarGet } from './client.ts'
+import { rollbarGet, unavailable } from './client.ts'
 import { itemDetail, itemSummary, itemUrl, occurrenceOf, type RollbarRaw } from './normalize.ts'
 
 /** Rollbar's detail stays this fresh before it's read again. */
@@ -29,8 +28,6 @@ type Project = { id: number | string; name?: string }
 export type RollbarSourceOptions = {
   apiBase?: string
 }
-
-const unavailable = () => new HttpError(502, 'rollbar_unavailable', "Rollbar didn't answer. Try again soon.")
 
 export const identifierOf = (counter: number) => `#${counter}`
 
