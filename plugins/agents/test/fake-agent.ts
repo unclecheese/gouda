@@ -42,7 +42,7 @@
 // history, the way Claude Code replays a resumed session.
 //
 // Each new or loaded session's `_meta` and `mcpServers` are appended to starts.jsonl in FAKE_AGENT_STATE,
-// and each prompt's text to prompts.jsonl.
+// its id and the agent's pid to processes.jsonl, and each prompt's text to prompts.jsonl.
 //
 // FAKE_AGENT_USAGE, as JSON `{input, output, cachedRead?, cachedWrite?, cost}`, is what each turn that ends
 // spends. The tokens come back with the turn, and the cost as a usage update holding the session's running
@@ -62,6 +62,8 @@ const load = (): Record<string, number> => (statePath && existsSync(statePath) ?
 const save = (sessions: Record<string, number>) => statePath && writeFileSync(statePath, JSON.stringify(sessions))
 const recordStart = (method: 'new' | 'load', params: acp.NewSessionRequest | acp.LoadSessionRequest) =>
   stateDir && appendFileSync(join(stateDir, 'starts.jsonl'), `${JSON.stringify({ method, meta: params._meta ?? null, mcpServers: params.mcpServers })}\n`)
+const recordProcess = (sessionId: string) =>
+  stateDir && appendFileSync(join(stateDir, 'processes.jsonl'), `${JSON.stringify({ sessionId, pid: process.pid })}\n`)
 const recordPrompt = (sessionId: string, text: string) =>
   stateDir && appendFileSync(join(stateDir, 'prompts.jsonl'), `${JSON.stringify({ sessionId, text })}\n`)
 const recordMode = (sessionId: string, modeId: string) =>
@@ -114,6 +116,7 @@ class FakeAgent implements acp.Agent {
   async newSession(params: acp.NewSessionRequest): Promise<acp.NewSessionResponse> {
     recordStart('new', params)
     const sessionId = `fake-${Math.random().toString(16).slice(2)}`
+    recordProcess(sessionId)
     this.#mcpServers.set(sessionId, params.mcpServers)
     this.#allow(sessionId, params)
     this.#sessions[sessionId] = 0
@@ -126,6 +129,7 @@ class FakeAgent implements acp.Agent {
   async loadSession(params: acp.LoadSessionRequest): Promise<acp.LoadSessionResponse> {
     const { sessionId } = params
     recordStart('load', params)
+    recordProcess(sessionId)
     this.#mcpServers.set(sessionId, params.mcpServers)
     this.#allow(sessionId, params)
     if (sessionId.startsWith('ext-')) {

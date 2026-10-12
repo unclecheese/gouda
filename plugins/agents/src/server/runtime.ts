@@ -17,6 +17,10 @@ import type { NewSession, SessionStore } from './store.ts'
 type Live = {
   driver: DriverSession | null
   starting: Promise<DriverSession> | null
+  /** The driver stopped for sitting idle, until it has exited. The next driver waits for it. */
+  releasing: Promise<void> | null
+  /** Stops the driver once the session has sat idle long enough. */
+  idle: NodeJS.Timeout | null
   turn: boolean
   /** The turn under way, settling with what it spent once it has ended. */
   ending: Promise<Usage> | null
@@ -66,6 +70,10 @@ export type RuntimeDeps = {
   askTool?(title: string, rawInput: unknown, caller: AgentToolCaller): AgentToolAsk | null
   /** Keeps an image a tool call in the worktree showed, out of the transcript. */
   saveImage?(worktreeId: string, image: ImageBlock): AgentToolImage | null
+  /** How long a session sits idle before its driver stops. */
+  idleMs?: number
+  /** How many drivers run at once before the least recently used idle one stops. */
+  maxDrivers?: number
 }
 
 const REFUSED = "Claude declined this request. Rephrase the step's prompt."
@@ -76,6 +84,8 @@ const CLAIMED = 'Another caller is already waiting on a turn in that session.'
 const STOPPED = 'The session stopped before Claude started.'
 /** How often, at most, a session is republished for what it spends alone. */
 const USAGE_INTERVAL_MS = 1000
+export const IDLE_MS = 15 * 60_000
+export const MAX_DRIVERS = 6
 
 const ended = (sessionId: string, status: TurnStatus, fields: Partial<Omit<TurnResult, 'status' | 'sessionId'>> = {}): TurnResult =>
   ({ status, text: '', structured: null, sessionId, usage: NO_USAGE, ...fields })
@@ -258,6 +268,7 @@ export class AgentRuntime {
     live.spent = NO_USAGE
     live.late = late ?? null
     live.completed = null
+    this.#touch(sessionId, live)
     this.#write(sessionId, { type: 'user_message', text })
     this.#recompute(sessionId)
     live.ending = this.#runTurn(sessionId, text)
@@ -391,7 +402,7 @@ export class AgentRuntime {
   #liveFor(sessionId: string): Live {
     let live = this.#live.get(sessionId)
     if (!live) {
-      live = { driver: null, access: null, stopped: false, starting: null, turn: false, ending: null, spent: NO_USAGE, late: null, completed: null, cancelled: false, pending: new Map(), asks: new Map(), queue: [], error: false, message: null, tools: new Map(), changes: new Map(), planSeq: null }
+      live = { driver: null, access: null, stopped: false, starting: null, releasing: null, idle: null, turn: false, ending: null, spent: NO_USAGE, late: null, completed: null, cancelled: false, pending: new Map(), asks: new Map(), queue: [], error: false, message: null, tools: new Map(), changes: new Map(), planSeq: null }
       this.#live.set(sessionId, live)
     }
     return live
@@ -417,7 +428,10 @@ export class AgentRuntime {
       if (live.error) live.queue = []
       const next = this.#live.get(sessionId) === live ? live.queue.shift() : undefined
       if (next != null) this.#deliver(sessionId, next)
-      else this.#recompute(sessionId)
+      else {
+        this.#recompute(sessionId)
+        this.#idleLater(sessionId, live)
+      }
     }
     return live.spent
   }
@@ -487,6 +501,7 @@ export class AgentRuntime {
     if (live.starting) return live.starting
     const session = this.#session(sessionId)
     live.starting = (async () => {
+      await live.releasing
       const launch = this.#deps.launch()
       // A workflow's turns carry the worktree's context themselves, so its sessions don't repeat it here.
       const systemPrompt = session.origin ? null : await this.#deps.contextFor(session.worktreeId)
@@ -533,6 +548,8 @@ export class AgentRuntime {
         this.#deps.store.setCostSeen(sessionId, 0)
         this.#publishSession(this.#deps.store.update(sessionId, { acpSessionId: driver.acpSessionId }))
       }
+      this.#idleLater(sessionId, live)
+      this.#trim(sessionId)
       return driver
     })()
     live.starting
@@ -549,7 +566,9 @@ export class AgentRuntime {
     const live = this.#live.get(sessionId)
     if (!live) return
     live.stopped = true
+    if (live.idle) clearTimeout(live.idle)
     const driver = live.driver ?? (await live.starting?.catch(() => null))
+    await live.releasing
     live.driver = null
     this.#withdraw(sessionId, live)
     live.pending.clear()
@@ -558,6 +577,58 @@ export class AgentRuntime {
     await driver?.stop()
     this.#revoke(live)
     this.#live.delete(sessionId)
+  }
+
+  /** Marks a session as just used: last to stop at the cap, and its idle stop put off until its turn ends. */
+  #touch(sessionId: string, live: Live): void {
+    if (live.idle) clearTimeout(live.idle)
+    live.idle = null
+    this.#live.delete(sessionId)
+    this.#live.set(sessionId, live)
+  }
+
+  /** Nothing the driver is doing or waiting on: no turn, no prompt queued and no request or card open. */
+  #idle(live: Live): boolean {
+    return live.driver != null && !live.stopped && !live.turn && !live.queue.length && !live.pending.size && !live.asks.size
+  }
+
+  #idleLater(sessionId: string, live: Live): void {
+    if (live.idle) clearTimeout(live.idle)
+    live.idle = null
+    if (!this.#idle(live)) return
+    live.idle = setTimeout(() => void this.#release(sessionId, live), this.#deps.idleMs ?? IDLE_MS)
+    live.idle.unref()
+  }
+
+  /** Stops the least recently used idle drivers, other than the session's just started, while more than the cap run. */
+  #trim(started: string): void {
+    const running = [...this.#live].filter(([, live]) => live.driver)
+    let over = running.length - (this.#deps.maxDrivers ?? MAX_DRIVERS)
+    for (const [sessionId, live] of running) {
+      if (over <= 0) return
+      if (sessionId === started || !this.#idle(live)) continue
+      over--
+      void this.#release(sessionId, live)
+    }
+  }
+
+  /**
+   * Stops an idle session's driver and leaves the session as it was, so the next turn resumes it through
+   * its ACP session id as it would after a restart.
+   */
+  async #release(sessionId: string, live: Live): Promise<void> {
+    const driver = live.driver
+    if (!driver || this.#live.get(sessionId) !== live || !this.#idle(live)) return
+    if (live.idle) clearTimeout(live.idle)
+    live.idle = null
+    live.driver = null
+    live.releasing = (async () => {
+      await driver.stop()
+      this.#revoke(live)
+    })().finally(() => {
+      live.releasing = null
+    })
+    await live.releasing
   }
 
   #revoke(live: Live): void {

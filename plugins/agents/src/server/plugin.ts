@@ -22,6 +22,10 @@ export type AgentsPluginOptions = {
   sections?: ContextSection[]
   /** Gouda's tools for Claude, from other plugins' `agentTools`. */
   tools?: AgentTool[]
+  /** How long a session sits idle before its Claude stops, for tests. */
+  idleMs?: number
+  /** How many sessions' Claudes run at once before the least recently used idle one stops, for tests. */
+  maxDrivers?: number
 }
 
 export type AgentsPlugin = ServerPlugin & {
@@ -74,6 +78,8 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
         labelTool: (call) => tools.label(call),
         askTool: (title, rawInput, caller) => tools.ask(title, rawInput, caller),
         saveImage: (worktreeId, image) => attachments.save(worktreeId, image),
+        idleMs: options.idleMs,
+        maxDrivers: options.maxDrivers,
       })
       started = runtime
       // A workflow step's session goes unlisted: its run is listed instead.
