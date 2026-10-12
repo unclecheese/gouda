@@ -41,6 +41,12 @@ export type SourceItem<Summary = unknown> = {
   summary: Summary
 }
 
+/** Which item is meant, across every source and workspace. */
+export type SourceItemRef = Pick<SourceItem, 'provider' | 'connectionId' | 'identifier'>
+
+export const sameItem = (a: SourceItemRef | null | undefined, b: SourceItemRef): boolean =>
+  !!a && a.provider === b.provider && a.connectionId === b.connectionId && a.identifier === b.identifier
+
 /** One item read in full, in the provider's own shape. */
 export type SourceDetail<Detail = unknown> = Omit<SourceItem, 'summary'> & { detail: Detail }
 
