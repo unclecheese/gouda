@@ -113,9 +113,7 @@ export function issueItem(connectionId: string, node: IssueNode): SourceItem<Lin
 }
 
 /** Urgent to low, then no priority, then the most recently updated first. */
-export function compareIssues(a: SourceItem, b: SourceItem): number {
-  const left = a.summary as LinearIssueSummary
-  const right = b.summary as LinearIssueSummary
+export function compareIssues({ summary: left }: SourceItem<LinearIssueSummary>, { summary: right }: SourceItem<LinearIssueSummary>): number {
   const rank = (priority: number) => (priority === 0 ? 5 : priority)
   return rank(left.priority) - rank(right.priority) || right.updatedAt - left.updatedAt
 }

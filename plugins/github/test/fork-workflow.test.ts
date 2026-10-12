@@ -7,6 +7,8 @@ import { afterEach, expect, test } from 'vitest'
 import type { PullRequest, Worktree } from '@gouda/protocol/domain.ts'
 import { addProject, createWorktree, waitFor } from '@gouda/server/test/helpers.ts'
 import { git, initRepo } from '@gouda/server/test/repos.ts'
+import { changesPlugin } from '@gouda/plugin-changes/server/plugin.ts'
+import type { PullListPage } from '../src/contract.ts'
 import { bootGitHub } from './support.ts'
 
 let env: Awaited<ReturnType<typeof bootGitHub>> | undefined
@@ -29,7 +31,7 @@ function bare(): string {
  * Both URLs are GitHub's, rewritten to local bare repos, and the project has a worktree off main.
  */
 async function forkProject() {
-  env = await bootGitHub({ env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' } })
+  env = await bootGitHub({ env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' }, plugins: [changesPlugin()] })
   const fork = bare()
   const upstream = bare()
   const repo = await initRepo({ origin: 'git@github.com:me/widgets.git' })
@@ -132,4 +134,40 @@ test('checking out a same-repo pull request fetches its branch from the base rem
   expect(git(made.path, 'rev-parse', 'HEAD')).toBe(sha)
   expect(git(made.path, 'rev-parse', '--abbrev-ref', '@{upstream}')).toBe('upstream/feature')
   expect(await linked(made)).toMatchObject({ number: 7 })
+})
+
+test('a pull request from my fork is listed as mine and checks out on its branch, tracking and pushing to my fork', async () => {
+  const { svc, gh, repo, fork, project } = await forkProject()
+  git(repo, 'switch', '-q', '-c', 'mine')
+  git(repo, 'commit', '-q', '--allow-empty', '-m', 'Mine')
+  const sha = git(repo, 'rev-parse', 'HEAD')
+  git(repo, 'push', '-q', 'origin', 'mine')
+  git(repo, 'switch', '-q', 'main')
+  git(repo, 'branch', '-q', '-D', 'mine')
+  git(repo, 'update-ref', '-d', 'refs/remotes/origin/mine')
+  gh.state.pulls.set('acme/widgets', [
+    { number: 4, title: 'Mine', state: 'open', head: 'mine', headRepo: 'me/widgets', sha },
+    { number: 5, title: 'Theirs', state: 'open', head: 'theirs', headRepo: 'stranger/widgets' },
+  ])
+
+  const list = (await svc.get(`/v1/projects/${project.id}/pulls?state=open&filter=all`)).body as PullListPage
+  expect(list.pulls.map((p) => [p.number, p.fork])).toEqual([[4, false], [5, true]])
+
+  const res = await svc.post(`/v1/projects/${project.id}/pulls/4/checkout`, {})
+
+  expect(res.status).toBe(201)
+  expect(res.body).toMatchObject({ branch: 'mine', origin: { kind: 'pull', number: 4 } })
+  expect((res.body as Worktree).origin).not.toHaveProperty('fork')
+  const made = await waitFor(async () => ((await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[]).find((w) => w.id === (res.body as Worktree).id && !w.provisioning))
+  expect(git(made.path, 'rev-parse', 'HEAD')).toBe(sha)
+  expect(git(made.path, 'rev-parse', '--abbrev-ref', '@{upstream}')).toBe('origin/mine')
+  expect(git(repo, 'config', 'branch.mine.pushRemote')).toBe('origin')
+  expect(await linked(made)).toMatchObject({ number: 4 })
+
+  await writeFile(join(made.path, 'a.txt'), 'a\n')
+  git(made.path, 'add', 'a.txt')
+  git(made.path, 'commit', '-qm', 'Add a')
+  const push = await svc.post(`/v1/worktrees/${made.id}/changes/push`, {})
+  expect(push.status).toBe(200)
+  expect(git(fork, 'rev-parse', 'mine')).toBe(git(made.path, 'rev-parse', 'HEAD'))
 })

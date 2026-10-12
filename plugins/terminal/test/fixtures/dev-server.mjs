@@ -2,7 +2,8 @@
 // --delay=ms before listening, --busy=n answers 503 n times first, --exit=code exits before listening,
 // --crash-after=ms exits 4 once up, --port=n or --own-port listen elsewhere, --pidfile=path records its pid,
 // --grandchild=path starts a child and records its pid, the child touching path.up once it runs, and --stubborn
-// makes that child ignore SIGTERM and SIGHUP. --slow-stop=ms takes that long to exit on SIGTERM.
+// makes that child ignore SIGTERM and SIGHUP. --slow-stop=ms takes that long to exit on SIGTERM, touching
+// --stopping=path first.
 import { spawn } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -19,7 +20,10 @@ if (flags.grandchild) {
   const child = spawn(process.execPath, ['-e', `${trap} require('node:fs').writeFileSync(${JSON.stringify(`${flags.grandchild}.up`)}, ''); setInterval(() => {}, 1000)`], { stdio: 'ignore' })
   writeFileSync(flags.grandchild, String(child.pid))
 }
-if (flags['slow-stop']) process.on('SIGTERM', () => setTimeout(() => process.exit(0), Number(flags['slow-stop'])))
+if (flags['slow-stop']) process.on('SIGTERM', () => {
+  if (flags.stopping) writeFileSync(flags.stopping, '')
+  setTimeout(() => process.exit(0), Number(flags['slow-stop']))
+})
 if (flags.exit) {
   console.error('could not start: config is broken')
   process.exit(Number(flags.exit))

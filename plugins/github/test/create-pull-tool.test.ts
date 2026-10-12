@@ -39,7 +39,7 @@ async function setup() {
   git(repo, 'update-ref', 'refs/remotes/origin/main', 'main')
   const worktree = await createWorktree(env.svc, project, { name: 'Add widgets' })
   await commit(worktree, 'a.txt', 'Add a')
-  return { ...env, agentState, origin, worktree, session: await newSession(env.svc, worktree) }
+  return { ...env, agentState, repo, origin, worktree, session: await newSession(env.svc, worktree) }
 }
 
 async function commit(worktree: Worktree, file: string, message: string) {
@@ -87,6 +87,17 @@ test('the card names the base and draft as given, and leaves out the push when o
   const { request } = await callAskedTool(svc, session.id, 'github_pull_create', { title: 'Add widgets', base: 'release' }, 'reject')
 
   expect(request).toMatchObject({ title: 'Open a pull request', body: `Title: Add widgets\nHead: ${worktree.branch}\nBase: release\nDraft: no` })
+})
+
+test('the card names the push remote the branch would be pushed to first', async () => {
+  const { svc, repo, worktree, session } = await setup()
+  git(repo, 'remote', 'add', 'mine', 'git@github.com:octocat/widgets.git')
+  git(repo, 'config', `branch.${worktree.branch}.pushRemote`, 'mine')
+  await svc.get(`/v1/worktrees/${worktree.id}/status`)
+
+  const { request } = await callAskedTool(svc, session.id, 'github_pull_create', { title: 'Add widgets' }, 'reject')
+
+  expect(request.body).toContain(`Push: ${worktree.branch} to mine first`)
 })
 
 test('a pull request the user turns down is neither pushed nor opened', async () => {

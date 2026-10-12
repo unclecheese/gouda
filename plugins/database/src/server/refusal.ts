@@ -19,20 +19,19 @@ const codeOf = (error: unknown): string | undefined => {
 }
 
 /** A failed connect as a refusal the tool can explain: its kind, the URL's parts it names and the driver's message, never the URL. */
-export function connectRefusal(error: unknown, target: ConnectionTarget): HttpError {
+export function connectRefusal(error: unknown, { source, parts }: Omit<ConnectionTarget, 'url'>): HttpError {
   if (error instanceof HttpError) return error
-  const { source } = target
   const code = codeOf(error)
   const detail = errorMessage(error)
   const from = `(from ${urlSourceLabel(source)})`
   if ((code && AUTH.has(code)) || NO_PASSWORD.test(detail)) {
-    return new HttpError(422, 'database_auth', `The database refused the login for ${target.user} ${from}.`, { user: target.user, source, detail })
+    return new HttpError(422, 'database_auth', `The database refused the login for ${parts.user} ${from}.`, { user: parts.user, source, detail })
   }
   if (code === MISSING) {
-    return new HttpError(422, 'database_missing', `There's no database called ${target.database} ${from}.`, { database: target.database, source, detail })
+    return new HttpError(422, 'database_missing', `There's no database called ${parts.database} ${from}.`, { database: parts.database, source, detail })
   }
   if ((code && UNREACHABLE.has(code)) || (!code && NO_ANSWER.test(detail))) {
-    return new HttpError(422, 'database_unreachable', `Nothing is answering at ${target.host}:${target.port} ${from}.`, { host: target.host, port: target.port, source, detail })
+    return new HttpError(422, 'database_unreachable', `Nothing is answering at ${parts.host}:${parts.port} ${from}.`, { host: parts.host, port: parts.port, source, detail })
   }
-  return new HttpError(422, 'database_error', detail, { source, detail })
+  return new HttpError(422, 'database_error', `Couldn't connect to the database ${from}.`, { source, detail })
 }

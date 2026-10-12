@@ -44,6 +44,7 @@ const MIGRATIONS = [
   `ALTER TABLE sessions ADD COLUMN context_used INTEGER;
   ALTER TABLE sessions ADD COLUMN context_size INTEGER;`,
   `CREATE TABLE images (id TEXT NOT NULL, worktree_id TEXT NOT NULL, mime_type TEXT NOT NULL, PRIMARY KEY (id, worktree_id));`,
+  `ALTER TABLE images ADD COLUMN bytes INTEGER NOT NULL DEFAULT 0;`,
   `ALTER TABLE sessions ADD COLUMN mode TEXT;
   ALTER TABLE sessions ADD COLUMN modes TEXT;`,
 ]

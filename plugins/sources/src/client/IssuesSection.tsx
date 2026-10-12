@@ -41,6 +41,26 @@ export function IssuesSection(props: IssuesSectionProps) {
     if (view() && view()!.provider !== chosen()) setChosen(view()!.provider)
   })
   const [starting, setStarting] = createSignal<SourceItemKey | null>(null)
+  // An item opened from elsewhere, such as a pull request's linked issues, shows even when the project doesn't map it.
+  const unmapped = createMemo(() => {
+    const key = props.selected
+    const shown = key && props.views.find((v) => v.provider === key.provider)
+    return key && shown && !mapped().includes(shown) ? { key, view: shown } : null
+  })
+  const mapsItem = (key: SourceItemKey) => (mapping() ?? []).some((source) => source.connectionId === key.connectionId)
+  const detail = (key: SourceItemKey, shown: SourceView) => (
+    <ItemDetail
+      api={props.api}
+      view={shown}
+      itemKey={key}
+      onOpen={props.onOpen}
+      onReconnect={props.onReconnect}
+      onOpenItem={(identifier) => props.onSelect({ ...key, identifier })}
+      worktree={props.worktree}
+      onStart={mapsItem(key) ? () => setStarting(key) : undefined}
+      onFail={props.onFail}
+    />
+  )
 
   return (
     <div class="src-issues">
@@ -49,12 +69,20 @@ export function IssuesSection(props: IssuesSectionProps) {
           when={view()}
           keyed
           fallback={
-            <EmptyState
-              icon="circle-dot"
-              title="No issues linked yet"
-              body="Choose which teams and projects this project shows issues from in its settings."
-              action={<Button onClick={() => props.onMapSources()}>Project settings</Button>}
-            />
+            <Show
+              when={unmapped()}
+              keyed
+              fallback={
+                <EmptyState
+                  icon="circle-dot"
+                  title="No issues linked yet"
+                  body="Choose which teams and projects this project shows issues from in its settings."
+                  action={<Button onClick={() => props.onMapSources()}>Project settings</Button>}
+                />
+              }
+            >
+              {(opened) => <div class="src-detail">{detail(opened.key, opened.view)}</div>}
+            </Show>
           }
         >
           {(shown) => (
@@ -77,19 +105,7 @@ export function IssuesSection(props: IssuesSectionProps) {
                   keyed
                   fallback={<EmptyState icon="circle-dot" title="Choose an issue" body="Pick an issue to read it here." />}
                 >
-                  {(key) => (
-                    <ItemDetail
-                      api={props.api}
-                      view={shown}
-                      itemKey={key}
-                      onOpen={props.onOpen}
-                      onReconnect={props.onReconnect}
-                      onOpenItem={(identifier) => props.onSelect({ ...key, identifier })}
-                      worktree={props.worktree}
-                      onStart={() => setStarting(key)}
-                      onFail={props.onFail}
-                    />
-                  )}
+                  {(key) => detail(key, shown)}
                 </Show>
               </div>
               <Show when={starting()} keyed>

@@ -48,7 +48,7 @@ export function HistoryView(props: {
     }
   }
 
-  // A push, fetch or publish moves origin's branches without moving HEAD, changing what's pushed and on base.
+  // A push, fetch or publish moves the push remote's branches without moving HEAD, changing what's pushed and on base.
   const remote = (status?: GitStatus) => status && `${status.upstream} ${status.ahead} ${status.behind}`
   let seen: string | undefined
 
@@ -78,7 +78,7 @@ export function HistoryView(props: {
                     <Show when={index() === firstOnBase()}>
                       <div class="history-divider"><span>on {current().base}</span></div>
                     </Show>
-                    <CommitRow commit={commit} selected={selected() === commit.sha} onSelect={() => setSelected(commit.sha)} />
+                    <CommitRow commit={commit} remote={current().pushRemote} selected={selected() === commit.sha} onSelect={() => setSelected(commit.sha)} />
                   </>
                 )}
               </For>
@@ -107,7 +107,7 @@ export function HistoryView(props: {
   )
 }
 
-function CommitRow(props: { commit: LogCommit; selected: boolean; onSelect(): void }) {
+function CommitRow(props: { commit: LogCommit; remote: string | null; selected: boolean; onSelect(): void }) {
   return (
     <div
       class="history-row"
@@ -124,7 +124,7 @@ function CommitRow(props: { commit: LogCommit; selected: boolean; onSelect(): vo
         <Badge tone="muted">merge</Badge>
       </Show>
       <Show when={props.commit.pushed === false}>
-        <span class="history-unpushed" title="origin doesn't have this commit yet">not pushed</span>
+        <span class="history-unpushed" title={`${props.remote} doesn't have this commit yet`}>not pushed</span>
       </Show>
       <span class="history-author">{props.commit.author}</span>
       <span class="history-age">{relativeAge(props.commit.at)}</span>

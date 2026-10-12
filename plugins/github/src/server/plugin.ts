@@ -25,7 +25,7 @@ import { listQuery, PullLists } from './pull-list.ts'
 import { PendingComments } from './pending.ts'
 import { filesResource, PullService, type WorktreePull } from './pulls.ts'
 import { actionsRoutes, bodyOf, pullRoutes, repoRoutes } from './routes.ts'
-import { discoveredPull, linkPulls, PrLinks, pullRequestRef, pushRepos } from './pr-sync.ts'
+import { discoveredPull, linkPulls, PrLinks, pullRequestRef, pushRepos, remoteRepos } from './pr-sync.ts'
 import { pullRequestTools } from './tools.ts'
 import { PullWrites } from './writes.ts'
 
@@ -113,7 +113,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       head: (worktreeId) => {
         const { ctx } = live().creating
         const status = ctx.gitStatus.latest(worktreeId)
-        return { branch: status?.branch ?? ctx.worktrees.get(worktreeId).branch, needsPush: !status || needsPush(status) }
+        return { branch: status?.branch ?? ctx.worktrees.get(worktreeId).branch, remote: status?.remote ?? 'origin', needsPush: !status || needsPush(status) }
       },
       threadPlace: (threadId) => started?.mirror.threadPlace(threadId) ?? null,
     }),
@@ -319,7 +319,8 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       app.get('/v1/projects/:id/pulls', async (c) => {
         const project = ctx.projects.get(c.req.param('id'))
         if (!project.githubRepo) throw noGitHubRepo()
-        return c.json(await lists.page(project.githubRepo, ctx.worktrees.list(project.id), listQuery((name) => c.req.query(name))))
+        const own = await remoteRepos(ctx.git, project)
+        return c.json(await lists.page(project.githubRepo, ctx.worktrees.list(project.id), own, listQuery((name) => c.req.query(name))))
       })
       app.get('/v1/projects/:id/parent-remote', async (c) => c.json({ remote: await parentRemote(ctx, client, await accounts.token(), c.req.param('id')) } satisfies ParentRemote))
       app.post('/v1/projects/:id/pulls/:number/checkout', async (c) => c.json(await checkoutPull(creating, c.req.param('id'), Number(c.req.param('number'))), 201))

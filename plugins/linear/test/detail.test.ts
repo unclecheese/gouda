@@ -35,8 +35,8 @@ const FULL: StubIssue = stubIssue({
   creator: { name: 'Grace Hopper' },
   createdAt: '2026-09-01T00:00:00.000Z',
   estimate: 3,
-  team: { key: 'ENG', name: 'Engineering' },
-  project: { name: 'Website' },
+  team: { id: 't-eng', key: 'ENG', name: 'Engineering' },
+  project: { id: 'p-website', name: 'Website' },
   labels: { nodes: [{ id: 'l-bug', name: 'Bug', color: '#f00' }] },
   attachments: { nodes: [{ id: 'a1', title: 'PR #12', subtitle: 'Open', url: 'https://github.com/acme/web/pull/12', sourceType: 'github' }] },
   parent: { identifier: 'ENG-40', title: 'Login epic', state: { name: 'In Progress', type: 'started', color: '#f2c94c' } },
@@ -97,6 +97,7 @@ test('the detail is served from the cache for ten minutes, then read again', asy
 
   clock += DETAIL_TTL_MS - 1
   expect((await read(conn, 'ENG-1')).body).toMatchObject({ title: 'Old title', fetchedAt: first.body.fetchedAt })
+  expect((await read(conn, 'eng-1')).body).toMatchObject({ identifier: 'ENG-1', title: 'Old title', fetchedAt: first.body.fetchedAt })
   expect(detailRequests()).toHaveLength(1)
 
   clock += 1

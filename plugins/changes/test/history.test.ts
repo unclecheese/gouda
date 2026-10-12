@@ -83,6 +83,36 @@ test("a branch's own commits are off base and unpushed until origin has them", a
   ])
 })
 
+test('pushed reads the branch’s push remote, and with a push remote the repo lacks nothing says whether it is pushed', async () => {
+  const [origin, fork] = [await bareRepo(), await bareRepo()]
+  const { repo, worktree } = await setup(origin)
+  git(repo, 'remote', 'add', 'fork', fork)
+  git(repo, 'push', '-q', 'origin', 'main')
+  git(repo, 'checkout', '-q', '-b', 'feature')
+  git(repo, 'config', 'branch.feature.pushRemote', 'fork')
+  await commit(repo, 'one.txt')
+  git(repo, 'push', '-q', 'origin', 'feature')
+  await commit(repo, 'two.txt')
+  git(repo, 'push', '-q', 'fork', 'HEAD:feature')
+  git(repo, 'fetch', '-q', 'fork')
+
+  const page = await log(worktree.id)
+  expect(page.pushRemote).toBe('fork')
+  expect(page.commits.map(({ subject, pushed }) => ({ subject, pushed }))).toEqual([
+    { subject: 'Add two.txt', pushed: true },
+    { subject: 'Add one.txt', pushed: true },
+    { subject: 'init', pushed: true },
+  ])
+  git(repo, 'push', '-q', 'fork', '--delete', 'feature')
+  git(repo, 'fetch', '-q', '--prune', 'fork')
+  expect((await log(worktree.id)).commits.map((c) => c.pushed)).toEqual([false, false, false])
+
+  git(repo, 'config', 'branch.feature.pushRemote', 'gone')
+  const missing = await log(worktree.id)
+  expect(missing.pushRemote).toBeNull()
+  expect(missing.commits.map((c) => c.pushed)).toEqual([null, null, null])
+})
+
 test("onBase reads origin's copy of the default branch rather than the local one", async () => {
   const origin = await bareRepo()
   const { repo, worktree } = await setup(origin)

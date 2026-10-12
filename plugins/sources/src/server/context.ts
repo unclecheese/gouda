@@ -15,7 +15,7 @@ export function issuesSection(linked: (worktreeId: string) => LinkedItem[]): Con
     label: 'Linked issues',
     order: 20,
     defaultIncluded: true,
-    budget: { maxItems: 50, maxBytesPerItem: 1000, overflow: 'omit-with-marker' },
+    budget: { maxItems: 50, maxBytesPerItem: 2000, overflow: 'omit-with-marker' },
     items: (worktree) => {
       const items = linked(worktree.id)
       const unread = items.filter((linked) => !linked.item).length

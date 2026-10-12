@@ -35,7 +35,7 @@ const SHA = /^[0-9a-f]{7,64}$/i
 const ZDIFF3 = ['-c', 'merge.conflictStyle=zdiff3']
 
 /** The operations whose stopped commit Skip can drop. */
-const SKIPPABLE: ReadonlySet<GitOperation> = new Set(['rebase', 'cherry-pick'])
+const SKIPPABLE: ReadonlySet<GitOperation> = new Set(['rebase', 'cherry-pick', 'revert'])
 
 /** The refs history names: local branches, every remote's branches and tags. */
 const DECORATED = ['--decorate=full', '--decorate-refs=refs/heads', '--decorate-refs=refs/remotes', '--decorate-refs=refs/tags']
@@ -72,7 +72,16 @@ export type GitFailureCode =
  * What a failure's message names: the operation in progress, what to do once the tree is clean, the worktree a branch
  * is checked out in, the file with conflict markers left and how many, or the remote a pull went to.
  */
-export type GitFailureDetail = { operation?: GitOperation; next?: 'pull' | 'rebase' | 'merge'; path?: string; markers?: number; remote?: string }
+export type GitFailureDetail = {
+  operation?: GitOperation
+  next?: 'pull' | 'rebase' | 'merge'
+  path?: string
+  markers?: number
+  remote?: string
+  branch?: string
+  /** The remote-tracking branch a local branch tracks, such as `upstream/main`. */
+  tracks?: string
+}
 
 export class GitFailure extends Error {
   readonly code: GitFailureCode
@@ -177,7 +186,7 @@ export class GitChanges {
     if (result.code !== 0) throw new GitFailure(INDEX_LOCKED.test(result.stderr) ? 'worktree_busy' : 'diff_stale', result.stderr)
   }
 
-  /** Stages `paths`, refusing with `conflict_markers` a conflicted one that still has markers in it, unless `force`. */
+  /** Stages `paths`, refusing with `conflict_markers` a conflicted file at or under one that still has markers in it, unless `force`. */
   async stage(root: string, paths: string[], force = false): Promise<void> {
     const safe = safePaths(root, paths)
     if (!force) await this.#refuseMarkers(root, safe)
@@ -186,7 +195,7 @@ export class GitChanges {
 
   async #refuseMarkers(root: string, paths: string[]): Promise<void> {
     for (const entry of await this.#unmerged(root)) {
-      if (!paths.includes(entry.path)) continue
+      if (!paths.some((path) => entry.path === path || entry.path.startsWith(`${path}/`))) continue
       const { count } = await markersIn(join(root, entry.path))
       if (count) throw new GitFailure('conflict_markers', '', false, { path: entry.path, markers: count })
     }
@@ -230,17 +239,19 @@ export class GitChanges {
     return { sha: out.slice(0, cut), message: out.slice(cut + 1).trimEnd() }
   }
 
-  /** A page of history from `head`, or from HEAD when it's left out. `baseRef` is what `onBase` is measured against. */
-  async log(root: string, options: { head?: string; skip: number; limit: number; baseRef: string | null }): Promise<Omit<CommitLog, 'base'>> {
+  /**
+   * A page of history from `head`, or from HEAD when it's left out. `baseRef` is what `onBase` is measured against, and
+   * `pushRemote` the remote `pushed` is, or null when there's none to push to.
+   */
+  async log(root: string, options: { head?: string; skip: number; limit: number; baseRef: string | null; pushRemote: string | null }): Promise<Omit<CommitLog, 'base' | 'pushRemote'>> {
     const head = options.head ? await this.#commit(root, options.head) : (await this.#git(root, ['rev-parse', '--verify', '--quiet', 'HEAD'], { ok: null })).stdout.trim() || null
     if (!head) return { head: null, commits: [], more: false }
     const format = '--format=%H%x1f%P%x1f%an%x1f%at%x1f%D%x1f%s%x1e'
     const args = ['log', '--no-color', format, ...DECORATED, `--skip=${options.skip}`, `--max-count=${options.limit + 1}`, head]
-    const hasOrigin = (await this.#git(root, ['remote', 'get-url', 'origin'], { ok: null })).code === 0
     const [out, offBase, unpushed] = await Promise.all([
       this.#git(root, args),
       options.baseRef ? this.#notOn(root, head, options.baseRef) : null,
-      hasOrigin ? this.#notOn(root, head, '--remotes=origin') : null,
+      options.pushRemote ? this.#notOn(root, head, `--remotes=${options.pushRemote}`) : null,
     ])
     const commits = out.stdout.split('\x1e').map((record) => record.replace(/^\n/, '')).filter(Boolean).map((record): LogCommit => {
       const [sha = '', parents = '', author = '', at = '', refs = '', subject = ''] = record.split('\x1f')
@@ -378,10 +389,10 @@ export class GitChanges {
   async switchArgs(root: string, request: Pick<SwitchRequest, 'branch' | 'remote' | 'create'>): Promise<string[]> {
     const { branch, remote, create } = request
     await this.#refuseBadName(root, branch)
-    if (remote != null && !(await this.#remoteNames(root)).includes(remote)) throw badRequest('bad_branch', `There’s no remote named ${remote}.`)
+    if (remote != null && !(await this.#hasRemote(root, remote))) throw badRequest('bad_branch', `There’s no remote named ${remote}.`)
     const local = await this.#exists(root, `refs/heads/${branch}`)
     if (create || remote != null) {
-      if (local) throw new GitFailure('branch_exists')
+      if (local) throw new GitFailure('branch_exists', '', false, { branch, tracks: (await this.#tracked(root, branch)) ?? undefined })
     } else if (!local) {
       throw badRequest('bad_branch', `There’s no ${branch} branch.`)
     }
@@ -408,12 +419,15 @@ export class GitChanges {
     const inUse = /already (?:used by worktree|checked out) at '([^']+)'/.exec(result.stderr)
     if (inUse) throw new GitFailure('branch_in_use', result.stderr, false, { path: inUse[1] })
     if (/would be overwritten by checkout|untracked working tree files would be (overwritten|removed)/i.test(result.stderr)) throw new GitFailure('switch_dirty', result.stderr)
-    if (/a branch named '[^']*' already exists/.test(result.stderr)) throw new GitFailure('branch_exists', result.stderr)
+    const taken = /a branch named '([^']*)' already exists/.exec(result.stderr)
+    if (taken) throw new GitFailure('branch_exists', result.stderr, false, { branch: taken[1] })
     throw new GitFailure(failureCode(result.stderr, false), result.stderr.trim() || 'git switch failed.')
   }
 
-  async #remoteNames(root: string): Promise<string[]> {
-    return (await this.#git(root, ['remote'])).stdout.split('\n').filter(Boolean)
+  /** The remote-tracking branch local `branch` tracks, or null when it tracks none. */
+  async #tracked(root: string, branch: string): Promise<string | null> {
+    const out = await this.#git(root, ['for-each-ref', '--format=%(upstream:short)', `refs/heads/${branch}`], { ok: null })
+    return out.stdout.trim() || null
   }
 
   /** Refuses with `bad_branch` a name a shell could misread, git could read as an option, or git won't take as a branch's. */
@@ -483,7 +497,7 @@ export class GitChanges {
   }
 
   /** Rebases onto `remote`'s copy of `base` after fetching it, or onto the local one when there's no such remote, stopping at the first conflict. */
-  async rebaseOn(root: string, base: string, remote = 'origin'): Promise<void> {
+  async rebaseOn(root: string, base: string, remote: string): Promise<void> {
     await this.#refuseOperation(root)
     await this.#refuseDirty(root, 'rebase')
     await this.#rebase(root, await this.#fetchedBase(root, base, remote, 'rebase onto'))
@@ -493,7 +507,7 @@ export class GitChanges {
    * Merges `remote`'s copy of `base` in after fetching it, or the local one when there's no such remote, with git's own
    * message. Stopping at a conflict isn't a failure: the merge waits in progress to be continued or aborted.
    */
-  async mergeIn(root: string, base: string, remote = 'origin'): Promise<void> {
+  async mergeIn(root: string, base: string, remote: string): Promise<void> {
     await this.#refuseOperation(root)
     await this.#refuseDirty(root, 'merge')
     const theirs = await this.#fetchedBase(root, base, remote, 'merge')
@@ -521,8 +535,8 @@ export class GitChanges {
   }
 
   /**
-   * Carries on with the operation in progress once nothing is conflicted. A rebase or cherry-pick may stop again at a
-   * later commit's conflict, or refuse a commit the resolution left empty, which Skip moves past.
+   * Carries on with the operation in progress once nothing is conflicted. A rebase, cherry-pick or revert may stop again
+   * at a later commit's conflict, or refuse a commit the resolution left empty, which Skip moves past.
    */
   async continue(root: string): Promise<void> {
     const operation = await this.operation(root)
@@ -535,7 +549,7 @@ export class GitChanges {
     throw new GitFailure('git_failed', result.stderr.trim() || result.stdout.trim() || `git ${operation} --continue failed.`)
   }
 
-  /** Drops the commit the rebase or cherry-pick in progress stopped at, and carries on with the rest. */
+  /** Drops the commit the rebase, cherry-pick or revert in progress stopped at, and carries on with the rest. */
   async skip(root: string): Promise<void> {
     const operation = await this.operation(root)
     if (!operation || !SKIPPABLE.has(operation)) throw new GitFailure('no_operation')
@@ -555,11 +569,23 @@ export class GitChanges {
   async conflicts(root: string): Promise<Conflicts> {
     const [entries, { operation, sides }] = await Promise.all([this.#unmerged(root), this.#sides(root)])
     const files = await Promise.all(entries.map(async (entry): Promise<ConflictFile> => {
+      if (entry.link) return { path: entry.path, kind: entry.kind, binary: false, link: true, markers: 0, line: null }
       const binary = await this.#binary(root, entry)
       const { count, line } = binary ? { count: 0, line: null } : await markersIn(join(root, entry.path))
       return { path: entry.path, kind: entry.kind, binary, markers: count, line }
     }))
-    return { operation, sides, files }
+    return { operation, sides, files, stash: operation ? null : await this.#conflictedStash(root, entries) }
+  }
+
+  /** The stash still in the list whose copy of a conflicted file is theirs, as applying or popping a stash leaves it. */
+  async #conflictedStash(root: string, entries: Unmerged[]): Promise<string | null> {
+    const entry = entries.find((candidate) => candidate.theirs)
+    if (!entry) return null
+    for (const stash of await this.stashes(root)) {
+      const blob = (await this.#git(root, ['rev-parse', '--verify', '--quiet', `${stash.sha}:${entry.path}`], { ok: null })).stdout.trim()
+      if (blob === entry.theirs) return stash.sha
+    }
+    return null
   }
 
   /** Resolves the conflicted file at `path` whole with git's `side` of it, or deletes it when that side has none. */
@@ -578,6 +604,7 @@ export class GitChanges {
   async restart(root: string, path: string): Promise<void> {
     const entry = await this.#conflict(root, path)
     if (!entry.ours || !entry.theirs) throw new GitFailure('no_stage')
+    if (entry.link) throw badRequest('whole_file_only', 'A symlink can only be resolved by keeping one side.')
     if (await this.#binary(root, entry)) throw badRequest('whole_file_only', 'A binary file can only be resolved by keeping one side.')
     const base = entry.base ?? (await this.#git(root, ['hash-object', '-w', '--stdin'], { input: '' })).stdout.trim()
     const { sides } = await this.#sides(root)
@@ -617,6 +644,7 @@ export class GitChanges {
       const onto = (await readFirst([join(gitDir, 'rebase-merge', 'onto'), join(gitDir, 'rebase-apply', 'onto')]))?.trim()
       facts.onto = onto ? { sha: onto, name: await this.#refAt(root, onto) } : null
       facts.other = await this.#named(root, 'REBASE_HEAD')
+      if (onto && facts.head) facts.replayed = Number((await this.#git(root, ['rev-list', '--count', `${onto}..${facts.head}`], { ok: null })).stdout.trim()) || 0
     } else if (operation === 'merge') {
       const merged = await this.#named(root, 'MERGE_HEAD')
       const message = (await readFirst([join(gitDir, 'MERGE_MSG')])) ?? ''
@@ -721,11 +749,11 @@ export class GitChanges {
     return (await this.#git(root, ['rev-parse', '--verify', '--quiet', 'HEAD'], { ok: null })).code === 0
   }
 
-  /** Runs git, failing with a `GitFailure` on a timeout or an exit code outside `ok`. */
   async #hasRemote(root: string, remote: string): Promise<boolean> {
-    return (await this.#git(root, ['remote', 'get-url', remote], { ok: null })).code === 0
+    return (await this.#git(root, ['remote'])).stdout.split('\n').includes(remote)
   }
 
+  /** Runs git, failing with a `GitFailure` on a timeout or an exit code outside `ok`. */
   async #git(root: string, args: string[], options: GitOptions = {}) {
     return this.#checked(args, options, await exec('git', options.network ? [...NO_EXT_TRANSPORT, ...args] : args, { cwd: root, env: this.#env, timeoutMs: this.#timeoutOf(options), input: options.input }))
   }
@@ -746,8 +774,10 @@ export class GitChanges {
   }
 }
 
-/** An unmerged file: its kind, and the blobs of its base, ours and theirs, null where a side has none. */
-type Unmerged = { path: string; kind: ConflictKind; base: string | null; ours: string | null; theirs: string | null }
+/** An unmerged file: its kind, the blobs of its base, ours and theirs, null where a side has none, and whether any side is a symlink. */
+type Unmerged = { path: string; kind: ConflictKind; base: string | null; ours: string | null; theirs: string | null; link: boolean }
+
+const SYMLINK_MODE = '120000'
 
 /** The unmerged entries of `status --porcelain=v2 -z`. */
 function parseUnmerged(out: string): Unmerged[] {
@@ -759,13 +789,15 @@ function parseUnmerged(out: string): Unmerged[] {
     // A rename's old path follows it as an entry of its own.
     if (fields[0] === '2') i++
     const kind = fields[0] === 'u' ? conflictKind(fields[1] ?? '') : null
-    if (kind) unmerged.push({ path: fields.slice(10).join(' '), kind, base: blob(fields[7]), ours: blob(fields[8]), theirs: blob(fields[9]) })
+    const link = fields.slice(3, 6).includes(SYMLINK_MODE)
+    if (kind) unmerged.push({ path: fields.slice(10).join(' '), kind, base: blob(fields[7]), ours: blob(fields[8]), theirs: blob(fields[9]), link })
   }
   return unmerged
 }
 
-/** How many conflict blocks the file at `path` has, none when it's gone or binary. */
+/** How many conflict blocks the file at `path` has, none when it's gone, binary or a symlink. */
 async function markersIn(path: string): Promise<{ count: number; line: number | null }> {
+  if ((await lstat(path).catch(() => null))?.isSymbolicLink()) return { count: 0, line: null }
   const bytes = await readFile(path).catch(() => null)
   return !bytes || bytes.subarray(0, 8000).includes(0) ? { count: 0, line: null } : conflictMarkers(bytes.toString('utf8'))
 }

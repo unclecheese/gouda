@@ -2,9 +2,8 @@ import { z } from 'zod'
 import { agentTool, ToolError, WithImages, type AgentTool } from '@gouda/plugin-agents/server/tools.ts'
 import type { DevServerBy, DevServers } from '@gouda/plugin-terminal/server/dev-servers.ts'
 import { leadingSlash } from '@gouda/plugin-terminal/server/url-path.ts'
-import { HttpError } from '@gouda/server/http.ts'
 import type { BrowserPool } from './pool.ts'
-import { urlVerdict } from './url-policy.ts'
+import { isLoopback } from './url-policy.ts'
 
 export type BrowserToolServices = { pool: BrowserPool; devServers: DevServers | null }
 
@@ -16,7 +15,7 @@ const pageText = (page: { url: string; title: string; status?: number | null }, 
 function shown(url: string): string {
   try {
     const parsed = new URL(url)
-    return urlVerdict(url, []).kind === 'free' ? `${parsed.pathname}${parsed.search}` : parsed.href
+    return isLoopback(url) ? `${parsed.pathname}${parsed.search}` : parsed.href
   } catch {
     return url
   }
@@ -56,8 +55,7 @@ export const browserTools = (services: () => BrowserToolServices | null): AgentT
       asked: () => ({}),
       row: ({ path, url }) => {
         if (path != null || url == null) return { verb: 'opened', action: 'open', subject: leadingSlash(path ?? '') || '/' }
-        const local = urlVerdict(url, []).kind === 'free'
-        return { verb: 'opened', action: 'open', subject: local ? shown(url) : `${url} in Claude's browser` }
+        return { verb: 'opened', action: 'open', subject: isLoopback(url) ? shown(url) : `${url} in Claude's browser` }
       },
       handler: async ({ path, url }, { sessionId, worktreeId, origin, allowed }) => {
         const { pool, devServers } = ready()
@@ -67,13 +65,7 @@ export const browserTools = (services: () => BrowserToolServices | null): AgentT
           if (!devServers) throw new ToolError('The dev server is not available yet.')
           if (!devServers.configured(worktreeId)) throw new ToolError('This project has no dev server command. Ask the user to set one in Project settings, or open a url instead.')
           const by: DevServerBy = origin?.kind === 'workflow' ? { kind: 'run', runId: origin.runId } : { kind: 'agent', sessionId }
-          let status
-          try {
-            status = await devServers.ensure(worktreeId, { by })
-          } catch (error) {
-            if (error instanceof HttpError) throw new ToolError(error.message)
-            throw error
-          }
+          const status = await devServers.ensure(worktreeId, { by })
           if (status.state !== 'ready' || !status.url) throw new ToolError(`The dev server isn't running: ${status.error ?? status.state}. Read its logs with dev_server.`)
           target = `${new URL(status.url).origin}${leadingSlash(path)}`
         }

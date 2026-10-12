@@ -34,8 +34,8 @@ const ready = (worktree: Worktree) => waitFor(async () => {
 })
 
 test("an issue's seed names its worktree for it, on Linear's branch name, with the prompt that starts Claude", async () => {
-  const { svc, conn } = await boot()
-  const res = await svc.get(`/v1/sources/linear/items/ENG-42/seed?connection=${conn.id}`)
+  const { svc, conn, project } = await boot()
+  const res = await svc.get(`/v1/projects/${project.id}/sources/linear/items/ENG-42/seed?connection=${conn.id}`)
   expect(res.status).toBe(200)
   expect(res.body).toEqual({
     name: 'ENG-42 Fix login',
@@ -130,9 +130,26 @@ test("an issue in a connection the project doesn't map can't start a worktree th
   expect(detailRequests()).toEqual([])
 })
 
+test('an issue in a team or project the project doesn’t map can’t be seeded, started or linked, while one in a mapped project can', async () => {
+  const OPS = stubIssue({ identifier: 'OPS-7', title: 'Rotate keys' })
+  const SITE = stubIssue({ identifier: 'OPS-8', title: 'Site copy', project: { id: 'p-web', name: 'Website' } })
+  const { svc, conn, project } = await boot([LOGIN, OPS, SITE])
+  const worktree = ((await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[])[0]!
+  const refused = { error: 'not_in_project', message: "That item isn't in the teams or projects this project shows." }
+
+  expect((await svc.get(`/v1/projects/${project.id}/sources/linear/items/OPS-7/seed?connection=${conn.id}`)).body).toEqual(refused)
+  expect((await start(project, conn, 'OPS-7')).body).toEqual(refused)
+  expect((await svc.post(`/v1/worktrees/${worktree.id}/links`, { provider: 'linear', connectionId: conn.id, identifier: 'OPS-7' })).body).toEqual(refused)
+  expect((await svc.get(`/v1/worktrees?projectId=${project.id}`)).body).toHaveLength(1)
+  expect(await links(worktree.id)).toEqual([])
+
+  await mapScopes(svc, project, conn, ['p-web'])
+  expect((await svc.post(`/v1/worktrees/${worktree.id}/links`, { provider: 'linear', connectionId: conn.id, identifier: 'OPS-8' })).status).toBe(201)
+})
+
 test('the seeded prompt reaches Claude in a session started once the worktree is ready', async () => {
   const { svc, conn, project, agentState } = await boot([LOGIN], { agents: true })
-  const seed = (await svc.get(`/v1/sources/linear/items/ENG-42/seed?connection=${conn.id}`)).body as SourceSeed
+  const seed = (await svc.get(`/v1/projects/${project.id}/sources/linear/items/ENG-42/seed?connection=${conn.id}`)).body as SourceSeed
   const worktree = await ready((await start(project, conn, 'ENG-42')).body as Worktree)
   const session = await newSession(svc, worktree)
   await prompt(svc, session.id, seed.prompt)

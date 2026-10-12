@@ -26,7 +26,7 @@ const commit = (n: number, fields: Partial<LogCommit> = {}): LogCommit => ({
   ...fields,
 })
 
-const page = (commits: LogCommit[], more = false, at = head): CommitLog => ({ head: at, base: 'main', commits, more })
+const page = (commits: LogCommit[], more = false, at = head, pushRemote: string | null = 'fork'): CommitLog => ({ head: at, base: 'main', pushRemote, commits, more })
 
 function setup(routes: Record<string, unknown>) {
   const fake = fakeApi({ [base]: { files: [] }, ...routes })
@@ -66,7 +66,7 @@ test('a row shows its short SHA, subject, author, age and refs, and marks unpush
   expect(first.getByText('Ada')).toBeTruthy()
   expect(first.getByText('2h ago')).toBeTruthy()
   expect(first.getByText('feature')).toBeTruthy()
-  expect(first.getByText('not pushed')).toBeTruthy()
+  expect(first.getByText('not pushed').title).toBe("fork doesn't have this commit yet")
   expect(first.queryByText('merge')).toBeNull()
 
   expect(within(row('Merge side')).getByText('merge')).toBeTruthy()

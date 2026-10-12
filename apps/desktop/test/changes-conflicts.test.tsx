@@ -19,8 +19,9 @@ const stash: Stash = { sha, index: 0, branch: 'feature', message: 'Stash 1', at:
 const detail: CommitDetail = { sha, parents: ['b'.repeat(40)], author: 'Ada', email: 'ada@example.com', at: Date.now(), message: 'On feature: Stash 1', files: [] }
 const stashConflicts: Conflicts = {
   operation: null,
-  sides: { ours: { label: 'Your changes' }, theirs: { label: 'Stash' } },
+  sides: { ours: { label: 'feature' }, theirs: { label: 'Stashed changes' } },
   files: [{ path: 'src/a.txt', kind: 'both-modified', binary: false, markers: 1, line: 1 }],
+  stash: null,
 }
 
 function setup(git: GitStatus, files: ChangedFile[] = [], routes: Record<string, unknown> = {}) {
@@ -52,6 +53,7 @@ const rebasing: Conflicts = {
   operation: 'rebase',
   sides: { ours: { label: 'origin/main', sha: 'c'.repeat(40) }, theirs: { label: 'Your commit 9bf09c2 feat', sha: '9bf09c2'.padEnd(40, '0') } },
   files: [{ path: 'src/a.txt', kind: 'both-modified', binary: false, markers: 2, line: 4 }],
+  stash: null,
 }
 
 const conflictsStatus: GitStatus = { ...conflicts, operation: 'rebase' }
@@ -109,7 +111,7 @@ test('a binary or delete/modify conflict only offers keeping a side', async () =
 })
 
 test('Mark resolved shows the marker refusal, and Mark resolved anyway stages the file', async () => {
-  const message = 'src/a.txt still has 2 conflict markers.'
+  const message = 'src/a.txt still has 2 conflicts.'
   const { calls } = await openCard({}, {
     [`POST ${base}/stage`]: (body: { force?: boolean }) => {
       if (!body.force) throw new ApiError(409, 'conflict_markers', message)
@@ -154,25 +156,40 @@ test('no banner shows while nothing is conflicted and no operation is in progres
 })
 
 test('after a pop that conflicts, the banner says the stash is kept until the files are resolved', async () => {
-  const { setStatus } = setup(clean, [], { [`POST ${base}/stashes/${sha}/pop`]: { status: conflicts, conflicted: true } })
+  const { routes, emit, setStatus } = setup(clean, [], { [`POST ${base}/stashes/${sha}/pop`]: { status: conflicts, conflicted: true } })
   fireEvent.click(await screen.findByRole('tab', { name: 'Stashes' }))
   fireEvent.click(await screen.findByText('Stash 1', { selector: '.history-subject' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Pop' }))
   await screen.findByText('Applied with conflicts. The stash is kept; drop it once resolved.')
+  routes[base] = { files: [conflictedFile] }
+  routes[`${base}/conflicts`] = { ...stashConflicts, stash: sha }
   setStatus(conflicts)
+  emit('git:status', { worktreeId: 'w1' })
 
   const banner = await screen.findByRole('region', { name: 'Conflicts' })
-  expect(within(banner).getByText('The stash is kept; drop it once resolved.')).toBeTruthy()
+  expect(await within(banner).findByText('The stash is kept; drop it once resolved.')).toBeTruthy()
 
-  setStatus(clean)
-  await waitFor(() => expect(screen.queryByRole('region', { name: 'Conflicts' })).toBeNull())
-  setStatus(conflicts)
-  const later = await screen.findByRole('region', { name: 'Conflicts' })
-  expect(within(later).queryByText(/stash is kept/)).toBeNull()
+  routes[`${base}/conflicts`] = stashConflicts
+  emit('git:status', { worktreeId: 'w1' })
+  await waitFor(() => expect(within(banner).queryByText(/stash is kept/)).toBeNull())
+})
+
+test('a stash popped from a terminal that conflicts says the stash is kept, and the note survives a remount', async () => {
+  const routes = { [base]: { files: [conflictedFile] }, [`${base}/conflicts`]: { ...stashConflicts, stash: sha } }
+  setup(conflicts, [], routes)
+  expect(await within(await screen.findByRole('region', { name: 'Conflicts' })).findByText('The stash is kept; drop it once resolved.')).toBeTruthy()
+
+  cleanup()
+  setup(conflicts, [], routes)
+  expect(await within(await screen.findByRole('region', { name: 'Conflicts' })).findByText('The stash is kept; drop it once resolved.')).toBeTruthy()
 })
 
 test('an apply that conflicts doesn’t say to drop the stash', async () => {
-  const { setStatus } = setup(clean, [], { [`POST ${base}/stashes/${sha}/apply`]: { status: conflicts, conflicted: true } })
+  const { setStatus } = setup(clean, [], {
+    [`POST ${base}/stashes/${sha}/apply`]: { status: conflicts, conflicted: true },
+    [base]: { files: [conflictedFile] },
+    [`${base}/conflicts`]: { ...stashConflicts, stash: sha },
+  })
   fireEvent.click(await screen.findByRole('tab', { name: 'Stashes' }))
   fireEvent.click(await screen.findByText('Stash 1', { selector: '.history-subject' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Apply' }))

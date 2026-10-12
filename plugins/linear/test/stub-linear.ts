@@ -53,11 +53,16 @@ const NO_DETAIL: StubDetailFields = {
 
 const PRIORITY_LABELS = ['No priority', 'Urgent', 'High', 'Medium', 'Low']
 
-/** An issue in the `Issues` query's shape, `ENG-1` In Progress with no priority unless `given` says otherwise. */
+/**
+ * An issue in the `Issues` query's shape, `ENG-1` In Progress with no priority unless `given` says otherwise. Its team
+ * is `t-` and its key in lower case, as the workspaces tests set up name them.
+ */
 export function stubIssue(given: Partial<StubIssue> = {}): StubIssue {
   const identifier = given.identifier ?? 'ENG-1'
   const priority = given.priority ?? 0
+  const key = identifier.split('-')[0]!
   return {
+    team: { id: `t-${key.toLowerCase()}`, key, name: key },
     id: `uuid-${identifier}`,
     identifier,
     title: `Issue ${identifier}`,
@@ -73,16 +78,21 @@ export function stubIssue(given: Partial<StubIssue> = {}): StubIssue {
   }
 }
 
+export type StubFailure = 200 | 400 | 401 | 403 | 500
+
 /** Linear's GraphQL API, answering by the operation each query names. */
 export async function stubLinear() {
   const state = {
     /** The keys Linear accepts, and whose each is. */
     keys: new Map<string, StubViewer>([['lin_api_acme', { name: 'Ada Lovelace', organization: { name: 'Acme' } }]]),
     workspaces: new Map<string, StubWorkspace>(),
-    /** The next request is answered with this status instead. */
-    failNext: null as 401 | 403 | 500 | null,
+    /**
+     * The next request is answered with this status instead. 400 and 200 turn the key down in GraphQL's errors, as
+     * Linear does for a key it doesn't know: 400 by the error's `extensions.code`, 200 by its `extensions.type`.
+     */
+    failNext: null as StubFailure | null,
     /** Every request with one of these keys is answered with its status instead. */
-    failFor: new Map<string, 401 | 403 | 500>(),
+    failFor: new Map<string, StubFailure>(),
     requests: [] as Array<{ query: string; variables: Record<string, unknown>; authorization: string | null }>,
     /** Every comment posted, as `commentCreate` was sent it. */
     comments: [] as Array<{ authorization: string; input: { issueId: string; body: string; id?: string; parentId?: string } }>,
@@ -92,6 +102,8 @@ export async function stubLinear() {
     res.end(JSON.stringify(body))
   }
   const unauthenticated = { errors: [{ message: 'Authentication required, not authenticated', extensions: { code: 'AUTHENTICATION_ERROR' } }] }
+  const typedUnauthenticated = { data: null, errors: [{ message: 'Authentication required, not authenticated', extensions: { type: 'authentication error', userPresentableMessage: 'You need to authenticate.' } }] }
+  const failureBody = (status: StubFailure) => (status === 500 ? { errors: [{ message: 'Internal server error' }] } : status === 200 ? typedUnauthenticated : unauthenticated)
 
   const server = createServer((req, res) => {
     let raw = ''
@@ -104,7 +116,7 @@ export async function stubLinear() {
       const failure = state.failNext ?? (authorization ? state.failFor.get(authorization) : undefined)
       if (failure) {
         state.failNext = null
-        return send(res, failure, failure === 500 ? { errors: [{ message: 'Internal server error' }] } : unauthenticated)
+        return send(res, failure, failureBody(failure))
       }
       if (!authorization || !state.keys.has(authorization)) return send(res, 401, unauthenticated)
       const workspace = state.workspaces.get(authorization) ?? { teams: [], projects: [], issues: [] }

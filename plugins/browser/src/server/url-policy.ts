@@ -25,6 +25,9 @@ export function urlVerdict(url: string, allowed: Iterable<string>): UrlVerdict {
   return { kind: free ? 'free' : 'ask', url: parsed.href, origin }
 }
 
+/** Whether `url` is an http or https address on this machine, which every session opens freely. */
+export const isLoopback = (url: string): boolean => urlVerdict(url, []).kind === 'free'
+
 /** The origin of `url`, or null when it has none worth allowing. */
 export function originOf(url: string | null): string | null {
   if (!url) return null

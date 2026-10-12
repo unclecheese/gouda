@@ -5,7 +5,7 @@ import { badRequest, conflict, HttpError } from '@gouda/server/http.ts'
 import { pushWorktree } from '@gouda/server/push.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
-import type { CommitLog, CommitMessage, LinesRequest, StashApplied, Switched, TakeRequest } from '../contract/changes.ts'
+import type { CommitLog, CommitMessage, LinesRequest, RestartRequest, StashApplied, Switched, TakeRequest } from '../contract/changes.ts'
 import { branchesOf, branchInUse, switchRequest } from './branches.ts'
 import { cleanCommitMessage, COMMIT_MESSAGE_SYSTEM, commitFiles, commitPrompt, commitScope, readable, splitByBudget } from './commit-message.ts'
 import { failing } from './failures.ts'
@@ -67,8 +67,10 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
         const baseRef = await ctx.git.baseRef(worktree.path, base, baseRemote)
         const skip = queryInt(c.req.query('skip'), 0, Number.MAX_SAFE_INTEGER, 0)
         const limit = queryInt(c.req.query('limit'), 1, MAX_LOG_PAGE, LOG_PAGE)
-        const page = await failing(git.log(worktree.path, { head: c.req.query('head') || undefined, skip, limit, baseRef }))
-        return c.json({ ...page, base } satisfies CommitLog)
+        const remote = await ctx.git.pushRemote(worktree.path)
+        const pushRemote = (await ctx.git.remote(worktree.path, remote)) ? remote : null
+        const page = await failing(git.log(worktree.path, { head: c.req.query('head') || undefined, skip, limit, baseRef, pushRemote }))
+        return c.json({ ...page, base, pushRemote } satisfies CommitLog)
       })
       app.get('/v1/worktrees/:id/changes/commits/:sha', async (c) => c.json(await failing(git.commitDetail(rootOf(c.req.param('id')), c.req.param('sha')))))
       app.get('/v1/worktrees/:id/changes/commits/:sha/diff', async (c) => {
@@ -116,7 +118,7 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
         const worktree = ctx.worktrees.get(c.req.param('id'))
         const body = await flags(c.req)
         const remote = body.remote == null ? undefined : String(body.remote)
-        if (remote != null && !(await ctx.git.remotes(worktree.path)).some((r) => r.name === remote)) throw badRequest('bad_remote', `There's no remote called ${remote}.`)
+        if (remote != null && !(await ctx.git.remote(worktree.path, remote))) throw badRequest('bad_remote', `There's no remote called ${remote}.`)
         await pushWorktree(ctx, worktree, { force: body.force === true, remote })
         return c.json({ status: await ctx.gitStatus.status(worktree.id) })
       })
@@ -182,10 +184,10 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
       })
       app.post('/v1/worktrees/:id/changes/conflicts/restart', async (c) => {
         const worktree = operable(ctx, c.req.param('id'))
-        const body = ((await c.req.json().catch(() => null)) ?? {}) as { path?: unknown; force?: unknown }
+        const request = restartRequest(await c.req.json().catch(() => null))
         return locks.hold(worktree.id, async () => {
-          refuseBusy(worktree, busy, body.force === true)
-          await failing(git.restart(worktree.path, String(body.path ?? '')))
+          refuseBusy(worktree, busy, request.force === true)
+          await failing(git.restart(worktree.path, request.path))
           return c.json({ status: await changed(worktree) })
         })
       })
@@ -302,6 +304,11 @@ function takeRequest(body: unknown): TakeRequest {
   const { path, side, force } = (body ?? {}) as Record<string, unknown>
   if (side !== 'ours' && side !== 'theirs') throw badRequest('bad_side', 'Keep ours or theirs.')
   return { path: String(path ?? ''), side, force: force === true }
+}
+
+function restartRequest(body: unknown): RestartRequest {
+  const { path, force } = (body ?? {}) as Record<string, unknown>
+  return { path: String(path ?? ''), force: force === true }
 }
 
 /** The body of a lines request, refusing an action on the wrong side or rows that aren't a list of numbers. */

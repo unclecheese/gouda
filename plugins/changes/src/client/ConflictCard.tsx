@@ -38,9 +38,10 @@ export function ConflictCard(props: {
   onTake(side: keyof ConflictSides): void
   onRestart(): void
 }) {
-  const mergeable = () => !props.file.binary && (props.file.kind === 'both-modified' || props.file.kind === 'both-added')
+  const mergeable = () => !props.file.binary && !props.file.link && (props.file.kind === 'both-modified' || props.file.kind === 'both-added')
   const markers = () => {
     if (props.file.binary) return 'Binary file: keep one side.'
+    if (props.file.link) return 'Symlink: keep one side.'
     if (!mergeable()) return 'Keep one side to resolve it.'
     const count = props.file.markers
     return count ? `${count} conflict${count === 1 ? '' : 's'} left` : 'No conflict markers left. Mark it resolved.'

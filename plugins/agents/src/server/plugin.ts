@@ -5,7 +5,7 @@ import type { ServerPlugin, ServiceContext } from '@gouda/server/service.ts'
 import { sentSections, type ContextSent } from '../contract/context.ts'
 import type { ExternalSession } from '../contract/external.ts'
 import type { ExecuteTurn } from '../contract/turns.ts'
-import { Attachments } from './attachments.ts'
+import { Attachments, type ImageLimits } from './attachments.ts'
 import { listClaudeSessions } from './claude-sessions.ts'
 import { CONTEXT_TRAILER, ContextSections, contextTool, type ContextOf, type ContextSection } from './context.ts'
 import { claudeLaunch, type AcpLaunch } from './harness.ts'
@@ -32,6 +32,8 @@ export type AgentsPluginOptions = {
   readUsage?: (ctx: ServiceContext) => UsageReader
   /** When plan usage is read, for tests. */
   usageTiming?: Partial<UsageTiming>
+  /** Replaces the caps on tool images, for tests. */
+  images?: Partial<ImageLimits>
 }
 
 export type AgentsPlugin = ServerPlugin & {
@@ -65,7 +67,7 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
     },
     init(ctx) {
       const store = new SessionStore(ctx.dataDir)
-      const attachments = new Attachments(store.db, ctx.dataDir)
+      const attachments = new Attachments(store.db, ctx.dataDir, options.images)
       const limits = new LimitsTracker({ store, events: ctx.events, read: options.readUsage?.(ctx) ?? null, timing: options.usageTiming })
       contextOf = (worktreeId, include) => {
         const worktree = ctx.worktrees.get(worktreeId)
@@ -95,7 +97,10 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
       // A workflow step's session goes unlisted: its run is listed instead.
       ctx.onQuitConcerns(() => ({ sessions: runtime.list().filter((s) => (s.state === 'running' || s.state === 'needs_input') && startedByPerson(s)).map((s) => s.title) }))
       ctx.keepAwakeWhile(() => runtime.list().some((s) => s.state === 'running'), ['agents:session', 'agents:sessions-changed'])
-      ctx.onArchive((worktree) => runtime.stopWorktree(worktree.id))
+      ctx.onArchive(async (worktree) => {
+        await runtime.stopWorktree(worktree.id)
+        attachments.deleteForWorktree(worktree.id)
+      })
       ctx.onDelete(async (worktree) => {
         await runtime.deleteWorktree(worktree.id)
         attachments.deleteForWorktree(worktree.id)

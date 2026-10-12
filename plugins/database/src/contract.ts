@@ -20,9 +20,10 @@ export type DatabaseRefusal =
   | { error: 'database_url_failed'; source: DatabaseUrlSource; detail: string }
   | { error: 'database_error'; source: DatabaseUrlSource; detail: string }
 
+const URL_SOURCE_LABELS: Record<DatabaseUrlSource, string> = { command: 'the connection URL command', 'env-file': '.env', environment: 'the environment' }
+
 /** "the connection URL command", ".env" or "the environment". */
-export const urlSourceLabel = (source: DatabaseUrlSource): string =>
-  source === 'command' ? 'the connection URL command' : source === 'env-file' ? '.env' : 'the environment'
+export const urlSourceLabel = (source: DatabaseUrlSource): string => URL_SOURCE_LABELS[source]
 
 export type DatabaseColumn = { name: string; dataType: string; nullable: boolean; primaryKey: boolean }
 

@@ -52,7 +52,7 @@ export type LogCommit = {
   at: number
   /** Full names of the local branches, origin branches and tags pointing at it. */
   refs: string[]
-  /** One of origin's branches has it, or null when there's no origin to push to. */
+  /** One of the push remote's branches has it, or null when there's no such remote to push to. */
   pushed: boolean | null
   /** The default branch has it: origin's copy, or the local one without an origin. */
   onBase: boolean
@@ -64,6 +64,8 @@ export type CommitLog = {
   head: string | null
   /** The default branch `onBase` is measured against. */
   base: string
+  /** The remote the checked-out branch pushes to, which `pushed` is read against, or null when the repo has no such remote. */
+  pushRemote: string | null
   commits: LogCommit[]
   /** There are older commits past this page. */
   more: boolean
@@ -139,13 +141,30 @@ export type SwitchRequest = { branch: string; remote?: string; create?: { base?:
 export type Switched = { status: GitStatus; stashed: string | null }
 
 /** A conflicted file: what each side did to it, and how many marker blocks it has left, the first opening on `line`. */
-export type ConflictFile = { path: string; kind: ConflictKind; binary: boolean; markers: number; line: number | null }
+export type ConflictFile = {
+  path: string
+  kind: ConflictKind
+  binary: boolean
+  /** A side of it is a symlink, which only resolves by keeping a side whole. */
+  link?: true
+  markers: number
+  line: number | null
+}
 
 /**
  * The worktree's conflicted files and git's two sides, each named for what it is. A take of `ours` keeps git's
  * ours, which during a rebase is what's being rebased onto.
  */
-export type Conflicts = { operation: GitOperation | null; sides: ConflictSides; files: ConflictFile[] }
+export type Conflicts = {
+  operation: GitOperation | null
+  sides: ConflictSides
+  files: ConflictFile[]
+  /** With no operation, the stash still in the list whose changes conflicted, as applying or popping one leaves it, or null. */
+  stash: string | null
+}
 
 /** Resolves a conflicted file whole with one side's copy, deleting it when that side has none. */
 export type TakeRequest = { path: string; side: keyof ConflictSides; force?: boolean }
+
+/** Writes a conflicted file back with its conflict markers, both sides as git first wrote them. */
+export type RestartRequest = { path: string; force?: boolean }

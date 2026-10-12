@@ -14,6 +14,15 @@ import { openWorktree } from './Workflows.tsx'
 
 const VIEWS = [linearView, rollbarView]
 
+/** Where the issue views send the user to replace a source's key, or to map the project's sources. */
+const settingsLinks = (app: App, projectId: string) => ({
+  onReconnect: () => app.setUi('settingsOpen', true),
+  onMapSources: () => app.setUi('projectSettingsId', projectId),
+})
+
+/** Opens a URL in the user's browser. */
+const opener = (app: App) => (url: string) => void openExternal(url).catch(app.fail)
+
 /** The Issues section, on the selected project. */
 export function Issues() {
   const app = useApp()
@@ -26,9 +35,8 @@ export function Issues() {
           views={VIEWS}
           selected={app.ui.issueByProject[project.id] ?? null}
           onSelect={(item) => app.setUi('issueByProject', project.id, item)}
-          onReconnect={() => app.setUi('settingsOpen', true)}
-          onMapSources={() => app.setUi('projectSettingsId', project.id)}
-          onOpen={(url) => void openExternal(url).catch(app.fail)}
+          {...settingsLinks(app, project.id)}
+          onOpen={opener(app)}
           worktree={linkable(app)}
           onStarted={(worktree, prompt) => {
             openNewWorktree(app, worktree)
@@ -67,8 +75,8 @@ export function PullLinkedIssues(props: { projectId: string; worktreeId: string 
       worktreeId={props.worktreeId}
       text={props.body}
       onSelect={(item) => openIssue(app, props.projectId, item)}
-      onOpen={(url) => void openExternal(url).catch(app.fail)}
-      onConnect={() => app.setUi('settingsOpen', true)}
+      onOpen={opener(app)}
+      onConnect={settingsLinks(app, props.projectId).onReconnect}
     />
   )
 }
@@ -85,8 +93,7 @@ export function MyIssuesSegment() {
           view={linearView}
           selected={app.ui.section === 'issues' ? app.ui.issueByProject[project.id] ?? null : null}
           onSelect={(item) => openIssue(app, project.id, item)}
-          onReconnect={() => app.setUi('settingsOpen', true)}
-          onMapSources={() => app.setUi('projectSettingsId', project.id)}
+          {...settingsLinks(app, project.id)}
         />
       )}
     </Show>

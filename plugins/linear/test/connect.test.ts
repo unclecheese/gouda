@@ -86,9 +86,11 @@ test('a key Linear later turns down marks the connection, and a passing test cle
   expect((await events.next((m) => m.channel === 'sources:connections')).payload).toEqual([{ ...conn, status: 'needs-auth' }])
   expect(await connections()).toEqual([{ ...conn, status: 'needs-auth' }])
 
-  linear.state.failNext = 403
-  await svc.post(`/v1/sources/connections/${conn.id}/test`)
-  expect((await connections())[0]!.status).toBe('needs-auth')
+  for (const status of [403, 400, 200] as const) {
+    linear.state.failNext = status
+    expect((await svc.post(`/v1/sources/connections/${conn.id}/test`)).body, String(status)).toEqual({ error: 'needs_auth', message: 'Linear turned down this key.' })
+    expect((await connections())[0]!.status).toBe('needs-auth')
+  }
 
   expect((await svc.post(`/v1/sources/connections/${conn.id}/test`)).body).toEqual(conn)
   expect(await connections()).toEqual([conn])

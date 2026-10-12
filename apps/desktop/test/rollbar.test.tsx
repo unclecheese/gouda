@@ -219,8 +219,8 @@ test('Copy error details puts the error, its stack and its request on the clipbo
     'Rollbar #142 [error] TypeError: token is null',
     '',
     'TypeError: token is null',
-    '  at node_modules/express/lib/router.js:280 (handle)',
-    '  at src/auth/session.ts:84 (readSession)',
+    '  at node_modules/express/lib/router.js:280 in handle',
+    '  at src/auth/session.ts:84 in readSession',
     '',
     'environment: production',
     'version: aabbcc1',
@@ -245,7 +245,7 @@ const MADE: Worktree = {
 test('Start a worktree names it after the error on its rollbar branch, with Ask Claude unticked, so no prompt is handed on', async () => {
   const sent: unknown[] = []
   const { started } = mount({
-    '/v1/sources/rollbar/items/%23142/seed?connection=r1': SEED,
+    '/v1/projects/p1/sources/rollbar/items/%23142/seed?connection=r1': SEED,
     '/v1/projects/p1/worktree-choices': CHOICES,
     'POST /v1/projects/p1/sources/rollbar/items/%23142/worktree?connection=r1': (body: unknown) => (sent.push(body), MADE),
   })

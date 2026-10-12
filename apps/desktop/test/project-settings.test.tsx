@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { Project, ProjectRemotes } from '@gouda/protocol/domain.ts'
 import { ApiError } from '@gouda/ui/errors.ts'
@@ -89,7 +89,12 @@ const forkRemotes: ProjectRemotes = {
 }
 
 const settings = (routes: Record<string, unknown> = {}) =>
-  mount(() => <ProjectSettingsDialog project={project()} onClose={() => {}} />, { '/v1/projects/p1/icon-suggestion': { path: null }, '/v1/projects/p1/remotes': forkRemotes, ...routes })
+  mount(() => <ProjectSettingsDialog project={project()} onClose={() => {}} />, {
+    '/v1/projects/p1/icon-suggestion': { path: null },
+    '/v1/projects/p1/remotes': forkRemotes,
+    'POST /v1/projects/p1/remotes/refresh': forkRemotes,
+    ...routes,
+  })
 
 const rowOf = (name: string) => screen.getByText(name, { selector: '.project-remote-name' }).closest('.project-remote') as HTMLElement
 
@@ -117,6 +122,19 @@ test('Use for pull requests makes a remote the base remote', async () => {
   await waitFor(() => expect(fake.calls).toContainEqual({ method: 'PATCH', path: '/v1/projects/p1', body: { baseRemote: 'upstream' } }))
   await waitFor(() => expect(rowOf('upstream').textContent).toContain('Pull requests'))
   expect(rowOf('origin').textContent).toContain('Use for pull requests')
+})
+
+test('the Remotes section offers origin’s parent for pull requests, and using it moves the base there', async () => {
+  const fake = settings({ '/v1/projects/p1/parent-remote': { remote: 'upstream' } })
+  const offer = await screen.findByText("upstream looks like origin's parent. Use it for pull requests?")
+  fake.routes['/v1/projects/p1/remotes'] = { ...forkRemotes, base: 'upstream' }
+  fake.routes['/v1/projects/p1/parent-remote'] = { remote: null }
+
+  fireEvent.click(within(offer.closest('.project-remote-parent') as HTMLElement).getByText('Use upstream'))
+
+  await waitFor(() => expect(fake.calls).toContainEqual({ method: 'PATCH', path: '/v1/projects/p1', body: { baseRemote: 'upstream' } }))
+  await waitFor(() => expect(rowOf('upstream').textContent).toContain('Pull requests'))
+  expect(screen.queryByText(/looks like origin's parent/)).toBeNull()
 })
 
 test('a remote is added by name and URL', async () => {

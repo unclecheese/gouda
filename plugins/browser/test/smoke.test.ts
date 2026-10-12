@@ -12,6 +12,8 @@ const PAGE = `<!doctype html><html><head><title>Sign in</title></head><body>
   <label>Email <input id="email"></label>
   <button onclick="console.log('clicked:' + document.getElementById('email').value)">Sign in</button>
   <a href="https://example.invalid/away">Away</a>
+  <iframe src="https://example.invalid/frame"></iframe>
+  <a href="https://example.invalid/popup" target="_blank">Popup</a>
   <script>console.error('loaded with an error')</script>
 </body></html>`
 
@@ -51,9 +53,14 @@ test.runIf(process.env.GOUDA_BROWSER_SMOKE)('the real Chrome opens a page, types
     expect(shot.png.byteLength).toBeGreaterThan(1_000)
     expect(Buffer.from(shot.png.subarray(0, 4)).toString('latin1')).toBe('\x89PNG')
 
-    await pool.click(caller, away!)
-    await expect.poll(async () => (await pool.console(caller, true)).join('\n'), { timeout: 5_000 }).toContain('[blocked] Gouda stopped a navigation to https://example.invalid/away')
+    await expect(pool.click(caller, away!)).rejects.toThrow('Clicked "Away", but Gouda stopped the page going on to https://example.invalid/away')
+    expect((await pool.console(caller, true)).join('\n')).toContain('[blocked] Gouda stopped a navigation to https://example.invalid/away')
     expect((await pool.snapshot(caller)).url).toBe(page.url)
+
+    const popup = /- link "Popup".*?\[(e\d+)\]/.exec((await pool.snapshot(caller)).snapshot)?.[1]
+    await pool.click(caller, popup!)
+    await expect.poll(async () => (await pool.console(caller, true)).join('\n'), { timeout: 5_000 }).toContain("[blocked] Gouda closed a popup")
+    expect(await pool.console(caller, true)).toContain("[blocked] Gouda stopped https://example.invalid/frame loading in a frame, which this session hasn't allowed.")
 
     await expect(pool.open(caller, `${page.url}leave`)).rejects.toThrow(`Gouda stopped ${page.url}leave going on to https://example.invalid/landing`)
   } finally {

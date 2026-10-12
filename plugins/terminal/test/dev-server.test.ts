@@ -1,14 +1,16 @@
+import { existsSync } from 'node:fs'
 import { createServer } from 'node:net'
+import { join } from 'node:path'
 import { expect, test } from 'vitest'
 import WebSocket from 'ws'
 import type { Worktree } from '@gouda/protocol/domain.ts'
-import { addProject, createWorktree } from '@gouda/server/test/helpers.ts'
+import { addProject, createWorktree, waitFor } from '@gouda/server/test/helpers.ts'
 import { initRepo } from '@gouda/server/test/repos.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
 import { DEFAULT_DEV_SERVER_SETTINGS, type DevServerSettings, type DevServerStatus } from '../src/contract.ts'
 import { PORT_BAND_SIZE, PORT_BAND_START, portIsFree } from '../src/server/ports.ts'
 import { terminalPlugin, type TerminalPlugin, type TerminalPluginOptions } from '../src/server/plugin.ts'
-import { alive, closeAfter, closeNow, closeServerAfter, gone, pidFile, serve } from './dev-server-support.ts'
+import { alive, closeAfter, closeNow, closeServerAfter, gone, pidFile, scratchDir, serve } from './dev-server-support.ts'
 
 const plugins = new WeakMap<TestService, TerminalPlugin>()
 
@@ -265,13 +267,14 @@ test('at most six run at once: a seventh stops the least recently used one nobod
 })
 
 test('a server stopped while it waits for room at the cap stays stopped', async () => {
-  const { svc, project, worktree } = await setup({ command: serve('--slow-stop=1000') })
+  const stopping = join(scratchDir(), 'stopping')
+  const { svc, project, worktree } = await setup({ command: serve(`--slow-stop=2000 --stopping=${stopping}`) })
   const trees = [worktree]
   for (let i = 1; i < 7; i++) trees.push(await createWorktree(svc, project, { name: `w${i}` }))
   for (const tree of trees.slice(0, 6)) await start(svc, tree)
 
   const seventh = svc.post(`/v1/worktrees/${trees[6]!.id}/dev-server/start`)
-  await new Promise((r) => setTimeout(r, 300))
+  await waitFor(async () => existsSync(stopping))
   expect(await stop(svc, trees[6]!)).toMatchObject({ state: 'stopped' })
 
   expect((await seventh).body).toMatchObject({ state: 'stopped', terminalId: null })

@@ -46,6 +46,8 @@ export type LinearIssueDetail = LinearIssueSummary & {
   dueDate: string | null
   team: { key: string; name: string } | null
   project: string | null
+  /** The teams and projects it's in, as a Gouda project maps them. */
+  scopeIds: string[]
   cycle: { number: number; endsAt: number | null } | null
   attachments: LinearAttachment[]
   parent: LinearRelatedIssue | null

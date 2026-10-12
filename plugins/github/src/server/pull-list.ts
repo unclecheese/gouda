@@ -10,8 +10,11 @@ import { STALE_AFTER_MS } from './pulls.ts'
 const PAGE_SIZE = 25
 const OPEN_LIMIT = 100
 
-/** A listed pull as the mirror holds it, before the project's worktrees and the other open pulls are read into it. */
-type MirroredPull = Omit<ListedPull, 'stackedOn' | 'worktreeId'>
+/**
+ * A listed pull as the mirror holds it, before the project's worktrees and the other open pulls are read into it.
+ * `fork` is whether its head is outside the repo itself; the page clears it for a head on one of the project's remotes.
+ */
+type MirroredPull = Omit<ListedPull, 'stackedOn' | 'worktreeId'> & { headRepo?: string | null }
 
 type PullNode = {
   number?: number
@@ -84,6 +87,7 @@ const listed = (repo: string, node: PullNode): MirroredPull => {
     headRef: node.headRefName,
     baseRef: node.baseRefName,
     fork: !ownPull(repoPull(node), repo),
+    headRepo: node.headRepository?.nameWithOwner ?? null,
     updatedAt: Date.parse(node.updatedAt) || 0,
     reviewDecision: node.reviewDecision ?? null,
     mergeStateStatus: node.mergeStateStatus ?? null,
@@ -151,17 +155,21 @@ export class PullLists {
     return task
   }
 
-  /** One page of the repo's pull requests, with each one's worktree among `worktrees` and the open pull it's stacked on. */
-  async page(repo: string, worktrees: Worktree[], { state, filter, page }: ListQuery): Promise<PullListPage> {
+  /**
+   * One page of the repo's pull requests, with each one's worktree among `worktrees` and the open pull it's stacked on.
+   * A pull from one of the `own` repos, the project's remotes' GitHub repos, isn't a fork.
+   */
+  async page(repo: string, worktrees: Worktree[], own: ReadonlyMap<string, string>, { state, filter, page }: ListQuery): Promise<PullListPage> {
     const key = repo.toLowerCase()
     const found = state === 'open' ? await this.#open(repo, filter, page) : await this.#paged(repo, state, filter, page)
     const heads = new Map((this.#held(key)?.pulls ?? []).filter((p) => !p.fork).map((p) => [p.headRef, p.number]))
     const linked = new Map(worktrees.filter((w) => w.archivedAt == null && w.prNumber != null).map((w) => [w.prNumber!, w.id]))
     return {
       more: found.more,
-      pulls: found.pulls.map((pull) => {
+      pulls: found.pulls.map(({ headRepo, ...pull }) => {
         const under = heads.get(pull.baseRef)
-        return { ...pull, stackedOn: under != null && under !== pull.number ? under : null, worktreeId: linked.get(pull.number) ?? null }
+        const fork = pull.fork && !(headRepo && own.has(headRepo.toLowerCase()))
+        return { ...pull, fork, stackedOn: under != null && under !== pull.number ? under : null, worktreeId: linked.get(pull.number) ?? null }
       }),
     }
   }

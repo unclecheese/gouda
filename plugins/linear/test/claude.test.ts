@@ -71,7 +71,7 @@ test("linked issues reach Claude's context from Gouda's copy, with Linear stoppe
   await linear.close()
 
   const section = await issuesSection(worktree)
-  expect(section).toMatchObject({ label: 'Linked issues', defaultIncluded: true, included: true, budget: { maxItems: 50, maxBytesPerItem: 1000, overflow: 'omit-with-marker' } })
+  expect(section).toMatchObject({ label: 'Linked issues', defaultIncluded: true, included: true, budget: { maxItems: 50, maxBytesPerItem: 2000, overflow: 'omit-with-marker' } })
   expect(section.absent).toBeUndefined()
   expect(section.compact).toBe(LOGIN_TEXT)
 
@@ -85,7 +85,8 @@ test('an issue with no priority leaves it out, and a long description is cut to 
 
   const [item] = (await issuesSection(worktree)).items
   expect(item!.details).toEqual(['State: In Progress', 'https://linear.app/acme/issue/ENG-42/fix-login'])
-  expect(Buffer.byteLength(item!.body!)).toBeLessThanOrEqual(1000)
+  expect(Buffer.byteLength(item!.body!)).toBeGreaterThan(1400)
+  expect(Buffer.byteLength(item!.body!)).toBeLessThanOrEqual(1500)
   expect(item!.body).toMatch(/^é+…$/)
 })
 
@@ -147,6 +148,15 @@ test("issue_detail reads a linked issue in full from the cache, Linear again on 
   expect(missing).toMatchObject({ status: 'failed', output: "There's no issue ENG-404 in this project's sources." })
   const rollbar = await callTool(svc, session.id, 'issue_detail', { identifier: 'ENG-42', provider: 'rollbar' })
   expect(rollbar).toMatchObject({ status: 'failed', output: "There's no issue ENG-42 in this project's sources." })
+})
+
+test('issue_detail never reaches an issue in a team the project doesn’t map, though the workspace has it', async () => {
+  const { svc, conn, project } = await boot([LOGIN, stubIssue({ identifier: 'OPS-7', title: 'Rotate keys' })])
+  const session = await newSession(svc, await linkedWorktree(project, conn))
+
+  const call = await callTool(svc, session.id, 'issue_detail', { identifier: 'OPS-7' })
+
+  expect(call).toMatchObject({ status: 'failed', output: "There's no issue OPS-7 in this project's sources." })
 })
 
 test('issue_comment asks with the body on the card, then posts it with the call id as the comment id', async () => {

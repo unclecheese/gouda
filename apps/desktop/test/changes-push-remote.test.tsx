@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { afterEach, expect, test, vi } from 'vitest'
-import type { GitStatus, ProjectRemotes } from '@gouda/protocol/domain.ts'
+import type { GitStatus, ProjectRemotes, WorktreeOrigin } from '@gouda/protocol/domain.ts'
 import { ChangesView } from '@gouda/plugin-changes/client/ChangesView.tsx'
 import { fakeApi } from './fake-api.ts'
 import './memory-storage.ts'
@@ -20,7 +20,7 @@ const remotes: ProjectRemotes = {
   ],
 }
 
-function setup(git: Partial<GitStatus> = {}) {
+function setup(git: Partial<GitStatus> = {}, origin?: WorktreeOrigin) {
   const fake = fakeApi({
     [base]: { files: [] },
     '/v1/projects/p1/remotes': remotes,
@@ -36,6 +36,7 @@ function setup(git: Partial<GitStatus> = {}) {
       git={{ ...clean, ...git }}
       defaultBranch="main"
       baseRemote="upstream"
+      origin={origin}
       onError={(e) => { throw e }}
       onPushed={onPushed}
     />
@@ -96,4 +97,15 @@ test('Fetch all remotes fetches every remote, apart from Fetch', async () => {
   fireEvent.click(item('Fetch all remotes'))
 
   await waitFor(() => expect(calls).toContainEqual({ method: 'POST', path: `${base}/fetch`, body: { all: true } }))
+})
+
+test('a fork’s pull request checked out read-only offers no push, and says why', async () => {
+  const reason = '#8 comes from a fork, so this worktree is read-only: Gouda can’t push to the fork’s branch.'
+  setup({ branch: 'pr/8', upstream: null, ahead: 1, remote: 'upstream' }, { kind: 'pull', number: 8, fork: true })
+
+  expect((await screen.findByText('Read-only')).title).toBe(reason)
+  expect(screen.queryByRole('button', { name: 'Publish' })).toBeNull()
+  await waitFor(() => expect(button('Fetch').disabled).toBe(false))
+  await openMenu()
+  for (const label of ['Push', 'Push to…', 'Force push']) expect([item(label).disabled, item(label).title]).toEqual([true, reason])
 })

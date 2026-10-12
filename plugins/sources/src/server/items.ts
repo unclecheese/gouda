@@ -1,5 +1,5 @@
 import type { Database } from '@gouda/server/db.ts'
-import type { SourceDetail, SourceItem } from '../contract.ts'
+import type { SourceDetail, SourceItem, SourceItemKey } from '../contract.ts'
 
 /** What Gouda last read of each item, keyed by connection because identifiers repeat across workspaces. */
 export class ItemCache {
@@ -22,7 +22,7 @@ export class ItemCache {
   }
 
   /** The item as last read in full, and when. */
-  detail(key: { provider: string; connectionId: string; identifier: string }): { item: SourceDetail; fetchedAt: number } | null {
+  detail(key: SourceItemKey): { item: SourceDetail; fetchedAt: number } | null {
     const row = this.#db.get<{ detail_json: string | null; detail_fetched_at: number | null }>(
       'SELECT detail_json, detail_fetched_at FROM items WHERE provider = ? AND connection_id = ? AND identifier = ?',
       key.provider, key.connectionId, key.identifier,

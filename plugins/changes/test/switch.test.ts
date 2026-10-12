@@ -100,7 +100,7 @@ test('once one remote’s copy of a branch is checked out, another remote’s co
   expect((await switchTo(worktree.id, { branch: 'shared', remote: 'upstream' })).status).toBe(200)
   const res = await switchTo(worktree.id, { branch: 'shared', remote: 'origin' })
 
-  expect(res.body).toMatchObject({ error: 'branch_exists' })
+  expect(res.body).toEqual({ error: 'branch_exists', message: 'Your shared branch already tracks upstream/shared.' })
   expect(git(repo, 'rev-parse', '--abbrev-ref', 'shared@{upstream}')).toBe('upstream/shared')
 })
 
@@ -119,7 +119,7 @@ test('creating a branch starts it from here, or from the base given', async () =
 
   const exists = await switchTo(worktree.id, { branch: 'side', create: {} })
   expect(exists.status).toBe(409)
-  expect(exists.body).toMatchObject({ error: 'branch_exists' })
+  expect(exists.body).toEqual({ error: 'branch_exists', message: 'You already have a side branch.' })
   expect(head(repo)).toBe('from-side')
 })
 

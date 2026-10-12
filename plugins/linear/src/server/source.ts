@@ -5,7 +5,7 @@ import type { SourceProvider } from '@gouda/plugin-sources/server/provider.ts'
 import type { LinearIssueDetail, LinearIssueSummary } from '../contract.ts'
 import { linearQuery } from './client.ts'
 import { COMMENT_MUTATION, DETAIL_QUERY, identifierFilter, issueDetail, type DetailData } from './detail.ts'
-import { compareIssues, issueItem, issuesFilter, ISSUES_QUERY, lookupFilter, myIssuesFilter, scopesOf, SCOPES_QUERY, type IssuesData, type ScopesData } from './issues.ts'
+import { compareIssues, IDENTIFIER, issueItem, issuesFilter, ISSUES_QUERY, lookupFilter, myIssuesFilter, scopesOf, SCOPES_QUERY, type IssuesData, type ScopesData } from './issues.ts'
 
 /** Linear's detail stays this fresh before it's read again. */
 export const DETAIL_TTL_MS = 600_000
@@ -36,7 +36,7 @@ export type LinearSourceOptions = {
   apiBase?: string
 }
 
-export function linearSource(options: LinearSourceOptions = {}): SourceProvider {
+export function linearSource(options: LinearSourceOptions = {}): SourceProvider<LinearIssueSummary, LinearIssueDetail> {
   const apiBase = options.apiBase ?? 'https://api.linear.app'
   return {
     id: 'linear',
@@ -67,6 +67,10 @@ export function linearSource(options: LinearSourceOptions = {}): SourceProvider 
       return issues.nodes.map((node) => issueItem(conn.id, node))
     },
     compare: compareIssues,
+    canonical(identifier) {
+      const match = IDENTIFIER.exec(identifier.trim())
+      return match ? `${match[1]!.toUpperCase()}-${Number(match[2])}` : identifier
+    },
     async detail(conn, identifier) {
       const filter = identifierFilter(identifier)
       if (!filter) return null
@@ -74,8 +78,11 @@ export function linearSource(options: LinearSourceOptions = {}): SourceProvider 
       return issues.nodes[0] ? issueDetail(conn.id, issues.nodes[0]) : null
     },
     detailTtlMs: DETAIL_TTL_MS,
+    inScopes(item, scopes) {
+      return item.detail.scopeIds.some((id) => scopes.includes(id))
+    },
     summarize(item) {
-      const issue = item.detail as LinearIssueDetail
+      const issue = item.detail
       return {
         id: `linear:${item.connectionId}:${item.identifier}`,
         kind: 'Linear issue',
@@ -88,13 +95,13 @@ export function linearSource(options: LinearSourceOptions = {}): SourceProvider 
     seed(item) {
       return {
         name: `${item.identifier} ${item.title}`,
-        branch: (item.summary as LinearIssueSummary).branchName,
+        branch: item.summary.branchName,
         prompt: `Work on Linear issue ${item.identifier}. Its details are in your context; read more with issue_detail.`,
       }
     },
     // Linear keys comments on the issue's UUID, and takes the idempotency key as the new comment's id.
     async comment(conn, item, { body, parentId, idempotencyKey }) {
-      const input = { issueId: (item.detail as LinearIssueDetail).id, body, id: linearCommentId(idempotencyKey), ...(parentId ? { parentId } : {}) }
+      const input = { issueId: item.detail.id, body, id: linearCommentId(idempotencyKey), ...(parentId ? { parentId } : {}) }
       const { commentCreate } = await linearQuery<CommentData>(apiBase, conn.secret, COMMENT_MUTATION, { input })
       if (!commentCreate.success) throw new HttpError(502, 'linear_unavailable', "Linear didn't post that comment. Try again.")
     },

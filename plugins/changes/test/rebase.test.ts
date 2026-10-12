@@ -243,6 +243,25 @@ test('a cherry-pick the resolution left empty says so, and Skip moves past it', 
   expect(git(repo, 'rev-parse', 'HEAD')).toBe(head)
 })
 
+test('a revert the resolution left empty says so, and Skip moves past it', async () => {
+  const { repo, worktree } = await setup()
+  await commit(repo, 'README.md', 'one\n')
+  await commit(repo, 'README.md', 'two\n')
+  const head = git(repo, 'rev-parse', 'HEAD')
+  attempt(repo, 'revert', '--no-edit', 'HEAD~1')
+  await writeFile(join(repo, 'README.md'), 'two\n')
+  git(repo, 'add', 'README.md')
+
+  const empty = await post(worktree.id, 'continue')
+  expect(empty.status).toBe(409)
+  expect(empty.body).toEqual({ error: 'rebase_empty', message: expect.stringMatching(/Skip/) })
+
+  const skipped = await post(worktree.id, 'skip')
+  expect(skipped.status).toBe(200)
+  expect(skipped.body.status).toMatchObject({ operation: null, dirty: false })
+  expect(git(repo, 'rev-parse', 'HEAD')).toBe(head)
+})
+
 test('a revert stopped on a conflict reads as one, and continue and abort act on it', async () => {
   const { repo, worktree } = await setup()
   await commit(repo, 'README.md', 'one\n')

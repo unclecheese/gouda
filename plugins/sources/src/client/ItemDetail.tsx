@@ -7,7 +7,7 @@ import type { SourceView } from './view.ts'
 
 /**
  * One item read in full: its title, Refresh, Copy link and state, Start a worktree and Link to this worktree,
- * then the provider's own detail.
+ * then the provider's own detail. Without `onStart`, as for an item the project doesn't map, it offers neither.
  */
 export function ItemDetail(props: {
   api: SourcesApi
@@ -18,7 +18,7 @@ export function ItemDetail(props: {
   onOpen(url: string): void
   onReconnect(): void
   onOpenItem(identifier: string): void
-  onStart(): void
+  onStart?(): void
   onFail(error: unknown): void
 }) {
   const source = createSourceDetail({ api: props.api, key: props.itemKey })
@@ -57,20 +57,24 @@ export function ItemDetail(props: {
               <IconButton icon="copy" title="Copy link" size={13} onClick={() => void navigator.clipboard?.writeText(item().url)} />
               <IconButton icon="external-link" title={`Open in ${props.view.label}`} size={13} onClick={() => props.onOpen(item().url)} />
             </div>
-            <div class="src-row">
-              <Button icon="folder-plus" onClick={() => props.onStart()}>Start a worktree</Button>
-              <Show when={props.worktree}>
-                {(worktree) => (
-                  <Show
-                    when={links.linked(props.itemKey)}
-                    fallback={<Button variant="quiet" icon="paperclip" onClick={() => void links.link(props.itemKey).catch(props.onFail)}>Link to this worktree</Button>}
-                  >
-                    <Badge tone="muted" title={`Linked to ${worktree().name}`}>Linked to {worktree().name}</Badge>
-                    <IconButton icon="x" title="Unlink from this worktree" size={13} onClick={() => void links.unlink(props.itemKey).catch(props.onFail)} />
+            <Show when={props.onStart}>
+              {(start) => (
+                <div class="src-row">
+                  <Button icon="folder-plus" onClick={() => start()()}>Start a worktree</Button>
+                  <Show when={props.worktree}>
+                    {(worktree) => (
+                      <Show
+                        when={links.linked(props.itemKey)}
+                        fallback={<Button variant="quiet" icon="paperclip" onClick={() => void links.link(props.itemKey).catch(props.onFail)}>Link to this worktree</Button>}
+                      >
+                        <Badge tone="muted" title={`Linked to ${worktree().name}`}>Linked to {worktree().name}</Badge>
+                        <IconButton icon="x" title="Unlink from this worktree" size={13} onClick={() => void links.unlink(props.itemKey).catch(props.onFail)} />
+                      </Show>
+                    )}
                   </Show>
-                )}
-              </Show>
-            </div>
+                </div>
+              )}
+            </Show>
           </header>
           <Show when={source.stale()}>
             {(stale) => (

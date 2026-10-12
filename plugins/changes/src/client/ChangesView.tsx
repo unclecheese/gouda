@@ -60,7 +60,9 @@ export function ChangesView(props: BranchSwitching & {
   const [notice, setNotice] = createSignal<string | null>(null)
   const [busy, setBusy] = createSignal(false)
   const [tab, setTab] = createSignal<Tab>('changes')
-  const [stashKept, setStashKept] = createSignal(false)
+  // An apply from the Stashes tab meant to keep the stash, so its conflicts don't say to drop it.
+  const [applied, setApplied] = createSignal(false)
+  const stashKept = () => conflicts()?.stash != null && !applied()
   const [conflicts, setConflicts] = createSignal<Conflicts | null>(null)
   const held = createBusyHold()
   const markers = createBusyHold('conflict_markers')
@@ -113,14 +115,14 @@ export function ChangesView(props: BranchSwitching & {
   createEffect(on(() => props.worktreeId, () => {
     setFiles(null)
     setSelected(null)
-    setStashKept(false)
+    setApplied(false)
     setConflicts(null)
     held.clear()
     markers.clear()
     void load()
   }))
   createEffect(on(() => props.git?.conflicted ?? 0, (count) => {
-    if (!count) setStashKept(false)
+    if (!count) setApplied(false)
   }, { defer: true }))
   createEffect(on(selected, () => {
     setNotice(null)
@@ -256,7 +258,7 @@ export function ChangesView(props: BranchSwitching & {
           onOpenInEditor={props.onOpenInEditor}
           onError={props.onError}
           onStash={props.onStash}
-          onConflicted={(action) => setStashKept(action === 'pop')}
+          onConflicted={(action) => setApplied(action === 'apply')}
         />
       </Show>
       <Show when={tab() === 'history'}>

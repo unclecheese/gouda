@@ -16,8 +16,6 @@
     "@gouda/protocol": "workspace:*",
     "@gouda/server": "workspace:*",
     "@gouda/ui": "workspace:*",
-    "dompurify": "^3.4.12",
-    "marked": "^16.0.0",
     "solid-js": "catalog:"
   }
 }

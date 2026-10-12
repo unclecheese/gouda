@@ -49,7 +49,7 @@ function mount(tool: ToolId, routes: Record<string, unknown> = {}) {
     '/v1/projects/p1/sources': MAPPED,
     '/v1/projects/p1/sources/linear/mine': { items: [], failures: [] },
     '/v1/projects/p1/sources/linear/items': { items: [{ provider: 'linear', connectionId: 'c1', identifier: 'ENG-9', title: summary.title, url: summary.url, summary }], failures: [] },
-    '/v1/sources/linear/items/ENG-9/seed?connection=c1': { name: 'ENG-9 Tidy footer', branch: 'ada/eng-9', prompt: PROMPT },
+    '/v1/projects/p1/sources/linear/items/ENG-9/seed?connection=c1': { name: 'ENG-9 Tidy footer', branch: 'ada/eng-9', prompt: PROMPT },
     '/v1/projects/p1/worktree-choices': CHOICES,
     'POST /v1/projects/p1/sources/linear/items/ENG-9/worktree?connection=c1': made,
     'POST /v1/projects/p1/worktrees': made,

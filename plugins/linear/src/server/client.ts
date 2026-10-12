@@ -1,26 +1,26 @@
-import { HttpError } from '@gouda/server/http.ts'
 import { needsAuth } from '@gouda/plugin-sources/server/provider.ts'
+import { sourceFetch, sourceUnavailable } from '@gouda/plugin-sources/server/http.ts'
 
-const TIMEOUT_MS = 4_000
+export const LINEAR = { id: 'linear', label: 'Linear', turnedDown: 'Linear turned down this key.' }
 
-const unavailable = () => new HttpError(502, 'linear_unavailable', "Linear didn't answer. Try again soon.")
+type GraphQLError = { extensions?: { code?: unknown; type?: unknown } }
+
+/** Linear turns down a key it doesn't know in GraphQL's errors, whatever the HTTP status. */
+const authFailure = (error: GraphQLError) =>
+  error.extensions?.code === 'AUTHENTICATION_ERROR' || (typeof error.extensions?.type === 'string' && error.extensions.type.toLowerCase() === 'authentication error')
 
 /**
  * Asks Linear's GraphQL API. A personal API key goes in `Authorization` as it is: `Bearer` is for
  * OAuth tokens.
  */
 export async function linearQuery<T>(apiBase: string, key: string, query: string, variables: Record<string, unknown> = {}): Promise<T> {
-  const res = await fetch(`${apiBase}/graphql`, {
+  const res = await sourceFetch(LINEAR, `${apiBase}/graphql`, {
     method: 'POST',
     headers: { authorization: key, 'content-type': 'application/json' },
     body: JSON.stringify({ query, variables }),
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-  }).catch(() => {
-    throw unavailable()
   })
-  if (res.status === 401 || res.status === 403) throw needsAuth('Linear turned down this key.')
-  if (!res.ok) throw unavailable()
-  const { data, errors } = (await res.json().catch(() => ({}))) as { data?: T | null; errors?: unknown[] }
-  if (errors?.length || !data) throw unavailable()
+  const { data, errors } = (await res.json().catch(() => ({}))) as { data?: T | null; errors?: GraphQLError[] }
+  if (Array.isArray(errors) && errors.some(authFailure)) throw needsAuth(LINEAR.turnedDown)
+  if (!res.ok || errors?.length || !data) throw sourceUnavailable(LINEAR)
   return data
 }

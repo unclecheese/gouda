@@ -11,7 +11,7 @@ import type { UsageReader } from '@gouda/server/claude.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
 import type { McpServer } from '@agentclientprotocol/sdk'
 import type { AgentEvent, AgentEventRecord, AgentToolCall } from '../src/contract/events.ts'
-import { agentsPlugin, type AgentsPlugin } from '../src/server/plugin.ts'
+import { agentsPlugin, type AgentsPlugin, type AgentsPluginOptions } from '../src/server/plugin.ts'
 import type { ExternalSession } from '../src/contract/external.ts'
 import type { ContextSection } from '../src/server/context.ts'
 import type { AgentTool } from '../src/server/tools.ts'
@@ -28,6 +28,7 @@ export async function bootWithAgents(options: {
   claudeSessions?: ExternalSession[]
   sections?: ContextSection[]
   tools?: AgentTool[]
+  images?: AgentsPluginOptions['images']
   /** Further plugins, or a function making them from the agents plugin for those that call it. */
   plugins?: ServerPlugin[] | ((agents: AgentsPlugin) => ServerPlugin[])
   /** Stands in for spawning `caffeinate`. */
@@ -44,7 +45,7 @@ export async function bootWithAgents(options: {
 } = {}) {
   const agentState = options.agentState ?? (await mkdtemp(join(tmpdir(), 'gouda-fake-agent-')))
   const fake = { launch: () => ({ file: process.execPath, args: [FAKE_AGENT], env: { FAKE_AGENT_STATE: agentState, ...options.agentEnv } }) }
-  const agents = agentsPlugin({ ...(options.launch ?? fake), listClaudeSessions: async () => options.claudeSessions ?? [], sections: options.sections, tools: options.tools, idleMs: options.idleMs, maxDrivers: options.maxDrivers, readUsage: options.readUsage && (() => options.readUsage!), usageTiming: options.usageTiming })
+  const agents = agentsPlugin({ ...(options.launch ?? fake), listClaudeSessions: async () => options.claudeSessions ?? [], sections: options.sections, tools: options.tools, idleMs: options.idleMs, maxDrivers: options.maxDrivers, readUsage: options.readUsage && (() => options.readUsage!), usageTiming: options.usageTiming, images: options.images })
   const others = typeof options.plugins === 'function' ? options.plugins(agents) : (options.plugins ?? [])
   const svc = await bootService({ dataDir: options.dataDir, keepAwake: options.keepAwake, killGraceMs: options.killGraceMs, plugins: [agents, ...others] })
   return { svc, agentState, agents }

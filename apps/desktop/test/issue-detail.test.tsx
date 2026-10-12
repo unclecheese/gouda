@@ -48,6 +48,7 @@ function detail(given: Partial<LinearIssueDetail> = {}, cached: Partial<Pick<Cac
     dueDate: null,
     team: { key: 'ENG', name: 'Engineering' },
     project: 'Website',
+    scopeIds: ['team:t-eng', 'p-web'],
     cycle: null,
     attachments: [{ id: 'a1', title: 'PR #12', subtitle: 'Open', url: 'https://github.com/acme/web/pull/12', source: 'github' }],
     parent: { identifier: 'ENG-40', title: 'Login epic', state: { name: 'In Progress', type: 'started', color: '#f2c94c' } },
@@ -153,7 +154,7 @@ test('Overview shows the description, the branch to copy, facts, links, relation
 test('the description is drawn safely: no script or handlers, images as links, and links open outside', async () => {
   const { open } = mount({
     [DETAIL]: detail({
-      description: 'Before <script>window.hacked = true</script><img src="x" onerror="window.hacked = true">\n\n![the screenshot](https://uploads.linear.app/shot.png)\n\n<a href="javascript:alert(1)">bad</a>',
+      description: 'Before <script>window.hacked = true</script><img src="x" onerror="window.hacked = true">\n\n![the screenshot](https://uploads.linear.app/shot.png)\n\n<a href="javascript:alert(1)">bad</a>\n\n<table><tr><td background="https://tracker.example/pixel.gif">cell</td></tr></table><video poster="https://tracker.example/poster.png"></video>',
     }),
   })
   const pane = await screen.findByRole('article')
@@ -161,6 +162,8 @@ test('the description is drawn safely: no script or handlers, images as links, a
   expect(pane.querySelector('script')).toBeNull()
   expect(pane.querySelector('img')).toBeNull()
   expect(pane.querySelector('[onerror]')).toBeNull()
+  expect(pane.querySelector('[background], [poster]')).toBeNull()
+  expect(pane.innerHTML).not.toContain('tracker.example')
   expect((window as { hacked?: boolean }).hacked).toBeUndefined()
 
   const shot = within(pane).getByText('the screenshot')
@@ -260,7 +263,7 @@ test("an issue that can't be loaded offers Try again", async () => {
   expect(await screen.findByRole('article')).toBeTruthy()
 })
 
-const SEED_PATH = '/v1/sources/linear/items/ENG-42/seed?connection=c1'
+const SEED_PATH = '/v1/projects/p1/sources/linear/items/ENG-42/seed?connection=c1'
 const START = '/v1/projects/p1/sources/linear/items/ENG-42/worktree?connection=c1'
 const PROMPT = 'Work on Linear issue ENG-42. Its details are in your context; read more with issue_detail.'
 const SEED: SourceSeed = { name: 'ENG-42 Fix login', branch: 'ada/eng-42-fix-login', prompt: PROMPT }
@@ -339,5 +342,28 @@ test('with no worktree on screen there is nothing to link to', async () => {
   mount()
   const pane = await screen.findByRole('article')
   expect(within(pane).getByRole('button', { name: 'Start a worktree' })).toBeTruthy()
+  expect(within(pane).queryByRole('button', { name: 'Link to this worktree' })).toBeNull()
+})
+
+test('an issue opened in a project that maps no Linear, as from a pull request, still shows, with nothing to start or link', async () => {
+  mount({ '/v1/projects/p1/sources': [], '/v1/worktrees/w1/links': [] }, KEY, { id: 'w1', name: 'Feature' })
+
+  const pane = await screen.findByRole('article')
+  expect(within(pane).getByText('Fix login')).toBeTruthy()
+  expect(within(pane).queryByRole('button', { name: 'Start a worktree' })).toBeNull()
+  expect(within(pane).queryByRole('button', { name: 'Link to this worktree' })).toBeNull()
+  expect(screen.queryByText('No issues linked yet')).toBeNull()
+})
+
+test('an issue from a workspace the project doesn’t map shows with nothing to start or link', async () => {
+  const other = { ...KEY, connectionId: 'c2' }
+  mount({
+    '/v1/sources/connections': [acme, { ...acme, id: 'c2', label: 'Linear · Globex' }],
+    '/v1/sources/linear/items/ENG-42?connection=c2': { ...detail(), connectionId: 'c2' },
+    '/v1/worktrees/w1/links': [],
+  }, other, { id: 'w1', name: 'Feature' })
+
+  const pane = await screen.findByRole('article')
+  expect(within(pane).queryByRole('button', { name: 'Start a worktree' })).toBeNull()
   expect(within(pane).queryByRole('button', { name: 'Link to this worktree' })).toBeNull()
 })

@@ -1,4 +1,4 @@
-import { readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import type { Worktree } from '@gouda/protocol/domain.ts'
@@ -7,7 +7,7 @@ import { git, initRepo } from '@gouda/server/test/repos.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
 import type { Conflicts } from '../src/contract/changes.ts'
 import { changesPlugin, type ChangesPluginOptions } from '../src/server/plugin.ts'
-import { bareRepo, commit, pushTheirs } from './remote.ts'
+import { bareRepo, commit, otherClone, pushTheirs } from './remote.ts'
 
 let svc: TestService
 afterEach(async () => svc?.close())
@@ -52,6 +52,7 @@ test('a merge names the current branch as ours and the merged branch as theirs',
     operation: 'merge',
     sides: { ours: { label: 'main', sha: git(repo, 'rev-parse', 'HEAD') }, theirs: { label: 'side', sha: git(repo, 'rev-parse', 'side') } },
     files: [{ path: 'README.md', kind: 'both-modified', binary: false, markers: 1, line: 1 }],
+    stash: null,
   })
 })
 
@@ -89,19 +90,93 @@ test('a cherry-pick and a revert name the commit they bring in', async () => {
   expect((await conflicts(worktree.id)).sides.theirs).toEqual({ label: `Revert of ${reverted.slice(0, 7)} Add README.md`, sha: reverted })
 })
 
-test('a stash pop that conflicts names your changes and the stash', async () => {
+/** A stash of README.md popped onto a commit that changes it too, leaving it conflicted with no operation. */
+async function poppedStash() {
   const { repo, worktree } = await setup()
   await writeFile(join(repo, 'README.md'), '# stashed\n')
   const sha = (await post(worktree.id, 'stash')).body.sha as string
   await writeFile(join(repo, 'README.md'), '# committed\n')
   git(repo, 'commit', '-qam', 'Clash')
   expect((await post(worktree.id, `stashes/${sha}/pop`)).body).toMatchObject({ conflicted: true })
+  return { repo, worktree }
+}
+
+test('a stash pop that conflicts names the branch as ours and the stashed changes as theirs', async () => {
+  const { repo, worktree } = await poppedStash()
 
   expect(await conflicts(worktree.id)).toEqual({
     operation: null,
-    sides: { ours: { label: 'Your changes' }, theirs: { label: 'Stash' } },
+    sides: { ours: { label: 'main', sha: git(repo, 'rev-parse', 'HEAD') }, theirs: { label: 'Stashed changes' } },
     files: [{ path: 'README.md', kind: 'both-modified', binary: false, markers: 1, line: 1 }],
+    stash: git(repo, 'rev-parse', 'stash@{0}'),
   })
+})
+
+test('a stash popped from a terminal that conflicts names the stash it kept, and other conflicts name none', async () => {
+  const { repo, worktree } = await setup()
+  await writeFile(join(repo, 'README.md'), '# stashed\n')
+  git(repo, 'stash', 'push', '-q')
+  await writeFile(join(repo, 'notes.txt'), 'notes\n')
+  git(repo, 'stash', 'push', '-q', '--include-untracked')
+  await writeFile(join(repo, 'README.md'), '# committed\n')
+  git(repo, 'commit', '-qam', 'Clash')
+  attempt(repo, 'stash', 'pop', '-q', 'stash@{1}')
+
+  expect((await conflicts(worktree.id)).stash).toBe(git(repo, 'rev-parse', 'stash@{1}'))
+
+  git(repo, 'reset', '-q', '--hard')
+  await diverge(repo)
+  attempt(repo, 'merge', '-q', 'side')
+  expect((await conflicts(worktree.id)).stash).toBeNull()
+})
+
+test('after a stash pop, taking theirs keeps the stashed work, and restart labels the branch and the stash', async () => {
+  const { repo, worktree } = await poppedStash()
+
+  expect((await post(worktree.id, 'conflicts/restart', { path: 'README.md' })).status).toBe(200)
+  const restarted = await read(repo)
+  expect(restarted).toMatch(/^<<<<<<< main$/m)
+  expect(restarted).toMatch(/^>>>>>>> Stashed changes$/m)
+
+  expect((await post(worktree.id, 'conflicts/take', { path: 'README.md', side: 'theirs' })).status).toBe(200)
+  expect(await read(repo)).toBe('# stashed\n')
+})
+
+test('after a stash pop, keeping a side and marking the file resolved both leave it staged', async () => {
+  const { repo, worktree } = await poppedStash()
+  expect((await post(worktree.id, 'conflicts/take', { path: 'README.md', side: 'theirs' })).status).toBe(200)
+  const taken = porcelain(repo)
+
+  git(repo, 'reset', '-q', '--hard')
+  attempt(repo, 'stash', 'pop', '-q')
+  expect(porcelain(repo)).toBe('UU README.md')
+  await writeFile(join(repo, 'README.md'), '# stashed\n')
+  expect((await post(worktree.id, 'stage', { paths: ['README.md'] })).status).toBe(204)
+
+  expect(taken).toBe('M  README.md')
+  expect(porcelain(repo)).toBe(taken)
+})
+
+test('a rebase past its first commit names ours as what it replays onto plus the commits replayed so far', async () => {
+  const origin = await bareRepo()
+  const { project } = await setup(origin)
+  const worktree = await createWorktree(svc, project, { name: 'feature', base: 'main' })
+  await commit(worktree.path, 'README.md', 'mine 1\n')
+  await commit(worktree.path, 'a.txt', 'mine a\n')
+  await pushTheirs(origin, 'README.md', 'theirs\n')
+  const other = await otherClone(origin)
+  await commit(other, 'a.txt', 'theirs a\n')
+  git(other, 'push', '-q', 'origin', 'main')
+  expect((await post(worktree.id, 'rebase')).body.status).toMatchObject({ operation: 'rebase', conflicted: 1 })
+  const onto = git(origin, 'rev-parse', 'main')
+  expect((await conflicts(worktree.id)).sides.ours).toEqual({ label: 'origin/main', sha: onto })
+
+  await post(worktree.id, 'conflicts/take', { path: 'README.md', side: 'theirs' })
+  expect((await post(worktree.id, 'continue')).body.status).toMatchObject({ operation: 'rebase', conflicted: 1 })
+
+  const head = git(worktree.path, 'rev-parse', 'HEAD')
+  expect(head).not.toBe(onto)
+  expect((await conflicts(worktree.id)).sides.ours).toEqual({ label: 'origin/main + 1 replayed commit', sha: head })
 })
 
 test('nothing conflicted lists no files', async () => {
@@ -157,6 +232,32 @@ test('a delete/modify conflict resolves by keeping the change or the deletion', 
   expect(git(repo, 'ls-files', 'gone.txt')).toBe('')
 })
 
+test('a conflicted symlink is resolved by keeping a side, never merged through the link', async () => {
+  const { repo, worktree } = await setup()
+  await writeFile(join(repo, 'target.txt'), 'line\n<<<<<<< x\na\n=======\nb\n>>>>>>> y\n')
+  git(repo, 'add', 'target.txt')
+  git(repo, 'commit', '-qm', 'Add target')
+  await symlink('nowhere', join(repo, 'link'))
+  git(repo, 'add', 'link')
+  git(repo, 'commit', '-qm', 'Add link')
+  git(repo, 'checkout', '-q', '-b', 'side')
+  await rm(join(repo, 'link'))
+  await symlink('elsewhere', join(repo, 'link'))
+  git(repo, 'commit', '-qam', 'Point link elsewhere')
+  git(repo, 'checkout', '-q', 'main')
+  await rm(join(repo, 'link'))
+  await symlink('target.txt', join(repo, 'link'))
+  git(repo, 'commit', '-qam', 'Point link at target')
+  attempt(repo, 'merge', '-q', 'side')
+
+  expect((await conflicts(worktree.id)).files).toEqual([{ path: 'link', kind: 'both-modified', binary: false, link: true, markers: 0, line: null }])
+  const restart = await post(worktree.id, 'conflicts/restart', { path: 'link' })
+  expect([restart.status, restart.body.error]).toEqual([400, 'whole_file_only'])
+  expect(await read(repo, 'target.txt')).toBe('line\n<<<<<<< x\na\n=======\nb\n>>>>>>> y\n')
+  expect((await post(worktree.id, 'stage', { paths: ['link'] })).status).toBe(204)
+  expect(await readlink(join(repo, 'link'))).toBe('target.txt')
+})
+
 test('a binary conflict reads as binary, with no markers, and take resolves it', async () => {
   const { repo, worktree } = await setup()
   await commit(repo, 'logo.png', 'base\0')
@@ -208,11 +309,28 @@ test('marking a file resolved refuses while it still has markers, and force stag
 
   const refused = await post(worktree.id, 'stage', { paths: ['README.md'] })
   expect(refused.status).toBe(409)
-  expect(refused.body).toEqual({ error: 'conflict_markers', message: 'README.md still has 1 conflict marker.' })
+  expect(refused.body).toEqual({ error: 'conflict_markers', message: 'README.md still has 1 conflict.' })
   expect(porcelain(repo)).toBe('UU README.md')
 
   expect((await post(worktree.id, 'stage', { paths: ['README.md'], force: true })).status).toBe(204)
   expect(porcelain(repo)).toBe('M  README.md')
+})
+
+test('staging a directory refuses while a conflicted file under it still has markers', async () => {
+  const { repo, worktree } = await setup()
+  await mkdir(join(repo, 'docs'))
+  await commit(repo, 'docs/guide.md', 'base\n')
+  git(repo, 'checkout', '-q', '-b', 'side')
+  await commit(repo, 'docs/guide.md', 'side\n')
+  git(repo, 'checkout', '-q', 'main')
+  await commit(repo, 'docs/guide.md', 'main\n')
+  attempt(repo, 'merge', '-q', 'side')
+
+  const refused = await post(worktree.id, 'stage', { paths: ['docs'] })
+
+  expect(refused.status).toBe(409)
+  expect(refused.body.error).toBe('conflict_markers')
+  expect(porcelain(repo)).toBe('UU docs/guide.md')
 })
 
 test('a resolved file with no markers left stages as usual', async () => {

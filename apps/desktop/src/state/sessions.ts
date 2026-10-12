@@ -1,4 +1,4 @@
-import { createEffect, createRoot } from 'solid-js'
+import { createEffect, createRoot, onCleanup } from 'solid-js'
 import type { Session, Worktree } from '@gouda/protocol/domain.ts'
 import type { App } from './app.tsx'
 
@@ -20,23 +20,32 @@ export async function resumeSession(app: App, worktree: Worktree, claudeSessionI
   show(app, worktree, await app.api.post<Session>(`/v1/worktrees/${worktree.id}/sessions`, { resume: claudeSessionId }))
 }
 
+/** How long Ask Claude to start waits for a worktree to show up at all. */
+export const START_TIMEOUT_MS = 60_000
+
 /**
  * Starts a session in the worktree once it has been created, and sends `text` as its first prompt. The
- * session comes to the front only while its worktree is the one on screen.
+ * session comes to the front only while its worktree is the one on screen. A worktree that fails to set up,
+ * goes away or never shows up within `timeoutMs` starts nothing, and the user hears Claude didn't start.
  */
-export function startWhenReady(app: App, worktreeId: string, text: string): void {
+export function startWhenReady(app: App, worktreeId: string, text: string, options: { timeoutMs?: number } = {}): void {
   createRoot((dispose) => {
     let seen = false
+    const timer = setTimeout(() => {
+      if (seen) return
+      dispose()
+      app.notify('error', "Claude didn't start: the worktree never showed up.")
+    }, options.timeoutMs ?? START_TIMEOUT_MS)
+    onCleanup(() => clearTimeout(timer))
     createEffect(() => {
       const worktree = app.data.worktrees.find((w) => w.id === worktreeId) ?? null
       if (worktree) seen = true
       if (!seen || worktree?.provisioning?.status === 'running') return
       dispose()
-      if (!canStartSession(worktree)) return app.notify('error', "Couldn't start Claude: the worktree wasn't created.")
+      if (!canStartSession(worktree)) return app.notify('error', "Claude didn't start: the worktree wasn't created.")
       void (async () => {
         const session = await app.api.post<Session>(`/v1/worktrees/${worktree.id}/sessions`)
-        if (!app.data.sessions.some((s) => s.id === session.id)) app.setData('sessions', app.data.sessions.length, session)
-        app.setUi('sessionByWorktree', worktree.id, session.id)
+        keep(app, worktree, session)
         if (app.worktree()?.id === worktree.id) app.setUi({ tool: 'agent', section: null })
         await app.api.post(`/v1/sessions/${session.id}/prompt`, { text })
       })().catch(app.fail)
@@ -44,9 +53,14 @@ export function startWhenReady(app: App, worktreeId: string, text: string): void
   })
 }
 
-function show(app: App, worktree: Worktree, session: Session): void {
+/** Adds a session the service just made to the list, and makes it the worktree's own. */
+function keep(app: App, worktree: Worktree, session: Session): void {
   if (!app.data.sessions.some((s) => s.id === session.id)) app.setData('sessions', app.data.sessions.length, session)
   app.setUi('sessionByWorktree', worktree.id, session.id)
+}
+
+function show(app: App, worktree: Worktree, session: Session): void {
+  keep(app, worktree, session)
   app.setUi({ tool: 'agent', section: null })
   focusComposer()
 }

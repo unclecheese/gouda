@@ -1,4 +1,4 @@
-import { forkPullOn, type Worktree } from '@gouda/protocol/domain.ts'
+import { readOnlyReason, type Worktree } from '@gouda/protocol/domain.ts'
 import { GitError, PushError, type PushFailure } from './git.ts'
 import { conflict } from './http.ts'
 import type { ServiceContext } from './service.ts'
@@ -29,8 +29,8 @@ function pushMessage(error: PushError): string {
  * `push_auth` or `push_failed`, or `fork_push` for a fork's pull request checked out read-only.
  */
 export async function pushWorktree(ctx: ServiceContext, worktree: Worktree, options: { force?: boolean; remote?: string } = {}): Promise<void> {
-  const fork = forkPullOn(worktree)
-  if (fork != null) throw conflict('fork_push', `#${fork} comes from a fork, so this worktree is read-only: Gouda can’t push to the fork’s branch.`)
+  const readOnly = readOnlyReason(worktree)
+  if (readOnly) throw conflict('fork_push', readOnly)
   try {
     await ctx.git.push(worktree.path, options)
   } catch (error) {
