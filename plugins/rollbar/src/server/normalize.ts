@@ -118,20 +118,17 @@ export function occurrenceOf(instance: RollbarRaw): RollbarOccurrence {
     kind = 'crash-report'
   }
 
-  const frames: RollbarFrame[] = []
+  const raws: unknown[] = []
   let exception: { class: string | null; message: string | null } = { class: null, message: null }
   for (const trace of traces) {
     const raw = recordOf(trace)
     const thrown = recordOf(raw.exception)
     if (!exception.class && !exception.message) exception = { class: text(thrown.class), message: text(thrown.message) }
-    for (const frame of Array.isArray(raw.frames) ? raw.frames : []) {
-      if (frames.length >= CAPS.framesTotal) {
-        truncated = true
-        break
-      }
-      frames.push(frameOf(frame))
-    }
+    raws.push(...(Array.isArray(raw.frames) ? raw.frames : []))
   }
+  // The last frames are nearest where the error was thrown, so a cap cuts from the outer end.
+  if (raws.length > CAPS.framesTotal) truncated = true
+  const frames = raws.slice(-CAPS.framesTotal).map(frameOf)
 
   const request = isRecord(data.request) ? data.request : null
   const server = isRecord(data.server) ? data.server : null
@@ -144,7 +141,7 @@ export function occurrenceOf(instance: RollbarRaw): RollbarOccurrence {
     exceptionClass: exception.class,
     message: exception.message ?? (kind === 'message' ? text(recordOf(body.message).body) : null),
     frames,
-    request: request && { method: text(request.method), url: text(request.url) },
+    request: request && { method: text(request.method), url: withoutQuery(text(request.url)) },
     context: text(data.context),
     environment: text(data.environment),
     codeVersion: text(data.code_version),
@@ -172,11 +169,19 @@ export const occurrenceSummary = (occurrence: RollbarOccurrence): RollbarOccurre
 
 const bytesOf = (value: unknown) => Buffer.byteLength(JSON.stringify(value))
 
-/** An occurrence within the detail cap, its frames halved until it fits, then its context and message cut. */
+/** The half of `frames` nearest where the error was thrown. */
+const innerHalf = (frames: RollbarFrame[]) => frames.slice(frames.length - Math.floor(frames.length / 2))
+
+/** A URL without its query string or fragment, which can carry tokens, emails and reset links. */
+function withoutQuery(url: string | null): string | null {
+  return url && url.split(/[?#]/, 1)[0]!
+}
+
+/** An occurrence within the detail cap, its frames halved from the outer end until it fits, then its context and message cut. */
 export function fitOccurrence(occurrence: RollbarOccurrence): RollbarOccurrence {
   let fitted = occurrence
   while (bytesOf(fitted) > CAPS.maxDetailBytes && fitted.frames.length) {
-    fitted = { ...fitted, frames: fitted.frames.slice(0, Math.floor(fitted.frames.length / 2)), truncated: true }
+    fitted = { ...fitted, frames: innerHalf(fitted.frames), truncated: true }
   }
   if (bytesOf(fitted) > CAPS.maxDetailBytes) fitted = { ...fitted, context: null, message: text(fitted.message, 512), truncated: true }
   return fitted
@@ -197,7 +202,7 @@ export function itemDetail(summary: RollbarItemSummary, raw: RollbarRaw, instanc
   }
   while (bytesOf(detail) > CAPS.maxDetailBytes) {
     const newest = detail.newest
-    if (newest?.frames.length) detail = { ...detail, newest: { ...newest, frames: newest.frames.slice(0, Math.floor(newest.frames.length / 2)), truncated: true } }
+    if (newest?.frames.length) detail = { ...detail, newest: { ...newest, frames: innerHalf(newest.frames), truncated: true } }
     else if (detail.occurrences.length > 1) detail = { ...detail, occurrences: detail.occurrences.slice(0, Math.ceil(detail.occurrences.length / 2)) }
     else break
   }

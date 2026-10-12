@@ -110,6 +110,24 @@ test('an occurrence over every cap is cut to fit, with control characters stripp
   expect(JSON.stringify(occurrence)).not.toMatch(SECRETS)
 })
 
+test('a request URL keeps no query string or fragment, which can carry tokens and emails', () => {
+  const withQuery = (url: string) => occurrenceOf({ id: 1, data: { request: { method: 'GET', url } } }).request!.url
+  expect(withQuery('https://app.example.test/reset?token=SECRET-TOKEN&email=jo@example.test#done')).toBe('https://app.example.test/reset')
+  expect(withQuery('/reset?token=SECRET-TOKEN')).toBe('/reset')
+  expect(withQuery('https://app.example.test/login')).toBe('https://app.example.test/login')
+})
+
+test('frames over a cap are cut from the outer end, keeping where the error was thrown', () => {
+  const frames = (length: number) => Array.from({ length }, (_, f) => ({ filename: `src/f${f}.ts`, lineno: f, method: `fn${f}`, in_app: true }))
+  const capped = occurrenceOf({ id: 1, data: { body: { trace: { exception: { class: 'Error' }, frames: frames(CAPS.framesTotal + 50) } } } })
+  expect(capped.frames).toHaveLength(CAPS.framesTotal)
+  expect(capped.frames.at(-1)!.filename).toBe(`src/f${CAPS.framesTotal + 49}.ts`)
+  expect(capped.truncated).toBe(true)
+
+  const fitted = occurrenceOf(OVER_CAPS_INSTANCE)
+  expect(fitted.frames.at(-1)!.filename).toBe('src/file9-29.ts')
+})
+
 test('an error whose detail runs over the cap keeps under it', async () => {
   const { svc, conn, rollbar } = await boot()
   const project = rollbar.state.projects.get(TOKEN)!
