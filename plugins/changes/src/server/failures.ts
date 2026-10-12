@@ -5,7 +5,7 @@ import { GitFailure, type GitFailureCode } from './git-changes.ts'
 
 const STDERR_LIMIT = 400
 
-const MESSAGES: Record<Exclude<GitFailureCode, 'git_failed' | 'timeout' | 'rebase_dirty' | 'operation_in_progress' | 'conflict_markers' | 'pull_not_fast_forward' | 'no_upstream'>, string> = {
+const MESSAGES: Record<Exclude<GitFailureCode, 'git_failed' | 'timeout' | 'rebase_dirty' | 'operation_in_progress' | 'conflict_markers' | 'pull_not_fast_forward' | 'no_upstream' | 'branch_exists'>, string> = {
   pull_conflict: 'Pulling would overwrite uncommitted changes. Commit or discard them, then pull again.',
   rebase_conflict: 'Some files are still conflicted. Resolve them and mark them resolved, then continue.',
   rebase_empty: 'Resolving the conflict left this commit with no changes. Skip it to carry on with the rest.',
@@ -16,7 +16,6 @@ const MESSAGES: Record<Exclude<GitFailureCode, 'git_failed' | 'timeout' | 'rebas
   stash_gone: 'That stash is gone. Another worktree may have popped or dropped it.',
   switch_dirty: 'Switching would overwrite uncommitted changes. Stash them and switch, or commit or discard them first.',
   branch_in_use: 'That branch is checked out in another worktree.',
-  branch_exists: 'A branch with that name already exists.',
   conflicts_unresolved: 'Resolve the conflicted files first.',
   not_conflicted: 'That file isn’t conflicted.',
   no_stage: 'Only one side has this file, so there’s nothing to merge. Keep a side instead.',
@@ -29,6 +28,11 @@ function message(failure: GitFailure): string {
   if (failure.code === 'conflict_markers') {
     const count = failure.detail.markers ?? 0
     return `${failure.detail.path} still has ${count} conflict marker${count === 1 ? '' : 's'}.`
+  }
+  if (failure.code === 'branch_exists') {
+    const { branch, tracks } = failure.detail
+    if (tracks) return `Your ${branch} branch already tracks ${tracks}.`
+    return branch ? `You already have a ${branch} branch.` : 'A branch with that name already exists.'
   }
   if (failure.code === 'operation_in_progress') return operationInProgress(failure.detail.operation ?? 'rebase')
   const remote = failure.detail.remote ?? 'origin'

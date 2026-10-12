@@ -72,7 +72,16 @@ export type GitFailureCode =
  * What a failure's message names: the operation in progress, what to do once the tree is clean, the worktree a branch
  * is checked out in, the file with conflict markers left and how many, or the remote a pull went to.
  */
-export type GitFailureDetail = { operation?: GitOperation; next?: 'pull' | 'rebase' | 'merge'; path?: string; markers?: number; remote?: string }
+export type GitFailureDetail = {
+  operation?: GitOperation
+  next?: 'pull' | 'rebase' | 'merge'
+  path?: string
+  markers?: number
+  remote?: string
+  branch?: string
+  /** The remote-tracking branch a local branch tracks, such as `upstream/main`. */
+  tracks?: string
+}
 
 export class GitFailure extends Error {
   readonly code: GitFailureCode
@@ -383,7 +392,7 @@ export class GitChanges {
     if (remote != null && !(await this.#remoteNames(root)).includes(remote)) throw badRequest('bad_branch', `There’s no remote named ${remote}.`)
     const local = await this.#exists(root, `refs/heads/${branch}`)
     if (create || remote != null) {
-      if (local) throw new GitFailure('branch_exists')
+      if (local) throw new GitFailure('branch_exists', '', false, { branch, tracks: (await this.#tracked(root, branch)) ?? undefined })
     } else if (!local) {
       throw badRequest('bad_branch', `There’s no ${branch} branch.`)
     }
@@ -410,8 +419,15 @@ export class GitChanges {
     const inUse = /already (?:used by worktree|checked out) at '([^']+)'/.exec(result.stderr)
     if (inUse) throw new GitFailure('branch_in_use', result.stderr, false, { path: inUse[1] })
     if (/would be overwritten by checkout|untracked working tree files would be (overwritten|removed)/i.test(result.stderr)) throw new GitFailure('switch_dirty', result.stderr)
-    if (/a branch named '[^']*' already exists/.test(result.stderr)) throw new GitFailure('branch_exists', result.stderr)
+    const taken = /a branch named '([^']*)' already exists/.exec(result.stderr)
+    if (taken) throw new GitFailure('branch_exists', result.stderr, false, { branch: taken[1] })
     throw new GitFailure(failureCode(result.stderr, false), result.stderr.trim() || 'git switch failed.')
+  }
+
+  /** The remote-tracking branch local `branch` tracks, or null when it tracks none. */
+  async #tracked(root: string, branch: string): Promise<string | null> {
+    const out = await this.#git(root, ['for-each-ref', '--format=%(upstream:short)', `refs/heads/${branch}`], { ok: null })
+    return out.stdout.trim() || null
   }
 
   async #remoteNames(root: string): Promise<string[]> {
