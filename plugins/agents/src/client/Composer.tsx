@@ -16,8 +16,8 @@ export function Composer(props: {
   /** The permission mode Claude runs the session in, and the ones it offers. */
   mode?: string
   modes?: PermissionMode[]
-  /** Absent shows the mode without letting it change. */
-  onMode?(mode: string): void
+  /** Absent shows the mode without letting it change; false when the mode didn't change, which puts the picker back. */
+  onMode?(mode: string): Promise<boolean> | boolean
   onSend(text: string): Promise<boolean> | boolean
   onInterrupt(): void
   ref?: (handle: ComposerHandle) => void
@@ -145,7 +145,10 @@ export function Composer(props: {
               value={props.mode}
               disabled={!props.onMode || props.closed}
               data-danger={props.mode === BYPASS_PERMISSIONS ? '' : undefined}
-              onChange={(e) => props.onMode?.(e.currentTarget.value)}
+              onChange={async (e) => {
+                const picker = e.currentTarget
+                if ((await props.onMode?.(picker.value)) === false) picker.value = props.mode ?? ''
+              }}
             >
               <For each={props.modes}>
                 {(mode) => <option value={mode.id} title={mode.description}>{permissionModeName(mode)}{mode.id === BYPASS_PERMISSIONS ? ' (dangerous)' : ''}</option>}

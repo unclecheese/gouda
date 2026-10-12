@@ -75,9 +75,11 @@ export function AgentView(props: {
     if (session) answerRequest(props.api, session.id, requestId, resolution).catch(props.onError)
   }
 
-  const setMode = (id: string, mode: string) => {
-    props.api.put(`/v1/sessions/${id}/mode`, { mode }).catch(props.onError)
-  }
+  const setMode = (id: string, mode: string): Promise<boolean> =>
+    props.api.put(`/v1/sessions/${id}/mode`, { mode }).then(() => true, (error) => {
+      props.onError(error)
+      return false
+    })
 
   const rename = (id: string, title: string) => {
     props.api.patch(`/v1/sessions/${id}`, { title }).catch(props.onError)

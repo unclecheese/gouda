@@ -395,3 +395,36 @@ test('clicking a command completes it', () => {
   fireEvent.mouseDown(screen.getByText('/tdd'))
   expect(input.value).toBe('/tdd ')
 })
+
+test('the permission picker goes back to the session’s mode when changing it fails', async () => {
+  const { api } = fakeApi()
+  api.put.mockRejectedValueOnce(new Error('Claude doesn’t offer that permission mode in this session.'))
+  const onError = vi.fn()
+  const transcripts = createTranscripts(api)
+  const drafts = createDrafts()
+  const sessions = [{ ...session('s1', 'idle'), mode: 'acceptEdits', modes: MODES }]
+  render(() => (
+    <AgentView
+      api={api}
+      transcripts={transcripts}
+      drafts={drafts}
+      worktreeId="w"
+      worktreeName="main"
+      worktreePath="/w"
+      sessions={sessions}
+      activeId="s1"
+      onSelect={() => {}}
+      onNew={() => {}}
+      onClose={() => {}}
+      onError={onError}
+      peek={noPeek}
+      onOpenUrl={() => {}}
+    />
+  ))
+  const picker = screen.getByLabelText('Permission mode') as HTMLSelectElement
+
+  fireEvent.change(picker, { target: { value: 'plan' } })
+  expect(api.put).toHaveBeenCalledWith('/v1/sessions/s1/mode', { mode: 'plan' })
+  await waitFor(() => expect(onError).toHaveBeenCalled())
+  expect(picker.value).toBe('acceptEdits')
+})
