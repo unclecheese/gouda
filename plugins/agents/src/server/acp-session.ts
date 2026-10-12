@@ -1,6 +1,6 @@
 // Adapted from acorn's startAcpSession (plugins/agents/src/server/drivers/acpSession.ts @ 4311a678e):
 // one ACP child per Gouda session, with parked permission and form requests answered from the UI.
-import type { Agent, Client, CreateElicitationRequest, CreateElicitationResponse, McpServer, RequestPermissionResponse } from '@agentclientprotocol/sdk'
+import type { Agent, Client, CreateElicitationRequest, CreateElicitationResponse, McpServer, RequestPermissionResponse, SessionModeState } from '@agentclientprotocol/sdk'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { Readable, Writable } from 'node:stream'
@@ -8,7 +8,7 @@ import { scrubbedEnv } from '@gouda/server/child-env.ts'
 import { terminateGroup, type ProcessRegistry } from '@gouda/server/processes.ts'
 import type { AgentEvent } from '../contract/events.ts'
 import type { AcpLaunch } from './harness.ts'
-import { acpElicitationResponse, normalizeAcpElicitation, normalizeAcpPermission, normalizeAcpUpdate, type AskTool, type SaveImage } from './normalizer.ts'
+import { acpElicitationResponse, normalizeAcpElicitation, normalizeAcpModes, normalizeAcpPermission, normalizeAcpUpdate, type AskTool, type SaveImage } from './normalizer.ts'
 
 // "The session this row points at is gone": resource-not-found from session/load, or invalid params
 // from an agent that never stored it. Either one falls back to a fresh session.
@@ -33,6 +33,8 @@ export type DriverOptions = {
   mcpServers?: McpServer[]
   /** Tools Claude may use without asking, such as `mcp__gouda__*`. */
   allowedTools?: string[]
+  /** The permission mode to run the session in, when Claude offers it. Absent keeps the one Claude starts it in. */
+  mode?: string
   /** How a permission request for one of Gouda's own tools reads. */
   askTool?: AskTool
   /** Where a tool call's images go, so its event carries only their ids. Absent drops them. */
@@ -53,6 +55,7 @@ export type DriverSession = {
   sendTurn(text: string): Promise<{ stopReason?: string; tokens?: TurnTokens }>
   cancel(): Promise<void>
   resolveRequest(requestId: string, resolution: unknown): void
+  setMode(modeId: string): Promise<void>
   stop(): Promise<void>
 }
 
@@ -183,10 +186,12 @@ export async function startAcpSession(launch: AcpLaunch, options: DriverOptions)
     }
     const meta = Object.keys(fields).length ? { _meta: fields } : {}
     const mcpServers = options.mcpServers ?? []
+    let modes: SessionModeState | null | undefined
 
     const createSession = async () => {
       const created = await agent.newSession({ cwd: options.cwd, mcpServers, ...meta })
       acpSessionId = created.sessionId
+      modes = created.modes
     }
     const startFresh = async (reason: string) => {
       await createSession()
@@ -196,7 +201,7 @@ export async function startAcpSession(launch: AcpLaunch, options: DriverOptions)
       await startFresh("This Claude can't resume earlier sessions")
     } else if (acpSessionId) {
       try {
-        await agent.loadSession!({ sessionId: acpSessionId, cwd: options.cwd, mcpServers, ...meta })
+        modes = (await agent.loadSession!({ sessionId: acpSessionId, cwd: options.cwd, mcpServers, ...meta }))?.modes
       } catch (error) {
         const code = error instanceof RequestError ? error.code : null
         if (code !== ACP_RESOURCE_NOT_FOUND && code !== ACP_INVALID_PARAMS) throw error
@@ -206,6 +211,16 @@ export async function startAcpSession(launch: AcpLaunch, options: DriverOptions)
       await createSession()
     }
     replaying = false
+    // Claude starts every session, a loaded one too, in the mode its own settings name.
+    if (modes && options.mode && options.mode !== modes.currentModeId && modes.availableModes.some((m) => m.id === options.mode)) {
+      try {
+        await agent.setSessionMode!({ sessionId: acpSessionId!, modeId: options.mode })
+        modes = { ...modes, currentModeId: options.mode }
+      } catch (error) {
+        await options.onEvent({ type: 'diagnostic', level: 'warning', message: `Claude couldn't switch to the ${options.mode} permission mode. ${error instanceof Error ? error.message : String(error)}` })
+      }
+    }
+    if (modes) await options.onEvent(normalizeAcpModes(modes))
   } catch (error) {
     await stop()
     throw error
@@ -257,6 +272,9 @@ export async function startAcpSession(launch: AcpLaunch, options: DriverOptions)
       if (!request) throw new Error('That request is no longer pending.')
       pending.delete(requestId)
       request.resolve(resolution)
+    },
+    async setMode(modeId) {
+      await agent.setSessionMode!({ sessionId: acpSessionId!, modeId })
     },
     stop,
   }

@@ -74,6 +74,7 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
         cwdFor: (worktreeId) => ctx.worktrees.get(worktreeId).path,
         contextFor: async (worktreeId) => (await contextOf(worktreeId)).block || null,
         launch: options.launch ?? (() => claudeLaunch(ctx.env, ctx.settings.get().claudePath)),
+        defaultMode: () => ctx.settings.get().claudePermissionMode ?? 'default',
         grantTools: (caller) => mcp.grant(caller),
         labelTool: (call) => tools.label(call),
         askTool: (title, rawInput, caller) => tools.ask(title, rawInput, caller),
@@ -173,6 +174,10 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
       app.post('/v1/sessions/:id/requests/:requestId', async (c) => {
         runtime.resolve(c.req.param('id'), c.req.param('requestId'), await c.req.json())
         return c.body(null, 204)
+      })
+      app.put('/v1/sessions/:id/mode', async (c) => {
+        const { mode } = await c.req.json().catch(() => ({}))
+        return c.json(await runtime.setMode(c.req.param('id'), typeof mode === 'string' ? mode : ''))
       })
       app.patch('/v1/sessions/:id', async (c) => c.json(runtime.rename(c.req.param('id'), String((await c.req.json()).title ?? ''))))
       app.post('/v1/sessions/:id/close', async (c) => c.json(await runtime.close(c.req.param('id'))))

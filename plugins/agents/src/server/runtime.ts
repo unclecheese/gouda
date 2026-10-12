@@ -63,6 +63,8 @@ export type RuntimeDeps = {
   env: NodeJS.ProcessEnv
   /** Tracks each agent's process group, so the service stops it when it closes. */
   processes?: ProcessRegistry
+  /** The permission mode a session a person starts runs in, or null for the one Claude starts it in. */
+  defaultMode?(): string | null
   /** Opens Gouda's tools to a session's Claude while its driver runs. */
   grantTools?(caller: AgentToolCaller): ToolAccess
   /** How a tool call reads in the transcript, for calls to Gouda's own tools. */
@@ -129,7 +131,7 @@ export class AgentRuntime {
 
   /** Starts a session, or picks up a Claude Code session started elsewhere and replays its history. */
   create(worktreeId: string, from?: NewSession): Session {
-    const session = this.#insert(worktreeId, from)
+    const session = this.#insert(worktreeId, { ...from, mode: this.#deps.defaultMode?.() ?? undefined })
     void this.#ensureDriver(session.id).catch(() => undefined)
     return session
   }
@@ -146,6 +148,23 @@ export class AgentRuntime {
     const session = this.#deps.store.rename(sessionId, title.trim())
     this.#publishSession(session)
     return session
+  }
+
+  /**
+   * Runs the session in another of the permission modes Claude offers it, now if Claude is running and
+   * whenever it starts again. A workflow step's session keeps the mode its step runs in.
+   */
+  async setMode(sessionId: string, mode: string): Promise<Session> {
+    const session = this.#session(sessionId)
+    if (session.origin) throw conflict('mode_fixed', 'A workflow step’s session keeps the permission mode its step runs in.')
+    if (session.closedAt != null) throw conflict('session_closed', 'That session is closed.')
+    if (!session.modes?.some((m) => m.id === mode)) throw badRequest('invalid_mode', 'Claude doesn’t offer that permission mode in this session.')
+    const live = this.#live.get(sessionId)
+    const driver = live?.driver ?? (await live?.starting?.catch(() => null))
+    await driver?.setMode(mode)
+    const updated = this.#deps.store.setMode(sessionId, mode)
+    this.#publishSession(updated)
+    return updated
   }
 
   /** Starts a turn and returns once it's under way; the reply streams over events. */
@@ -514,6 +533,7 @@ export class AgentRuntime {
       const caller: AgentToolCaller = { sessionId, worktreeId: session.worktreeId, origin: session.origin ?? null }
       const access = live.toolset ? null : (this.#deps.grantTools?.(caller) ?? null)
       live.access = access
+      const mode = session.origin ? undefined : this.#session(sessionId).mode
       let driver: DriverSession
       try {
         driver = await startAcpSession(launch, {
@@ -524,6 +544,7 @@ export class AgentRuntime {
           tools: live.toolset,
           mcpServers: access?.mcpServers,
           allowedTools: access?.allowedTools,
+          mode,
           askTool: (title, rawInput) => this.#deps.askTool?.(title, rawInput, caller) ?? null,
           saveImage: (image) => this.#deps.saveImage?.(session.worktreeId, image) ?? null,
           processes: this.#deps.processes,
@@ -654,6 +675,9 @@ export class AgentRuntime {
         if (!this.#deps.store.titleLocked(sessionId)) this.#publishSession(this.#deps.store.update(sessionId, { title: event.title }))
         return
       }
+      case 'permission_mode':
+        this.#publishSession(this.#deps.store.setMode(sessionId, event.mode, event.available))
+        return
       case 'usage':
         if (event.usage.contextSize) this.#deps.store.setContextWindow(sessionId, event.usage.contextUsed ?? 0, event.usage.contextSize)
         if (event.usage.cost?.currency === 'USD') this.#spendCost(sessionId, live, event.usage.cost.amount)

@@ -1,6 +1,6 @@
 import { disable, enable, isEnabled } from '@tauri-apps/plugin-autostart'
-import { createResource, createSignal, Show, type JSX } from 'solid-js'
-import type { Settings } from '@gouda/protocol/domain.ts'
+import { createResource, createSignal, For, Show, type JSX } from 'solid-js'
+import { BYPASS_PERMISSIONS, PERMISSION_MODES, type Settings } from '@gouda/protocol/domain.ts'
 import { Button, Dialog, Field, Label, TextInput } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
 import { inTauri } from '../state/dialogs.ts'
@@ -35,12 +35,27 @@ export function SettingsDialog(props: { github: () => JSX.Element; services: () 
       <Show when={settings()}>
         {(s) => (
           <>
-            <Field label="Claude CLI" hint="Leave blank to find `claude` on your login shell's PATH.">
-              <TextInput placeholder="claude" value={s().claudePath ?? ''} onChange={(e) => save('claudePath', e.currentTarget.value)} />
-            </Field>
-            <Field label="Browser for Claude" hint="Gouda uses Google Chrome or Chromium. Without either, give the path to another Chromium browser's executable, such as Brave or Edge.">
-              <TextInput placeholder="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" value={s().browserPath ?? ''} onChange={(e) => save('browserPath', e.currentTarget.value)} />
-            </Field>
+            <section style={{ display: 'flex', 'flex-direction': 'column', gap: '10px' }}>
+              <Label>Agent</Label>
+              <Field label="Claude CLI" hint="Leave blank to find `claude` on your login shell's PATH.">
+                <TextInput placeholder="claude" value={s().claudePath ?? ''} onChange={(e) => save('claudePath', e.currentTarget.value)} />
+              </Field>
+              <Field label="Browser for Claude" hint="Gouda uses Google Chrome or Chromium. Without either, give the path to another Chromium browser's executable, such as Brave or Edge.">
+                <TextInput placeholder="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" value={s().browserPath ?? ''} onChange={(e) => save('browserPath', e.currentTarget.value)} />
+              </Field>
+              <Field
+                label="Permission mode for new sessions"
+                hint={(s().claudePermissionMode ?? 'default') === BYPASS_PERMISSIONS
+                  ? 'Claude runs commands and edits files without asking, in every new session.'
+                  : 'Each session can change its own from the composer. Workflow steps keep theirs.'}
+              >
+                <select class="g-input" value={s().claudePermissionMode ?? 'default'} onChange={(e) => save('claudePermissionMode', e.currentTarget.value)}>
+                  <For each={PERMISSION_MODES}>
+                    {(mode) => <option value={mode.id}>{mode.name}{mode.id === BYPASS_PERMISSIONS ? ' (dangerous)' : ''}</option>}
+                  </For>
+                </select>
+              </Field>
+            </section>
             <Field
               label="Create worktree command"
               hint={<>Blank uses <code>git worktree add {'{path}'} -b {'{branch}'} {'{base}'}</code>. Placeholders: {'{branch} {path} {repo_path} {base}'}. It can put the worktree anywhere; Gouda asks git where it landed.</>}

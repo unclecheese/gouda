@@ -1,6 +1,6 @@
 // Ported from acorn's acpNormalizer (plugins/agents/src/server/drivers/acpNormalizer.ts @ 4311a678e),
 // trimmed to what Gouda's transcript renders: no subagent roster, web activity or config options.
-import type { CreateElicitationRequest, CreateElicitationResponse, RequestPermissionRequest, SessionUpdate, ToolCallContent, ToolCallLocation } from '@agentclientprotocol/sdk'
+import type { CreateElicitationRequest, CreateElicitationResponse, RequestPermissionRequest, SessionModeState, SessionUpdate, ToolCallContent, ToolCallLocation } from '@agentclientprotocol/sdk'
 import type { PlanLimit } from '../contract/limits.ts'
 import type { AgentEvent, AgentPermissionOption, AgentToolCall, AgentToolImage } from '../contract/events.ts'
 import type { ImageBlock } from './attachments.ts'
@@ -35,6 +35,13 @@ const onceOnly = (options: AgentPermissionOption[]): AgentPermissionOption[] =>
     const label = ASK_OPTIONS.find((once) => once.kind === option.kind)?.label
     return label ? [{ ...option, label }] : []
   })
+
+/** The session's permission mode and the ones Claude offers, as a new or loaded session reports them. */
+export const normalizeAcpModes = (modes: SessionModeState): AgentEvent => ({
+  type: 'permission_mode',
+  mode: modes.currentModeId,
+  available: modes.availableModes.map(({ id, name, description }) => ({ id, name, ...(description ? { description } : {}) })),
+})
 
 export function normalizeAcpElicitation(requestId: string, request: CreateElicitationRequest): AgentEvent {
   return normalizeFormElicitation(requestId, {
@@ -218,6 +225,8 @@ export function normalizeAcpUpdate(update: SessionUpdate, saveImage?: SaveImage)
       }]
     case 'session_info_update':
       return update.title ? [{ type: 'session_title', title: update.title }] : []
+    case 'current_mode_update':
+      return [{ type: 'permission_mode', mode: update.currentModeId }]
     default:
       return []
   }

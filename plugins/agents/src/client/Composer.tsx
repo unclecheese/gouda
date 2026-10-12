@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
+import { BYPASS_PERMISSIONS, permissionModeName, type PermissionMode } from '@gouda/protocol/domain.ts'
 import { Icon } from '@gouda/ui/kit.tsx'
 import type { AgentCommand } from '../contract/events.ts'
 
@@ -12,6 +13,11 @@ export function Composer(props: {
   /** The text being written, when the caller keeps it, e.g. so it outlives the composer. */
   draft?: string
   onDraft?(text: string): void
+  /** The permission mode Claude runs the session in, and the ones it offers. */
+  mode?: string
+  modes?: PermissionMode[]
+  /** Absent shows the mode without letting it change. */
+  onMode?(mode: string): void
   onSend(text: string): Promise<boolean> | boolean
   onInterrupt(): void
   ref?: (handle: ComposerHandle) => void
@@ -112,6 +118,9 @@ export function Composer(props: {
         </div>
       </Show>
       <div class="composer">
+        <Show when={props.mode === BYPASS_PERMISSIONS}>
+          <div class="mode-warning" role="alert">Bypass permissions: Claude runs commands and edits files without asking.</div>
+        </Show>
         <div class="composer-input">
           <span class="glyph">›</span>
           <textarea
@@ -128,6 +137,21 @@ export function Composer(props: {
         </div>
         <div class="composer-bar">
           <button type="button" class="attach-pill" title="Attach files (coming soon)"><Icon name="paperclip" size={12} stroke={2.2} />attach</button>
+          <Show when={props.mode && props.modes?.length}>
+            <select
+              class="mode-pill"
+              aria-label="Permission mode"
+              title={props.onMode ? 'Permission mode' : 'A workflow step’s session keeps the permission mode its step runs in.'}
+              value={props.mode}
+              disabled={!props.onMode || props.closed}
+              data-danger={props.mode === BYPASS_PERMISSIONS ? '' : undefined}
+              onChange={(e) => props.onMode?.(e.currentTarget.value)}
+            >
+              <For each={props.modes}>
+                {(mode) => <option value={mode.id} title={mode.description}>{permissionModeName(mode)}{mode.id === BYPASS_PERMISSIONS ? ' (dangerous)' : ''}</option>}
+              </For>
+            </select>
+          </Show>
           <span class="composer-hint">
             {props.closed ? blocked() : `${blocked() ?? (props.running ? '⏎ queue' : '⏎ send')} · ⇧⏎ newline · esc interrupt`}
           </span>
