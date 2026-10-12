@@ -3,11 +3,13 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 
 export const CHILDREN_FILE = 'children.json'
 const GRACE_MS = 2_000
+// A login shell hands a lone command its process once its profile has run, which changes the command line ps shows.
+const SETTLE_MS = 5_000
 
 /** A detached child's process group, with its leader's start time and command line as `ps` reads them. */
 type Leader = { pgid: number; started: string; command: string }
 
-type Tracked = { pgid: number; leader: Leader | null }
+type Tracked = { pgid: number; leader: Leader | null; settle: ReturnType<typeof setTimeout> | null }
 
 const signalGroup = (pgid: number, signal: NodeJS.Signals | 0): boolean => {
   try {
@@ -61,26 +63,35 @@ const read = (path: string): Leader[] => {
 export class ProcessRegistry {
   readonly #file: string | null
   readonly #graceMs: number
+  readonly #settleMs: number
   readonly #tracked = new Set<Tracked>()
   readonly #leftover: Leader[]
 
-  constructor(options: { file?: string; graceMs?: number } = {}) {
+  constructor(options: { file?: string; graceMs?: number; settleMs?: number } = {}) {
     this.#file = options.file ?? null
     this.#graceMs = options.graceMs ?? GRACE_MS
+    this.#settleMs = options.settleMs ?? SETTLE_MS
     this.#leftover = this.#file ? read(this.#file) : []
   }
 
   /** Tracks the process group `pid` leads until the returned function is called. */
   add(pid: number | undefined): () => void {
     if (!pid) return () => {}
-    const tracked: Tracked = { pgid: pid, leader: null }
+    const tracked: Tracked = { pgid: pid, leader: null, settle: null }
     this.#tracked.add(tracked)
-    void identify(pid).then((leader) => {
+    // Read again once it has settled, keeping the start time it was first seen with, so a reused pid isn't taken for it.
+    const look = async () => {
+      const leader = await identify(pid)
       if (!leader || leader.pgid !== pid || !this.#tracked.has(tracked)) return
+      if (tracked.leader && tracked.leader.started !== leader.started) return
       tracked.leader = leader
       this.#save()
-    })
+    }
+    void look()
+    tracked.settle = setTimeout(() => void look(), this.#settleMs)
+    tracked.settle.unref()
     return () => {
+      if (tracked.settle) clearTimeout(tracked.settle)
       if (this.#tracked.delete(tracked) && tracked.leader) this.#save()
     }
   }
@@ -100,7 +111,7 @@ export class ProcessRegistry {
   /** Stops every group still tracked, waiting out the grace before SIGKILL. */
   async killAll(): Promise<void> {
     const groups = [...this.#tracked]
-    this.#tracked.clear()
+    this.#forget()
     await Promise.all(groups.map((tracked) => terminateGroup(tracked.pgid, this.#graceMs)))
     this.#save()
   }
@@ -108,6 +119,11 @@ export class ProcessRegistry {
   /** SIGKILLs every group still tracked, for a process that's exiting and can't wait. */
   killAllNow(): void {
     for (const tracked of this.#tracked) signalGroup(tracked.pgid, 'SIGKILL')
+    this.#forget()
+  }
+
+  #forget(): void {
+    for (const tracked of this.#tracked) if (tracked.settle) clearTimeout(tracked.settle)
     this.#tracked.clear()
   }
 
