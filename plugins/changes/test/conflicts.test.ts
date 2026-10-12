@@ -1,4 +1,4 @@
-import { readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import type { Worktree } from '@gouda/protocol/domain.ts'
@@ -279,6 +279,23 @@ test('marking a file resolved refuses while it still has markers, and force stag
 
   expect((await post(worktree.id, 'stage', { paths: ['README.md'], force: true })).status).toBe(204)
   expect(porcelain(repo)).toBe('M  README.md')
+})
+
+test('staging a directory refuses while a conflicted file under it still has markers', async () => {
+  const { repo, worktree } = await setup()
+  await mkdir(join(repo, 'docs'))
+  await commit(repo, 'docs/guide.md', 'base\n')
+  git(repo, 'checkout', '-q', '-b', 'side')
+  await commit(repo, 'docs/guide.md', 'side\n')
+  git(repo, 'checkout', '-q', 'main')
+  await commit(repo, 'docs/guide.md', 'main\n')
+  attempt(repo, 'merge', '-q', 'side')
+
+  const refused = await post(worktree.id, 'stage', { paths: ['docs'] })
+
+  expect(refused.status).toBe(409)
+  expect(refused.body.error).toBe('conflict_markers')
+  expect(porcelain(repo)).toBe('UU docs/guide.md')
 })
 
 test('a resolved file with no markers left stages as usual', async () => {

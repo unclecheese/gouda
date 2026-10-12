@@ -186,7 +186,7 @@ export class GitChanges {
     if (result.code !== 0) throw new GitFailure(INDEX_LOCKED.test(result.stderr) ? 'worktree_busy' : 'diff_stale', result.stderr)
   }
 
-  /** Stages `paths`, refusing with `conflict_markers` a conflicted one that still has markers in it, unless `force`. */
+  /** Stages `paths`, refusing with `conflict_markers` a conflicted file at or under one that still has markers in it, unless `force`. */
   async stage(root: string, paths: string[], force = false): Promise<void> {
     const safe = safePaths(root, paths)
     if (!force) await this.#refuseMarkers(root, safe)
@@ -195,7 +195,7 @@ export class GitChanges {
 
   async #refuseMarkers(root: string, paths: string[]): Promise<void> {
     for (const entry of await this.#unmerged(root)) {
-      if (!paths.includes(entry.path)) continue
+      if (!paths.some((path) => entry.path === path || entry.path.startsWith(`${path}/`))) continue
       const { count } = await markersIn(join(root, entry.path))
       if (count) throw new GitFailure('conflict_markers', '', false, { path: entry.path, markers: count })
     }
