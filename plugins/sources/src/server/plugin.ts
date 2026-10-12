@@ -29,6 +29,9 @@ export type SourcesPluginOptions = {
   now?: () => number
 }
 
+/** At most this many identifiers are looked up at once. */
+const LOOKUP_LIMIT = 50
+
 const bodyOf = async (c: Context): Promise<Record<string, unknown>> => {
   const body = await c.req.json().catch(() => null)
   return body && typeof body === 'object' ? body : {}
@@ -104,27 +107,26 @@ export function sourcesPlugin(options: SourcesPluginOptions): ServerPlugin {
       }
 
       /**
-       * Every mapped connection's items, ordered together. One that fails is reported beside the others' items;
+       * Items read from several connections, ordered together. One that fails is reported beside the others' items;
        * when all fail, the failure is the answer, so it never looks like an empty list.
        */
-      const listItems = async (
-        projectId: string,
-        provider: SourceProvider,
-        read: (conn: OpenConnection, scopes: string[]) => Promise<SourceItem[]>,
-      ): Promise<SourceItemList> => {
-        const scoped = [...mapping.scopesFor(projectId, provider.id)]
-        const settled = await Promise.allSettled(scoped.map(([id, scopes]) => use(id, (conn) => read(conn, scopes))))
+      const gather = async (provider: SourceProvider, reads: Array<[string, (conn: OpenConnection) => Promise<SourceItem[]>]>): Promise<SourceItemList> => {
+        const settled = await Promise.allSettled(reads.map(([id, read]) => use(id, read)))
         const items: SourceItem[] = []
         const failed: Array<{ connectionId: string; error: HttpError }> = []
         settled.forEach((result, i) => {
           if (result.status === 'fulfilled') items.push(...result.value)
-          else failed.push({ connectionId: scoped[i]![0], error: failureOf(result.reason) })
+          else failed.push({ connectionId: reads[i]![0], error: failureOf(result.reason) })
         })
-        if (scoped.length && failed.length === scoped.length) throw (failed.find((f) => f.error.code === 'needs_auth') ?? failed[0]!).error
+        if (reads.length && failed.length === reads.length) throw (failed.find((f) => f.error.code === 'needs_auth') ?? failed[0]!).error
         cache.keepSummaries(items, now())
         const failures = failed.map(({ connectionId, error }): SourceFailure => ({ connectionId, error: error.code, message: error.message }))
         return { items: items.sort(provider.compare), failures }
       }
+
+      /** Every mapped connection's items. */
+      const listItems = (projectId: string, provider: SourceProvider, read: (conn: OpenConnection, scopes: string[]) => Promise<SourceItem[]>) =>
+        gather(provider, [...mapping.scopesFor(projectId, provider.id)].map(([id, scopes]) => [id, (conn) => read(conn, scopes)]))
 
       /** The connection a request names in `?connection=`, which must be one of `provider`'s. */
       const connectionFor = (c: Context, provider: SourceProvider): string => {
@@ -230,6 +232,17 @@ export function sourcesPlugin(options: SourcesPluginOptions): ServerPlugin {
         const mine = provider.mine?.bind(provider)
         if (!mine) throw badRequest('no_mine', `${provider.label} doesn't assign items to people.`)
         return c.json(await listItems(projectId, provider, mine))
+      })
+      /** The items with these identifiers in every connection of the provider's, such as the issues a pull request names. */
+      app.post('/v1/sources/:provider/lookup', async (c) => {
+        const provider = providerOf(c.req.param('provider'))
+        const { identifiers } = await bodyOf(c)
+        if (!Array.isArray(identifiers) || identifiers.some((i) => typeof i !== 'string')) throw badRequest('invalid_identifiers', 'Send the identifiers as a list.')
+        const lookup = provider.lookup?.bind(provider)
+        if (!lookup) throw badRequest('no_lookup', `Gouda can't look up ${provider.label} items.`)
+        const wanted = [...new Set(identifiers.map((i: string) => i.trim()).filter(Boolean))].slice(0, LOOKUP_LIMIT)
+        const ids = wanted.length ? connections.list().filter((conn) => conn.provider === provider.id).map((conn) => conn.id) : []
+        return c.json(await gather(provider, ids.map((id) => [id, (conn) => lookup(conn, wanted)])))
       })
       app.get('/v1/sources/:provider/items/:identifier', async (c) => {
         const provider = providerOf(c.req.param('provider'))

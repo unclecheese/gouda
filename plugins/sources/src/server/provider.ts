@@ -29,6 +29,8 @@ export type SourceProvider = SourceConnector & {
   compare(a: SourceItem, b: SourceItem): number
   /** The items assigned to whoever connected, for sources that have them. */
   mine?(conn: OpenConnection, scopes: string[]): Promise<SourceItem[]>
+  /** The items with these identifiers, wherever they are in the connection's workspace. Ones it has no such item for are left out. */
+  lookup?(conn: OpenConnection, identifiers: string[]): Promise<SourceItem[]>
   /** One item read in full, or null when the source has no such item. */
   detail(conn: OpenConnection, identifier: string): Promise<SourceDetail | null>
   /** How long a detail is served from the cache before it's read again. */

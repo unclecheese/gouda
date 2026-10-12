@@ -76,6 +76,19 @@ export const issuesFilter = (scopes: string[], query?: string) => ({ and: [scope
 /** The active issues in `scopes` assigned to whoever the key belongs to. */
 export const myIssuesFilter = (scopes: string[]) => ({ and: [scopeFilter(scopes), { assignee: { isMe: { eq: true } } }, ACTIVE] })
 
+/** The issues with these identifiers, one clause per team key, or null when none is an identifier. */
+export function lookupFilter(identifiers: string[]) {
+  const numbers = new Map<string, Set<number>>()
+  for (const identifier of identifiers) {
+    const match = IDENTIFIER.exec(identifier.trim())
+    if (!match) continue
+    const key = match[1]!.toUpperCase()
+    numbers.set(key, (numbers.get(key) ?? new Set()).add(Number(match[2])))
+  }
+  if (!numbers.size) return null
+  return { or: [...numbers].map(([key, found]) => ({ team: { key: { eqIgnoreCase: key } }, number: { in: [...found] } })) }
+}
+
 export function issueItem(connectionId: string, node: IssueNode): SourceItem<LinearIssueSummary> {
   return {
     provider: 'linear',
