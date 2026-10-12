@@ -38,6 +38,9 @@ export function SettingsDialog(props: { github: () => JSX.Element; services: () 
             <Field label="Claude CLI" hint="Leave blank to find `claude` on your login shell's PATH.">
               <TextInput placeholder="claude" value={s().claudePath ?? ''} onChange={(e) => save('claudePath', e.currentTarget.value)} />
             </Field>
+            <Field label="Browser for Claude" hint="Gouda uses Google Chrome or Chromium. Without either, give the path to another Chromium browser's executable, such as Brave or Edge.">
+              <TextInput placeholder="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" value={s().browserPath ?? ''} onChange={(e) => save('browserPath', e.currentTarget.value)} />
+            </Field>
             <Field
               label="Create worktree command"
               hint={<>Blank uses <code>git worktree add {'{path}'} -b {'{branch}'} {'{base}'}</code>. Placeholders: {'{branch} {path} {repo_path} {base}'}. It can put the worktree anywhere; Gouda asks git where it landed.</>}
