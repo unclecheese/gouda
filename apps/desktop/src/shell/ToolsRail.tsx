@@ -3,11 +3,11 @@ import { Icon, type IconName } from '@gouda/ui/kit.tsx'
 import { useApp, type App } from '../state/app.tsx'
 import type { ToolId } from '../state/ui.ts'
 
-type Tool = { id: ToolId; icon: IconName; label: string; ready: boolean; unavailable?(app: App): string | null; hidden?(app: App): boolean }
+type Tool = { id: ToolId; icon: IconName; label: string; ready: boolean; unavailable?(app: App, worktreeId: string | undefined): string | null; hidden?(app: App): boolean }
 
 export const TOOLS: Tool[] = [
   { id: 'agent', icon: 'agent', label: 'Agent', ready: true },
-  { id: 'pr', icon: 'pr', label: 'Pull request', ready: true, unavailable: (app) => (app.data.prs[app.worktree()?.id ?? ''] ? null : 'No pull request for this branch') },
+  { id: 'pr', icon: 'pr', label: 'Pull request', ready: true, unavailable: (app, worktreeId) => (app.data.prs[worktreeId ?? ''] ? null : 'No pull request for this branch') },
   { id: 'changes', icon: 'changes', label: 'Changes', ready: true },
   { id: 'notes', icon: 'notes', label: 'Notes', ready: true },
   { id: 'docker', icon: 'docker', label: 'Docker', ready: true, hidden: (app) => !app.docker(app.worktree()?.id)?.total },
@@ -41,10 +41,10 @@ export function ToolsRail() {
           <button
             type="button"
             class="tool"
-            title={tool.unavailable?.(app) ?? (tool.ready ? tool.label : `${tool.label} (coming soon)`)}
+            title={tool.unavailable?.(app, app.worktree()?.id) ?? (tool.ready ? tool.label : `${tool.label} (coming soon)`)}
             aria-pressed={shownTool(app).id === tool.id}
             data-active={shownTool(app).id === tool.id ? '' : undefined}
-            disabled={!app.worktree() || tool.unavailable?.(app) != null}
+            disabled={!app.worktree() || tool.unavailable?.(app, app.worktree()?.id) != null}
             onClick={() => app.setUi({ tool: tool.id, section: null })}
           >
             <Icon name={tool.icon} size={16} />

@@ -47,7 +47,7 @@ export function coreCommands(): Command<ShellContext>[] {
       id: `tool.${tool.id}`,
       title: `Open ${tool.label}`,
       keywords: ['tool'],
-      when: (ctx) => ctx.worktree != null && !tool.hidden?.(ctx.app) && tool.unavailable?.(ctx.app) == null,
+      when: (ctx) => ctx.worktree != null && !tool.hidden?.(ctx.app) && tool.unavailable?.(ctx.app, ctx.worktree.id) == null,
       run: (ctx) => ctx.app.setUi({ tool: tool.id, section: null }),
     })),
     ...SECTIONS.map((section): Command<ShellContext> => ({
