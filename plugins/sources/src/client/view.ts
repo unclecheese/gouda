@@ -1,5 +1,17 @@
 import type { JSX } from 'solid-js'
-import type { SourceItem } from '../contract.ts'
+import type { CachedSourceDetail, SourceDetail, SourceItem } from '../contract.ts'
+
+/** What a provider's detail is drawn with, under the header the section draws. */
+export type SourceDetailProps = {
+  item: CachedSourceDetail
+  /** Posts a comment, or a reply under `parentId`. False when it failed, which `postFailure` then says. */
+  comment(body: string, parentId?: string): Promise<boolean>
+  posting: boolean
+  postFailure: string | null
+  onOpen(url: string): void
+  /** Opens another item of the same connection, such as a sub-issue. */
+  onOpenItem(identifier: string): void
+}
 
 /** How a provider's items look in the Issues section. */
 export type SourceView = {
@@ -10,4 +22,8 @@ export type SourceView = {
   searchPlaceholder: string
   /** One item's row. `workspace` names its connection when the list mixes several. */
   Row(props: { item: SourceItem; workspace: string | null }): JSX.Element
+  /** The item's state, in the detail's header. */
+  Status(props: { item: SourceDetail }): JSX.Element
+  /** The item read in full. */
+  Detail(props: SourceDetailProps): JSX.Element
 }

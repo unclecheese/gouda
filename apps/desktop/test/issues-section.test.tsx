@@ -42,7 +42,7 @@ const mount = (routes: Record<string, unknown> = {}) => {
   const fake = fakeApi({ '/v1/sources/connections': [acme], '/v1/projects/p1/sources': MAPPED, [ITEMS]: list([]), ...routes })
   const spies = { reconnect: vi.fn(), map: vi.fn(), open: vi.fn() }
   render(() => (
-    <IssuesSection api={fake.api} projectId="p1" views={[linearView]} onReconnect={spies.reconnect} onMapSources={spies.map} onOpen={spies.open} />
+    <IssuesSection api={fake.api} projectId="p1" views={[linearView]} selected={null} onSelect={() => {}} onReconnect={spies.reconnect} onMapSources={spies.map} onOpen={spies.open} />
   ))
   return { fake, ...spies }
 }

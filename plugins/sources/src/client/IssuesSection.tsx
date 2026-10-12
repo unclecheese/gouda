@@ -1,7 +1,8 @@
-import { createEffect, createMemo, createResource, createSignal, For, onCleanup, Show, type JSX } from 'solid-js'
+import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show, type JSX } from 'solid-js'
 import { Alert, Button, EmptyState, IconButton, SegmentedControl, Spinner, TextInput } from '@gouda/ui/kit.tsx'
-import type { ProjectSource, ProjectSourcesChanged, SourceConnection, SourceItem } from '../contract.ts'
+import type { ProjectSource, ProjectSourcesChanged, SourceConnection, SourceItem, SourceItemKey } from '../contract.ts'
 import type { SourcesApi } from './api.ts'
+import { ItemDetail } from './ItemDetail.tsx'
 import { createSourceList } from './state.ts'
 import type { SourceView } from './view.ts'
 import './sources.css'
@@ -11,6 +12,9 @@ export type IssuesSectionProps = {
   projectId: string
   /** The providers Gouda can show, in switch order. */
   views: SourceView[]
+  /** The item open beside the list. */
+  selected: SourceItemKey | null
+  onSelect(key: SourceItemKey): void
   /** Opens Settings, where a turned-down key is replaced. */
   onReconnect(): void
   /** Opens the project's settings, where its sources are mapped. */
@@ -18,7 +22,7 @@ export type IssuesSectionProps = {
   onOpen(url: string): void
 }
 
-/** The Issues section: a switch between the providers the project maps, and the chosen one's items. */
+/** The Issues section: a switch between the providers the project maps, the chosen one's items, and the one picked from them. */
 export function IssuesSection(props: IssuesSectionProps) {
   const [connections, { mutate: setConnections }] = createResource(() => props.api.get<SourceConnection[]>('/v1/sources/connections'))
   const [mapping, { mutate: setMapping }] = createResource(() => props.projectId, (id) => props.api.get<ProjectSource[]>(`/v1/projects/${encodeURIComponent(id)}/sources`))
@@ -36,6 +40,10 @@ export function IssuesSection(props: IssuesSectionProps) {
   createEffect(() => {
     if (view() && view()!.provider !== chosen()) setChosen(view()!.provider)
   })
+  // An item opened from elsewhere, such as the sidebar, brings its provider's list with it.
+  createEffect(on(() => props.selected?.provider, (provider) => {
+    if (provider && mapped().some((v) => v.provider === provider)) setChosen(provider)
+  }))
 
   return (
     <div class="src-issues">
@@ -53,17 +61,37 @@ export function IssuesSection(props: IssuesSectionProps) {
           }
         >
           {(shown) => (
-            <IssueList
-              {...props}
-              view={shown}
-              connections={connections()!}
-              mapping={mapping()!}
-              switcher={
-                <Show when={mapped().length > 1}>
-                  <SegmentedControl options={mapped().map((v) => ({ value: v.provider, label: v.label }))} value={shown.provider} onChange={setChosen} />
+            <>
+              <IssueList
+                {...props}
+                view={shown}
+                connections={connections()!}
+                mapping={mapping()!}
+                switcher={
+                  <Show when={mapped().length > 1}>
+                    <SegmentedControl options={mapped().map((v) => ({ value: v.provider, label: v.label }))} value={shown.provider} onChange={setChosen} />
+                  </Show>
+                }
+              />
+              <div class="src-detail">
+                <Show
+                  when={props.selected?.provider === shown.provider ? props.selected : null}
+                  keyed
+                  fallback={<EmptyState icon="circle-dot" title="Choose an issue" body="Pick an issue to read it here." />}
+                >
+                  {(key) => (
+                    <ItemDetail
+                      api={props.api}
+                      view={shown}
+                      itemKey={key}
+                      onOpen={props.onOpen}
+                      onReconnect={props.onReconnect}
+                      onOpenItem={(identifier) => props.onSelect({ ...key, identifier })}
+                    />
+                  )}
                 </Show>
-              }
-            />
+              </div>
+            </>
           )}
         </Show>
       </Show>
@@ -82,6 +110,8 @@ function IssueList(props: IssuesSectionProps & { view: SourceView; connections: 
   })
   const labelOf = (connectionId: string) => props.connections.find((c) => c.id === connectionId)?.label ?? 'A workspace'
   const workspaceOf = (connectionId: string) => labelOf(connectionId).replace(`${props.view.label} · `, '')
+  const isSelected = (item: SourceItem) =>
+    props.selected?.provider === item.provider && props.selected.connectionId === item.connectionId && props.selected.identifier === item.identifier
   const several = createMemo(() => new Set((source.list()?.items ?? []).map((item) => item.connectionId)).size > 1)
 
   return (
@@ -126,7 +156,16 @@ function IssueList(props: IssuesSectionProps & { view: SourceView; connections: 
             </For>
             <div class="src-rows" role="list" aria-label={`${props.view.label} issues`}>
               <For each={list().items}>
-                {(item) => <IssueRow item={item} view={props.view} workspace={several() ? workspaceOf(item.connectionId) : null} onOpen={props.onOpen} />}
+                {(item) => (
+                  <IssueRow
+                    item={item}
+                    view={props.view}
+                    workspace={several() ? workspaceOf(item.connectionId) : null}
+                    selected={isSelected(item)}
+                    onSelect={() => props.onSelect({ provider: item.provider, connectionId: item.connectionId, identifier: item.identifier })}
+                    onOpen={props.onOpen}
+                  />
+                )}
               </For>
             </div>
             <Show when={!list().items.length}>
@@ -139,10 +178,12 @@ function IssueList(props: IssuesSectionProps & { view: SourceView; connections: 
   )
 }
 
-function IssueRow(props: { item: SourceItem; view: SourceView; workspace: string | null; onOpen(url: string): void }) {
+function IssueRow(props: { item: SourceItem; view: SourceView; workspace: string | null; selected: boolean; onSelect(): void; onOpen(url: string): void }) {
   return (
-    <div class="src-item" role="listitem">
-      <div class="src-item-main"><props.view.Row item={props.item} workspace={props.workspace} /></div>
+    <div class="src-item" role="listitem" data-selected={props.selected ? '' : undefined}>
+      <button type="button" class="src-item-main" aria-current={props.selected ? 'true' : undefined} onClick={() => props.onSelect()}>
+        <props.view.Row item={props.item} workspace={props.workspace} />
+      </button>
       <IconButton icon="external-link" title={`Open in ${props.view.label}`} size={13} onClick={() => props.onOpen(props.item.url)} />
     </div>
   )

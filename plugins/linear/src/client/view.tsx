@@ -1,21 +1,12 @@
 import { Show } from 'solid-js'
 import { relativeAge } from '@gouda/ui/age.ts'
-import { Icon, type IconName } from '@gouda/ui/kit.tsx'
+import { Icon } from '@gouda/ui/kit.tsx'
 import type { SourceItem } from '@gouda/plugin-sources/contract.ts'
 import type { SourceView } from '@gouda/plugin-sources/client/view.ts'
-import type { LinearIssueSummary, LinearStateType } from '../contract.ts'
+import type { LinearIssueSummary } from '../contract.ts'
+import { LinearDetail, LinearStatus } from './IssueDetail.tsx'
+import { stateIcon } from './states.ts'
 import './linear.css'
-
-const STATE_ICONS: Record<LinearStateType, IconName> = {
-  triage: 'circle-help',
-  backlog: 'circle-dashed',
-  unstarted: 'circle',
-  started: 'circle-dot',
-  completed: 'circle-check',
-  canceled: 'circle-x',
-}
-
-export const stateIcon = (type: string): IconName => STATE_ICONS[type as LinearStateType] ?? 'circle'
 
 /** A Linear issue in a list: its state, title, identifier, priority, assignee and when it last changed. */
 export function LinearRow(props: { item: SourceItem; workspace: string | null }) {
@@ -45,4 +36,6 @@ export const linearView: SourceView = {
   empty: 'No open issues in the linked Linear projects.',
   searchPlaceholder: 'Search by title, or ENG-42 or #42',
   Row: LinearRow,
+  Status: LinearStatus,
+  Detail: LinearDetail,
 }

@@ -15,6 +15,8 @@ export function Issues() {
           api={app.api}
           projectId={project.id}
           views={[linearView]}
+          selected={app.ui.issueByProject[project.id] ?? null}
+          onSelect={(key) => app.setUi('issueByProject', project.id, key)}
           onReconnect={() => app.setUi('settingsOpen', true)}
           onMapSources={() => app.setUi('projectSettingsId', project.id)}
           onOpen={(url) => void openExternal(url).catch(app.fail)}
