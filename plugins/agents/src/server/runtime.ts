@@ -3,7 +3,6 @@ import { roundCost, type Session, type SessionState, type Usage } from '@gouda/p
 import type { EventBus } from '@gouda/server/events.ts'
 import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
 import type { ProcessRegistry } from '@gouda/server/processes.ts'
-import type { PlanLimit } from '../contract/limits.ts'
 import type { AgentCommand, AgentEvent, AgentEventRecord, AgentToolCall, AgentToolImage, QueueChanged, QueuedPrompt } from '../contract/events.ts'
 import { addUsage, NO_USAGE, type TurnRequest, type TurnResult, type TurnStatus } from '../contract/turns.ts'
 import { startAcpSession, type DriverSession } from './acp-session.ts'
@@ -14,6 +13,7 @@ import type { ToolAccess } from './mcp.ts'
 import { ASK_OPTIONS, type AgentToolAsk, type AgentToolCaller } from './tools.ts'
 import { continuationPrompt, MAX_CONTINUATIONS, parseStructuredResult, turnText, validResultSchema } from './result-contract.ts'
 import type { NewSession, SessionStore } from './store.ts'
+import type { PlanUsage } from './usage.ts'
 
 type Live = {
   driver: DriverSession | null
@@ -55,6 +55,8 @@ type Live = {
 export type RuntimeDeps = {
   store: SessionStore
   events: EventBus
+  /** The plan limits, told the readings Claude sends during turns and when each turn ends. */
+  usage: PlanUsage
   /** The working directory for a worktree's sessions. */
   cwdFor(worktreeId: string): string
   /** Text to append to Claude's system prompt for a worktree's sessions, or null for none. */
@@ -118,10 +120,6 @@ export class AgentRuntime {
   commands(sessionId: string): AgentCommand[] {
     this.#session(sessionId)
     return this.#deps.store.commands(sessionId)
-  }
-
-  limits(): PlanLimit[] {
-    return this.#deps.store.limits()
   }
 
   transcript(sessionId: string): AgentEventRecord[] {
@@ -446,6 +444,7 @@ export class AgentRuntime {
       if (!live.error) this.#fail(sessionId, error)
     } finally {
       this.#withdraw(sessionId, live)
+      this.#deps.usage.refresh()
       live.turn = false
       if (live.error) this.#setQueue(sessionId, live, [])
       const [next, ...rest] = this.#live.get(sessionId) === live ? live.queue : []
@@ -688,7 +687,7 @@ export class AgentRuntime {
         this.#deps.events.publish('agents:commands', { sessionId, commands: event.commands })
         return
       case 'plan_limit':
-        this.#deps.events.publish('agents:limits', this.#deps.store.recordLimit(event.limit))
+        this.#deps.usage.record(event.limit)
         return
       case 'turn_completed':
         return

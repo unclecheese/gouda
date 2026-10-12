@@ -7,6 +7,7 @@ import type { Session, Worktree } from '@gouda/protocol/domain.ts'
 import { addProject, waitFor } from '@gouda/server/test/helpers.ts'
 import { initRepo } from '@gouda/server/test/repos.ts'
 import type { KeepAwakeSpawn } from '@gouda/server/keep-awake.ts'
+import type { UsageReader } from '@gouda/server/claude.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
 import type { McpServer } from '@agentclientprotocol/sdk'
 import type { AgentEvent, AgentEventRecord, AgentToolCall } from '../src/contract/events.ts'
@@ -14,6 +15,7 @@ import { agentsPlugin, type AgentsPlugin } from '../src/server/plugin.ts'
 import type { ExternalSession } from '../src/contract/external.ts'
 import type { ContextSection } from '../src/server/context.ts'
 import type { AgentTool } from '../src/server/tools.ts'
+import type { UsageTiming } from '../src/server/usage.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 
 export const FAKE_AGENT = fileURLToPath(new URL('./fake-agent.ts', import.meta.url))
@@ -34,10 +36,13 @@ export async function bootWithAgents(options: {
   idleMs?: number
   /** How many sessions' Claudes run at once before idle ones stop. */
   maxDrivers?: number
+  /** Stands in for reading Claude's plan usage. */
+  readUsage?: UsageReader
+  usageTiming?: Partial<UsageTiming>
 } = {}) {
   const agentState = options.agentState ?? (await mkdtemp(join(tmpdir(), 'gouda-fake-agent-')))
   const fake = { launch: () => ({ file: process.execPath, args: [FAKE_AGENT], env: { FAKE_AGENT_STATE: agentState, ...options.agentEnv } }) }
-  const agents = agentsPlugin({ ...(options.launch ?? fake), listClaudeSessions: async () => options.claudeSessions ?? [], sections: options.sections, tools: options.tools, idleMs: options.idleMs, maxDrivers: options.maxDrivers })
+  const agents = agentsPlugin({ ...(options.launch ?? fake), listClaudeSessions: async () => options.claudeSessions ?? [], sections: options.sections, tools: options.tools, idleMs: options.idleMs, maxDrivers: options.maxDrivers, readUsage: options.readUsage && (() => options.readUsage!), usageTiming: options.usageTiming })
   const others = typeof options.plugins === 'function' ? options.plugins(agents) : (options.plugins ?? [])
   const svc = await bootService({ dataDir: options.dataDir, keepAwake: options.keepAwake, plugins: [agents, ...others] })
   return { svc, agentState, agents }

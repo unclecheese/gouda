@@ -1,6 +1,7 @@
 import { startedByPerson } from '@gouda/protocol/domain.ts'
 import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
-import type { ServerPlugin } from '@gouda/server/service.ts'
+import type { UsageReader } from '@gouda/server/claude.ts'
+import type { ServerPlugin, ServiceContext } from '@gouda/server/service.ts'
 import { sentSections, type ContextSent } from '../contract/context.ts'
 import type { ExternalSession } from '../contract/external.ts'
 import type { ExecuteTurn } from '../contract/turns.ts'
@@ -12,6 +13,7 @@ import { MCP_PATH, McpEndpoint } from './mcp.ts'
 import { AgentRuntime } from './runtime.ts'
 import { SessionStore } from './store.ts'
 import { AgentTools, type AgentTool } from './tools.ts'
+import { PlanUsage, type UsageTiming } from './usage.ts'
 
 export type AgentsPluginOptions = {
   /** Replaces the Claude launch, for tests. */
@@ -26,6 +28,10 @@ export type AgentsPluginOptions = {
   idleMs?: number
   /** How many sessions' Claudes run at once before the least recently used idle one stops, for tests. */
   maxDrivers?: number
+  /** Reads Claude's plan usage, as `/usage` does. Without it, the usage meter has only the readings Claude sends during turns. */
+  readUsage?: (ctx: ServiceContext) => UsageReader
+  /** When plan usage is read, for tests. */
+  usageTiming?: Partial<UsageTiming>
 }
 
 export type AgentsPlugin = ServerPlugin & {
@@ -60,6 +66,7 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
     init(ctx) {
       const store = new SessionStore(ctx.dataDir)
       const attachments = new Attachments(store.db, ctx.dataDir)
+      const usage = new PlanUsage({ store, events: ctx.events, read: options.readUsage?.(ctx) ?? null, timing: options.usageTiming })
       contextOf = (worktreeId, include) => {
         const worktree = ctx.worktrees.get(worktreeId)
         const project = ctx.projects.get(worktree.projectId)
@@ -69,6 +76,7 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
       const runtime: AgentRuntime = new AgentRuntime({
         store,
         events: ctx.events,
+        usage,
         env: ctx.env,
         processes: ctx.processes,
         cwdFor: (worktreeId) => ctx.worktrees.get(worktreeId).path,
@@ -83,6 +91,7 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
         maxDrivers: options.maxDrivers,
       })
       started = runtime
+      usage.refresh()
       // A workflow step's session goes unlisted: its run is listed instead.
       ctx.onQuitConcerns(() => ({ sessions: runtime.list().filter((s) => (s.state === 'running' || s.state === 'needs_input') && startedByPerson(s)).map((s) => s.title) }))
       ctx.keepAwakeWhile(() => runtime.list().some((s) => s.state === 'running'), ['agents:session', 'agents:sessions-changed'])
@@ -93,6 +102,7 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
       })
       ctx.onClose(async () => {
         started = null
+        usage.stop()
         await runtime.shutdown()
         store.close()
       })
@@ -134,7 +144,7 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
         })
       })
       app.get('/v1/sessions', (c) => c.json(runtime.list(c.req.query('worktreeId'))))
-      app.get('/v1/usage/limits', (c) => c.json(runtime.limits()))
+      app.get('/v1/usage/limits', (c) => c.json(usage.limits()))
       app.post('/v1/worktrees/:id/sessions', async (c) => {
         const worktree = ctx.worktrees.get(c.req.param('id'))
         if (worktree.archivedAt != null || worktree.provisioning) {

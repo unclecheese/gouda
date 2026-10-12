@@ -2,7 +2,7 @@ import { createContext, createEffect, createMemo, createSignal, on, onCleanup, u
 import { createStore, reconcile } from 'solid-js/store'
 import type { GitStatus, Project, PullRequest, Session, SessionState, Settings, Worktree } from '@gouda/protocol/domain.ts'
 import { mergeStates } from '@gouda/core/agent-state.ts'
-import type { PlanLimit } from '@gouda/plugin-agents/contract/limits.ts'
+import type { PlanLimits } from '@gouda/plugin-agents/contract/limits.ts'
 import { createDrafts } from '@gouda/plugin-agents/client/drafts.ts'
 import { createPeeks } from '@gouda/plugin-agents/client/peek.ts'
 import type { DatabaseAvailability } from '@gouda/plugin-database/contract.ts'
@@ -86,8 +86,8 @@ function createApp(api: ApiClient) {
   void refresh()
   const [settings, setSettings] = createSignal<Settings | null>(null)
   api.get<Settings>('/v1/settings').then(setSettings, fail)
-  const [limits, setLimits] = createSignal<PlanLimit[]>([])
-  api.get<PlanLimit[]>('/v1/usage/limits').then(setLimits, fail)
+  const [limits, setLimits] = createSignal<PlanLimits>({ available: true, limits: [] })
+  api.get<PlanLimits>('/v1/usage/limits').then(setLimits, fail)
   const [dockerSummaries, setDockerSummaries] = createSignal<DockerWorktreeSummary[]>([])
   api.get<DockerWorktreeSummary[]>('/v1/docker/summaries').then(setDockerSummaries, () => {})
   const docker = (worktreeId: string | undefined) => (worktreeId ? dockerSummaries().find((s) => s.worktreeId === worktreeId) : undefined)
@@ -119,7 +119,7 @@ function createApp(api: ApiClient) {
       else setData('sessions', data.sessions.length, session)
     }),
     api.on('settings:changed', (next: Settings) => setSettings(next)),
-    api.on('agents:limits', (next: PlanLimit[]) => setLimits(next)),
+    api.on('agents:limits', (next: PlanLimits) => setLimits(next)),
     api.on('docker:summaries', (next: DockerWorktreeSummary[]) => setDockerSummaries(next)),
     api.on('database:available', (next: DatabaseAvailability) => setDatabases(next)),
     api.on('dev-server:configured', (next: DevServerConfigured) => setDevServerProjects(next)),

@@ -90,10 +90,14 @@ export class SessionStore {
     return this.db.all<{ payload: string }>('SELECT payload FROM plan_limits ORDER BY window').map((r) => JSON.parse(r.payload))
   }
 
-  /** Records a reading. One without a utilization keeps the last known figure while the window hasn't reset. */
+  /**
+   * Records a reading. One without a utilization keeps the last known figure while the window hasn't reset:
+   * readings of the same window can put its reset a moment apart.
+   */
   recordLimit(reading: Omit<PlanLimit, 'at'>): PlanLimit[] {
     const previous = this.limits().find((l) => l.window === reading.window)
-    const utilization = reading.utilization ?? (previous && previous.resetsAt === reading.resetsAt ? previous.utilization : null)
+    const sameWindow = previous != null && (previous.resetsAt === reading.resetsAt || (previous.resetsAt != null && reading.resetsAt != null && Math.abs(previous.resetsAt - reading.resetsAt) < 60_000))
+    const utilization = reading.utilization ?? (sameWindow ? previous.utilization : null)
     const limit: PlanLimit = { ...reading, utilization, at: Date.now() }
     this.db.run('INSERT INTO plan_limits (window, payload) VALUES (?, ?) ON CONFLICT(window) DO UPDATE SET payload = excluded.payload', limit.window, JSON.stringify(limit))
     return this.limits()
