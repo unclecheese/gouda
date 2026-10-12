@@ -40,7 +40,7 @@ macOS app for managing agentic coding sessions across projects and worktrees. Bu
 | Token | Hex | Meaning |
 |---|---|---|
 | `good` | `#2ea043` | Dev server running, tool success, additions, clean git |
-| `bad` | `#e5534b` | Deletions, errors |
+| `bad` | `#e5534b` | Deletions, errors, danger (Bypass permissions, a plan limit reached) |
 | `warn` | `#d29922` | Agent needs input, uncommitted changes |
 | `warn-ink` | `#e3b341` | NEEDS INPUT tag text (on `rgba(210,153,34,.16)`) |
 
@@ -90,10 +90,10 @@ Same token roles, swapped values: **Fjord** (slate, accent `#4fc3f7`), **Paper**
 - **Segmented control:** `surface-low` track, 1px `stroke-soft`; active segment `surface-high` + inset `stroke`.
 - **Worktree row:** 4px status bar · name + (tag, `#PR · activity`) · status dot. Selected: `surface-high` + inset `stroke`.
 - **Session tab:** editor-style, divided by `stroke-soft`; active tab = `surface` bg + 2px `accent` top inset; status dot before the name.
-- **Usage meter:** 10 segments 4×10px (`accent` filled / `stroke` empty), percent, `↻` reset time.
+- **Usage meter:** 10 segments 4×10px (`accent` filled / `stroke` empty), percent, `↻` reset time. Near the limit the filled segments turn `warn` and the figure `warn-ink`; at the limit both turn `bad`. When Claude gives a status but no percent, a status word (`ok`, `near limit`, `limit reached`) stands in for the segments and percent.
 - **Transcript:** 56px timestamp gutter. Speaker labels uppercase (`YOU` muted, `CLAUDE` accent). User prompts in `surface-low` card with `›` accent glyph. Tool calls as a list with a `stroke-soft` left rule: `● verb  path  meta`. Todos as `[x] [~] [ ]`.
 - **Needs-input card:** `warn` 55% border, 7% fill, numbered answer rows with `→`, hover border `accent`.
-- **Composer:** `surface-low`, 1px `stroke`, 10px radius; `›` prompt, `attach` pill, keyboard hint line, `send ⏎` (filled `accent` when there's text, `surface-high` when empty).
+- **Composer:** `surface-low`, 1px `stroke`, 10px radius; `›` prompt, `attach` pill, permission mode pill (26px, 10px radius, 11px; `bad` text and a `bad` 45% border for Bypass, with a one-line `bad` warning above the input), hint line, `send ⏎` (filled `accent` when there's text, `surface-high` when empty). The hint line gives the keys (`⏎ send`, or `⏎ queue` while Claude works), or why sending is blocked, such as a closed session.
 - **Menus:** `surface-low`, 1px `stroke`, 10px radius, `0 12px 32px rgba(0,0,0,.5)`.
 
 ## Motion
