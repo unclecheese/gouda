@@ -108,6 +108,10 @@ export function rollbarSource(options: RollbarSourceOptions = {}): SourceProvide
     },
     // A connection is one Rollbar project, mapped whole, so every item in it is in scope.
     inScopes: () => true,
+    canonical(identifier) {
+      const counter = COUNTER.exec(identifier.trim())
+      return counter ? identifierOf(Number(counter[1])) : identifier
+    },
     detailTtlMs: DETAIL_TTL_MS,
     // One occurrence, which must be the error's own.
     async part(conn, item, id) {

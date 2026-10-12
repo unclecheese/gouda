@@ -5,7 +5,7 @@ import type { SourceProvider } from '@gouda/plugin-sources/server/provider.ts'
 import type { LinearIssueDetail, LinearIssueSummary } from '../contract.ts'
 import { linearQuery } from './client.ts'
 import { COMMENT_MUTATION, DETAIL_QUERY, identifierFilter, issueDetail, type DetailData } from './detail.ts'
-import { compareIssues, issueItem, issuesFilter, ISSUES_QUERY, lookupFilter, myIssuesFilter, scopesOf, SCOPES_QUERY, type IssuesData, type ScopesData } from './issues.ts'
+import { compareIssues, IDENTIFIER, issueItem, issuesFilter, ISSUES_QUERY, lookupFilter, myIssuesFilter, scopesOf, SCOPES_QUERY, type IssuesData, type ScopesData } from './issues.ts'
 
 /** Linear's detail stays this fresh before it's read again. */
 export const DETAIL_TTL_MS = 600_000
@@ -67,6 +67,10 @@ export function linearSource(options: LinearSourceOptions = {}): SourceProvider 
       return issues.nodes.map((node) => issueItem(conn.id, node))
     },
     compare: compareIssues,
+    canonical(identifier) {
+      const match = IDENTIFIER.exec(identifier.trim())
+      return match ? `${match[1]!.toUpperCase()}-${Number(match[2])}` : identifier
+    },
     async detail(conn, identifier) {
       const filter = identifierFilter(identifier)
       if (!filter) return null

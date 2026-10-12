@@ -32,6 +32,8 @@ export type SourceProvider = SourceConnector & {
   mine?(conn: OpenConnection, scopes: string[]): Promise<SourceItem[]>
   /** The items with these identifiers, wherever they are in the connection's workspace. Ones it has no such item for are left out. */
   lookup?(conn: OpenConnection, identifiers: string[]): Promise<SourceItem[]>
+  /** The form of `identifier` the source names its item by, such as `ENG-42` for `eng-42`, so one item is cached once. */
+  canonical(identifier: string): string
   /** One item read in full, or null when the source has no such item. */
   detail(conn: OpenConnection, identifier: string): Promise<SourceDetail | null>
   /** How long a detail is served from the cache before it's read again. */

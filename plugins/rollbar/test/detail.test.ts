@@ -146,6 +146,7 @@ test('the detail is served from the cache for two minutes, then read again', asy
   const before = itemRequests().length
   clock += DETAIL_TTL_MS - 1
   await svc.get(errorPath(conn, '#142'))
+  expect(((await svc.get(errorPath(conn, '142'))).body as Read).identifier).toBe('#142')
   expect(itemRequests()).toHaveLength(before)
   clock += 1
   await svc.get(errorPath(conn, '#142'))

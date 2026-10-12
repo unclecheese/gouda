@@ -97,6 +97,7 @@ test('the detail is served from the cache for ten minutes, then read again', asy
 
   clock += DETAIL_TTL_MS - 1
   expect((await read(conn, 'ENG-1')).body).toMatchObject({ title: 'Old title', fetchedAt: first.body.fetchedAt })
+  expect((await read(conn, 'eng-1')).body).toMatchObject({ identifier: 'ENG-1', title: 'Old title', fetchedAt: first.body.fetchedAt })
   expect(detailRequests()).toHaveLength(1)
 
   clock += 1

@@ -172,7 +172,8 @@ export function sourcesPlugin(options: SourcesPluginOptions): SourcesPlugin {
        * The item from the cache while it's younger than the provider's TTL, else read again. When reading
        * again fails, the cached copy is the answer, marked with why.
        */
-      const readDetail = async (provider: SourceProvider, connectionId: string, identifier: string, refresh: boolean): Promise<CachedSourceDetail> => {
+      const readDetail = async (provider: SourceProvider, connectionId: string, given: string, refresh: boolean): Promise<CachedSourceDetail> => {
+        const identifier = provider.canonical(given)
         const cached = cache.detail({ provider: provider.id, connectionId, identifier })
         if (cached && !refresh && now() - cached.fetchedAt < provider.detailTtlMs) return { ...cached.item, fetchedAt: cached.fetchedAt, stale: null }
         try {
