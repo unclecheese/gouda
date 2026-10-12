@@ -53,11 +53,28 @@ const post = agentTool({
   },
 })
 
+const shouted: { text: string; allowed: unknown }[] = []
+
+const shout = agentTool({
+  name: 'shout',
+  description: 'Says something, out loud when it is in capitals.',
+  input: z.object({ text: z.string() }),
+  risk: 'write',
+  approval: 'ask',
+  asks: ({ text }) => text === text.toUpperCase(),
+  row: ({ text }) => ({ verb: 'shouted', action: 'shout', subject: text }),
+  handler: ({ text }, { allowed }) => {
+    shouted.push({ text, allowed })
+    return `shouted ${text}`
+  },
+})
+
 const ONCE_ONLY = [{ id: 'allow', label: 'Allow', kind: 'allow_once' }, { id: 'reject', label: 'Reject', kind: 'reject_once' }]
 
 async function boot(options: Parameters<typeof bootWithAgents>[0] = {}) {
   posted.length = 0
-  const booted = await bootWithAgents({ tools: [lookup, broken, post], ...options })
+  shouted.length = 0
+  const booted = await bootWithAgents({ tools: [lookup, broken, post, shout], ...options })
   svc = booted.svc
   return { ...booted, worktree: await primaryWorktree(booted.svc) }
 }
@@ -82,7 +99,7 @@ test('new and loaded sessions get Gouda’s MCP server with a token of their own
   const starts = sessionStarts(agentState)
   expect(starts.map((start) => start.method)).toEqual(['new', 'load'])
   for (const start of starts) {
-    expect(start.meta?.claudeCode?.options?.allowedTools).toEqual(['mcp__gouda__worktree_context', 'mcp__gouda__lookup', 'mcp__gouda__broken', 'mcp__gouda__post'])
+    expect(start.meta?.claudeCode?.options?.allowedTools).toEqual(['mcp__gouda__worktree_context', 'mcp__gouda__lookup', 'mcp__gouda__broken', 'mcp__gouda__post', 'mcp__gouda__shout'])
     expect(start.mcpServers).toEqual([{ type: 'http', name: 'gouda', url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/), headers: [{ name: 'Authorization', value: expect.stringMatching(/^Bearer \w+$/) }] }])
   }
   expect(starts[1]!.mcpServers[0]).toMatchObject({ url: `${second.svc.url}/mcp` })
@@ -149,6 +166,19 @@ for (const mode of ['default', 'auto'] as const) {
     expect((await transcript(svc, session.id)).filter((e) => e.type === 'request')).toHaveLength(3)
   })
 }
+
+test('a tool that asks about some calls runs the others unasked, and only an asked call gets what was allowed', async () => {
+  const { svc, worktree } = await boot()
+  const session = await newSession(svc, worktree)
+
+  expect(await callTool(svc, session.id, 'shout', { text: 'quiet' })).toMatchObject({ status: 'completed', title: 'Shouted quiet' })
+  const asked = await callAskedTool(svc, session.id, 'shout', { text: 'LOUD' }, 'allow')
+  expect(asked.request).toMatchObject({ title: 'Shout LOUD' })
+  expect(asked.call).toMatchObject({ status: 'completed', title: 'Shouted LOUD' })
+
+  expect(shouted).toEqual([{ text: 'quiet', allowed: undefined }, { text: 'LOUD', allowed: { text: 'LOUD' } }])
+  expect((await transcript(svc, session.id)).filter((e) => e.type === 'request')).toHaveLength(1)
+})
 
 test('a call waiting on Gouda’s card reads as what it asks to do, and the session needs you', async () => {
   const { svc, worktree } = await boot()

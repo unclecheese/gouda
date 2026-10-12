@@ -1,0 +1,21 @@
+{
+  "name": "@gouda/plugin-browser",
+  "private": true,
+  "type": "module",
+  "description": "Claude's headless browser: the installed Chrome driven through playwright-core, a private context per session.",
+  "exports": {
+    "./*": "./src/*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@gouda/plugin-agents": "workspace:*",
+    "@gouda/plugin-terminal": "workspace:*",
+    "@gouda/protocol": "workspace:*",
+    "@gouda/server": "workspace:*",
+    "playwright-core": "^1.64.0",
+    "zod": "catalog:"
+  }
+}
