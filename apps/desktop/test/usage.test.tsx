@@ -74,6 +74,13 @@ test('a window near or at its limit says so when Claude gives no percentage', as
   await waitFor(() => expect(meter().textContent).toContain('limit reached'))
 })
 
+test('a window at or past 100% shows as limit reached, whatever its status says', async () => {
+  mount([limit({ utilization: 100, status: 'allowed' }), limit({ window: 'seven_day', utilization: 103, status: 'allowed_warning' })])
+  await waitFor(() => expect(meter().textContent).toContain('100%'))
+  expect(meter().dataset.status).toBe('rejected')
+  expect(meter().title).toContain('7-day: 103% used')
+})
+
 test('the tooltip lists every window with its percentage or status and when it resets', async () => {
   mount([
     limit({ utilization: 42 }),

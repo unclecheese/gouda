@@ -15,6 +15,9 @@ const STATUSES: Record<PlanLimit['status'], string> = {
   rejected: 'limit reached',
 }
 
+/** How near its limit a window is: a full window is at it, whatever status Claude last gave. */
+const statusOf = (l: PlanLimit): PlanLimit['status'] => ((l.utilization ?? 0) >= 100 ? 'rejected' : l.status)
+
 export function formatResetsIn(ms: number): string {
   const minutes = Math.floor(ms / 60_000)
   if (minutes < 1) return '<1m'
@@ -50,7 +53,7 @@ export function UsageMeter(props: { limits: PlanLimits }) {
 
   return (
     <Show when={props.limits.available}>
-      <div class="g-pill usage" title={title()} data-status={primary()?.status ?? 'allowed'}>
+      <div class="g-pill usage" title={title()} data-status={primary() ? statusOf(primary()!) : 'allowed'}>
         <div class="g-pill-segment">
           <span class="muted">usage</span>
           <Show
