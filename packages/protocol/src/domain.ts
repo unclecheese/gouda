@@ -103,11 +103,23 @@ export const PERMISSION_MODES: PermissionMode[] = [
   { id: 'auto', name: 'Auto' },
 ]
 
+/** The mode a session Gouda starts runs in until another is chosen in Settings. */
+export const DEFAULT_PERMISSION_MODE = 'default'
+
 /** The mode in which Claude runs every tool without asking. */
 export const BYPASS_PERMISSIONS = 'bypassPermissions'
 
+/** What bypassing permissions lets Claude do, wherever it can be picked. */
+export const BYPASS_WARNING = 'Claude runs commands and edits files without asking'
+
+/** Why a workflow step's session can't change its permission mode. */
+export const STEP_MODE_FIXED = 'A workflow step’s session keeps the permission mode its step runs in.'
+
 /** What Gouda calls a mode, or what Claude does for one Gouda doesn't know. */
 export const permissionModeName = (mode: PermissionMode): string => PERMISSION_MODES.find((m) => m.id === mode.id)?.name ?? mode.name
+
+/** A mode as a picker lists it, with Bypass marked dangerous. */
+export const permissionModeLabel = (mode: PermissionMode): string => `${permissionModeName(mode)}${mode.id === BYPASS_PERMISSIONS ? ' (dangerous)' : ''}`
 
 export type Session = {
   id: string

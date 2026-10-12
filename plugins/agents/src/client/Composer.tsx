@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
-import { BYPASS_PERMISSIONS, permissionModeName, type PermissionMode } from '@gouda/protocol/domain.ts'
+import { BYPASS_PERMISSIONS, BYPASS_WARNING, permissionModeLabel, STEP_MODE_FIXED, type PermissionMode } from '@gouda/protocol/domain.ts'
 import { Icon } from '@gouda/ui/kit.tsx'
 import type { AgentCommand } from '../contract/events.ts'
 
@@ -119,7 +119,7 @@ export function Composer(props: {
       </Show>
       <div class="composer">
         <Show when={props.mode === BYPASS_PERMISSIONS}>
-          <div class="mode-warning" role="alert">Bypass permissions: Claude runs commands and edits files without asking.</div>
+          <div class="mode-warning" role="alert">Bypass permissions: {BYPASS_WARNING}.</div>
         </Show>
         <div class="composer-input">
           <span class="glyph">›</span>
@@ -141,7 +141,7 @@ export function Composer(props: {
             <select
               class="mode-pill"
               aria-label="Permission mode"
-              title={props.onMode ? 'Permission mode' : 'A workflow step’s session keeps the permission mode its step runs in.'}
+              title={props.onMode ? 'Permission mode' : STEP_MODE_FIXED}
               value={props.mode}
               disabled={!props.onMode || props.closed}
               data-danger={props.mode === BYPASS_PERMISSIONS ? '' : undefined}
@@ -151,7 +151,7 @@ export function Composer(props: {
               }}
             >
               <For each={props.modes}>
-                {(mode) => <option value={mode.id} title={mode.description}>{permissionModeName(mode)}{mode.id === BYPASS_PERMISSIONS ? ' (dangerous)' : ''}</option>}
+                {(mode) => <option value={mode.id} title={mode.description}>{permissionModeLabel(mode)}</option>}
               </For>
             </select>
           </Show>

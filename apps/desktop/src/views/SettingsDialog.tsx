@@ -1,6 +1,6 @@
 import { disable, enable, isEnabled } from '@tauri-apps/plugin-autostart'
 import { createResource, createSignal, For, Show, type JSX } from 'solid-js'
-import { BYPASS_PERMISSIONS, PERMISSION_MODES, type Settings } from '@gouda/protocol/domain.ts'
+import { BYPASS_PERMISSIONS, BYPASS_WARNING, DEFAULT_PERMISSION_MODE, PERMISSION_MODES, permissionModeLabel, type Settings } from '@gouda/protocol/domain.ts'
 import { Button, Dialog, Field, Label, TextInput } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
 import { inTauri } from '../state/dialogs.ts'
@@ -45,13 +45,13 @@ export function SettingsDialog(props: { github: () => JSX.Element; services: () 
               </Field>
               <Field
                 label="Permission mode for new sessions"
-                hint={(s().claudePermissionMode ?? 'default') === BYPASS_PERMISSIONS
-                  ? 'Claude runs commands and edits files without asking, in every new session.'
+                hint={(s().claudePermissionMode ?? DEFAULT_PERMISSION_MODE) === BYPASS_PERMISSIONS
+                  ? `${BYPASS_WARNING}, in every new session.`
                   : 'Each session can change its own from the composer. Workflow steps keep theirs.'}
               >
-                <select class="g-input" value={s().claudePermissionMode ?? 'default'} onChange={(e) => save('claudePermissionMode', e.currentTarget.value)}>
+                <select class="g-input" value={s().claudePermissionMode ?? DEFAULT_PERMISSION_MODE} onChange={(e) => save('claudePermissionMode', e.currentTarget.value)}>
                   <For each={PERMISSION_MODES}>
-                    {(mode) => <option value={mode.id}>{mode.name}{mode.id === BYPASS_PERMISSIONS ? ' (dangerous)' : ''}</option>}
+                    {(mode) => <option value={mode.id}>{permissionModeLabel(mode)}</option>}
                   </For>
                 </select>
               </Field>

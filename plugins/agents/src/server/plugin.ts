@@ -1,4 +1,4 @@
-import { startedByPerson } from '@gouda/protocol/domain.ts'
+import { DEFAULT_PERMISSION_MODE, startedByPerson } from '@gouda/protocol/domain.ts'
 import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
 import type { UsageReader } from '@gouda/server/claude.ts'
 import type { ServerPlugin, ServiceContext } from '@gouda/server/service.ts'
@@ -82,7 +82,7 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
         cwdFor: (worktreeId) => ctx.worktrees.get(worktreeId).path,
         contextFor: async (worktreeId) => (await contextOf(worktreeId)).block || null,
         launch: options.launch ?? (() => claudeLaunch(ctx.env, ctx.settings.get().claudePath)),
-        defaultMode: () => ctx.settings.get().claudePermissionMode ?? 'default',
+        defaultMode: () => ctx.settings.get().claudePermissionMode ?? DEFAULT_PERMISSION_MODE,
         grantTools: (caller) => mcp.grant(caller),
         labelTool: (call) => tools.label(call),
         askTool: (title, rawInput, caller) => tools.ask(title, rawInput, caller),

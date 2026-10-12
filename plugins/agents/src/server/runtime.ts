@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { roundCost, type Session, type SessionState, type Usage } from '@gouda/protocol/domain.ts'
+import { roundCost, STEP_MODE_FIXED, type Session, type SessionState, type Usage } from '@gouda/protocol/domain.ts'
 import type { EventBus } from '@gouda/server/events.ts'
 import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
 import type { ProcessRegistry } from '@gouda/server/processes.ts'
@@ -154,7 +154,7 @@ export class AgentRuntime {
    */
   async setMode(sessionId: string, mode: string): Promise<Session> {
     const session = this.#session(sessionId)
-    if (session.origin) throw conflict('mode_fixed', 'A workflow step’s session keeps the permission mode its step runs in.')
+    if (session.origin) throw conflict('mode_fixed', STEP_MODE_FIXED)
     if (session.closedAt != null) throw conflict('session_closed', 'That session is closed.')
     if (!session.modes?.some((m) => m.id === mode)) throw badRequest('invalid_mode', 'Claude doesn’t offer that permission mode in this session.')
     const live = this.#live.get(sessionId)
