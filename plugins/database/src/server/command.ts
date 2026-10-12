@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import type { ProcessRegistry } from '@gouda/server/processes.ts'
 
 // oxlint-disable-next-line no-control-regex
 const ANSI = /\x1b(?:\[[0-9;?]*[A-Za-z]|\(B)/g
@@ -8,11 +9,18 @@ export const stripAnsi = (text: string): string => text.replace(ANSI, '')
 /** A project command's stdout, or why there isn't one: a non-zero exit, the timeout, too much output, or no shell. */
 export type CommandResult = { stdout: string } | { error: 'exit'; code: number } | { error: 'timeout' | 'too_large' | 'spawn' }
 
-/** Runs a project's command line with `bash -lc` in `cwd`, keeping stdout and discarding stderr. */
-export function runCommand(command: string, cwd: string, env: NodeJS.ProcessEnv, limits: { timeoutMs: number; maxOutput: number }): Promise<CommandResult> {
+/** Runs a project's command line with `bash -lc` in `cwd`, keeping stdout and discarding stderr. `processes` tracks it while it runs. */
+export function runCommand(
+  command: string,
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  limits: { timeoutMs: number; maxOutput: number },
+  processes?: ProcessRegistry,
+): Promise<CommandResult> {
   return new Promise((resolve) => {
     // Its own process group, so a timeout or runaway output kills the whole pipeline, not just bash.
     const child = spawn('bash', ['-lc', command], { cwd, env, stdio: ['ignore', 'pipe', 'ignore'], detached: true })
+    const release = processes?.add(child.pid) ?? (() => {})
     const chunks: Buffer[] = []
     let size = 0
     let settled = false
@@ -20,6 +28,7 @@ export function runCommand(command: string, cwd: string, env: NodeJS.ProcessEnv,
       if (settled) return
       settled = true
       clearTimeout(timer)
+      release()
       resolve(result)
     }
     const kill = (error: 'timeout' | 'too_large') => {
