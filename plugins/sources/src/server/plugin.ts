@@ -1,7 +1,8 @@
+import { randomUUID } from 'node:crypto'
 import type { Context } from 'hono'
-import { badRequest, HttpError } from '@gouda/server/http.ts'
+import { badRequest, HttpError, notFound } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
-import type { ConnectionStatus, ProjectSource, ProjectSourcesChanged, SourceFailure, SourceItem, SourceItemList, SourceProviderInfo } from '../contract.ts'
+import type { CachedSourceDetail, ConnectionStatus, ProjectSource, ProjectSourcesChanged, SourceFailure, SourceItem, SourceItemList, SourceProviderInfo } from '../contract.ts'
 import { ConnectionStore } from './connections.ts'
 import { openSourcesDatabase } from './db.ts'
 import { ItemCache } from './items.ts'
@@ -10,6 +11,7 @@ import { needsAuth, type OpenConnection, type SourceConnector, type SourceProvid
 
 export type SourcesPluginOptions = {
   providers: SourceProvider[]
+  now?: () => number
 }
 
 const bodyOf = async (c: Context): Promise<Record<string, unknown>> => {
@@ -50,6 +52,7 @@ const refill = (provider: SourceConnector, secret: string): Record<string, strin
 
 export function sourcesPlugin(options: SourcesPluginOptions): ServerPlugin {
   const { providers } = options
+  const now = options.now ?? Date.now
   const providerOf = (id: unknown): SourceProvider => {
     const provider = providers.find((p) => p.id === id)
     if (!provider) throw badRequest('unknown_provider', `Gouda can't connect ${typeof id === 'string' ? id : 'that'}.`)
@@ -95,9 +98,37 @@ export function sourcesPlugin(options: SourcesPluginOptions): ServerPlugin {
           else failed.push({ connectionId: scoped[i]![0], error: failureOf(result.reason) })
         })
         if (scoped.length && failed.length === scoped.length) throw (failed.find((f) => f.error.code === 'needs_auth') ?? failed[0]!).error
-        cache.keepSummaries(items)
+        cache.keepSummaries(items, now())
         const failures = failed.map(({ connectionId, error }): SourceFailure => ({ connectionId, error: error.code, message: error.message }))
         return { items: items.sort(provider.compare), failures }
+      }
+
+      /** The connection a request names in `?connection=`, which must be one of `provider`'s. */
+      const connectionFor = (c: Context, provider: SourceProvider): string => {
+        const id = c.req.query('connection')
+        if (!id) throw badRequest('missing_connection', 'Say which connection the item is from.')
+        if (connections.get(id).provider !== provider.id) throw notFound('Connection')
+        return id
+      }
+
+      /**
+       * The item from the cache while it's younger than the provider's TTL, else read again. When reading
+       * again fails, the cached copy is the answer, marked with why.
+       */
+      const readDetail = async (provider: SourceProvider, connectionId: string, identifier: string, refresh: boolean): Promise<CachedSourceDetail> => {
+        const cached = cache.detail({ provider: provider.id, connectionId, identifier })
+        if (cached && !refresh && now() - cached.fetchedAt < provider.detailTtlMs) return { ...cached.item, fetchedAt: cached.fetchedAt, stale: null }
+        try {
+          const item = await use(connectionId, (conn) => provider.detail(conn, identifier))
+          if (!item) throw notFound('Item')
+          const fetchedAt = now()
+          cache.keepDetail(item, fetchedAt)
+          return { ...item, fetchedAt, stale: null }
+        } catch (error) {
+          if (!cached) throw error
+          const failure = failureOf(error)
+          return { ...cached.item, fetchedAt: cached.fetchedAt, stale: { error: failure.code, message: failure.message } }
+        }
       }
 
       ctx.onRemoveProject((project) => mapping.forgetProject(project.id))
@@ -155,6 +186,23 @@ export function sourcesPlugin(options: SourcesPluginOptions): ServerPlugin {
         const projectId = ctx.projects.get(c.req.param('id')).id
         const query = c.req.query('q')?.trim() || undefined
         return c.json(await listItems(projectId, providerOf(c.req.param('provider')), query))
+      })
+      app.get('/v1/sources/:provider/items/:identifier', async (c) => {
+        const provider = providerOf(c.req.param('provider'))
+        const refresh = c.req.query('refresh') === '1'
+        return c.json(await readDetail(provider, connectionFor(c, provider), c.req.param('identifier'), refresh))
+      })
+      app.post('/v1/sources/:provider/items/:identifier/comments', async (c) => {
+        const provider = providerOf(c.req.param('provider'))
+        const connectionId = connectionFor(c, provider)
+        const identifier = c.req.param('identifier')
+        const { body, parentId } = await bodyOf(c)
+        if (!provider.comment) throw badRequest('comments_unsupported', `Gouda can't comment on ${provider.label} items.`)
+        if (typeof body !== 'string' || !body.trim()) throw badRequest('missing_body', 'Write a comment first.')
+        if (parentId !== undefined && typeof parentId !== 'string') throw badRequest('invalid_parent', 'Reply to a comment by its id.')
+        const item = await readDetail(provider, connectionId, identifier, false)
+        await use(connectionId, (conn) => provider.comment!(conn, item, { body: body.trim(), parentId, idempotencyKey: randomUUID() }))
+        return c.json(await readDetail(provider, connectionId, identifier, true), 201)
       })
     },
   }

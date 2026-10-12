@@ -42,7 +42,7 @@ export const scopesOf = (data: ScopesData): SourceScope[] => [
 ]
 
 const ACTIVE = { state: { type: { nin: ['completed', 'canceled'] } } }
-const IDENTIFIER = /^([a-z][a-z0-9]*)-(\d+)$/i
+export const IDENTIFIER = /^([a-z][a-z0-9]*)-(\d+)$/i
 const NUMBER = /^#?(\d+)$/
 
 /** Issues in any of the mapped teams or projects. */

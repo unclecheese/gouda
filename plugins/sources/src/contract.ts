@@ -41,8 +41,26 @@ export type SourceItem<Summary = unknown> = {
   summary: Summary
 }
 
-/** One item read in full, in the provider's own shape. */
-export type SourceDetail<Detail = unknown> = Omit<SourceItem, 'summary'> & { detail: Detail }
+/** What names one item: identifiers repeat across workspaces, so the connection is part of it. */
+export type SourceItemKey = { provider: string; connectionId: string; identifier: string }
+
+/** One item read in full, in the provider's own shape, beside its summary. */
+export type SourceDetail<Detail = unknown, Summary = unknown> = SourceItem<Summary> & { detail: Detail }
+
+/** Why reading an item again failed. */
+export type SourceStale = { error: string; message: string }
+
+/**
+ * An item's detail as Gouda last read it, and when. `stale` says why reading it again just failed, when
+ * this is the copy kept from before.
+ */
+export type CachedSourceDetail<Detail = unknown, Summary = unknown> = SourceDetail<Detail, Summary> & {
+  fetchedAt: number
+  stale: SourceStale | null
+}
+
+/** A comment to post on an item, or with `parentId`, a reply to one of its comments. */
+export type SourceCommentRequest = { body: string; parentId?: string }
 
 /** One team or project of a connection's that a Gouda project shows items from. */
 export type ProjectSource = { connectionId: string; scopeId: string }
