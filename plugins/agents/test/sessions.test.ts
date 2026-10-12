@@ -7,24 +7,15 @@ import { createWorktree, addProject, waitFor } from '@gouda/server/test/helpers.
 import { initRepo } from '@gouda/server/test/repos.ts'
 import type { TestService } from '@gouda/server/testkit'
 import type { AgentEvent } from '../src/contract/events.ts'
-import { bootWithAgents, newSession, primaryWorktree, prompt, transcript, turn, waitForState } from './support.ts'
+import { alive, bootWithAgents, newSession, primaryWorktree, prompt, transcript, turn, waitForState } from './support.ts'
 
 let svc: TestService | undefined
 const grandchildren: number[] = []
 afterEach(async () => {
   await svc?.close()
   svc = undefined
-  for (const pid of grandchildren.splice(0)) if (running(pid)) process.kill(pid, 'SIGKILL')
+  for (const pid of grandchildren.splice(0)) if (alive(pid)) process.kill(pid, 'SIGKILL')
 })
-
-const running = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
-  }
-}
 
 test('a new session starts idle and is listed for its worktree', async () => {
   ;({ svc } = await bootWithAgents())
@@ -186,10 +177,10 @@ test('closing a session stops everything its agent started, not just the agent',
   await turn(svc, session.id, 'echo hi')
   const grandchild = await waitFor(async () => existsSync(pidFile) && Number(readFileSync(pidFile, 'utf8')))
   grandchildren.push(grandchild)
-  expect(running(grandchild)).toBe(true)
+  expect(alive(grandchild)).toBe(true)
 
   await svc.post(`/v1/sessions/${session.id}/close`)
-  await waitFor(async () => !running(grandchild))
+  await waitFor(async () => !alive(grandchild))
 })
 
 test('an agent that crashes takes what it started with it', async () => {
@@ -201,7 +192,7 @@ test('an agent that crashes takes what it started with it', async () => {
 
   await prompt(svc, session.id, 'crash')
   await waitForState(svc, session.id, 'error')
-  await waitFor(async () => !running(grandchild), 5_000)
+  await waitFor(async () => !alive(grandchild), 5_000)
 })
 
 test('a missing claude CLI is reported in the transcript', async () => {

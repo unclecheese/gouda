@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import { CHILDREN_FILE, ProcessRegistry } from '../src/processes.ts'
-import { waitFor } from './helpers.ts'
+import { groupAlive, waitFor } from './helpers.ts'
 import { bootService, type TestService } from './testkit.ts'
 
 type Entry = { pid: number; pgid: number; started: string; command: string }
@@ -15,18 +15,9 @@ let svc: TestService | null = null
 afterEach(async () => {
   await svc?.close()
   svc = null
-  for (const pgid of groups.splice(0)) if (alive(pgid)) process.kill(-pgid, 'SIGKILL')
+  for (const pgid of groups.splice(0)) if (groupAlive(pgid)) process.kill(-pgid, 'SIGKILL')
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true })
 })
-
-const alive = (pgid: number): boolean => {
-  try {
-    process.kill(-pgid, 0)
-    return true
-  } catch {
-    return false
-  }
-}
 
 const folder = () => {
   const path = mkdtempSync(join(tmpdir(), 'gouda-children-'))
@@ -60,7 +51,7 @@ test('a group a crashed service left running is stopped when the next one starts
   const { pgid } = await leftBehind(dataDir, 'sleep 600 & wait')
 
   svc = await bootService({ dataDir })
-  expect(alive(pgid)).toBe(false)
+  expect(groupAlive(pgid)).toBe(false)
   expect(mirrored(dataDir)).toEqual([])
 })
 
@@ -74,8 +65,8 @@ test('a pid that now leads another command, or started at another time, is left 
   ]))
 
   svc = await bootService({ dataDir })
-  expect(alive(renamed)).toBe(true)
-  expect(alive(restarted)).toBe(true)
+  expect(groupAlive(renamed)).toBe(true)
+  expect(groupAlive(restarted)).toBe(true)
 })
 
 test('a command its shell hands over to is mirrored as that command, so the sweep still knows it', async () => {
@@ -85,7 +76,7 @@ test('a command its shell hands over to is mirrored as that command, so the swee
   await waitFor(async () => mirrored(dataDir).find((e) => e.pgid === pgid && e.command === 'sleep 600'))
 
   await new ProcessRegistry({ file: join(dataDir, CHILDREN_FILE) }).sweep()
-  expect(alive(pgid)).toBe(false)
+  expect(groupAlive(pgid)).toBe(false)
 })
 
 test('the mirror drops a child once it exits', async () => {
@@ -109,5 +100,5 @@ test('a child added once the registry has started stopping everything is stopped
   registry.add(pgid)
   await stopping
 
-  await waitFor(async () => !alive(pgid), 2_000)
+  await waitFor(async () => !groupAlive(pgid), 2_000)
 })

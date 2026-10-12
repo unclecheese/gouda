@@ -8,6 +8,16 @@ export async function addProject(svc: TestService, path: string): Promise<Projec
   return res.body as Project
 }
 
+/** Whether anything is left in a process group. Signal 0 only checks; nothing is sent. */
+export const groupAlive = (pgid: number): boolean => {
+  try {
+    process.kill(-pgid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
 export async function waitFor<T>(fn: () => Promise<T | null | undefined | false>, timeoutMs = 15_000): Promise<T> {
   const deadline = Date.now() + timeoutMs
   for (;;) {

@@ -86,7 +86,7 @@ export type UsageReading = { available: false } | { available: true; windows: Pl
 /** Reads Claude's plan usage, giving up when `signal` aborts. Tests inject one. */
 export type UsageReader = (signal: AbortSignal) => Promise<UsageReading>
 
-const UNKNOWN_SHAPE = 'Claude reported usage in a shape Gouda doesn’t know.'
+const UNKNOWN_SHAPE = "Claude reported usage in a shape Gouda doesn't know."
 
 /** Claude's `/usage` reply as plan usage. The API is experimental, so a reply in any other shape is an error. */
 function usageReading(reply: unknown): UsageReading {
@@ -137,7 +137,7 @@ export function claudeUsageReader(env: NodeJS.ProcessEnv, claudePath: () => stri
     const stop = () => abortController.abort()
     signal.addEventListener('abort', stop, { once: true })
     try {
-      const gaveUp = new Promise<never>((_, reject) => abortController.signal.addEventListener('abort', () => reject(new Error('Gave up reading Claude’s usage.')), { once: true }))
+      const gaveUp = new Promise<never>((_, reject) => abortController.signal.addEventListener('abort', () => reject(new Error("Gave up reading Claude's usage.")), { once: true }))
       if (signal.aborted) stop()
       return usageReading(await Promise.race([session.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET(), gaveUp]))
     } finally {

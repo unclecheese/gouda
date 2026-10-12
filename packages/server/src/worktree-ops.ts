@@ -44,7 +44,7 @@ export type FreeBranch = { branch: string; remote: string | null; updatedAt: num
 /** How a worktree's provisioning ended: ready to work in, or failed with the reason. */
 export type Provisioned = { status: 'ready'; worktree: Worktree } | { status: 'failed'; error: string }
 
-const minutes = (ms: number): string => {
+const duration = (ms: number): string => {
   if (ms < 60_000) return `${ms}ms`
   const count = Math.round(ms / 60_000)
   return `${count} minute${count === 1 ? '' : 's'}`
@@ -356,7 +356,7 @@ export class WorktreeOps {
   }
 
   #scriptFailed(name: string, result: ShellResult): string {
-    if (result.timedOut) return `${name} didn't finish within ${minutes(this.#scriptTimeoutMs)}.`
+    if (result.timedOut) return `${name} didn't finish within ${duration(this.#scriptTimeoutMs)}.`
     if (result.aborted) return `${name} was stopped when Gouda quit.`
     return `${name} exited with ${result.code}.`
   }

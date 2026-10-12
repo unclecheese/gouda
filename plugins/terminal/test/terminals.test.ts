@@ -7,6 +7,7 @@ import { initRepo } from '@gouda/server/test/repos.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
 import type { Terminal } from '../src/contract.ts'
 import { terminalPlugin } from '../src/server/plugin.ts'
+import { alive } from './dev-server-support.ts'
 
 let svc: TestService
 const sockets: WebSocket[] = []
@@ -16,15 +17,6 @@ afterEach(async () => {
   await svc?.close()
   for (const pid of started.splice(0)) if (alive(pid)) process.kill(pid, 'SIGKILL')
 })
-
-const alive = (pid: number) => {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
-  }
-}
 
 async function setup() {
   svc = await bootService({ killGraceMs: 200, plugins: [terminalPlugin({ shell: '/bin/sh' })] })

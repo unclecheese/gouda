@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import WebSocket from 'ws'
 import { afterEach, expect, test } from 'vitest'
+import { groupAlive } from './helpers.ts'
 import { bootService, type TestService } from './testkit.ts'
 
 let svc: TestService | null = null
@@ -14,18 +15,9 @@ const folders: string[] = []
 afterEach(async () => {
   await svc?.close()
   svc = null
-  for (const pgid of groups.splice(0)) if (alive(pgid)) process.kill(-pgid, 'SIGKILL')
+  for (const pgid of groups.splice(0)) if (groupAlive(pgid)) process.kill(-pgid, 'SIGKILL')
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true })
 })
-
-const alive = (pgid: number): boolean => {
-  try {
-    process.kill(-pgid, 0)
-    return true
-  } catch {
-    return false
-  }
-}
 
 test('a closer that throws doesn\'t stop the closers after it', async () => {
   const ran: string[] = []
@@ -178,11 +170,11 @@ test('a shutdown that outlasts its deadline kills the registered children and ex
   const [line] = await once(service.stdout!, 'data') as [Buffer]
   const pgid = Number(String(line).trim())
   groups.push(pgid)
-  expect(alive(pgid)).toBe(true)
+  expect(groupAlive(pgid)).toBe(true)
 
   const [code] = await once(service, 'exit') as [number]
   expect(code).toBe(1)
-  expect(alive(pgid)).toBe(false)
+  expect(groupAlive(pgid)).toBe(false)
 })
 
 test('a deadline that fires while shutdown waits out a group ignoring SIGTERM still SIGKILLs it', async () => {
@@ -210,5 +202,5 @@ test('a deadline that fires while shutdown waits out a group ignoring SIGTERM st
   const [code] = await once(service, 'exit') as [number]
   expect(code).toBe(1)
   await new Promise((resolve) => setTimeout(resolve, 100))
-  expect(alive(pgid)).toBe(false)
+  expect(groupAlive(pgid)).toBe(false)
 })
