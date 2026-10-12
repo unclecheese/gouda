@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 import type { ConnectionTarget } from '../src/server/connection-url.ts'
 import { connectRefusal } from '../src/server/refusal.ts'
 
-const target: ConnectionTarget = { url: 'postgres://app:hunter2@db.local:5538/app_dev', source: 'env-file', host: 'db.local', port: 5538, user: 'app', database: 'app_dev' }
+const target: ConnectionTarget = { url: 'postgres://app:hunter2@db.local:5538/app_dev', source: 'env-file', parts: { host: 'db.local', port: 5538, user: 'app', database: 'app_dev' } }
 
 const refusal = (error: unknown) => {
   const { code, message, details } = connectRefusal(error, target)
