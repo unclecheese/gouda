@@ -175,9 +175,9 @@ export class Git {
       .map((display) => ({ display, bare: display.slice(display.indexOf('/') + 1) }))
   }
 
-  /** Brings origin's copy of `branch` up to date, as its remote-tracking branch. */
-  async fetchBranch(cwd: string, branch: string): Promise<void> {
-    await this.run(cwd, [...NO_EXT_TRANSPORT, 'fetch', '--no-tags', '--quiet', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { timeoutMs: 120_000 })
+  /** Brings `remote`'s copy of `branch` up to date, as its remote-tracking branch. */
+  async fetchBranch(cwd: string, branch: string, remote = 'origin'): Promise<void> {
+    await this.run(cwd, [...NO_EXT_TRANSPORT, 'fetch', '--no-tags', '--quiet', remote, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`], { timeoutMs: 120_000 })
   }
 
   async worktrees(cwd: string): Promise<DiscoveredWorktree[]> {

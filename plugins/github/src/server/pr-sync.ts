@@ -1,4 +1,5 @@
-import type { PullRequest, Worktree } from '@gouda/protocol/domain.ts'
+import type { Project, PullRequest, Worktree } from '@gouda/protocol/domain.ts'
+import type { Git } from '@gouda/server/git.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
 import type { PrLinked, PrLinkVia, PullRequestRef } from '../contract.ts'
 import type { RepoPull } from './client.ts'
@@ -6,9 +7,23 @@ import type { RepoPull } from './client.ts'
 const STATE_RANK: Record<PullRequest['state'], number> = { open: 0, draft: 1, merged: 2, closed: 3 }
 const isOpen = (pr: PullRequest) => pr.state === 'open' || pr.state === 'draft'
 
-const sameRepo = (a: string | null, b: string) => a != null && a.toLowerCase() === b.toLowerCase()
+export const sameRepo = (a: string | null, b: string) => a != null && a.toLowerCase() === b.toLowerCase()
+/** Whether a pull request goes into `repo` from a branch of `head`. */
+const pullFrom = (pr: RepoPull, repo: string, head: string) => sameRepo(pr.headRepo, head) && sameRepo(pr.baseRepo, repo)
 /** Whether a pull request goes from a branch of `repo` itself into `repo`, not from a fork. */
-export const ownPull = (pr: RepoPull, repo: string) => sameRepo(pr.headRepo, repo) && sameRepo(pr.baseRepo, repo)
+export const ownPull = (pr: RepoPull, repo: string) => pullFrom(pr, repo, repo)
+
+/**
+ * The GitHub repo each of `branches` pushes to: the project's own when it pushes to the base remote, else its push
+ * remote's, or null when that remote isn't on GitHub.
+ */
+export async function pushRepos(git: Git, project: Project, branches: string[]): Promise<Map<string, string | null>> {
+  const remotes = await git.remotes(project.repoPath)
+  return new Map(await Promise.all(branches.map(async (branch): Promise<[string, string | null]> => {
+    const remote = await git.pushRemote(project.repoPath, branch)
+    return [branch, remote === project.baseRemote ? project.githubRepo : remotes.find((r) => r.name === remote)?.githubRepo ?? null]
+  })))
+}
 
 export const publicPull = ({ number, title, url, state, headBranch, updatedAt }: RepoPull): PullRequest =>
   ({ number, title, url, state, headBranch, updatedAt })
@@ -16,35 +31,40 @@ export const publicPull = ({ number, title, url, state, headBranch, updatedAt }:
 /** A pull request as the github events carry it, and nothing more. */
 export const pullRequestRef = ({ number, title, url, base, head, headSha }: PullRequestRef): PullRequestRef => ({ number, title, url, base, head, headSha })
 
+const headKey = (repo: string, branch: string) => `${repo.toLowerCase()}:${branch}`
+
 /**
- * Picks each live worktree's pull request by head branch: open first, then the most recent. Only
- * pulls from `repo` itself count, never a fork's, and a branch with two open pulls links to neither.
+ * Picks each live worktree's pull request into `repo` by head branch: open first, then the most recent. Only
+ * pulls from the repo the branch pushes to count, as `heads` has it by branch, never a stranger's fork, and a
+ * branch with two open pulls links to neither.
  */
-export function linkPulls(worktrees: Worktree[], pulls: RepoPull[], repo: string): Record<string, RepoPull> {
-  const byBranch = new Map<string, RepoPull | null>()
+export function linkPulls(worktrees: Worktree[], pulls: RepoPull[], repo: string, heads: ReadonlyMap<string, string | null>): Record<string, RepoPull> {
+  const byHead = new Map<string, RepoPull | null>()
   for (const pr of pulls) {
-    if (!ownPull(pr, repo)) continue
-    const current = byBranch.get(pr.headBranch)
+    if (!pr.headRepo || !sameRepo(pr.baseRepo, repo)) continue
+    const key = headKey(pr.headRepo, pr.headBranch)
+    const current = byHead.get(key)
     if (current === null) continue
-    if (current && isOpen(current) && isOpen(pr)) byBranch.set(pr.headBranch, null)
+    if (current && isOpen(current) && isOpen(pr)) byHead.set(key, null)
     else if (!current || STATE_RANK[pr.state] < STATE_RANK[current.state] || (STATE_RANK[pr.state] === STATE_RANK[current.state] && pr.updatedAt > current.updatedAt)) {
-      byBranch.set(pr.headBranch, pr)
+      byHead.set(key, pr)
     }
   }
   const linked: Record<string, RepoPull> = {}
   for (const worktree of worktrees) {
-    if (worktree.archivedAt != null) continue
-    const pr = byBranch.get(worktree.branch)
+    const head = heads.get(worktree.branch)
+    if (worktree.archivedAt != null || !head) continue
+    const pr = byHead.get(headKey(head, worktree.branch))
     if (pr) linked[worktree.id] = pr
   }
   return linked
 }
 
-/** The one open pull a branch search found, if it's unambiguous and from the repo itself. */
-export function discoveredPull(pulls: RepoPull[], repo: string, branch: string): RepoPull | null {
+/** The one open pull into `repo` a branch search found, if it's unambiguous and from `head`, the repo the branch pushes to. */
+export function discoveredPull(pulls: RepoPull[], repo: string, branch: string, head: string): RepoPull | null {
   if (pulls.length !== 1) return null
   const pr = pulls[0]!
-  return isOpen(pr) && pr.headBranch === branch && ownPull(pr, repo) ? pr : null
+  return isOpen(pr) && pr.headBranch === branch && pullFrom(pr, repo, head) ? pr : null
 }
 
 /**
