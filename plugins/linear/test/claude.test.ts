@@ -71,7 +71,7 @@ test("linked issues reach Claude's context from Gouda's copy, with Linear stoppe
   await linear.close()
 
   const section = await issuesSection(worktree)
-  expect(section).toMatchObject({ label: 'Linked issues', defaultIncluded: true, included: true, budget: { maxItems: 50, maxBytesPerItem: 1000, overflow: 'omit-with-marker' } })
+  expect(section).toMatchObject({ label: 'Linked issues', defaultIncluded: true, included: true, budget: { maxItems: 50, maxBytesPerItem: 2000, overflow: 'omit-with-marker' } })
   expect(section.absent).toBeUndefined()
   expect(section.compact).toBe(LOGIN_TEXT)
 
@@ -85,7 +85,8 @@ test('an issue with no priority leaves it out, and a long description is cut to 
 
   const [item] = (await issuesSection(worktree)).items
   expect(item!.details).toEqual(['State: In Progress', 'https://linear.app/acme/issue/ENG-42/fix-login'])
-  expect(Buffer.byteLength(item!.body!)).toBeLessThanOrEqual(1000)
+  expect(Buffer.byteLength(item!.body!)).toBeGreaterThan(1400)
+  expect(Buffer.byteLength(item!.body!)).toBeLessThanOrEqual(1500)
   expect(item!.body).toMatch(/^é+…$/)
 })
 
