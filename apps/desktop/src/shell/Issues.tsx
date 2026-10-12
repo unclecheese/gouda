@@ -9,6 +9,7 @@ import { rollbarView } from '@gouda/plugin-rollbar/client/view.tsx'
 import { useApp, type App } from '../state/app.tsx'
 import { openExternal } from '../state/dialogs.ts'
 import { startWhenReady } from '../state/sessions.ts'
+import { openNewWorktree } from '../state/worktrees.ts'
 import { openWorktree } from './Workflows.tsx'
 
 const VIEWS = [linearView, rollbarView]
@@ -30,8 +31,7 @@ export function Issues() {
           onOpen={(url) => void openExternal(url).catch(app.fail)}
           worktree={linkable(app)}
           onStarted={(worktree, prompt) => {
-            app.setUi('worktreeByProject', project.id, worktree.id)
-            app.setUi('section', null)
+            openNewWorktree(app, worktree)
             if (prompt) startWhenReady(app, worktree.id, prompt)
           }}
           onGoToWorktree={(id) => openWorktree(app, id)}

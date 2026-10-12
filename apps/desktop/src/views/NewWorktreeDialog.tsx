@@ -3,6 +3,7 @@ import type { Project, Worktree } from '@gouda/protocol/domain.ts'
 import { branchFromName } from '@gouda/core/command/branch-name.ts'
 import { Button, Dialog, Field, Label, SegmentedControl, TextInput } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
+import { openNewWorktree } from '../state/worktrees.ts'
 import { WorktreePicker, type FreeBranch, type Pick } from './WorktreePicker.tsx'
 
 type Kind = 'new' | 'existing' | 'folder'
@@ -58,8 +59,7 @@ export function NewWorktreeDialog(props: { project: Project; onClose(): void }) 
     setBusy(true)
     try {
       const worktree = await app.api.post<Worktree>(`/v1/projects/${props.project.id}/worktrees`, body())
-      app.setUi('worktreeByProject', props.project.id, worktree.id)
-      app.setUi('section', null)
+      openNewWorktree(app, worktree)
       props.onClose()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))

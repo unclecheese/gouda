@@ -5,6 +5,7 @@ import { forgetWorktree } from '@gouda/plugin-docker/client/view-state.ts'
 import type { ResolveWay } from '@gouda/plugin-github/client/pr/ResolveInWorktree.tsx'
 import type { ContextMenuItem } from '@gouda/ui/kit.tsx'
 import { ApiError } from '../api/client.ts'
+import { TOOLS } from '../shell/ToolsRail.tsx'
 import type { App } from './app.tsx'
 import { confirmAction } from './dialogs.ts'
 
@@ -41,6 +42,13 @@ export async function resolveInWorktree(app: App, worktree: Worktree, way: Resol
   app.setUi('worktreeByProject', worktree.projectId, worktree.id)
   app.setUi({ tool: 'changes', section: null })
   if (!res?.status?.operation) app.notify('info', way === 'rebase' ? `Rebased on ${base}.` : `Merged ${base} in.`)
+}
+
+/** Shows a worktree just created on the tool that was showing, or on the agent when that tool has nothing for it. */
+export function openNewWorktree(app: App, worktree: Worktree): void {
+  app.setUi('worktreeByProject', worktree.projectId, worktree.id)
+  app.setUi('section', null)
+  if (TOOLS.find((t) => t.id === app.ui.tool)?.unavailable?.(app, worktree.id) != null) app.setUi('tool', 'agent')
 }
 
 export async function restoreWorktree(app: App, worktree: Worktree): Promise<void> {
