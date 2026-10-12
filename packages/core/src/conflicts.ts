@@ -69,27 +69,38 @@ export function conflictSides(facts: ConflictFacts): ConflictSides {
 }
 
 const OPEN = /^<{7}(?: |$)/
+const BASE = /^\|{7}(?: |$)/
 const SEPARATOR = /^={7}$/
 const CLOSE = /^>{7}(?: |$)/
 
-/** How many whole conflict blocks `text` has, two- or three-way, and the 1-based line the first one opens on. */
-export function conflictMarkers(text: string): { count: number; line: number | null } {
-  let count = 0
-  let first: number | null = null
-  let open: number | null = null
-  let separated = false
-  text.split('\n').forEach((raw, index) => {
+/**
+ * A whole conflict block: the 1-based lines of its markers, and the text after the opening and closing markers, which
+ * names each side. `base` is the `|||||||` line a three-way block has.
+ */
+export type ConflictBlock = { open: number; base: number | null; separator: number; close: number; ours: string; theirs: string }
+
+const label = (marker: string) => marker.slice(8)
+
+/** The whole conflict blocks in `lines`, two- or three-way, in order. A marker that never closes a block is text. */
+export function conflictBlocks(lines: readonly string[]): ConflictBlock[] {
+  const blocks: ConflictBlock[] = []
+  let block: { open: number; ours: string; base: number | null; separator: number | null } | null = null
+  lines.forEach((raw, index) => {
     const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw
-    if (OPEN.test(line)) {
-      open = index + 1
-      separated = false
-    } else if (open != null && SEPARATOR.test(line)) {
-      separated = true
-    } else if (open != null && separated && CLOSE.test(line)) {
-      count++
-      first ??= open
-      open = null
+    if (OPEN.test(line)) block = { open: index + 1, ours: label(line), base: null, separator: null }
+    else if (!block) return
+    else if (block.separator == null && block.base == null && BASE.test(line)) block.base = index + 1
+    else if (block.separator == null && SEPARATOR.test(line)) block.separator = index + 1
+    else if (block.separator != null && CLOSE.test(line)) {
+      blocks.push({ open: block.open, base: block.base, separator: block.separator, close: index + 1, ours: block.ours, theirs: label(line) })
+      block = null
     }
   })
-  return { count, line: first }
+  return blocks
+}
+
+/** How many whole conflict blocks `text` has, two- or three-way, and the 1-based line the first one opens on. */
+export function conflictMarkers(text: string): { count: number; line: number | null } {
+  const blocks = conflictBlocks(text.split('\n'))
+  return { count: blocks.length, line: blocks[0]?.open ?? null }
 }
