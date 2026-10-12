@@ -5,7 +5,7 @@ import type { IPty } from 'node-pty'
 import type { WebSocket } from 'ws'
 import { scrubbedEnv } from '@gouda/server/child-env.ts'
 import type { EventBus } from '@gouda/server/events.ts'
-import { terminateGroup, type ProcessRegistry } from '@gouda/server/processes.ts'
+import { GRACE_MS, terminateGroup, terminateTree, type ProcessRegistry } from '@gouda/server/processes.ts'
 import type { Terminal, TerminalInput, TerminalNotice } from '../contract.ts'
 import { pty } from './pty.ts'
 
@@ -17,6 +17,7 @@ type Live = {
   proc: IPty | null
   /** The process group's id, kept after the shell exits for whatever it left running. */
   pid: number
+  release: () => void
   scrollback: Buffer[]
   size: number
   clients: Set<WebSocket>
@@ -33,6 +34,7 @@ export class Terminals {
   readonly #env: NodeJS.ProcessEnv
   readonly #shell: string
   readonly #processes: ProcessRegistry | null
+  readonly #ending = new Set<Promise<void>>()
 
   constructor(deps: { events: EventBus; env: NodeJS.ProcessEnv; shell?: string; processes?: ProcessRegistry }) {
     this.#events = deps.events
@@ -71,7 +73,7 @@ export class Terminals {
     })
     // node-pty starts each terminal in its own session, so its pid is also its process group's id.
     const release = this.#processes?.add(proc.pid) ?? (() => {})
-    const live: Live = { terminal, listed: !options.unlisted, proc, pid: proc.pid, scrollback: [], size: 0, clients: new Set(), watchers: new Set(), exitCode: null }
+    const live: Live = { terminal, listed: !options.unlisted, proc, pid: proc.pid, release, scrollback: [], size: 0, clients: new Set(), watchers: new Set(), exitCode: null }
     this.#live.set(terminal.id, live)
     proc.onData((data) => {
       const chunk = Buffer.from(data)
@@ -146,36 +148,48 @@ export class Terminals {
     this.#live.get(id)?.proc?.resize(clamp(cols, 80), clamp(rows, 24))
   }
 
+  /** Closes the terminal and ends what its shell started; the jobs that outlive a hangup go after the grace. */
   close(id: string): boolean {
     const live = this.#live.get(id)
     if (!live) return false
     this.#live.delete(id)
-    this.#kill(live)
+    void this.#kill(live)
     this.#changed(live.terminal.worktreeId)
     return true
   }
 
-  closeWorktree(worktreeId: string): void {
-    for (const live of [...this.#live.values()]) if (live.terminal.worktreeId === worktreeId) this.close(live.terminal.id)
+  async closeWorktree(worktreeId: string): Promise<void> {
+    const closing = [...this.#live.values()].filter((live) => live.terminal.worktreeId === worktreeId)
+    for (const live of closing) this.#live.delete(live.terminal.id)
+    await Promise.all(closing.map((live) => this.#kill(live)))
+    if (closing.length) this.#changed(worktreeId)
   }
 
-  shutdown(): void {
-    for (const live of this.#live.values()) this.#kill(live)
+  async shutdown(): Promise<void> {
+    const closing = [...this.#live.values()]
     this.#live.clear()
+    for (const live of closing) void this.#kill(live)
+    await Promise.all(this.#ending)
   }
 
-  #kill(live: Live): void {
+  /**
+   * Hangs up the shell's process group and each group its jobs moved into, then SIGTERMs and SIGKILLs them the way
+   * `terminate` does, since a `nohup`ed job or one that traps SIGHUP outlives the shell.
+   */
+  #kill(live: Live): Promise<void> {
     const proc = live.proc
     live.proc = null
-    if (proc) {
-      if (live.exitCode == null) this.#notify(live, { type: 'exit', code: -1 })
-      try {
-        proc.kill('SIGHUP')
-      } catch {}
-    }
+    if (proc && live.exitCode == null) this.#notify(live, { type: 'exit', code: -1 })
     for (const ws of live.clients) ws.close(1000)
     live.clients.clear()
     live.watchers.clear()
+    if (!proc) return Promise.resolve()
+    const ending = terminateTree(live.pid, this.#processes?.graceMs ?? GRACE_MS).finally(() => {
+      live.release()
+      this.#ending.delete(ending)
+    })
+    this.#ending.add(ending)
+    return ending
   }
 
   #notify(live: Live, notice: TerminalNotice): void {

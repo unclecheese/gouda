@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 
 export const CHILDREN_FILE = 'children.json'
-const GRACE_MS = 2_000
+export const GRACE_MS = 2_000
 // A login shell hands a lone command its process once its profile has run, which changes the command line ps shows.
 const SETTLE_MS = 5_000
 
@@ -32,6 +32,40 @@ const gone = async (pgid: number, ms: number): Promise<boolean> => {
 /** Stops a whole process group: SIGTERM, then SIGKILL for whatever is still there after `graceMs`. */
 export async function terminateGroup(pgid: number, graceMs: number): Promise<void> {
   if (signalGroup(pgid, 'SIGTERM') && !(await gone(pgid, graceMs)) && signalGroup(pgid, 'SIGKILL')) await gone(pgid, 1_000)
+}
+
+/** The process groups of everything `pid` started, however far down, read from `ps` while they're still its descendants. */
+function descendantGroups(pid: number): Promise<number[]> {
+  return new Promise((resolve) => {
+    execFile('/bin/ps', ['-axo', 'pid=,ppid=,pgid='], (error, stdout) => {
+      if (error) return resolve([])
+      const children = new Map<number, Array<{ pid: number; pgid: number }>>()
+      for (const line of stdout.split('\n')) {
+        const [child, parent, pgid] = line.trim().split(/\s+/).map(Number)
+        if (!child || !parent || !pgid) continue
+        children.set(parent, [...(children.get(parent) ?? []), { pid: child, pgid }])
+      }
+      const groups = new Set<number>()
+      const queue = [pid]
+      for (let next = queue.shift(); next != null; next = queue.shift()) {
+        for (const child of children.get(next) ?? []) {
+          groups.add(child.pgid)
+          queue.push(child.pid)
+        }
+      }
+      resolve([...groups])
+    })
+  })
+}
+
+/**
+ * Stops the process group `leader` leads and every group its descendants moved into, such as a shell's jobs:
+ * SIGHUP, then SIGTERM, then SIGKILL for whatever is still there after `graceMs`.
+ */
+export async function terminateTree(leader: number, graceMs: number): Promise<void> {
+  const groups = new Set([leader, ...(await descendantGroups(leader))])
+  for (const pgid of groups) signalGroup(pgid, 'SIGHUP')
+  await Promise.all([...groups].map((pgid) => terminateGroup(pgid, graceMs)))
 }
 
 /** The process's group, start time and command line, or null when there's no such process. */
@@ -72,6 +106,11 @@ export class ProcessRegistry {
     this.#graceMs = options.graceMs ?? GRACE_MS
     this.#settleMs = options.settleMs ?? SETTLE_MS
     this.#leftover = this.#file ? read(this.#file) : []
+  }
+
+  /** How long a stopping group gets after SIGTERM before SIGKILL. */
+  get graceMs(): number {
+    return this.#graceMs
   }
 
   /** Tracks the process group `pid` leads until the returned function is called. */
