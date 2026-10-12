@@ -118,7 +118,7 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
         const worktree = ctx.worktrees.get(c.req.param('id'))
         const body = await flags(c.req)
         const remote = body.remote == null ? undefined : String(body.remote)
-        if (remote != null && !(await ctx.git.remotes(worktree.path)).some((r) => r.name === remote)) throw badRequest('bad_remote', `There's no remote called ${remote}.`)
+        if (remote != null && !(await ctx.git.remote(worktree.path, remote))) throw badRequest('bad_remote', `There's no remote called ${remote}.`)
         await pushWorktree(ctx, worktree, { force: body.force === true, remote })
         return c.json({ status: await ctx.gitStatus.status(worktree.id) })
       })

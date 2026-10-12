@@ -389,7 +389,7 @@ export class GitChanges {
   async switchArgs(root: string, request: Pick<SwitchRequest, 'branch' | 'remote' | 'create'>): Promise<string[]> {
     const { branch, remote, create } = request
     await this.#refuseBadName(root, branch)
-    if (remote != null && !(await this.#remoteNames(root)).includes(remote)) throw badRequest('bad_branch', `There’s no remote named ${remote}.`)
+    if (remote != null && !(await this.#hasRemote(root, remote))) throw badRequest('bad_branch', `There’s no remote named ${remote}.`)
     const local = await this.#exists(root, `refs/heads/${branch}`)
     if (create || remote != null) {
       if (local) throw new GitFailure('branch_exists', '', false, { branch, tracks: (await this.#tracked(root, branch)) ?? undefined })
@@ -428,10 +428,6 @@ export class GitChanges {
   async #tracked(root: string, branch: string): Promise<string | null> {
     const out = await this.#git(root, ['for-each-ref', '--format=%(upstream:short)', `refs/heads/${branch}`], { ok: null })
     return out.stdout.trim() || null
-  }
-
-  async #remoteNames(root: string): Promise<string[]> {
-    return (await this.#git(root, ['remote'])).stdout.split('\n').filter(Boolean)
   }
 
   /** Refuses with `bad_branch` a name a shell could misread, git could read as an option, or git won't take as a branch's. */
@@ -501,7 +497,7 @@ export class GitChanges {
   }
 
   /** Rebases onto `remote`'s copy of `base` after fetching it, or onto the local one when there's no such remote, stopping at the first conflict. */
-  async rebaseOn(root: string, base: string, remote = 'origin'): Promise<void> {
+  async rebaseOn(root: string, base: string, remote: string): Promise<void> {
     await this.#refuseOperation(root)
     await this.#refuseDirty(root, 'rebase')
     await this.#rebase(root, await this.#fetchedBase(root, base, remote, 'rebase onto'))
@@ -511,7 +507,7 @@ export class GitChanges {
    * Merges `remote`'s copy of `base` in after fetching it, or the local one when there's no such remote, with git's own
    * message. Stopping at a conflict isn't a failure: the merge waits in progress to be continued or aborted.
    */
-  async mergeIn(root: string, base: string, remote = 'origin'): Promise<void> {
+  async mergeIn(root: string, base: string, remote: string): Promise<void> {
     await this.#refuseOperation(root)
     await this.#refuseDirty(root, 'merge')
     const theirs = await this.#fetchedBase(root, base, remote, 'merge')
@@ -753,11 +749,11 @@ export class GitChanges {
     return (await this.#git(root, ['rev-parse', '--verify', '--quiet', 'HEAD'], { ok: null })).code === 0
   }
 
-  /** Runs git, failing with a `GitFailure` on a timeout or an exit code outside `ok`. */
   async #hasRemote(root: string, remote: string): Promise<boolean> {
-    return (await this.#git(root, ['remote', 'get-url', remote], { ok: null })).code === 0
+    return (await this.#git(root, ['remote'])).stdout.split('\n').includes(remote)
   }
 
+  /** Runs git, failing with a `GitFailure` on a timeout or an exit code outside `ok`. */
   async #git(root: string, args: string[], options: GitOptions = {}) {
     return this.#checked(args, options, await exec('git', options.network ? [...NO_EXT_TRANSPORT, ...args] : args, { cwd: root, env: this.#env, timeoutMs: this.#timeoutOf(options), input: options.input }))
   }

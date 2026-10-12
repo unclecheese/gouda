@@ -19,7 +19,7 @@ export class GitError extends Error {
 export const NO_EXT_TRANSPORT = ['-c', 'protocol.ext.allow=never']
 
 /** A remote as git config has it, with credentials masked in its URLs. */
-export type GitRemote = { name: string; fetchUrl: string; pushUrl: string; githubRepo: string | null }
+export type GitRemote = { name: string; fetchUrl: string; githubRepo: string | null }
 
 export type PushFailure = 'rejected' | 'lease_stale' | 'no_remote' | 'auth'
 
@@ -106,15 +106,11 @@ export class Git {
   }
 
   /** The ref a branch's own commits are counted against: `remote`'s copy of `base` when there is one, the local branch otherwise. */
-  async baseRef(cwd: string, base: string, remote = 'origin'): Promise<string | null> {
+  async baseRef(cwd: string, base: string, remote: string): Promise<string | null> {
     for (const ref of [`refs/remotes/${remote}/${base}`, `refs/heads/${base}`]) {
       if (await this.tryRun(cwd, ['rev-parse', '--verify', '--quiet', ref])) return ref
     }
     return null
-  }
-
-  remoteUrl(cwd: string, remote = 'origin'): Promise<string | null> {
-    return this.tryRun(cwd, ['remote', 'get-url', remote])
   }
 
   /** The repo's remotes, in config order. A remote's GitHub repo is read from its URL as written, else as `insteadOf` rewrites it. */
@@ -122,8 +118,8 @@ export class Git {
     const config = await this.#remoteConfig(cwd)
     return Promise.all([...config].filter(([, keys]) => keys.url).map(async ([name, keys]) => {
       const url = keys.url!
-      const githubRepo = githubRepoFromRemote(url) ?? githubRepoFromRemote((await this.remoteUrl(cwd, name)) ?? '')
-      return { name, fetchUrl: maskCredentials(url), pushUrl: maskCredentials(keys.pushurl ?? url), githubRepo }
+      const githubRepo = githubRepoFromRemote(url) ?? githubRepoFromRemote((await this.tryRun(cwd, ['remote', 'get-url', name])) ?? '')
+      return { name, fetchUrl: maskCredentials(url), githubRepo }
     }))
   }
 
@@ -200,7 +196,7 @@ export class Git {
   }
 
   /** Brings `remote`'s copy of `branch` up to date, as its remote-tracking branch. */
-  async fetchBranch(cwd: string, branch: string, remote = 'origin'): Promise<void> {
+  async fetchBranch(cwd: string, branch: string, remote: string): Promise<void> {
     await this.run(cwd, [...NO_EXT_TRANSPORT, 'fetch', '--no-tags', '--quiet', remote, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`], { timeoutMs: 120_000 })
   }
 
@@ -208,7 +204,7 @@ export class Git {
    * Fetches pull request `number`'s head as GitHub keeps it on `remote`, into a ref of Gouda's own, which it returns.
    * FETCH_HEAD is left alone, since every worktree shares it.
    */
-  async fetchPull(cwd: string, number: number, remote = 'origin'): Promise<string> {
+  async fetchPull(cwd: string, number: number, remote: string): Promise<string> {
     const ref = `refs/gouda/pull/${number}`
     await this.run(cwd, [...NO_EXT_TRANSPORT, 'fetch', '--no-tags', '--no-write-fetch-head', '--quiet', remote, `+refs/pull/${number}/head:${ref}`], { timeoutMs: 120_000 })
     return ref
@@ -229,7 +225,7 @@ export class Git {
     if (!branch) throw new GitError(['push'], 'HEAD is detached, so there is no branch to push.')
     const current = await this.pushRemote(cwd, branch)
     const remote = options.remote ?? current
-    if (!(await this.remoteUrl(cwd, remote))) throw new PushError('no_remote', remote)
+    if (!(await this.remote(cwd, remote))) throw new PushError('no_remote', remote)
     const seen = options.force ? ((await this.tryRun(cwd, ['rev-parse', '--verify', '--quiet', `refs/remotes/${remote}/${branch}`])) ?? '') : null
     const lease = seen == null ? [] : [`--force-with-lease=refs/heads/${branch}:${seen}`]
     const args = [...NO_EXT_TRANSPORT, 'push', '--set-upstream', ...lease, remote, `HEAD:refs/heads/${branch}`]

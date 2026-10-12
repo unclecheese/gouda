@@ -149,7 +149,7 @@ export class ProjectStore {
     const url = typeof input.url === 'string' ? input.url.trim() : ''
     if (!isSafeRemoteName(name)) throw badRequest('bad_remote_name', `"${name}" isn't a usable remote name.`)
     if (!isAllowedRemoteUrl(url)) throw badRequest('bad_remote_url', 'Remote URLs start with https://, ssh:// or git://, look like user@host:path, or are absolute paths.')
-    if ((await this.#git.remotes(project.repoPath)).some((r) => r.name === name)) throw conflict('remote_exists', `There's already a remote called ${name}.`)
+    if (await this.#git.remote(project.repoPath, name)) throw conflict('remote_exists', `There's already a remote called ${name}.`)
     await this.#git.run(project.repoPath, ['remote', 'add', '--', name, url])
     return this.refreshRemotes(id)
   }
@@ -158,13 +158,13 @@ export class ProjectStore {
   async removeRemote(id: string, name: string): Promise<ProjectRemotes> {
     const project = this.get(id)
     if (name === project.baseRemote) throw conflict('remote_in_use', `Pull requests go to ${name}. Use another remote for pull requests first.`)
-    if (!(await this.#git.remotes(project.repoPath)).some((r) => r.name === name)) throw notFound('Remote')
+    if (!(await this.#git.remote(project.repoPath, name))) throw notFound('Remote')
     await this.#git.run(project.repoPath, ['remote', 'remove', '--', name])
     return this.refreshRemotes(id)
   }
 
   async #setBaseRemote(project: Project, input: unknown): Promise<void> {
-    const remote = typeof input === 'string' ? (await this.#git.remotes(project.repoPath)).find((r) => r.name === input) : undefined
+    const remote = typeof input === 'string' ? await this.#git.remote(project.repoPath, input) : null
     if (!remote) throw badRequest('unknown_remote', `${String(input)} isn't one of this project's remotes.`)
     if (remote.name === project.baseRemote) return
     const defaultBranch = await this.#git.defaultBranch(project.repoPath, remote.name, { ask: true })
@@ -179,7 +179,7 @@ export class ProjectStore {
   }
 
   async #githubRepo(repoPath: string, remote: string): Promise<string | null> {
-    return (await this.#git.remotes(repoPath)).find((r) => r.name === remote)?.githubRepo ?? null
+    return (await this.#git.remote(repoPath, remote))?.githubRepo ?? null
   }
 
   /** Looks for icons in projects added before icons existed. Each project is only ever scanned once. */
