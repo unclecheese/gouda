@@ -5,6 +5,7 @@ import { EmptyState, IconButton, Button, SegmentedControl, StateDot, StateTag, I
 import { useApp } from '../state/app.tsx'
 import { relativeTime } from '../views/time.ts'
 import { Reviews } from './GitHub.tsx'
+import { MyIssuesSegment } from './Issues.tsx'
 
 export function Sidebar(props: {
   onNewWorktree(project: Project): void
@@ -51,10 +52,11 @@ export function Sidebar(props: {
                 options={[
                   { value: 'mine', label: 'My Work' },
                   { value: 'reviews', label: 'Reviews' },
+                  { value: 'issues', label: 'Issues' },
                 ]}
               />
             </div>
-            <Show when={app.ui.mode === 'mine'} fallback={<Reviews />}>
+            <Show when={app.ui.mode === 'mine'} fallback={app.ui.mode === 'issues' ? <MyIssuesSegment /> : <Reviews />}>
               <div class="sidebar-list">
                 <For each={groups()}>
                   {(group) => (
