@@ -1,8 +1,9 @@
-import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import type { Worktree } from '@gouda/protocol/domain.ts'
-import { addProject, createWorktree } from './helpers.ts'
+import { addProject, createWorktree, waitFor } from './helpers.ts'
 import { git, initRepo } from './repos.ts'
 import { bootService, type TestService } from './testkit.ts'
 
@@ -102,6 +103,29 @@ test('a failing post-create command fails provisioning', async () => {
   const worktree = await createWorktree(svc, project, { name: 'boom' })
   expect(worktree.provisioning).toMatchObject({ status: 'failed' })
   expect(worktree.provisioning!.log).toContain('boom')
+})
+
+test('a post-create command that hangs fails provisioning when it times out', async () => {
+  svc = await bootService({ scriptTimeoutMs: 300 })
+  const project = await addProject(svc, await initRepo())
+  await svc.patch(`/v1/projects/${project.id}`, { postCreateCommand: 'sleep 600' })
+  const worktree = await createWorktree(svc, project, { name: 'stuck' })
+  expect(worktree.provisioning).toMatchObject({ status: 'failed', error: "Post-create command didn't finish within 300ms." })
+})
+
+test('a post-create command still running is stopped when the service closes, without holding it up', async () => {
+  const pidFile = join(mkdtempSync(join(tmpdir(), 'gouda-pid-')), 'pid')
+  const closing = await bootService()
+  svc = closing
+  const project = await addProject(closing, await initRepo())
+  await closing.patch(`/v1/projects/${project.id}`, { postCreateCommand: `echo $$ > ${pidFile}; sleep 600` })
+  expect((await closing.post(`/v1/projects/${project.id}/worktrees`, { name: 'busy' })).status).toBe(201)
+  const leader = await waitFor(async () => existsSync(pidFile) && Number(readFileSync(pidFile, 'utf8')))
+
+  const started = Date.now()
+  await closing.close()
+  expect(Date.now() - started).toBeLessThan(5_000)
+  expect(() => process.kill(-leader, 0)).toThrow()
 })
 
 test('names that produce no usable branch are rejected', async () => {

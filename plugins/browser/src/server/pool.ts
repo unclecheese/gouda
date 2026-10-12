@@ -8,11 +8,12 @@
 // Nothing is downloaded: this drives the Chrome or Chromium already installed, or the browser path setting.
 import type { Browser, BrowserContext, CDPSession, Page } from 'playwright-core'
 import { ToolError, type AgentToolCaller } from '@gouda/plugin-agents/server/tools.ts'
+import type { ProcessRegistry } from '@gouda/server/processes.ts'
 import { buildAxTree, capSnapshot, renderAxTree, resolveRef, type AxRef, type AxSnapshot, type CdpAxNode } from './ax-tree.ts'
 import { BrowserDiagnostics } from './diagnostics.ts'
 import { urlVerdict, type UrlVerdict } from './url-policy.ts'
 
-export type LaunchOptions = { channel?: string; executablePath?: string }
+export type LaunchOptions = { channel?: string; executablePath?: string; handleSIGINT?: boolean; handleSIGTERM?: boolean; handleSIGHUP?: boolean }
 
 /** Starts a browser, as playwright-core's `chromium.launch` does. Tests pass a fake. */
 export type Launch = (options: LaunchOptions) => Promise<Browser>
@@ -29,6 +30,8 @@ export const IDLE_MS = 10 * 60_000
 export const VIEWPORT = { width: 1280, height: 800 }
 export const SNAPSHOT_LIMIT = 40_000
 const CHANNELS = ['chrome', 'chromium']
+// The service's own shutdown closes the browser, so Playwright mustn't exit the process under it on a signal.
+const QUIET = { handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false }
 const ERRORS: ReadonlySet<string> = new Set(['error', 'pageerror', 'requestfailed', 'response', 'blocked'])
 
 export type BrowserPoolDeps = {
@@ -38,6 +41,8 @@ export type BrowserPoolDeps = {
   /** The worktree's dev server origin, which its sessions open freely, or null when it has none running. */
   devOrigin: (worktreeId: string) => string | null
   idleMs?: number
+  /** Tracks Chrome's process group, so the service stops it when it closes. */
+  processes?: ProcessRegistry
 }
 
 export type Opened = { url: string; title: string; status: number | null; snapshot: string }
@@ -312,14 +317,24 @@ export class BrowserPool {
     for (const options of [...CHANNELS.map((channel) => ({ channel })), ...(path ? [{ executablePath: path }] : [])]) {
       let browser: Browser
       try {
-        browser = await this.#deps.launch(options)
+        browser = await this.#deps.launch({ ...options, ...QUIET })
       } catch {
         continue
       }
       browser.on('disconnected', () => this.#lost(browser))
+      void this.#track(browser)
       return browser
     }
     throw new ToolError(path ? `No Chrome or Chromium on this Mac, and the browser at ${path} didn't start. Check the browser path in Settings.` : NO_BROWSER)
+  }
+
+  /** Playwright starts Chrome in a process group of its own, which it leads. */
+  async #track(browser: Browser): Promise<void> {
+    const pid = await browserPid(browser)
+    if (pid == null) return
+    const release = this.#deps.processes?.add(pid) ?? (() => {})
+    if (browser.isConnected()) browser.once('disconnected', release)
+    else release()
   }
 
   /** The browser crashed or was closed under the pool: the next call starts another. */
@@ -330,6 +345,18 @@ export class BrowserPool {
       for (const entry of this.#entries.values()) if (entry.timer) clearTimeout(entry.timer)
       this.#entries.clear()
     }, () => undefined)
+  }
+}
+
+/** Chrome's own pid, which Playwright doesn't expose, or null when the browser can't say. */
+async function browserPid(browser: Browser): Promise<number | null> {
+  try {
+    const cdp = await browser.newBrowserCDPSession()
+    const { processInfo } = await cdp.send('SystemInfo.getProcessInfo')
+    await cdp.detach()
+    return processInfo.find((process) => process.type === 'browser')?.id ?? null
+  } catch {
+    return null
   }
 }
 

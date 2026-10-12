@@ -4,6 +4,7 @@
 import { cancelledOutcome, type StepField, type StepHandlerContext, type StepHandlerOutcome, type StepKindContribution, type StepValidator } from '@gouda/plugin-workflows/contract.ts'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import type { ClaudeGenerator } from '@gouda/server/claude.ts'
+import type { ProcessRegistry } from '@gouda/server/processes.ts'
 import type { WorktreeStore } from '@gouda/server/worktrees.ts'
 import { connectionUrl } from './connection-url.ts'
 import { errorMessage, SYNTAX_ERROR, type DatabaseEngine } from './engine.ts'
@@ -17,7 +18,14 @@ export const MAX_STEP_ROWS = 200
 type QueryConfig = { savedQuery?: unknown; sql?: unknown; maxRows?: unknown }
 type GenerateConfig = { prompt?: unknown; maxRows?: unknown }
 
-export type DatabaseStepServices = { worktrees: WorktreeStore; engine: DatabaseEngine; store: DatabaseStore; env: NodeJS.ProcessEnv; generate: ClaudeGenerator }
+export type DatabaseStepServices = {
+  worktrees: WorktreeStore
+  engine: DatabaseEngine
+  store: DatabaseStore
+  env: NodeJS.ProcessEnv
+  processes: ProcessRegistry
+  generate: ClaudeGenerator
+}
 
 const MAX_ROWS_FIELD: StepField = { id: 'maxRows', label: 'Row cap', type: 'number', min: 1, max: MAX_STEP_ROWS, hint: `Defaults to ${MAX_STEP_ROWS}, which is also the ceiling.` }
 
@@ -58,7 +66,7 @@ function ready(services: () => DatabaseStepServices | null, ctx: StepHandlerCont
 /** A step has no tool to have pressed Connect in, so it opens the worktree's pool when there isn't one. */
 async function connect({ services, worktree }: Ready): Promise<void> {
   if (services.engine.connected(worktree.id)) return
-  const target = await connectionUrl(worktree, services.env, services.store.settings(worktree.projectId).urlCommand)
+  const target = await connectionUrl(worktree, services.env, services.store.settings(worktree.projectId).urlCommand, services.processes)
   await services.engine.connect(worktree.id, target.url).catch((error: unknown) => {
     throw connectRefusal(error, target)
   })
@@ -131,12 +139,12 @@ export function generateStep(services: () => DatabaseStepServices | null): StepK
       const readiness = ready(services, ctx)
       if (!readiness.ok) return { status: 'failed', error: readiness.error }
       const { target } = readiness
-      const { services: { store, env, engine, generate }, worktree } = target
+      const { services: { store, env, engine, generate, processes }, worktree } = target
       const settings = store.settings(worktree.projectId)
       let schema: string
       try {
         await connect(target)
-        schema = await readSchema(settings, worktree, env, () => engine.catalog(worktree.id))
+        schema = await readSchema(settings, worktree, env, () => engine.catalog(worktree.id), processes)
       } catch (error) {
         return { status: 'failed', error: `The database schema could not be read: ${messageOf(error)}` }
       }

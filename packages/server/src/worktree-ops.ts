@@ -7,15 +7,17 @@ import type { CommandContext } from '@gouda/core/command/context.ts'
 import { isSafeBranchName } from '@gouda/core/command/ref-safety.ts'
 import { commandEnv, substituteCommand } from '@gouda/core/command/template.ts'
 import { worktreePath } from '@gouda/core/worktrees/list.ts'
-import { runShell } from './exec.ts'
+import { runShell, type ShellOptions, type ShellResult } from './exec.ts'
 import type { Git } from './git.ts'
 import { badRequest, conflict } from './http.ts'
+import type { ProcessRegistry } from './processes.ts'
 import type { ProjectStore } from './projects.ts'
 import type { SettingsStore } from './settings.ts'
 import type { WorktreeStore } from './worktrees.ts'
 
 const MAX_LOG = 64 * 1024
 const LOG_FLUSH_MS = 300
+const SCRIPT_TIMEOUT_MS = 30 * 60_000
 
 export type WorktreeHook = (worktree: Worktree) => void | Promise<void>
 export type ProjectHook = (project: Project) => void | Promise<void>
@@ -42,6 +44,12 @@ export type FreeBranch = { branch: string; remote: string | null; updatedAt: num
 /** How a worktree's provisioning ended: ready to work in, or failed with the reason. */
 export type Provisioned = { status: 'ready'; worktree: Worktree } | { status: 'failed'; error: string }
 
+const minutes = (ms: number): string => {
+  if (ms < 60_000) return `${ms}ms`
+  const count = Math.round(ms / 60_000)
+  return `${count} minute${count === 1 ? '' : 's'}`
+}
+
 function canonical(path: string): string {
   try {
     return realpathSync(path)
@@ -59,14 +67,27 @@ export class WorktreeOps {
   readonly #worktrees: WorktreeStore
   readonly #settings: SettingsStore
   readonly #env: NodeJS.ProcessEnv
+  readonly #processes: ProcessRegistry
+  readonly #scriptTimeoutMs: number
+  readonly #stopping = new AbortController()
   readonly #pending = new Map<string, Promise<Provisioned>>()
 
-  constructor(deps: { git: Git; projects: ProjectStore; worktrees: WorktreeStore; settings: SettingsStore; env: NodeJS.ProcessEnv }) {
+  constructor(deps: {
+    git: Git
+    projects: ProjectStore
+    worktrees: WorktreeStore
+    settings: SettingsStore
+    processes: ProcessRegistry
+    env: NodeJS.ProcessEnv
+    scriptTimeoutMs?: number
+  }) {
     this.#git = deps.git
     this.#projects = deps.projects
     this.#worktrees = deps.worktrees
     this.#settings = deps.settings
+    this.#processes = deps.processes
     this.#env = deps.env
+    this.#scriptTimeoutMs = deps.scriptTimeoutMs ?? SCRIPT_TIMEOUT_MS
   }
 
   /** What the new-worktree dialog can offer: base branches, worktrees git has that nobody uses, and the project folder. */
@@ -253,7 +274,7 @@ export class WorktreeOps {
       let removed = false
       if (custom) {
         const ctx = this.#context(project, worktree, '')
-        const result = await runShell(substituteCommand(custom, ctx), { cwd: project.repoPath, env: { ...this.#env, ...commandEnv(ctx) } })
+        const result = await this.#script(substituteCommand(custom, ctx), { cwd: project.repoPath, env: { ...this.#env, ...commandEnv(ctx) } })
         removed = result.code === 0
       } else {
         removed = (await this.#git.tryRun(project.repoPath, ['worktree', 'remove', ...(options.force ? ['--force'] : []), worktree.path])) != null
@@ -323,9 +344,21 @@ export class WorktreeOps {
     }
   }
 
-  /** Waits for in-flight provisioning, so shutdown doesn't cut a git command short. */
+  /** Stops the project's commands still running, then waits for in-flight provisioning, so shutdown doesn't cut a git command short. */
   async drain(): Promise<void> {
+    this.#stopping.abort()
     await Promise.all(this.#pending.values())
+  }
+
+  /** One of the project's own commands, which can't outlive its timeout or shutdown. */
+  #script(command: string, options: Pick<ShellOptions, 'cwd' | 'env' | 'onOutput'>): Promise<ShellResult> {
+    return runShell(command, { ...options, timeoutMs: this.#scriptTimeoutMs, signal: this.#stopping.signal, processes: this.#processes })
+  }
+
+  #scriptFailed(name: string, result: ShellResult): string {
+    if (result.timedOut) return `${name} didn't finish within ${minutes(this.#scriptTimeoutMs)}.`
+    if (result.aborted) return `${name} was stopped when Gouda quit.`
+    return `${name} exited with ${result.code}.`
   }
 
   /** Keeps the provisioning awaitable while it runs, and says the worktree was created once it is ready. */
@@ -366,8 +399,8 @@ export class WorktreeOps {
       if (custom && !exists && !track) {
         const command = substituteCommand(custom, ctx)
         append(`$ ${command}\n`)
-        const result = await runShell(command, { cwd: project.repoPath, env, onOutput: append })
-        if (result.code !== 0) return fail(`Create command exited with ${result.code}.`)
+        const result = await this.#script(command, { cwd: project.repoPath, env, onOutput: append })
+        if (result.code !== 0) return fail(this.#scriptFailed('Create command', result))
         // Tools like wt choose their own folder, so ask git where the branch landed.
         const made = (await this.#git.worktrees(project.repoPath)).find((w) => w.branch === worktree.branch && !w.bare)
         if (!made) return fail(`The create command finished, but git has no worktree for ${worktree.branch}.`)
@@ -394,8 +427,8 @@ export class WorktreeOps {
       const command = this.#projects.get(project.id).postCreateCommand
       if (command) {
         append(`$ ${command}\n`)
-        const result = await runShell(command, { cwd: path, env, onOutput: append })
-        if (result.code !== 0) return fail(`Post-create command exited with ${result.code}.`)
+        const result = await this.#script(command, { cwd: path, env, onOutput: append })
+        if (result.code !== 0) return fail(this.#scriptFailed('Post-create command', result))
       }
       if (timer) clearTimeout(timer)
       this.#worktrees.update(worktree.id, { provisioning: null })

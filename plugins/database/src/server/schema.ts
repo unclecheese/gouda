@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { resolveInRoot } from '@gouda/plugin-editor/server/confine.ts'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import { HttpError } from '@gouda/server/http.ts'
+import type { ProcessRegistry } from '@gouda/server/processes.ts'
 import type { DatabaseSettings } from '../contract.ts'
 import { qid, relation } from '../sql.ts'
 import { runCommand, stripAnsi } from './command.ts'
@@ -24,9 +25,9 @@ const formatSchema = (tables: readonly CatalogTable[]): string =>
 
 const capped = (text: string): string => (text.length <= SCHEMA_MAX_CHARS ? text : `${text.slice(0, SCHEMA_MAX_CHARS)}\n-- (schema truncated)`)
 
-async function scriptSchema(script: string, worktree: Worktree, env: NodeJS.ProcessEnv): Promise<string> {
+async function scriptSchema(script: string, worktree: Worktree, env: NodeJS.ProcessEnv, processes?: ProcessRegistry): Promise<string> {
   if (!script.trim()) throw unavailable('Set a schema script in Project settings.')
-  const result = await runCommand(script, worktree.path, env, { timeoutMs: SCRIPT_TIMEOUT_MS, maxOutput: SCRIPT_MAX_OUTPUT })
+  const result = await runCommand(script, worktree.path, env, { timeoutMs: SCRIPT_TIMEOUT_MS, maxOutput: SCRIPT_MAX_OUTPUT }, processes)
   if ('stdout' in result) return stripAnsi(result.stdout).trim()
   if (result.error === 'exit') throw unavailable(`The schema script exited with status ${result.code}.`)
   if (result.error === 'timeout') throw unavailable(`The schema script took longer than ${SCRIPT_TIMEOUT_MS / 1000}s.`)
@@ -57,9 +58,15 @@ async function liveSchema(catalog: () => Promise<CatalogTable[]>): Promise<strin
 }
 
 /** The schema text Generate SQL sends, from the project's schema source and capped at 80,000 characters. Unavailable is a 422 saying why. */
-export async function readSchema(settings: DatabaseSettings, worktree: Worktree, env: NodeJS.ProcessEnv, catalog: () => Promise<CatalogTable[]>): Promise<string> {
+export async function readSchema(
+  settings: DatabaseSettings,
+  worktree: Worktree,
+  env: NodeJS.ProcessEnv,
+  catalog: () => Promise<CatalogTable[]>,
+  processes?: ProcessRegistry,
+): Promise<string> {
   const text =
-    settings.schemaSource === 'script' ? await scriptSchema(settings.schemaScript, worktree, env)
+    settings.schemaSource === 'script' ? await scriptSchema(settings.schemaScript, worktree, env, processes)
     : settings.schemaSource === 'file' ? await fileSchema(settings.schemaFile, worktree)
     : await liveSchema(catalog)
   if (!text) throw unavailable(settings.schemaSource === 'script' ? 'The schema script printed nothing.' : 'The schema file is empty.')

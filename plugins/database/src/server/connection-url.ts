@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import pg from 'pg'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import { conflict, HttpError } from '@gouda/server/http.ts'
+import type { ProcessRegistry } from '@gouda/server/processes.ts'
 import { urlSourceLabel, type DatabaseUrlSource } from '../contract.ts'
 import { runCommand, stripAnsi, type CommandResult } from './command.ts'
 
@@ -45,8 +46,8 @@ export async function envFileUrl(worktree: Worktree): Promise<string | null> {
  * The last non-empty line the command prints on stdout, ANSI codes stripped. A `database_url_failed` refusal when
  * it exits non-zero, prints nothing, outlives the timeout or prints more than the output cap.
  */
-export async function commandUrl(command: string, worktree: Worktree, env: NodeJS.ProcessEnv): Promise<string> {
-  const result = await runCommand(command, worktree.path, env, { timeoutMs: COMMAND_TIMEOUT_MS, maxOutput: COMMAND_MAX_OUTPUT })
+export async function commandUrl(command: string, worktree: Worktree, env: NodeJS.ProcessEnv, processes?: ProcessRegistry): Promise<string> {
+  const result = await runCommand(command, worktree.path, env, { timeoutMs: COMMAND_TIMEOUT_MS, maxOutput: COMMAND_MAX_OUTPUT }, processes)
   if (!('stdout' in result)) throw urlFailed('command', commandFailure(result))
   const line = stripAnsi(result.stdout).split('\n').map((line) => line.trim()).filter(Boolean).at(-1)
   if (!line) throw urlFailed('command', 'The command printed nothing.')
@@ -83,16 +84,21 @@ export function urlParts(url: string): Pick<ConnectionTarget, 'host' | 'port' | 
  * The worktree's database URL: the project's connection URL command when it has one, else its `.env`, else the
  * service's environment. A command that fails is refused rather than passed over. Read afresh on every call, and never stored.
  */
-export async function connectionUrl(worktree: Worktree, env: NodeJS.ProcessEnv, urlCommand: string): Promise<ConnectionTarget> {
-  const found = await findUrl(worktree, env, urlCommand)
+export async function connectionUrl(worktree: Worktree, env: NodeJS.ProcessEnv, urlCommand: string, processes?: ProcessRegistry): Promise<ConnectionTarget> {
+  const found = await findUrl(worktree, env, urlCommand, processes)
   if (!found) throw conflict('no_database', "No database found. Set a connection URL command in Project settings, or add DATABASE_URL to the worktree's .env.")
   const parts = urlParts(found.url)
   if (!parts) throw urlFailed(found.source, "It isn't a postgres:// URL.")
   return { ...found, ...parts }
 }
 
-async function findUrl(worktree: Worktree, env: NodeJS.ProcessEnv, urlCommand: string): Promise<{ url: string; source: DatabaseUrlSource } | null> {
-  if (urlCommand.trim()) return { url: await commandUrl(urlCommand, worktree, env), source: 'command' }
+async function findUrl(
+  worktree: Worktree,
+  env: NodeJS.ProcessEnv,
+  urlCommand: string,
+  processes?: ProcessRegistry,
+): Promise<{ url: string; source: DatabaseUrlSource } | null> {
+  if (urlCommand.trim()) return { url: await commandUrl(urlCommand, worktree, env, processes), source: 'command' }
   const fromFile = await envFileUrl(worktree)
   if (fromFile) return { url: fromFile, source: 'env-file' }
   const fromEnv = env.DATABASE_URL?.trim()

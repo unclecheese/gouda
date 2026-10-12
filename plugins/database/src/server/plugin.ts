@@ -73,7 +73,7 @@ export function databasePlugin(options: DatabasePluginOptions = {}): ServerPlugi
       const engine = new DatabaseEngine({
         onSchemaChange: (worktreeId) => ctx.events.publish('database:schema-changed', { worktreeId } satisfies DatabaseSchemaChanged),
       })
-      stepServices = { worktrees: ctx.worktrees, engine, store, env: ctx.env, generate }
+      stepServices = { worktrees: ctx.worktrees, engine, store, env: ctx.env, processes: ctx.processes, generate }
       ctx.onClose(async () => {
         await engine.close()
         store.close()
@@ -148,7 +148,7 @@ export function databasePlugin(options: DatabasePluginOptions = {}): ServerPlugi
       })
       app.post('/v1/worktrees/:id/database/connect', async (c) => {
         const worktree = ctx.worktrees.get(c.req.param('id'))
-        const target = await connectionUrl(worktree, ctx.env, urlCommand(worktree))
+        const target = await connectionUrl(worktree, ctx.env, urlCommand(worktree), ctx.processes)
         const connection = await engine.connect(worktree.id, target.url).catch((error: unknown) => {
           throw connectRefusal(error, target)
         })
@@ -215,7 +215,7 @@ export function databasePlugin(options: DatabasePluginOptions = {}): ServerPlugi
         const worktree = ctx.worktrees.get(c.req.param('id'))
         const { prompt, queryIds } = generateInput(await bodyOf(c))
         const settings = store.settings(worktree.projectId)
-        const schema = await readSchema(settings, worktree, ctx.env, () => engine.catalog(worktree.id))
+        const schema = await readSchema(settings, worktree, ctx.env, () => engine.catalog(worktree.id), ctx.processes)
         const examples = store.savedQueries(worktree.projectId).filter((q) => queryIds.includes(q.id))
         let reply: string
         try {

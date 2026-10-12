@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { roundCost, type Session, type SessionState, type Usage } from '@gouda/protocol/domain.ts'
 import type { EventBus } from '@gouda/server/events.ts'
 import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
+import type { ProcessRegistry } from '@gouda/server/processes.ts'
 import type { PlanLimit } from '../contract/limits.ts'
 import type { AgentCommand, AgentEvent, AgentEventRecord, AgentToolCall, AgentToolImage } from '../contract/events.ts'
 import { addUsage, NO_USAGE, type TurnRequest, type TurnResult, type TurnStatus } from '../contract/turns.ts'
@@ -60,6 +61,8 @@ export type RuntimeDeps = {
   contextFor(worktreeId: string): Promise<string | null>
   launch(): AcpLaunch
   env: NodeJS.ProcessEnv
+  /** Tracks each agent's process group, so the service stops it when it closes. */
+  processes?: ProcessRegistry
   /** Opens Gouda's tools to a session's Claude while its driver runs. */
   grantTools?(caller: AgentToolCaller): ToolAccess
   /** How a tool call reads in the transcript, for calls to Gouda's own tools. */
@@ -502,6 +505,7 @@ export class AgentRuntime {
           allowedTools: access?.allowedTools,
           askTool: (title, rawInput) => this.#deps.askTool?.(title, rawInput, caller) ?? null,
           saveImage: (image) => this.#deps.saveImage?.(session.worktreeId, image) ?? null,
+          processes: this.#deps.processes,
           replay: session.acpSessionId != null && this.#deps.store.events(sessionId).length === 0,
           onEvent: (event) => this.#onEvent(sessionId, event),
           onClosed: (error) => {

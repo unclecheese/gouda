@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs'
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { serve } from '@hono/node-server'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
@@ -15,6 +16,7 @@ import { EventBus } from './events.ts'
 import { openDatabase, type Database } from './db.ts'
 import { HttpError, notFound } from './http.ts'
 import { KeepAwake, type KeepAwakeSpawn } from './keep-awake.ts'
+import { CHILDREN_FILE, ProcessRegistry } from './processes.ts'
 import { SettingsStore } from './settings.ts'
 import { Git } from './git.ts'
 import { findIcon, iconDataUrl } from './project-icons.ts'
@@ -33,6 +35,8 @@ export type ServiceContext = {
   gitStatus: GitStatusObserver
   worktreeOps: WorktreeOps
   events: EventBus
+  /** Detached children's process groups, stopped when the service closes. */
+  processes: ProcessRegistry
   dataDir: string
   dataKey: string
   env: NodeJS.ProcessEnv
@@ -67,6 +71,10 @@ export type ServiceOptions = {
   token?: string
   /** Spawns `caffeinate` while runs or sessions are working. Without it, the service never keeps the Mac awake. */
   keepAwake?: KeepAwakeSpawn
+  /** How long a child's process group gets after SIGTERM before SIGKILL when the service closes, for tests. */
+  killGraceMs?: number
+  /** How long a worktree's create, post-create or remove command may run, for tests. */
+  scriptTimeoutMs?: number
 }
 
 export const VERSION = '0.1.0'
@@ -82,6 +90,9 @@ export function createService(options: ServiceOptions) {
   const lock = lockDataDir(options.dataDir)
   const token = options.token ?? randomBytes(32).toString('hex')
   const events = new EventBus()
+  const processes = new ProcessRegistry({ file: join(options.dataDir, CHILDREN_FILE), graceMs: options.killGraceMs })
+  const killChildren = () => processes.killAllNow()
+  process.on('exit', killChildren)
   const db = openDatabase(options.dataDir)
   const closers: Array<() => void | Promise<void>> = []
   const sockets: Array<{ pattern: RegExp; handler: SocketHandler }> = []
@@ -156,7 +167,7 @@ export function createService(options: ServiceOptions) {
   closers.push(() => gitStatus.close())
   app.get('/v1/worktrees/:id/status', async (c) => c.json(await gitStatus.status(c.req.param('id'))))
   app.get('/v1/git/status', async (c) => c.json(await gitStatus.all()))
-  const worktreeOps = new WorktreeOps({ git, projects, worktrees, settings, env: options.env })
+  const worktreeOps = new WorktreeOps({ git, projects, worktrees, settings, processes, env: options.env, scriptTimeoutMs: options.scriptTimeoutMs })
   closers.push(() => worktreeOps.drain())
   app.get('/v1/projects/:id/worktree-choices', async (c) => c.json(await worktreeOps.choices(c.req.param('id'))))
   app.post('/v1/projects/:id/worktrees', async (c) => c.json(await worktreeOps.create(c.req.param('id'), await c.req.json()), 201))
@@ -192,6 +203,7 @@ export function createService(options: ServiceOptions) {
     gitStatus,
     worktreeOps,
     events,
+    processes,
     dataDir: options.dataDir,
     dataKey: options.dataKey,
     env: options.env,
@@ -207,7 +219,9 @@ export function createService(options: ServiceOptions) {
     onQuitConcerns: (source) => void quitConcerns.push(source),
     keepAwakeWhile: (working, channels) => keepAwake.add(working, channels),
   }
+  // A crashed service's children go before plugins start, so a step recovery re-queues never runs alongside its last attempt.
   const ready = (async () => {
+    await processes.sweep()
     for (const plugin of options.plugins ?? []) await plugin.init(ctx)
     keepAwake.update()
   })()
@@ -263,6 +277,8 @@ export function createService(options: ServiceOptions) {
       closed = true
       keepAwake.close()
       for (const fn of closers.reverse()) await fn()
+      await processes.killAll()
+      process.off('exit', killChildren)
       for (const client of wss?.clients ?? []) client.terminate()
       wss?.close()
       await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()))
