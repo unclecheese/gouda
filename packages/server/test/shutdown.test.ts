@@ -184,3 +184,31 @@ test('a shutdown that outlasts its deadline kills the registered children and ex
   expect(code).toBe(1)
   expect(alive(pgid)).toBe(false)
 })
+
+test('a deadline that fires while shutdown waits out a group ignoring SIGTERM still SIGKILLs it', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'gouda-shutdown-'))
+  folders.push(dataDir)
+  const module = (name: string) => JSON.stringify(fileURLToPath(new URL(`../src/${name}`, import.meta.url)))
+  const service = spawn(process.execPath, ['--input-type=module', '-e', `
+    import { spawn } from 'node:child_process'
+    import { createService } from ${module('service.ts')}
+    import { shutdown } from ${module('shutdown.ts')}
+    const service = createService({ dataDir: ${JSON.stringify(dataDir)}, dataKey: '0'.repeat(64), env: process.env, killGraceMs: 60_000 })
+    await service.listen(0)
+    const child = spawn('/bin/sh', ['-c', "trap '' TERM; echo up; while :; do sleep 1; done"], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] })
+    service.ctx.processes.add(child.pid)
+    child.stdout.once('data', async () => {
+      console.log(child.pid)
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      await shutdown(service, 500)
+    })
+  `], { stdio: ['ignore', 'pipe', 'inherit'] })
+  const [line] = await once(service.stdout!, 'data') as [Buffer]
+  const pgid = Number(String(line).trim())
+  groups.push(pgid)
+
+  const [code] = await once(service, 'exit') as [number]
+  expect(code).toBe(1)
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  expect(alive(pgid)).toBe(false)
+})

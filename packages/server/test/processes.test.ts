@@ -7,7 +7,7 @@ import { CHILDREN_FILE, ProcessRegistry } from '../src/processes.ts'
 import { waitFor } from './helpers.ts'
 import { bootService, type TestService } from './testkit.ts'
 
-type Entry = { pgid: number; started: string; command: string }
+type Entry = { pid: number; pgid: number; started: string; command: string }
 
 const groups: number[] = []
 const folders: string[] = []
@@ -50,7 +50,7 @@ const mirrored = (dataDir: string): Entry[] => {
 /** What a service that crashed left in its data folder: the group, as its registry mirrored it. */
 async function leftBehind(dataDir: string, script: string): Promise<{ pgid: number; entry: Entry }> {
   const pgid = group(script)
-  new ProcessRegistry({ file: join(dataDir, CHILDREN_FILE), settleMs: 60_000 }).add(pgid)
+  new ProcessRegistry({ file: join(dataDir, CHILDREN_FILE), snapshotMs: 60_000 }).add(pgid)
   const entry = await waitFor(async () => mirrored(dataDir).find((e) => e.pgid === pgid))
   return { pgid, entry }
 }
@@ -81,7 +81,7 @@ test('a pid that now leads another command, or started at another time, is left 
 test('a command its shell hands over to is mirrored as that command, so the sweep still knows it', async () => {
   const dataDir = folder()
   const pgid = group('sleep 0.3; exec sleep 600')
-  new ProcessRegistry({ file: join(dataDir, CHILDREN_FILE), settleMs: 1_000 }).add(pgid)
+  new ProcessRegistry({ file: join(dataDir, CHILDREN_FILE), snapshotMs: 1_000 }).add(pgid)
   await waitFor(async () => mirrored(dataDir).find((e) => e.pgid === pgid && e.command === 'sleep 600'))
 
   await new ProcessRegistry({ file: join(dataDir, CHILDREN_FILE) }).sweep()

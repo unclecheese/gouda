@@ -1,15 +1,67 @@
-import { execFile } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 
 export const CHILDREN_FILE = 'children.json'
 export const GRACE_MS = 2_000
-// A login shell hands a lone command its process once its profile has run, which changes the command line ps shows.
-const SETTLE_MS = 5_000
+// How often the mirror catches up with what each child has started since, for the next start to sweep after a crash.
+const SNAPSHOT_MS = 10_000
 
-/** A detached child's process group, with its leader's start time and command line as `ps` reads them. */
-type Leader = { pgid: number; started: string; command: string }
+/** A process as `ps` reads it: its group, start time and command line, which together tell it from a later one on the same pid. */
+type Proc = { pid: number; pgid: number; started: string; command: string }
 
-type Tracked = { pgid: number; leader: Leader | null; settle: ReturnType<typeof setTimeout> | null }
+type Row = Proc & { ppid: number }
+
+/**
+ * A registered group. `started` is its leader's start time once seen; `members` is what was last found of the group and
+ * the processes it started, or null until the leader is seen leading its group.
+ */
+type Tracked = { pgid: number; started: string | null; members: Proc[] | null }
+
+const PS_ARGS = ['-axww', '-o', 'pid=,ppid=,pgid=,lstart=,command=']
+const PS_OPTIONS = { env: { ...process.env, LC_ALL: 'C' }, maxBuffer: 16 * 1024 * 1024 }
+
+const parse = (stdout: string): Row[] =>
+  stdout.split('\n').flatMap((line) => {
+    // lstart is five words, such as `Mon Oct 12 16:59:32 2026`.
+    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+\s+\S+\s+\S+\s+\S+\s+\S+)\s+(.*?)\s*$/.exec(line)
+    if (!match) return []
+    return [{ pid: Number(match[1]), ppid: Number(match[2]), pgid: Number(match[3]), started: match[4]!.replace(/\s+/g, ' '), command: match[5]! }]
+  })
+
+/** Every process on the Mac, or none when `ps` fails. */
+function processTable(): Promise<Row[]> {
+  return new Promise((resolve) => {
+    execFile('/bin/ps', PS_ARGS, PS_OPTIONS, (error, stdout) => resolve(error ? [] : parse(stdout)))
+  })
+}
+
+function processTableNow(): Row[] {
+  try {
+    return parse(execFileSync('/bin/ps', PS_ARGS, { ...PS_OPTIONS, encoding: 'utf8' }))
+  } catch {
+    return []
+  }
+}
+
+/** `seeds` and every process sharing a group with them or descended from them, however far down. */
+function closure(table: Row[], seeds: Row[]): Proc[] {
+  const found = new Map(seeds.map((row) => [row.pid, row]))
+  const groups = new Set(seeds.map((row) => row.pgid))
+  for (let grew = true; grew;) {
+    grew = false
+    for (const row of table) {
+      if (found.has(row.pid) || !(groups.has(row.pgid) || found.has(row.ppid))) continue
+      found.set(row.pid, row)
+      groups.add(row.pgid)
+      grew = true
+    }
+  }
+  return [...found.values()].map(({ pid, pgid, started, command }) => ({ pid, pgid, started, command }))
+}
+
+/** The rows that are still the processes `procs` recorded: same pid, start time and command line. */
+const still = (table: Row[], procs: Proc[]): Row[] =>
+  table.filter((row) => procs.some((p) => p.pid === row.pid && p.started === row.started && p.command === row.command))
 
 const signalGroup = (pgid: number, signal: NodeJS.Signals | 0): boolean => {
   try {
@@ -20,42 +72,65 @@ const signalGroup = (pgid: number, signal: NodeJS.Signals | 0): boolean => {
   }
 }
 
-const gone = async (pgid: number, ms: number): Promise<boolean> => {
+const signalProcess = (pid: number, signal: NodeJS.Signals | 0): boolean => {
+  try {
+    process.kill(pid, signal)
+    return true
+  } catch {
+    return false
+  }
+}
+
+const until = async (done: () => boolean, ms: number): Promise<boolean> => {
   const deadline = Date.now() + ms
-  while (signalGroup(pgid, 0)) {
+  while (!done()) {
     if (Date.now() >= deadline) return false
     await new Promise((resolve) => setTimeout(resolve, 50))
   }
   return true
 }
 
+const gone = (pgid: number, ms: number): Promise<boolean> => until(() => !signalGroup(pgid, 0), ms)
+
 /** Stops a whole process group: SIGTERM, then SIGKILL for whatever is still there after `graceMs`. */
 export async function terminateGroup(pgid: number, graceMs: number): Promise<void> {
   if (signalGroup(pgid, 'SIGTERM') && !(await gone(pgid, graceMs)) && signalGroup(pgid, 'SIGKILL')) await gone(pgid, 1_000)
 }
 
+/** Stops each process on its own: SIGTERM, then SIGKILL for those still the same process after `graceMs`. */
+async function terminateEach(procs: Proc[], graceMs: number): Promise<void> {
+  for (const p of procs) signalProcess(p.pid, 'SIGTERM')
+  if (await until(() => !procs.some((p) => signalProcess(p.pid, 0)), graceMs)) return
+  const stubborn = still(await processTable(), procs)
+  for (const row of stubborn) signalProcess(row.pid, 'SIGKILL')
+  await until(() => !stubborn.some((row) => signalProcess(row.pid, 0)), 1_000)
+}
+
+/**
+ * Stops the processes `procs` recorded that are still running. A live leader takes its whole group with it; the rest go
+ * one by one, so a group whose leader has gone is reached only through the members it was seen with.
+ */
+async function terminateProcs(procs: Proc[], graceMs: number): Promise<void> {
+  if (!procs.length) return
+  const live = still(await processTable(), procs)
+  const leaders = live.filter((row) => row.pid === row.pgid)
+  const rest = live.filter((row) => !leaders.some((leader) => leader.pgid === row.pgid))
+  await Promise.all([...leaders.map((leader) => terminateGroup(leader.pgid, graceMs)), rest.length ? terminateEach(rest, graceMs) : null])
+}
+
 /** The process groups of everything `pid` started, however far down, read from `ps` while they're still its descendants. */
-function descendantGroups(pid: number): Promise<number[]> {
-  return new Promise((resolve) => {
-    execFile('/bin/ps', ['-axo', 'pid=,ppid=,pgid='], (error, stdout) => {
-      if (error) return resolve([])
-      const children = new Map<number, Array<{ pid: number; pgid: number }>>()
-      for (const line of stdout.split('\n')) {
-        const [child, parent, pgid] = line.trim().split(/\s+/).map(Number)
-        if (!child || !parent || !pgid) continue
-        children.set(parent, [...(children.get(parent) ?? []), { pid: child, pgid }])
-      }
-      const groups = new Set<number>()
-      const queue = [pid]
-      for (let next = queue.shift(); next != null; next = queue.shift()) {
-        for (const child of children.get(next) ?? []) {
-          groups.add(child.pgid)
-          queue.push(child.pid)
-        }
-      }
-      resolve([...groups])
-    })
-  })
+async function descendantGroups(pid: number): Promise<number[]> {
+  const table = await processTable()
+  const groups = new Set<number>()
+  const queue = [pid]
+  for (let next = queue.shift(); next != null; next = queue.shift()) {
+    for (const row of table) {
+      if (row.ppid !== next) continue
+      groups.add(row.pgid)
+      queue.push(row.pid)
+    }
+  }
+  return [...groups]
 }
 
 /**
@@ -68,22 +143,11 @@ export async function terminateTree(leader: number, graceMs: number): Promise<vo
   await Promise.all([...groups].map((pgid) => terminateGroup(pgid, graceMs)))
 }
 
-/** The process's group, start time and command line, or null when there's no such process. */
-function identify(pid: number): Promise<Leader | null> {
-  return new Promise((resolve) => {
-    execFile('/bin/ps', ['-ww', '-o', 'pgid=,lstart=,command=', '-p', String(pid)], { env: { ...process.env, LC_ALL: 'C' } }, (error, stdout) => {
-      // lstart is five words, such as `Mon Oct 12 16:59:32 2026`.
-      const match = error ? null : /^\s*(\d+)\s+(\S+\s+\S+\s+\S+\s+\S+\s+\S+)\s+(.*?)\s*$/.exec(stdout)
-      resolve(match ? { pgid: Number(match[1]), started: match[2]!.replace(/\s+/g, ' '), command: match[3]! } : null)
-    })
-  })
-}
-
-const read = (path: string): Leader[] => {
+const read = (path: string): Proc[] => {
   try {
     const entries = JSON.parse(readFileSync(path, 'utf8')) as unknown
     return Array.isArray(entries)
-      ? entries.filter((e): e is Leader => typeof e?.pgid === 'number' && typeof e.started === 'string' && typeof e.command === 'string')
+      ? entries.filter((e): e is Proc => typeof e?.pid === 'number' && typeof e.pgid === 'number' && typeof e.started === 'string' && typeof e.command === 'string')
       : []
   } catch {
     return []
@@ -92,19 +156,24 @@ const read = (path: string): Leader[] => {
 
 /**
  * The service's detached children, each the leader of its own process group, so the groups that Tauri's stop doesn't
- * reach are stopped at shutdown too. Mirrored to `file` for the next start to sweep after a crash.
+ * reach are stopped at shutdown too. Every process in those groups, and every one they started, is mirrored to `file`
+ * on spawn and every `snapshotMs` after, for the next start to sweep after a crash: a hangup can take a leader and
+ * leave the rest of its group, or its jobs in groups of their own, running.
  */
 export class ProcessRegistry {
   readonly #file: string | null
   readonly #graceMs: number
-  readonly #settleMs: number
+  readonly #snapshotMs: number
   readonly #tracked = new Set<Tracked>()
-  readonly #leftover: Leader[]
+  readonly #leftover: Proc[]
+  #snapshots: Promise<void> = Promise.resolve()
+  #timer: ReturnType<typeof setInterval> | null = null
+  #saved = ''
 
-  constructor(options: { file?: string; graceMs?: number; settleMs?: number } = {}) {
+  constructor(options: { file?: string; graceMs?: number; snapshotMs?: number } = {}) {
     this.#file = options.file ?? null
     this.#graceMs = options.graceMs ?? GRACE_MS
-    this.#settleMs = options.settleMs ?? SETTLE_MS
+    this.#snapshotMs = options.snapshotMs ?? SNAPSHOT_MS
     this.#leftover = this.#file ? read(this.#file) : []
   }
 
@@ -113,68 +182,103 @@ export class ProcessRegistry {
     return this.#graceMs
   }
 
-  /** Tracks the process group `pid` leads until the returned function is called. */
+  /** Tracks the process group `pid` leads, and what it starts, until the returned function is called. */
   add(pid: number | undefined): () => void {
     if (!pid) return () => {}
-    const tracked: Tracked = { pgid: pid, leader: null, settle: null }
+    const tracked: Tracked = { pgid: pid, started: null, members: null }
     this.#tracked.add(tracked)
-    // Read again once it has settled, keeping the start time it was first seen with, so a reused pid isn't taken for it.
-    const look = async () => {
-      const leader = await identify(pid)
-      if (!leader || leader.pgid !== pid || !this.#tracked.has(tracked)) return
-      if (tracked.leader && tracked.leader.started !== leader.started) return
-      tracked.leader = leader
-      this.#save()
+    if (!this.#timer) {
+      this.#timer = setInterval(() => void this.#snapshot(), this.#snapshotMs)
+      this.#timer.unref()
     }
-    void look()
-    tracked.settle = setTimeout(() => void look(), this.#settleMs)
-    tracked.settle.unref()
-    return () => {
-      if (tracked.settle) clearTimeout(tracked.settle)
-      if (this.#tracked.delete(tracked) && tracked.leader) this.#save()
-    }
+    void this.#snapshot()
+    return () => this.#untrack(tracked)
   }
 
   /**
-   * Stops the groups the last service left in the file that are still led by the same process: same start time and
-   * command line, so a pid the system has since given to something else is left alone.
+   * Stops what the last service left in the file that is still the same process: same start time and command line, so
+   * a pid the system has since given to something else is left alone. The file keeps them until they're stopped.
    */
   async sweep(): Promise<void> {
-    await Promise.all(this.#leftover.map(async (entry) => {
-      const now = await identify(entry.pgid)
-      if (now?.pgid === entry.pgid && now.started === entry.started && now.command === entry.command) await terminateGroup(entry.pgid, this.#graceMs)
-    }))
+    await terminateProcs(this.#leftover, this.#graceMs)
     this.#leftover.length = 0
     this.#save()
   }
 
-  /** Stops every group still tracked, waiting out the grace before SIGKILL. */
+  /** Stops every group still tracked, and what it started, waiting out the grace before SIGKILL. */
   async killAll(): Promise<void> {
-    const groups = [...this.#tracked]
-    this.#forget()
-    await Promise.all(groups.map((tracked) => terminateGroup(tracked.pgid, this.#graceMs)))
+    await this.#snapshot()
+    await Promise.all([...this.#tracked].map(async (tracked) => {
+      await terminateProcs(tracked.members ?? [], this.#graceMs)
+      this.#untrack(tracked)
+    }))
+  }
+
+  /** SIGKILLs every group still tracked, and what it started, for a process that's exiting and can't wait. */
+  killAllNow(): void {
+    const table = processTableNow()
+    const live = still(table, this.#all())
+    const unseen = new Set([...this.#tracked].filter((tracked) => !tracked.members).map((tracked) => tracked.pgid))
+    for (const row of table) if (row.pid === row.pgid && unseen.has(row.pid)) live.push(row)
+    for (const row of live) {
+      if (row.pid === row.pgid) signalGroup(row.pgid, 'SIGKILL')
+      else signalProcess(row.pid, 'SIGKILL')
+    }
+    for (const tracked of this.#tracked) this.#untrack(tracked)
+  }
+
+  #untrack(tracked: Tracked): void {
+    if (!this.#tracked.delete(tracked)) return
+    if (!this.#tracked.size && this.#timer) {
+      clearInterval(this.#timer)
+      this.#timer = null
+    }
     this.#save()
   }
 
-  /** SIGKILLs every group still tracked, for a process that's exiting and can't wait. */
-  killAllNow(): void {
-    for (const tracked of this.#tracked) signalGroup(tracked.pgid, 'SIGKILL')
-    this.#forget()
+  #snapshot(): Promise<void> {
+    this.#snapshots = this.#snapshots.then(async () => {
+      if (!this.#tracked.size) return
+      // Only the groups added before `ps` ran can be looked for in what it read.
+      const tracking = [...this.#tracked]
+      const table = await processTable()
+      if (!table.length) return
+      for (const tracked of tracking) tracked.members = follow(tracked, table)
+      this.#save()
+    })
+    return this.#snapshots
   }
 
-  #forget(): void {
-    for (const tracked of this.#tracked) if (tracked.settle) clearTimeout(tracked.settle)
-    this.#tracked.clear()
+  #all(): Proc[] {
+    return [...this.#tracked].flatMap((tracked) => tracked.members ?? [])
   }
 
   #save(): void {
     if (!this.#file) return
-    const entries = [...this.#leftover, ...[...this.#tracked].flatMap((tracked) => (tracked.leader ? [tracked.leader] : []))]
+    const entries = new Map<number, Proc>()
+    for (const entry of [...this.#leftover, ...this.#all()]) entries.set(entry.pid, entry)
+    const json = JSON.stringify([...entries.values()])
+    if (json === this.#saved) return
     const temp = `${this.#file}.tmp`
     // The mirror is only a backstop for a crash, so a data folder that's gone doesn't stop the service.
     try {
-      writeFileSync(temp, JSON.stringify(entries))
+      writeFileSync(temp, json)
       renameSync(temp, this.#file)
+      this.#saved = json
     } catch {}
   }
+}
+
+/**
+ * What is left of a tracked group: the processes last seen in it that are still running, whatever command they've
+ * since become, and everything sharing a group with them or started by them. Once none is left the group isn't
+ * followed again, since its pgid may by then lead someone else's.
+ */
+function follow(tracked: Tracked, table: Row[]): Proc[] | null {
+  const { members } = tracked
+  if (members) return closure(table, table.filter((row) => members.some((p) => p.pid === row.pid && p.started === row.started)))
+  const leader = table.find((row) => row.pid === tracked.pgid && (tracked.started == null || row.started === tracked.started))
+  if (!leader) return []
+  tracked.started = leader.started
+  return leader.pgid === leader.pid ? closure(table, [leader]) : null
 }

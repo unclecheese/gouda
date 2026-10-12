@@ -2,7 +2,7 @@
 // --delay=ms before listening, --busy=n answers 503 n times first, --exit=code exits before listening,
 // --crash-after=ms exits 4 once up, --port=n or --own-port listen elsewhere, --pidfile=path records its pid,
 // --grandchild=path starts a child and records its pid, the child touching path.up once it runs, and --stubborn
-// makes that child ignore SIGTERM. --slow-stop=ms takes that long to exit on SIGTERM.
+// makes that child ignore SIGTERM and SIGHUP. --slow-stop=ms takes that long to exit on SIGTERM.
 import { spawn } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -15,7 +15,7 @@ const flags = Object.fromEntries(process.argv.slice(2).map((arg) => {
 console.log(`booting with PORT=${process.env.PORT} GOUDA_DEV_PORT=${process.env.GOUDA_DEV_PORT} GITHUB_TOKEN=${process.env.GITHUB_TOKEN ?? ''}`)
 if (flags.pidfile) writeFileSync(flags.pidfile, String(process.pid))
 if (flags.grandchild) {
-  const trap = flags.stubborn ? "process.on('SIGTERM', () => {});" : ''
+  const trap = flags.stubborn ? "process.on('SIGTERM', () => {}); process.on('SIGHUP', () => {});" : ''
   const child = spawn(process.execPath, ['-e', `${trap} require('node:fs').writeFileSync(${JSON.stringify(`${flags.grandchild}.up`)}, ''); setInterval(() => {}, 1000)`], { stdio: 'ignore' })
   writeFileSync(flags.grandchild, String(child.pid))
 }

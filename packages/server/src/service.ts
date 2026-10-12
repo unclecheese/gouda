@@ -73,6 +73,8 @@ export type ServiceOptions = {
   keepAwake?: KeepAwakeSpawn
   /** How long a child's process group gets after SIGTERM before SIGKILL when the service closes, for tests. */
   killGraceMs?: number
+  /** How often the children's processes are mirrored to children.json, for tests. */
+  childSnapshotMs?: number
   /** How long a worktree's create, post-create or remove command may run, for tests. */
   scriptTimeoutMs?: number
   /** How long each plugin's close step may take before shutdown moves on to the next, for tests. */
@@ -108,7 +110,7 @@ export function createService(options: ServiceOptions) {
   const lock = lockDataDir(options.dataDir)
   const token = options.token ?? randomBytes(32).toString('hex')
   const events = new EventBus()
-  const processes = new ProcessRegistry({ file: join(options.dataDir, CHILDREN_FILE), graceMs: options.killGraceMs })
+  const processes = new ProcessRegistry({ file: join(options.dataDir, CHILDREN_FILE), graceMs: options.killGraceMs, snapshotMs: options.childSnapshotMs })
   const killChildren = () => processes.killAllNow()
   process.on('exit', killChildren)
   const db = openDatabase(options.dataDir)
