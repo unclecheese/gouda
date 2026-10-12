@@ -4,7 +4,8 @@
   "type": "module",
   "description": "Login-shell terminals cwd'd to a worktree: PTYs in the service, xterm in the renderer.",
   "exports": {
-    "./*": "./src/*"
+    "./*": "./src/*",
+    "./test/*": "./test/*"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
