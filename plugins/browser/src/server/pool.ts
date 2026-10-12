@@ -356,7 +356,7 @@ export class BrowserPool {
       browser.on('disconnected', () => this.#lost(browser))
       return browser
     }
-    throw new ToolError(path ? `No Chrome or Chromium on this Mac, and the browser at ${path} didn't start. Check the browser path in Settings.` : NO_BROWSER)
+    throw new ToolError(path ? `${NO_BROWSER} The browser at ${path} didn't start.` : NO_BROWSER)
   }
 
   /** The browser crashed or was closed under the pool: the next call starts another. */

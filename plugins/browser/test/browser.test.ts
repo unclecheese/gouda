@@ -316,7 +316,7 @@ test('with no Chrome or Chromium every tool says so, and a browser path is tried
 
   await svc.patch('/v1/settings', { browserPath: '/Applications/Brave.app/Contents/MacOS/Brave' })
   const missing = await callTool(svc, session.id, 'browser_console')
-  expect(missing.output).toBe("No Chrome or Chromium on this Mac, and the browser at /Applications/Brave.app/Contents/MacOS/Brave didn't start. Check the browser path in Settings.")
+  expect(missing.output).toBe(`${NO_BROWSER} The browser at /Applications/Brave.app/Contents/MacOS/Brave didn't start.`)
   expect(fake.attempts.at(-1)).toEqual({ executablePath: '/Applications/Brave.app/Contents/MacOS/Brave' })
 })
 
