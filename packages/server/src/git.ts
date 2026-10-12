@@ -147,6 +147,11 @@ export class Git {
       || 'origin'
   }
 
+  /** Makes `branch` push to `remote` from now on, whatever it tracks. */
+  async setPushRemote(cwd: string, branch: string, remote: string): Promise<void> {
+    await this.run(cwd, ['config', `branch.${branch}.pushRemote`, remote])
+  }
+
   async branchExists(cwd: string, branch: string): Promise<boolean> {
     return (await this.tryRun(cwd, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])) != null
   }
