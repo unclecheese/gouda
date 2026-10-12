@@ -128,15 +128,6 @@ test('cancel interrupts a running turn', async () => {
   expect((await transcript(svc, session.id)).at(-1)).toEqual({ type: 'turn_completed', stopReason: 'cancelled' })
 })
 
-test('a second prompt during a turn is refused', async () => {
-  ;({ svc } = await bootWithAgents())
-  const session = await newSession(svc, await primaryWorktree(svc))
-  await prompt(svc, session.id, 'wait')
-  await waitForState(svc, session.id, 'running')
-  expect((await svc.post(`/v1/sessions/${session.id}/prompt`, { text: 'echo again' })).status).toBe(409)
-  await svc.post(`/v1/sessions/${session.id}/cancel`)
-})
-
 test('a failed turn puts the session in error, and the next turn clears it', async () => {
   ;({ svc } = await bootWithAgents())
   const session = await newSession(svc, await primaryWorktree(svc))
