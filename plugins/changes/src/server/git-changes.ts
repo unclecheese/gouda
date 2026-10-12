@@ -578,7 +578,18 @@ export class GitChanges {
       const { count, line } = binary ? { count: 0, line: null } : await markersIn(join(root, entry.path))
       return { path: entry.path, kind: entry.kind, binary, markers: count, line }
     }))
-    return { operation, sides, files }
+    return { operation, sides, files, stash: operation ? null : await this.#conflictedStash(root, entries) }
+  }
+
+  /** The stash still in the list whose copy of a conflicted file is theirs, as applying or popping a stash leaves it. */
+  async #conflictedStash(root: string, entries: Unmerged[]): Promise<string | null> {
+    const entry = entries.find((candidate) => candidate.theirs)
+    if (!entry) return null
+    for (const stash of await this.stashes(root)) {
+      const blob = (await this.#git(root, ['rev-parse', '--verify', '--quiet', `${stash.sha}:${entry.path}`], { ok: null })).stdout.trim()
+      if (blob === entry.theirs) return stash.sha
+    }
+    return null
   }
 
   /** Resolves the conflicted file at `path` whole with git's `side` of it, or deletes it when that side has none. */

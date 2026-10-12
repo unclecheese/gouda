@@ -155,7 +155,13 @@ export type ConflictFile = {
  * The worktree's conflicted files and git's two sides, each named for what it is. A take of `ours` keeps git's
  * ours, which during a rebase is what's being rebased onto.
  */
-export type Conflicts = { operation: GitOperation | null; sides: ConflictSides; files: ConflictFile[] }
+export type Conflicts = {
+  operation: GitOperation | null
+  sides: ConflictSides
+  files: ConflictFile[]
+  /** With no operation, the stash still in the list whose changes conflicted, as applying or popping one leaves it, or null. */
+  stash: string | null
+}
 
 /** Resolves a conflicted file whole with one side's copy, deleting it when that side has none. */
 export type TakeRequest = { path: string; side: keyof ConflictSides; force?: boolean }

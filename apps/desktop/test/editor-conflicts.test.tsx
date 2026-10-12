@@ -21,6 +21,7 @@ const conflicts: Conflicts = {
   operation: 'rebase',
   sides: { ours: { label: 'origin/main' }, theirs: { label: 'Your commit 9bf09c2 feat' } },
   files: [{ path: 'src/a.txt', kind: 'both-modified', binary: false, markers: 2, line: 2 }],
+  stash: null,
 }
 
 const session: Session = { id: 's1', worktreeId: 'w1', title: 'Session s1', harness: 'claude', acpSessionId: null, state: 'idle', order: 0, createdAt: 0, closedAt: null }

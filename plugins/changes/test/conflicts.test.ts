@@ -52,6 +52,7 @@ test('a merge names the current branch as ours and the merged branch as theirs',
     operation: 'merge',
     sides: { ours: { label: 'main', sha: git(repo, 'rev-parse', 'HEAD') }, theirs: { label: 'side', sha: git(repo, 'rev-parse', 'side') } },
     files: [{ path: 'README.md', kind: 'both-modified', binary: false, markers: 1, line: 1 }],
+    stash: null,
   })
 })
 
@@ -107,7 +108,26 @@ test('a stash pop that conflicts names the branch as ours and the stashed change
     operation: null,
     sides: { ours: { label: 'main', sha: git(repo, 'rev-parse', 'HEAD') }, theirs: { label: 'Stashed changes' } },
     files: [{ path: 'README.md', kind: 'both-modified', binary: false, markers: 1, line: 1 }],
+    stash: git(repo, 'rev-parse', 'stash@{0}'),
   })
+})
+
+test('a stash popped from a terminal that conflicts names the stash it kept, and other conflicts name none', async () => {
+  const { repo, worktree } = await setup()
+  await writeFile(join(repo, 'README.md'), '# stashed\n')
+  git(repo, 'stash', 'push', '-q')
+  await writeFile(join(repo, 'notes.txt'), 'notes\n')
+  git(repo, 'stash', 'push', '-q', '--include-untracked')
+  await writeFile(join(repo, 'README.md'), '# committed\n')
+  git(repo, 'commit', '-qam', 'Clash')
+  attempt(repo, 'stash', 'pop', '-q', 'stash@{1}')
+
+  expect((await conflicts(worktree.id)).stash).toBe(git(repo, 'rev-parse', 'stash@{1}'))
+
+  git(repo, 'reset', '-q', '--hard')
+  await diverge(repo)
+  attempt(repo, 'merge', '-q', 'side')
+  expect((await conflicts(worktree.id)).stash).toBeNull()
 })
 
 test('after a stash pop, taking theirs keeps the stashed work, and restart labels the branch and the stash', async () => {
