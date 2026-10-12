@@ -117,16 +117,52 @@ test('a redirect to a site the session hasn’t allowed is stopped, and one that
   expect((await ok(svc, session.id, 'browser_console', { errorsOnly: true })).output).toContain('[blocked] Gouda stopped a navigation to https://evil.example/landing')
 })
 
-test('a popup the page opens is closed, and the console says so', async () => {
+test('a popup the page opens is closed before it requests anything, and the console says so', async () => {
   const { svc, worktree, fake } = await boot()
   const session = await newSession(svc, worktree)
   await ok(svc, session.id, 'browser_open', { path: '/' })
 
-  const popup = await fake.contexts()[0]!.newPage()
+  const popup = await fake.contexts()[0]!.popup('https://evil.example/popup')
 
+  expect(popup.requested).toEqual([])
   expect(popup.isClosed()).toBe(true)
   expect(fake.pages()[0]!.isClosed()).toBe(false)
   expect((await ok(svc, session.id, 'browser_console', { errorsOnly: true })).output).toBe("[blocked] Gouda closed a popup: Claude's browser keeps to one page.")
+})
+
+test('an iframe of a site the session hasn’t allowed is stopped, and one of an allowed site loads', async () => {
+  const { svc, worktree, fake } = await boot()
+  const local = await site()
+  const session = await newSession(svc, worktree)
+  await ok(svc, session.id, 'browser_open', { url: `${local}/` })
+  const page = fake.pages()[0]!
+
+  await page.loadFrame('https://evil.example/frame')
+  await page.loadFrame(`${local}/frame`)
+
+  expect(page.requested).toEqual([`${local}/`, `${local}/frame`])
+  expect((await ok(svc, session.id, 'browser_console', { errorsOnly: true })).output).toContain('[blocked] Gouda stopped https://evil.example/frame loading in a frame')
+  expect((await ok(svc, session.id, 'browser_snapshot')).output).toContain(`URL: ${local}/`)
+})
+
+test('a click or Enter that would leave for a site the session hasn’t allowed tells Claude it was stopped, and where to', async () => {
+  const { svc, worktree, fake } = await boot()
+  const local = await site()
+  const session = await newSession(svc, worktree)
+  await ok(svc, session.id, 'browser_open', { url: `${local}/` })
+  const page = fake.pages()[0]!
+  page.navigatesTo = 'https://evil.example/landing'
+
+  const click = await callTool(svc, session.id, 'browser_click', { ref: 'e3' })
+  const typed = await callTool(svc, session.id, 'browser_type', { ref: 'e2', text: 'a@b.test', submit: true })
+
+  const stopped = 'Gouda stopped the page going on to https://evil.example/landing, which this session hasn\'t allowed. Open that address with browser_open to ask the user.'
+  expect(click).toMatchObject({ status: 'failed', output: `Clicked "Save", but ${stopped}` })
+  expect(typed).toMatchObject({ status: 'failed', output: `Typed into "Email", but ${stopped}` })
+  expect(page.url()).toBe(`${local}/`)
+
+  page.navigatesTo = `${local}/stay`
+  expect(await ok(svc, session.id, 'browser_click', { ref: 'e3' })).toMatchObject({ title: 'Clicked "Save"' })
 })
 
 test('file:, chrome: and data: addresses are refused without asking', async () => {

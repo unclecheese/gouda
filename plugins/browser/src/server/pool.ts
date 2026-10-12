@@ -2,11 +2,12 @@
 // so sessions never share cookies or logins. Claude acts through refs from the accessibility tree, read over CDP,
 // and each click or keystroke goes to the node a ref resolved to, so the page can't swap in another element.
 //
-// Top-level navigations are checked over CDP's Fetch domain rather than Playwright's routes, because Playwright
-// lets every redirect hop through unrouted, and a redirect is the easiest way off an allowed site.
+// Every frame's navigations are checked over CDP's Fetch domain rather than Playwright's routes, because Playwright
+// lets every redirect hop through unrouted, and a redirect is the easiest way off an allowed site. Popups are another
+// target, which the page's Fetch domain doesn't see, so the context's route aborts every request a popup makes.
 //
 // Nothing is downloaded: this drives the Chrome or Chromium already installed, or the browser path setting.
-import type { Browser, BrowserContext, CDPSession, Page } from 'playwright-core'
+import type { Browser, BrowserContext, CDPSession, Page, Request } from 'playwright-core'
 import { ToolError, type AgentToolCaller } from '@gouda/plugin-agents/server/tools.ts'
 import { buildAxTree, capSnapshot, renderAxTree, resolveRef, type AxRef, type AxSnapshot, type CdpAxNode } from './ax-tree.ts'
 import { BrowserDiagnostics } from './diagnostics.ts'
@@ -28,6 +29,8 @@ export const MAX_BROWSER_SESSIONS = 4
 export const IDLE_MS = 10 * 60_000
 export const VIEWPORT = { width: 1280, height: 800 }
 export const SNAPSHOT_LIMIT = 40_000
+/** How long a click or Enter gets to start a navigation before Claude hears how it went. */
+const SETTLE_MS = 300
 const CHANNELS = ['chrome', 'chromium']
 const ERRORS: ReadonlySet<string> = new Set(['error', 'pageerror', 'requestfailed', 'response', 'blocked'])
 
@@ -50,10 +53,12 @@ type Entry = {
   cdp: CDPSession
   diagnostics: BrowserDiagnostics
   snapshot: AxSnapshot | null
-  /** The page's own frame, whose navigations the guard checks. */
+  /** The page's own frame, whose navigations stop the page going on. */
   frameId: string
   /** The last top-level navigation the guard stopped. */
   blocked: string | null
+  /** Hears the guard stop a top-level navigation. */
+  onBlocked: (() => void) | null
   timer: ReturnType<typeof setTimeout> | null
 }
 
@@ -116,7 +121,7 @@ export class BrowserPool {
       const { model } = await entry.cdp.send('DOM.getBoxModel', { backendNodeId: target.backendNodeId })
       // `content` is the quad [x1,y1, x2,y2, x3,y3, x4,y4], so its centre is the middle of a diagonal.
       const [x1 = 0, y1 = 0, , , x3 = 0, y3 = 0] = model.content
-      await entry.page.mouse.click((x1 + x3) / 2, (y1 + y3) / 2)
+      await this.#unblocked(entry, `Clicked ${JSON.stringify(named(target, ref))}`, () => entry.page.mouse.click((x1 + x3) / 2, (y1 + y3) / 2))
       return { clicked: named(target, ref), url: entry.page.url() }
     })
   }
@@ -133,7 +138,7 @@ export class BrowserPool {
       })
       await entry.cdp.send('DOM.focus', { backendNodeId })
       await entry.page.keyboard.insertText(text)
-      if (submit) await entry.page.keyboard.press('Enter')
+      if (submit) await this.#unblocked(entry, `Typed into ${JSON.stringify(named(target, ref))}`, () => entry.page.keyboard.press('Enter'))
       return { typed: named(target, ref), url: entry.page.url() }
     })
   }
@@ -212,10 +217,11 @@ export class BrowserPool {
       const page = await context.newPage()
       const cdp = await context.newCDPSession(page)
       const { frameTree } = await cdp.send('Page.getFrameTree')
-      entry = { sessionId, worktreeId, context, page, cdp, frameId: frameTree.frame.id, diagnostics: new BrowserDiagnostics(), snapshot: null, blocked: null, timer: null }
+      entry = { sessionId, worktreeId, context, page, cdp, frameId: frameTree.frame.id, diagnostics: new BrowserDiagnostics(), snapshot: null, blocked: null, onBlocked: null, timer: null }
       this.#listen(entry)
       cdp.on('Fetch.requestPaused', (event) => void this.#guard(entry, event))
       await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*', resourceType: 'Document', requestStage: 'Request' }] })
+      await context.route('**/*', (route) => (fromPage(route.request(), page) ? route.fallback() : route.abort()))
     } catch (error) {
       await context.close().catch(() => undefined)
       throw error
@@ -255,18 +261,47 @@ export class BrowserPool {
   }
 
   /**
-   * Stops a top-level navigation to an origin the session may not open, whether a link, a script or any hop of a
-   * redirect, before it's sent. Aborted rather than blocked, so Chrome stays on the page instead of showing an error.
+   * Stops a navigation to an origin the session may not open, in the page or any frame in it, whether a link, a
+   * script or any hop of a redirect, before it's sent. Aborted rather than blocked, so Chrome stays on the page
+   * instead of showing an error.
    */
   async #guard(entry: Entry, event: RequestPaused): Promise<void> {
     const { requestId, request } = event
-    if (event.frameId === entry.frameId && urlVerdict(request.url, this.#origins(entry.sessionId, entry.worktreeId)).kind !== 'free') {
-      entry.blocked = request.url
-      entry.diagnostics.append('blocked', `Gouda stopped a navigation to ${request.url}, which this session hasn't allowed.`)
+    if (urlVerdict(request.url, this.#origins(entry.sessionId, entry.worktreeId)).kind !== 'free') {
+      if (event.frameId === entry.frameId) {
+        entry.blocked = request.url
+        entry.diagnostics.append('blocked', `Gouda stopped a navigation to ${request.url}, which this session hasn't allowed.`)
+      } else {
+        entry.diagnostics.append('blocked', `Gouda stopped ${request.url} loading in a frame, which this session hasn't allowed.`)
+      }
       await entry.cdp.send('Fetch.failRequest', { requestId, errorReason: 'Aborted' }).catch(() => undefined)
+      if (event.frameId === entry.frameId) entry.onBlocked?.()
       return
     }
     await entry.cdp.send('Fetch.continueRequest', { requestId }).catch(() => undefined)
+  }
+
+  /**
+   * Does what a click or keystroke does, then gives any navigation it starts a moment to land or be stopped, telling
+   * Claude, after `did`, when the guard stopped it.
+   */
+  async #unblocked(entry: Entry, did: string, act: () => Promise<void>): Promise<void> {
+    entry.blocked = null
+    let settle!: () => void
+    const settled = new Promise<void>((resolve) => (settle = resolve))
+    const timer = setTimeout(settle, SETTLE_MS)
+    const landed = (frame: unknown) => frame === entry.page.mainFrame() && settle()
+    entry.onBlocked = settle
+    entry.page.on('framenavigated', landed)
+    try {
+      await act()
+      await settled
+    } finally {
+      clearTimeout(timer)
+      entry.onBlocked = null
+      entry.page.off('framenavigated', landed)
+    }
+    if (entry.blocked) throw new ToolError(`${did}, but Gouda stopped the page going on to ${entry.blocked}, which this session hasn't allowed. Open that address with browser_open to ask the user.`)
   }
 
   async #snapshot(entry: Entry): Promise<string> {
@@ -336,6 +371,15 @@ export class BrowserPool {
 const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
 const named = (target: AxRef, ref: string): string => target.name ?? `${target.role} ${ref}`
+
+/** Whether `request` comes from `page` itself. A popup's first request has no frame to read yet. */
+function fromPage(request: Request, page: Page): boolean {
+  try {
+    return request.frame().page() === page
+  } catch {
+    return false
+  }
+}
 
 function opened(entry: Entry): void {
   if (entry.page.url() === 'about:blank') throw new ToolError(NOTHING_OPEN)

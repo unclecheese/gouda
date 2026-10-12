@@ -30,10 +30,20 @@ export class FakePage extends EventEmitter {
   #url = 'about:blank'
   #title = ''
   #closed = false
-  readonly mouse = { click: async (x: number, y: number) => void this.clicks.push({ x, y }) }
+  /** Where a click or Enter takes the page, as a link or a form would, starting the navigation without waiting on it. */
+  navigatesTo: string | null = null
+  readonly mouse = {
+    click: async (x: number, y: number) => {
+      this.clicks.push({ x, y })
+      this.#follow()
+    },
+  }
   readonly keyboard = {
     insertText: async (text: string) => void this.typed.push(text),
-    press: async (key: string) => void this.pressed.push(key),
+    press: async (key: string) => {
+      this.pressed.push(key)
+      if (key === 'Enter') this.#follow()
+    },
   }
 
   constructor(context: FakeContext) {
@@ -49,7 +59,7 @@ export class FakePage extends EventEmitter {
   async goto(url: string) {
     let current = url
     for (let hop = 0; hop < 10; hop++) {
-      if ((await this.context.cdp.pause(current)) === 'abort') throw new Error(`page.goto: net::ERR_ABORTED at ${current}`)
+      if ((await this.context.request(this, current)) === 'abort') throw new Error(`page.goto: net::ERR_ABORTED at ${current}`)
       this.requested.push(current)
       if (!LOOPBACK.has(new URL(current).hostname)) return this.#land(current, 200, '')
       const res = await fetch(current, { redirect: 'manual' })
@@ -64,6 +74,12 @@ export class FakePage extends EventEmitter {
     throw new Error('page.goto: net::ERR_TOO_MANY_REDIRECTS')
   }
 
+  /** Has the page load `url` in an iframe, as its own frame's document. */
+  async loadFrame(url: string) {
+    if ((await this.context.cdp.pause(url, 'child')) === 'abort') return
+    this.requested.push(url)
+  }
+
   async screenshot(options: { fullPage?: boolean }) {
     this.screenshots.push({ fullPage: options.fullPage })
     return PNG
@@ -76,6 +92,10 @@ export class FakePage extends EventEmitter {
 
   async close() {
     this.#closed = true
+  }
+
+  #follow() {
+    if (this.navigatesTo) void this.goto(this.navigatesTo).catch(() => undefined)
   }
 
   #land(url: string, status: number, title: string) {
@@ -104,8 +124,8 @@ export class FakeCdp extends EventEmitter {
     return {}
   }
 
-  /** What the Fetch domain's client made of a main-frame request: let through, or aborted. */
-  pause(url: string): Promise<'continue' | 'abort'> {
+  /** What the Fetch domain's client made of a document request in `frameId`: let through, or aborted. */
+  pause(url: string, frameId = 'main'): Promise<'continue' | 'abort'> {
     if (!this.#intercepting) return Promise.resolve('continue')
     const requestId = `request-${++this.#requests}`
     return new Promise((resolve) => {
@@ -113,15 +133,18 @@ export class FakeCdp extends EventEmitter {
         this.#paused.delete(requestId)
         resolve(decision)
       })
-      this.emit('Fetch.requestPaused', { requestId, frameId: 'main', resourceType: 'Document', request: { url, method: 'GET' } })
+      this.emit('Fetch.requestPaused', { requestId, frameId, resourceType: 'Document', request: { url, method: 'GET' } })
     })
   }
 }
+
+type FakeRoute = { request(): { url(): string; frame(): { page(): FakePage } } ; fallback(): Promise<void>; abort(): Promise<void> }
 
 export class FakeContext extends EventEmitter {
   readonly options: unknown
   readonly pages: FakePage[] = []
   readonly cdp = new FakeCdp()
+  readonly #routes: Array<(route: FakeRoute) => unknown> = []
   closed = false
 
   constructor(options: unknown) {
@@ -138,6 +161,45 @@ export class FakeContext extends EventEmitter {
 
   async newCDPSession() {
     return this.cdp
+  }
+
+  async route(_pattern: string, handler: (route: FakeRoute) => unknown) {
+    this.#routes.push(handler)
+  }
+
+  /**
+   * Opens a popup at `url`, as `window.open` or a `target=_blank` link does. Its first request goes through the
+   * context's routes before it leaves, and as in Chrome, it has no frame to read yet.
+   */
+  async popup(url: string) {
+    const popup = await this.newPage()
+    if ((await this.#routed(url, null)) === 'continue') popup.requested.push(url)
+    return popup
+  }
+
+  /** What a page's request to `url` meets: the context's routes, then the page's Fetch domain. */
+  async request(page: FakePage, url: string): Promise<'continue' | 'abort'> {
+    if ((await this.#routed(url, page)) === 'abort') return 'abort'
+    return this.cdp.pause(url)
+  }
+
+  async #routed(url: string, page: FakePage | null): Promise<'continue' | 'abort'> {
+    for (const handler of this.#routes) {
+      let decision: 'continue' | 'abort' = 'continue'
+      await handler({
+        request: () => ({
+          url: () => url,
+          frame: () => {
+            if (!page) throw new Error('Frame for this navigation request is not available, because the request was issued before the frame is created.')
+            return { page: () => page }
+          },
+        }),
+        fallback: async () => void (decision = 'continue'),
+        abort: async () => void (decision = 'abort'),
+      })
+      if (decision === 'abort') return 'abort'
+    }
+    return 'continue'
   }
 
   async close() {
