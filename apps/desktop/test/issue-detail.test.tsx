@@ -344,3 +344,26 @@ test('with no worktree on screen there is nothing to link to', async () => {
   expect(within(pane).getByRole('button', { name: 'Start a worktree' })).toBeTruthy()
   expect(within(pane).queryByRole('button', { name: 'Link to this worktree' })).toBeNull()
 })
+
+test('an issue opened in a project that maps no Linear, as from a pull request, still shows, with nothing to start or link', async () => {
+  mount({ '/v1/projects/p1/sources': [], '/v1/worktrees/w1/links': [] }, KEY, { id: 'w1', name: 'Feature' })
+
+  const pane = await screen.findByRole('article')
+  expect(within(pane).getByText('Fix login')).toBeTruthy()
+  expect(within(pane).queryByRole('button', { name: 'Start a worktree' })).toBeNull()
+  expect(within(pane).queryByRole('button', { name: 'Link to this worktree' })).toBeNull()
+  expect(screen.queryByText('No issues linked yet')).toBeNull()
+})
+
+test('an issue from a workspace the project doesn’t map shows with nothing to start or link', async () => {
+  const other = { ...KEY, connectionId: 'c2' }
+  mount({
+    '/v1/sources/connections': [acme, { ...acme, id: 'c2', label: 'Linear · Globex' }],
+    '/v1/sources/linear/items/ENG-42?connection=c2': { ...detail(), connectionId: 'c2' },
+    '/v1/worktrees/w1/links': [],
+  }, other, { id: 'w1', name: 'Feature' })
+
+  const pane = await screen.findByRole('article')
+  expect(within(pane).queryByRole('button', { name: 'Start a worktree' })).toBeNull()
+  expect(within(pane).queryByRole('button', { name: 'Link to this worktree' })).toBeNull()
+})
