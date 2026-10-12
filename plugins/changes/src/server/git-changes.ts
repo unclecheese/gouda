@@ -35,7 +35,7 @@ const SHA = /^[0-9a-f]{7,64}$/i
 const ZDIFF3 = ['-c', 'merge.conflictStyle=zdiff3']
 
 /** The operations whose stopped commit Skip can drop. */
-const SKIPPABLE: ReadonlySet<GitOperation> = new Set(['rebase', 'cherry-pick'])
+const SKIPPABLE: ReadonlySet<GitOperation> = new Set(['rebase', 'cherry-pick', 'revert'])
 
 /** The refs history names: local branches, every remote's branches and tags. */
 const DECORATED = ['--decorate=full', '--decorate-refs=refs/heads', '--decorate-refs=refs/remotes', '--decorate-refs=refs/tags']
@@ -539,8 +539,8 @@ export class GitChanges {
   }
 
   /**
-   * Carries on with the operation in progress once nothing is conflicted. A rebase or cherry-pick may stop again at a
-   * later commit's conflict, or refuse a commit the resolution left empty, which Skip moves past.
+   * Carries on with the operation in progress once nothing is conflicted. A rebase, cherry-pick or revert may stop again
+   * at a later commit's conflict, or refuse a commit the resolution left empty, which Skip moves past.
    */
   async continue(root: string): Promise<void> {
     const operation = await this.operation(root)
@@ -553,7 +553,7 @@ export class GitChanges {
     throw new GitFailure('git_failed', result.stderr.trim() || result.stdout.trim() || `git ${operation} --continue failed.`)
   }
 
-  /** Drops the commit the rebase or cherry-pick in progress stopped at, and carries on with the rest. */
+  /** Drops the commit the rebase, cherry-pick or revert in progress stopped at, and carries on with the rest. */
   async skip(root: string): Promise<void> {
     const operation = await this.operation(root)
     if (!operation || !SKIPPABLE.has(operation)) throw new GitFailure('no_operation')
