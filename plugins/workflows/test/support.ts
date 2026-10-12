@@ -101,6 +101,8 @@ export type BootOptions = {
   sections?: ContextSection[]
   /** The fake agent's environment, such as FAKE_AGENT_USAGE. */
   agentEnv?: Record<string, string>
+  /** How long the fake agent's sessions sit idle before their Claude stops. */
+  idleMs?: number
   /** More of the workflows plugin's options. `agents` stands in for the agents plugin when `agents` above is off. */
   options?: Omit<WorkflowsPluginOptions, 'home'>
   /** Registers more kinds, and returns plugins to boot before the workflows plugin, given the agents plugin when `agents` is on. */
@@ -124,7 +126,7 @@ export async function boot(options: BootOptions = {}) {
   let svc: TestService
   let agentState: string | undefined
   if (options.agents) {
-    const booted = await bootWithAgents({ dataDir: options.dataDir, sections: options.sections, agentEnv: options.agentEnv, keepAwake: options.keepAwake, plugins: (agents) => make(agents) })
+    const booted = await bootWithAgents({ dataDir: options.dataDir, sections: options.sections, agentEnv: options.agentEnv, idleMs: options.idleMs, keepAwake: options.keepAwake, plugins: (agents) => make(agents) })
     svc = booted.svc
     agentState = booted.agentState
   } else {
