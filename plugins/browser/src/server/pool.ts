@@ -176,9 +176,7 @@ export class BrowserPool {
     this.#closed = true
     await Promise.allSettled([...this.#creating.values()].map((creating) => creating.entry))
     await Promise.allSettled([...this.#entries.values()].map((entry) => this.#close(entry)))
-    const browser = this.#browser
-    this.#browser = null
-    await browser?.then((b) => b.close()).catch(() => undefined)
+    await this.#quit()
   }
 
   #origins(sessionId: string, worktreeId: string): string[] {
