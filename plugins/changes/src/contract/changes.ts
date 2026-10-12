@@ -165,3 +165,6 @@ export type Conflicts = {
 
 /** Resolves a conflicted file whole with one side's copy, deleting it when that side has none. */
 export type TakeRequest = { path: string; side: keyof ConflictSides; force?: boolean }
+
+/** Writes a conflicted file back with its conflict markers, both sides as git first wrote them. */
+export type RestartRequest = { path: string; force?: boolean }

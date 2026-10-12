@@ -5,7 +5,7 @@ import { badRequest, conflict, HttpError } from '@gouda/server/http.ts'
 import { pushWorktree } from '@gouda/server/push.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
-import type { CommitLog, CommitMessage, LinesRequest, StashApplied, Switched, TakeRequest } from '../contract/changes.ts'
+import type { CommitLog, CommitMessage, LinesRequest, RestartRequest, StashApplied, Switched, TakeRequest } from '../contract/changes.ts'
 import { branchesOf, branchInUse, switchRequest } from './branches.ts'
 import { cleanCommitMessage, COMMIT_MESSAGE_SYSTEM, commitFiles, commitPrompt, commitScope, readable, splitByBudget } from './commit-message.ts'
 import { failing } from './failures.ts'
@@ -184,10 +184,10 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
       })
       app.post('/v1/worktrees/:id/changes/conflicts/restart', async (c) => {
         const worktree = operable(ctx, c.req.param('id'))
-        const body = ((await c.req.json().catch(() => null)) ?? {}) as { path?: unknown; force?: unknown }
+        const request = restartRequest(await c.req.json().catch(() => null))
         return locks.hold(worktree.id, async () => {
-          refuseBusy(worktree, busy, body.force === true)
-          await failing(git.restart(worktree.path, String(body.path ?? '')))
+          refuseBusy(worktree, busy, request.force === true)
+          await failing(git.restart(worktree.path, request.path))
           return c.json({ status: await changed(worktree) })
         })
       })
@@ -304,6 +304,11 @@ function takeRequest(body: unknown): TakeRequest {
   const { path, side, force } = (body ?? {}) as Record<string, unknown>
   if (side !== 'ours' && side !== 'theirs') throw badRequest('bad_side', 'Keep ours or theirs.')
   return { path: String(path ?? ''), side, force: force === true }
+}
+
+function restartRequest(body: unknown): RestartRequest {
+  const { path, force } = (body ?? {}) as Record<string, unknown>
+  return { path: String(path ?? ''), force: force === true }
 }
 
 /** The body of a lines request, refusing an action on the wrong side or rows that aren't a list of numbers. */
