@@ -115,6 +115,20 @@ test('Push to… refuses a remote the repo doesn’t have, and changes nothing',
   expect(git(repo, 'config', '--get-regexp', '^branch\\.main\\.')).not.toMatch(/pushremote/)
 })
 
+test('Push to… a remote that refuses the push leaves the branch’s push remote as it was', async () => {
+  const { repo, upstream, worktree } = await setup()
+  const other = await otherClone(upstream)
+  await commit(other, 'theirs.txt')
+  git(other, 'push', '-q', 'origin', 'main')
+  await commit(repo, 'mine.txt')
+
+  const res = await post(worktree.id, 'push', { remote: 'upstream' })
+
+  expect([res.status, res.body.error]).toEqual([409, 'push_rejected'])
+  expect(git(repo, 'config', '--get-regexp', '^branch\\.main\\.')).not.toMatch(/pushremote/)
+  expect(await status(worktree.id)).toMatchObject({ remote: 'origin' })
+})
+
 test('pull fast-forwards from the push remote, and a branch it has no copy of names it', async () => {
   const { repo, fork, worktree } = await setup((repo) => git(repo, 'config', 'remote.pushDefault', 'fork'))
 

@@ -203,7 +203,7 @@ export class Git {
    * Pushes the current branch to the branch of the same name on its push remote, with the user's own credentials,
    * and makes that its upstream. Whatever the branch tracked before, such as the base it was cut from, is left alone.
    * `force` replaces the remote's copy only while it's still what the last fetch saw of it. `remote` pushes there
-   * instead, and keeps it as the branch's push remote from then on; it has to be one of the repo's remotes.
+   * instead, and once that push succeeds keeps it as the branch's push remote; it has to be one of the repo's remotes.
    */
   async push(cwd: string, options: { force?: boolean; remote?: string } = {}): Promise<void> {
     const branch = await this.currentBranch(cwd)
@@ -211,12 +211,14 @@ export class Git {
     const current = await this.pushRemote(cwd, branch)
     const remote = options.remote ?? current
     if (!(await this.remoteUrl(cwd, remote))) throw new PushError('no_remote', remote)
-    if (remote !== current) await this.run(cwd, ['config', `branch.${branch}.pushRemote`, remote])
     const seen = options.force ? ((await this.tryRun(cwd, ['rev-parse', '--verify', '--quiet', `refs/remotes/${remote}/${branch}`])) ?? '') : null
     const lease = seen == null ? [] : [`--force-with-lease=refs/heads/${branch}:${seen}`]
     const args = [...NO_EXT_TRANSPORT, 'push', '--set-upstream', ...lease, remote, `HEAD:refs/heads/${branch}`]
     const result = await exec('git', args, { cwd, env: this.#env, timeoutMs: 120_000 })
-    if (result.code === 0) return
+    if (result.code === 0) {
+      if (remote !== current) await this.setPushRemote(cwd, branch, remote)
+      return
+    }
     const reason = pushFailure(result.stderr)
     if (!reason) throw new GitError(args, result.stderr)
     throw new PushError(reason, remote, result.stderr, reason === 'rejected' && (await this.#rewritten(cwd, branch, remote)))
