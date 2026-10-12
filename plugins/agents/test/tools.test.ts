@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import { z } from 'zod'
-import type { Project } from '@gouda/protocol/domain.ts'
+import type { Project, Session } from '@gouda/protocol/domain.ts'
 import type { TestService } from '@gouda/server/testkit'
 import { createWorktree } from '@gouda/server/test/helpers.ts'
 import { agentsPlugin } from '../src/server/plugin.ts'
@@ -147,10 +147,12 @@ test('bad input returns the validation message, and a failing tool says what wen
   expect(await callTool(svc, session.id, 'broken')).toMatchObject({ status: 'failed', title: 'Break things', output: 'That went wrong.' })
 })
 
-for (const mode of ['default', 'auto'] as const) {
+for (const mode of ['default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions', 'auto']) {
   test(`in Claude’s ${mode} permission mode, each call to a tool that asks shows Gouda’s one card, and runs only once allowed`, async () => {
-    const { svc, worktree } = await boot(mode === 'auto' ? { agentEnv: { FAKE_AGENT_PERMISSIONS: 'auto' } } : {})
+    const { svc, worktree } = await boot()
     const session = await newSession(svc, worktree)
+    await waitFor(async () => ((await svc.get('/v1/sessions')).body as Session[]).find((s) => s.id === session.id)?.modes)
+    expect((await svc.put(`/v1/sessions/${session.id}/mode`, { mode })).status).toBe(200)
 
     const declined = await callAskedTool(svc, session.id, 'post', { text: 'hello' }, 'reject')
     expect(declined.request).toMatchObject({ kind: 'permission', title: 'Post hello', body: 'Text: hello', options: ONCE_ONLY })

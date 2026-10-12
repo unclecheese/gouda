@@ -90,6 +90,25 @@ export type Usage = { inputTokens: number; cacheReadTokens: number; outputTokens
 /** A cost to the millionth of a dollar, so that adding up what turns spent doesn't drift into float noise. */
 export const roundCost = (usd: number): number => Math.round(usd * 1e6) / 1e6
 
+/** A permission mode Claude offers a session, such as Default or Plan. */
+export type PermissionMode = { id: string; name: string; description?: string }
+
+/** The permission modes Claude's adapter knows, as Gouda names them. A session offers the ones its model allows. */
+export const PERMISSION_MODES: PermissionMode[] = [
+  { id: 'default', name: 'Default' },
+  { id: 'acceptEdits', name: 'Accept edits' },
+  { id: 'plan', name: 'Plan' },
+  { id: 'dontAsk', name: 'Don’t ask' },
+  { id: 'bypassPermissions', name: 'Bypass permissions' },
+  { id: 'auto', name: 'Auto' },
+]
+
+/** The mode in which Claude runs every tool without asking. */
+export const BYPASS_PERMISSIONS = 'bypassPermissions'
+
+/** What Gouda calls a mode, or what Claude does for one Gouda doesn't know. */
+export const permissionModeName = (mode: PermissionMode): string => PERMISSION_MODES.find((m) => m.id === mode.id)?.name ?? mode.name
+
 export type Session = {
   id: string
   worktreeId: string
@@ -106,6 +125,10 @@ export type Session = {
   usage?: Usage
   /** How many tokens Claude's context holds, of how many it can, as Claude last reported. */
   contextWindow?: { used: number; size: number }
+  /** The permission mode Claude runs the session in, as last chosen or reported. */
+  mode?: string
+  /** The permission modes Claude offers the session, once it has reported them. */
+  modes?: PermissionMode[]
 }
 
 /** A session a person started, rather than one a workflow step did. */
@@ -180,4 +203,6 @@ export type Settings = {
   keepAwake: boolean | null
   /** A Chromium browser for Claude's browser, tried when neither Chrome nor Chromium is installed. */
   browserPath: string | null
+  /** The permission mode a new session starts in. Null means the default, Default. */
+  claudePermissionMode: string | null
 }

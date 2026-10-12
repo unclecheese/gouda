@@ -151,6 +151,42 @@ test('escape interrupts only while running, and sending is blocked mid-turn', ()
   expect(onInterrupt).toHaveBeenCalled()
 })
 
+const MODES = [
+  { id: 'default', name: 'Default', description: 'Standard behavior, prompts for dangerous operations' },
+  { id: 'acceptEdits', name: 'Accept Edits' },
+  { id: 'plan', name: 'Plan Mode' },
+  { id: 'bypassPermissions', name: 'Bypass Permissions' },
+]
+
+test('the permission picker lists the session’s modes, shows the current one and changes it', () => {
+  const onMode = vi.fn()
+  render(() => <Composer placeholder="x" running={false} mode="acceptEdits" modes={MODES} onMode={onMode} onSend={vi.fn()} onInterrupt={() => {}} />)
+  const picker = screen.getByLabelText('Permission mode') as HTMLSelectElement
+  expect([...picker.options].map((o) => o.textContent)).toEqual(['Default', 'Accept edits', 'Plan', 'Bypass permissions (dangerous)'])
+  expect(picker.value).toBe('acceptEdits')
+  expect(screen.queryByRole('alert')).toBeNull()
+
+  fireEvent.change(picker, { target: { value: 'plan' } })
+  expect(onMode).toHaveBeenCalledWith('plan')
+})
+
+test('bypassing permissions warns in one line', () => {
+  render(() => <Composer placeholder="x" running={false} mode="bypassPermissions" modes={MODES} onMode={vi.fn()} onSend={vi.fn()} onInterrupt={() => {}} />)
+  expect(screen.getByRole('alert').textContent).toMatch(/^Bypass permissions: Claude runs commands and edits files without asking\.$/)
+  expect(screen.getByLabelText('Permission mode').hasAttribute('data-danger')).toBe(true)
+})
+
+test('a session whose mode can’t change shows it read-only, and one with no modes yet shows no picker', () => {
+  render(() => <Composer placeholder="x" running={false} mode="default" modes={MODES} onSend={vi.fn()} onInterrupt={() => {}} />)
+  const picker = screen.getByLabelText('Permission mode') as HTMLSelectElement
+  expect(picker.disabled).toBe(true)
+  expect(picker.value).toBe('default')
+  cleanup()
+
+  render(() => <Composer placeholder="x" running={false} onSend={vi.fn()} onInterrupt={() => {}} />)
+  expect(screen.queryByLabelText('Permission mode')).toBeNull()
+})
+
 const session = (id: string, state: Session['state']): Session => ({
   id, worktreeId: 'w', title: id, harness: 'claude', acpSessionId: null, state, order: 0, createdAt: 0, closedAt: null,
 })

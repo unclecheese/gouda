@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { Session, SessionOrigin, SessionState, Usage } from '@gouda/protocol/domain.ts'
+import type { PermissionMode, Session, SessionOrigin, SessionState, Usage } from '@gouda/protocol/domain.ts'
 import { openDatabase, type Database, type Row } from '@gouda/server/db.ts'
 import type { AgentCommand, AgentEvent, AgentEventRecord } from '../contract/events.ts'
 import type { PlanLimit } from '../contract/limits.ts'
@@ -38,10 +38,15 @@ const MIGRATIONS = [
   `ALTER TABLE sessions ADD COLUMN context_used INTEGER;
   ALTER TABLE sessions ADD COLUMN context_size INTEGER;`,
   `CREATE TABLE images (id TEXT NOT NULL, worktree_id TEXT NOT NULL, mime_type TEXT NOT NULL, PRIMARY KEY (id, worktree_id));`,
+  `ALTER TABLE sessions ADD COLUMN mode TEXT;
+  ALTER TABLE sessions ADD COLUMN modes TEXT;`,
 ]
 
-/** How a session starts: fresh, picked up from a Claude Code session started elsewhere, or for a workflow step. */
-export type NewSession = { acpSessionId?: string; title?: string; origin?: SessionOrigin }
+/**
+ * How a session starts: fresh, picked up from a Claude Code session started elsewhere, or for a workflow step.
+ * `mode` is the permission mode to run it in.
+ */
+export type NewSession = { acpSessionId?: string; title?: string; origin?: SessionOrigin; mode?: string }
 
 const toSession = (row: Row): Session => ({
   id: row.id as string,
@@ -61,6 +66,8 @@ const toSession = (row: Row): Session => ({
     },
   } : {}),
   ...(row.context_size ? { contextWindow: { used: row.context_used as number, size: row.context_size as number } } : {}),
+  ...(row.mode ? { mode: row.mode as string } : {}),
+  ...(row.modes ? { modes: JSON.parse(row.modes as string) as PermissionMode[] } : {}),
 })
 
 export class SessionStore {
@@ -123,9 +130,9 @@ export class SessionStore {
     const count = this.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sessions WHERE worktree_id = ?', worktreeId)?.n ?? 0
     const order = this.db.get<{ n: number }>('SELECT COALESCE(MAX(sort), -1) + 1 AS n FROM sessions WHERE worktree_id = ?', worktreeId)?.n ?? 0
     this.db.run(
-      'INSERT INTO sessions (id, worktree_id, title, harness, acp_session_id, state, sort, created_at, closed_at, title_locked, origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)',
+      'INSERT INTO sessions (id, worktree_id, title, harness, acp_session_id, state, sort, created_at, closed_at, title_locked, origin, mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)',
       id, worktreeId, from.title ?? `session ${count + 1}`, 'claude', from.acpSessionId ?? null, 'idle', order, Date.now(),
-      from.origin ? 1 : 0, from.origin ? JSON.stringify(from.origin) : null,
+      from.origin ? 1 : 0, from.origin ? JSON.stringify(from.origin) : null, from.mode ?? null,
     )
     return this.get(id)!
   }
@@ -149,6 +156,13 @@ export class SessionStore {
         cost_usd = ROUND(cost_usd + ?, 6), turns = turns + ? WHERE id = ?`,
       usage.inputTokens ?? 0, usage.cacheReadTokens ?? 0, usage.outputTokens ?? 0, usage.costUsd ?? 0, usage.turns ?? 0, id,
     )
+  }
+
+  /** The permission mode the session runs in, and the ones Claude offers it when they're known. */
+  setMode(id: string, mode: string, available?: PermissionMode[]): Session {
+    if (available) this.db.run('UPDATE sessions SET mode = ?, modes = ? WHERE id = ?', mode, JSON.stringify(available), id)
+    else this.db.run('UPDATE sessions SET mode = ? WHERE id = ?', mode, id)
+    return this.get(id)!
   }
 
   setContextWindow(id: string, used: number, size: number): void {

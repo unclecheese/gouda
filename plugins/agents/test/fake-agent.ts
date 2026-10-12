@@ -14,6 +14,8 @@
 //                    The commands announcement goes out after the output has closed, as it can for a session that
 //                    crashes straight after starting, and must not change how the process exits
 //   history          says how many prompts this session has seen (survives a restart via FAKE_AGENT_STATE)
+//   mode             says which permission mode the session is in
+//   switch <mode>    moves the session to another permission mode itself, the way Claude leaves plan mode
 //   json <value>     ends its reply with <value> in a fenced json block
 //   nojson           replies without a json block, and still has none when told to carry on
 //   slowjson <value> replies without a json block, then gives <value> in one when told to carry on
@@ -23,10 +25,15 @@
 //                    client over HTTP with the token it was given, naming the call's id as Claude Code does, and
 //                    reports the call as a tool row the way Claude's adapter does, with the result's text and images as its content. A tool the session's
 //                    `allowedTools` leaves out asks permission first, and "Always Allow" lets it through unasked for
-//                    the rest of the session
+//                    the rest of the session. In the `bypassPermissions` and `auto` modes every tool runs unasked, and in
+//                    `dontAsk` one left out is declined unasked
 //
-// FAKE_AGENT_PERMISSIONS stands in for the permission mode in the user's Claude settings: `auto` runs every tool
-// unasked, and `ask` asks before every one of Gouda's tools, `allowedTools` or not.
+// Each session offers the permission modes Claude's adapter does, and starts in FAKE_AGENT_MODE, standing in for
+// the user's Claude settings, or `default`. A loaded session starts in it again, as it does in a new Claude process.
+// FAKE_AGENT_NO_AUTO leaves out `auto`, as a model without it does. Each `session/set_mode` is appended to
+// modes.jsonl in FAKE_AGENT_STATE.
+//
+// FAKE_AGENT_PERMISSIONS=ask asks before every one of Gouda's tools, `allowedTools` or not, whatever the mode.
 //
 // Only the first line of an echo or json argument counts, so material sent after the prompt doesn't come back.
 // A prompt starting "Your turn ended" is a caller telling Claude to carry on.
@@ -57,6 +64,18 @@ const recordStart = (method: 'new' | 'load', params: acp.NewSessionRequest | acp
   stateDir && appendFileSync(join(stateDir, 'starts.jsonl'), `${JSON.stringify({ method, meta: params._meta ?? null, mcpServers: params.mcpServers })}\n`)
 const recordPrompt = (sessionId: string, text: string) =>
   stateDir && appendFileSync(join(stateDir, 'prompts.jsonl'), `${JSON.stringify({ sessionId, text })}\n`)
+const recordMode = (sessionId: string, modeId: string) =>
+  stateDir && appendFileSync(join(stateDir, 'modes.jsonl'), `${JSON.stringify({ sessionId, modeId })}\n`)
+
+const MODES: acp.SessionMode[] = [
+  ...(process.env.FAKE_AGENT_NO_AUTO === '1' ? [] : [{ id: 'auto', name: 'Auto', description: 'Use a model classifier to approve/deny permission prompts' }]),
+  { id: 'default', name: 'Default', description: 'Standard behavior, prompts for dangerous operations' },
+  { id: 'acceptEdits', name: 'Accept Edits', description: 'Auto-accept file edit operations' },
+  { id: 'plan', name: 'Plan Mode', description: 'Planning mode, no actual tool execution' },
+  { id: 'dontAsk', name: "Don't Ask", description: "Don't prompt for permissions, deny if not pre-approved" },
+  { id: 'bypassPermissions', name: 'Bypass Permissions', description: 'Bypass all permission checks' },
+]
+const startMode = process.env.FAKE_AGENT_MODE ?? 'default'
 
 type TurnSpend = { input: number; output: number; cachedRead?: number; cachedWrite?: number; cost: number }
 const spend: TurnSpend | null = process.env.FAKE_AGENT_USAGE ? JSON.parse(process.env.FAKE_AGENT_USAGE) : null
@@ -77,6 +96,8 @@ class FakeAgent implements acp.Agent {
   readonly #allowed = new Map<string, string[]>()
   /** Each session's running cost in this process. */
   readonly #costs = new Map<string, number>()
+  /** Each session's permission mode. */
+  readonly #modes = new Map<string, string>()
 
   constructor(conn: acp.AgentSideConnection) {
     this.#conn = conn
@@ -99,7 +120,7 @@ class FakeAgent implements acp.Agent {
     save(this.#sessions)
     await this.#say(sessionId, `cwd=${params.cwd}`, 'boot')
     this.#announceCommands(sessionId)
-    return { sessionId }
+    return { sessionId, modes: this.#startModes(sessionId) }
   }
 
   async loadSession(params: acp.LoadSessionRequest): Promise<acp.LoadSessionResponse> {
@@ -115,12 +136,25 @@ class FakeAgent implements acp.Agent {
       await update({ sessionUpdate: 'agent_message_chunk', messageId: 'a1', content: { type: 'text', text: 'it was CSS.' } })
       await update({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Read header.css', kind: 'read', status: 'completed' })
       this.#sessions[sessionId] ??= 1
-      return {}
+      return { modes: this.#startModes(sessionId) }
     }
     if (!(sessionId in this.#sessions)) throw acp.RequestError.resourceNotFound(sessionId)
     const carried = loadCosts()[sessionId]
     if (carried != null) this.#costs.set(sessionId, carried)
+    return { modes: this.#startModes(sessionId) }
+  }
+
+  async setSessionMode(params: acp.SetSessionModeRequest): Promise<acp.SetSessionModeResponse> {
+    if (!MODES.some((mode) => mode.id === params.modeId)) throw acp.RequestError.invalidParams(params.modeId)
+    this.#modes.set(params.sessionId, params.modeId)
+    recordMode(params.sessionId, params.modeId)
     return {}
+  }
+
+  #startModes(sessionId: string): acp.SessionModeState {
+    const currentModeId = MODES.some((mode) => mode.id === startMode) ? startMode : 'default'
+    this.#modes.set(sessionId, currentModeId)
+    return { currentModeId, availableModes: MODES }
   }
 
   async cancel(params: acp.CancelNotification): Promise<void> {
@@ -304,6 +338,13 @@ class FakeAgent implements acp.Agent {
         case 'history':
           await this.#say(sessionId, `seen ${this.#sessions[sessionId]}`, 'm4')
           break
+        case 'mode':
+          await this.#say(sessionId, `mode ${this.#modes.get(sessionId)}`, 'm6')
+          break
+        case 'switch':
+          this.#modes.set(sessionId, value)
+          await this.#update(sessionId, { sessionUpdate: 'current_mode_update', currentModeId: value })
+          break
         default:
           await this.#say(sessionId, `unknown: ${text}`, 'm0')
       }
@@ -319,8 +360,9 @@ class FakeAgent implements acp.Agent {
   }
 
   #mayCall(sessionId: string, name: string): boolean {
-    if (permissions === 'auto') return true
     if (permissions === 'ask') return false
+    const mode = this.#modes.get(sessionId)
+    if (mode === 'bypassPermissions' || mode === 'auto') return true
     return (this.#allowed.get(sessionId) ?? []).some((rule) => (rule.endsWith('*') ? name.startsWith(rule.slice(0, -1)) : name === rule))
   }
 
@@ -337,6 +379,7 @@ class FakeAgent implements acp.Agent {
     const server = this.#mcpServers.get(sessionId)?.find((s) => s.name === 'gouda')
     if (!server || !('url' in server) || !('headers' in server)) return report('failed', 'No gouda MCP server.')
     if (!this.#mayCall(sessionId, name)) {
+      if (this.#modes.get(sessionId) === 'dontAsk') return report('failed', 'Not allowed in this permission mode.')
       const res = await this.#conn.requestPermission({
         sessionId,
         toolCall: { toolCallId, title: name, kind: 'other', rawInput: args },

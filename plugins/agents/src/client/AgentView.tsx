@@ -71,6 +71,10 @@ export function AgentView(props: {
     if (session) answerRequest(props.api, session.id, requestId, resolution).catch(props.onError)
   }
 
+  const setMode = (id: string, mode: string) => {
+    props.api.put(`/v1/sessions/${id}/mode`, { mode }).catch(props.onError)
+  }
+
   const rename = (id: string, title: string) => {
     props.api.patch(`/v1/sessions/${id}`, { title }).catch(props.onError)
   }
@@ -115,6 +119,9 @@ export function AgentView(props: {
               commands={commands()[session.id]}
               draft={props.drafts.get(session.id)}
               onDraft={(text) => props.drafts.set(session.id, text)}
+              mode={session.mode}
+              modes={session.modes}
+              onMode={session.origin ? undefined : (mode) => setMode(session.id, mode)}
               disabled={session.closedAt != null}
               onSend={send}
               onInterrupt={interrupt}
