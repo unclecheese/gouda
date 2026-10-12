@@ -10,7 +10,7 @@ import { closeAfter, closeServerAfter, serve } from '@gouda/plugin-terminal/test
 import { createWorktree, waitFor } from '@gouda/server/test/helpers.ts'
 import type { TestService } from '@gouda/server/testkit'
 import { browserPlugin } from '../src/server/plugin.ts'
-import { MAX_BROWSER_SESSIONS, NO_BROWSER, NOTHING_OPEN } from '../src/server/pool.ts'
+import { BrowserPool, MAX_BROWSER_SESSIONS, NO_BROWSER, NOTHING_OPEN } from '../src/server/pool.ts'
 import { fakeLaunch, PNG } from './fake-browser.ts'
 
 async function boot(options: { command?: string; installed?: string[]; idleMs?: number } = {}) {
@@ -263,6 +263,24 @@ test('archiving a worktree closes the browsers of its sessions only', async () =
 
   await waitFor(async () => archived.closed)
   expect(kept.closed).toBe(false)
+})
+
+test('releasing a worktree closes a browser still being made for one of its sessions', async () => {
+  const fake = fakeLaunch()
+  const pool = new BrowserPool({ launch: fake.launch, browserPath: () => null, devOrigin: () => null })
+  let release!: () => void
+  const caller = { sessionId: 's1', worktreeId: 'w1' }
+  await pool.console({ sessionId: 's0', worktreeId: 'w0' }, false)
+  fake.browsers[0]!.hold = new Promise((resolve) => (release = resolve))
+  const making = pool.console(caller, false).catch((error: Error) => error)
+
+  const released = pool.releaseWorktree('w1')
+  release()
+  await released
+  await making
+
+  expect(fake.contexts().map((c) => c.closed)).toEqual([false, true])
+  await pool.close()
 })
 
 test('a browser left idle closes, and so does the browser once no session has one', async () => {

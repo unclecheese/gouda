@@ -71,7 +71,8 @@ type Grant = { worktreeId: string; origins: Set<string> }
 export class BrowserPool {
   readonly #deps: BrowserPoolDeps
   readonly #entries = new Map<string, Entry>()
-  readonly #creating = new Map<string, Promise<Entry>>()
+  /** The contexts still being made, by session, with the worktree each is for. */
+  readonly #creating = new Map<string, { worktreeId: string; entry: Promise<Entry> }>()
   readonly #grants = new Map<string, Grant>()
   #browser: Promise<Browser> | null = null
   #closed = false
@@ -158,7 +159,7 @@ export class BrowserPool {
   /** Closes a session's context and forgets what it was allowed, as when the session closes. */
   async release(sessionId: string): Promise<void> {
     this.#grants.delete(sessionId)
-    await this.#creating.get(sessionId)?.catch(() => undefined)
+    await this.#creating.get(sessionId)?.entry.catch(() => undefined)
     const entry = this.#entries.get(sessionId)
     if (entry) await this.#close(entry)
   }
@@ -167,12 +168,13 @@ export class BrowserPool {
   async releaseWorktree(worktreeId: string): Promise<void> {
     const sessions = new Set([...this.#grants].filter(([, grant]) => grant.worktreeId === worktreeId).map(([id]) => id))
     for (const entry of this.#entries.values()) if (entry.worktreeId === worktreeId) sessions.add(entry.sessionId)
+    for (const [id, creating] of this.#creating) if (creating.worktreeId === worktreeId) sessions.add(id)
     await Promise.all([...sessions].map((id) => this.release(id)))
   }
 
   async close(): Promise<void> {
     this.#closed = true
-    await Promise.allSettled(this.#creating.values())
+    await Promise.allSettled([...this.#creating.values()].map((creating) => creating.entry))
     await Promise.allSettled([...this.#entries.values()].map((entry) => this.#close(entry)))
     const browser = this.#browser
     this.#browser = null
@@ -201,10 +203,10 @@ export class BrowserPool {
       return existing
     }
     if (existing) await this.#close(existing)
-    let creating = this.#creating.get(caller.sessionId)
+    let creating = this.#creating.get(caller.sessionId)?.entry
     if (!creating) {
       creating = this.#create(caller).finally(() => this.#creating.delete(caller.sessionId))
-      this.#creating.set(caller.sessionId, creating)
+      this.#creating.set(caller.sessionId, { worktreeId: caller.worktreeId, entry: creating })
     }
     return creating
   }

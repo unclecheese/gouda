@@ -218,7 +218,11 @@ export class FakeBrowser extends EventEmitter {
     this.options = options
   }
 
+  /** While set, a new context waits on it, as one still being created. */
+  hold: Promise<void> | null = null
+
   async newContext(options: unknown) {
+    await this.hold
     const context = new FakeContext(options)
     this.contexts.push(context)
     return context
