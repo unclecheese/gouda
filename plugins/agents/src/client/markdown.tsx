@@ -5,6 +5,37 @@ import { findFileRefs, isAbsolute, type FileRef } from './paths.ts'
 
 marked.setOptions({ gfm: true, breaks: false })
 
+/** Attributes that load a URL by themselves, which DOMPurify would otherwise keep. */
+const LOADING_ATTRS = ['background', 'poster', 'srcset', 'lowsrc', 'dynsrc']
+
+/** What only Markdown someone else wrote leaves out: anything that styles the page, takes input or plays. */
+const FOREIGN_TAGS = ['style', 'form', 'input', 'button', 'video', 'audio', 'source', 'picture', 'svg', 'math']
+
+/**
+ * Markdown as safe HTML, never loading anything by an attribute. `foreign` Markdown, someone else's, keeps its line
+ * breaks, can't style the page, and has its images made links to them, so nothing loads from it at all.
+ */
+export function safeMarkdown(text: string, options: { foreign?: boolean } = {}): string {
+  const html = marked.parse(text, { async: false, ...(options.foreign ? { breaks: true } : {}) }) as string
+  const safe = DOMPurify.sanitize(html, {
+    ALLOW_DATA_ATTR: false,
+    FORBID_ATTR: options.foreign ? ['style', ...LOADING_ATTRS] : LOADING_ATTRS,
+    ...(options.foreign ? { FORBID_TAGS: FOREIGN_TAGS } : {}),
+  })
+  if (!options.foreign) return safe
+  // A template's content is inert, so its images aren't fetched while they're swapped out.
+  const template = document.createElement('template')
+  template.innerHTML = safe
+  for (const image of template.content.querySelectorAll('img')) {
+    const src = image.getAttribute('src') ?? ''
+    const link = document.createElement('a')
+    link.textContent = image.getAttribute('alt')?.trim() || src
+    if (/^https?:/i.test(src)) link.setAttribute('href', src)
+    image.replaceWith(link)
+  }
+  return template.innerHTML
+}
+
 const mark = (link: HTMLAnchorElement, ref: Omit<FileRef, 'start' | 'end'>) => {
   link.className = 'file-link'
   link.setAttribute('href', '#')
@@ -71,7 +102,7 @@ export function linkFiles(html: string, resolve?: (relative: string) => string |
 /** Rendered markdown. With `files`, file paths in it become links, relative ones as `resolve` finds them (see `linkFiles`). */
 export function Markdown(props: { text: string; class?: string; files?: boolean; resolve?(relative: string): string | undefined }) {
   const html = createMemo(() => {
-    const safe = DOMPurify.sanitize(marked.parse(props.text, { async: false }) as string, { ALLOW_DATA_ATTR: false })
+    const safe = safeMarkdown(props.text)
     return props.files ? linkFiles(safe, props.resolve) : safe
   })
   return <div class={`g-markdown ${props.class ?? ''}`} innerHTML={html()} />

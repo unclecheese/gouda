@@ -154,7 +154,7 @@ test('Overview shows the description, the branch to copy, facts, links, relation
 test('the description is drawn safely: no script or handlers, images as links, and links open outside', async () => {
   const { open } = mount({
     [DETAIL]: detail({
-      description: 'Before <script>window.hacked = true</script><img src="x" onerror="window.hacked = true">\n\n![the screenshot](https://uploads.linear.app/shot.png)\n\n<a href="javascript:alert(1)">bad</a>',
+      description: 'Before <script>window.hacked = true</script><img src="x" onerror="window.hacked = true">\n\n![the screenshot](https://uploads.linear.app/shot.png)\n\n<a href="javascript:alert(1)">bad</a>\n\n<table><tr><td background="https://tracker.example/pixel.gif">cell</td></tr></table><video poster="https://tracker.example/poster.png"></video>',
     }),
   })
   const pane = await screen.findByRole('article')
@@ -162,6 +162,8 @@ test('the description is drawn safely: no script or handlers, images as links, a
   expect(pane.querySelector('script')).toBeNull()
   expect(pane.querySelector('img')).toBeNull()
   expect(pane.querySelector('[onerror]')).toBeNull()
+  expect(pane.querySelector('[background], [poster]')).toBeNull()
+  expect(pane.innerHTML).not.toContain('tracker.example')
   expect((window as { hacked?: boolean }).hacked).toBeUndefined()
 
   const shot = within(pane).getByText('the screenshot')
