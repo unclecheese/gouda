@@ -10,10 +10,21 @@ import { terminalPlugin } from '../src/server/plugin.ts'
 
 let svc: TestService
 const sockets: WebSocket[] = []
+const started: number[] = []
 afterEach(async () => {
   for (const ws of sockets.splice(0)) ws.terminate()
   await svc?.close()
+  for (const pid of started.splice(0)) if (alive(pid)) process.kill(pid, 'SIGKILL')
 })
+
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
 
 async function setup() {
   svc = await bootService({ killGraceMs: 200, plugins: [terminalPlugin({ shell: '/bin/sh' })] })
@@ -103,6 +114,38 @@ test('archiving a worktree kills its terminals', async () => {
   await waitFor(async () => term.exit() !== null)
   expect((await svc.get(`/v1/terminals?worktreeId=${created.id}`)).body).toEqual([])
   expect((await svc.post(`/v1/worktrees/${created.id}/terminals`, {})).status).toBe(409)
+})
+
+/** Starts a `nohup`ed sleep and a loop that ignores SIGHUP in the terminal, returning their pids. */
+async function startJobs(term: Awaited<ReturnType<typeof open>>): Promise<number[]> {
+  term.type('nohup sleep 1000 >/dev/null 2>&1 & echo nohup-$! -\r')
+  await waitFor(async () => /nohup-\d+ -/.test(term.output()), 10_000)
+  term.type(`sh -c "trap '' HUP; while :; do sleep 1; done" >/dev/null 2>&1 & echo trap-$! -\r`)
+  await waitFor(async () => /trap-\d+ -/.test(term.output()), 10_000)
+  const pids = [Number(/nohup-(\d+) -/.exec(term.output())![1]), Number(/trap-(\d+) -/.exec(term.output())![1])]
+  started.push(...pids)
+  expect(pids.every(alive)).toBe(true)
+  return pids
+}
+
+test('closing a terminal ends the jobs that outlive a hangup', async () => {
+  const { worktree } = await setup()
+  const terminal = (await svc.post(`/v1/worktrees/${worktree.id}/terminals`, {})).body as Terminal
+  const pids = await startJobs(await open(terminal.id))
+
+  expect((await svc.del(`/v1/terminals/${terminal.id}`)).status).toBe(204)
+  await waitFor(async () => !pids.some(alive), 5_000)
+})
+
+test('archiving a worktree ends the jobs its terminals left running', async () => {
+  const { worktree } = await setup()
+  const project = (await svc.get('/v1/projects')).body.find((p: Project) => p.id === worktree.projectId)
+  const created = await createWorktree(svc, project, { name: 'feature' })
+  const terminal = (await svc.post(`/v1/worktrees/${created.id}/terminals`, {})).body as Terminal
+  const pids = await startJobs(await open(terminal.id))
+
+  expect((await svc.post(`/v1/worktrees/${created.id}/archive`, { force: true })).status).toBe(200)
+  await waitFor(async () => !pids.some(alive), 5_000)
 })
 
 test('unknown terminals refuse a stream', async () => {

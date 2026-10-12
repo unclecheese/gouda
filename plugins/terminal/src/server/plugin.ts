@@ -62,11 +62,11 @@ export function terminalPlugin(options: TerminalPluginOptions = {}): TerminalPlu
       })
       ctx.onArchive(async (worktree) => {
         await devServers.stop(worktree.id)
-        terminals.closeWorktree(worktree.id)
+        await terminals.closeWorktree(worktree.id)
       })
       ctx.onDelete(async (worktree) => {
         await devServers.stop(worktree.id)
-        terminals.closeWorktree(worktree.id)
+        await terminals.closeWorktree(worktree.id)
         store.forgetWorktree(worktree.id)
       })
       // Closers run last first: the dev servers stop, then the terminals, then the store closes.
