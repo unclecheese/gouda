@@ -106,6 +106,8 @@ export function rollbarSource(options: RollbarSourceOptions = {}): SourceProvide
       const instances = Array.isArray(page?.instances) ? page.instances : []
       return { ...itemOf(conn.id, summary), detail: itemDetail(summary, raw, instances) }
     },
+    // A connection is one Rollbar project, mapped whole, so every item in it is in scope.
+    inScopes: () => true,
     detailTtlMs: DETAIL_TTL_MS,
     // One occurrence, which must be the error's own.
     async part(conn, item, id) {

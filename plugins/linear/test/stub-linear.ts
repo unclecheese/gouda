@@ -53,11 +53,16 @@ const NO_DETAIL: StubDetailFields = {
 
 const PRIORITY_LABELS = ['No priority', 'Urgent', 'High', 'Medium', 'Low']
 
-/** An issue in the `Issues` query's shape, `ENG-1` In Progress with no priority unless `given` says otherwise. */
+/**
+ * An issue in the `Issues` query's shape, `ENG-1` In Progress with no priority unless `given` says otherwise. Its team
+ * is `t-` and its key in lower case, as the workspaces tests set up name them.
+ */
 export function stubIssue(given: Partial<StubIssue> = {}): StubIssue {
   const identifier = given.identifier ?? 'ENG-1'
   const priority = given.priority ?? 0
+  const key = identifier.split('-')[0]!
   return {
+    team: { id: `t-${key.toLowerCase()}`, key, name: key },
     id: `uuid-${identifier}`,
     identifier,
     title: `Issue ${identifier}`,

@@ -75,6 +75,8 @@ const sourcesOf = (given: unknown, connections: ConnectionStore): ProjectSource[
   })
 }
 
+const notInProject = () => new HttpError(404, 'not_in_project', "That item isn't in the teams or projects this project shows.")
+
 const textOf = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() ? value.trim() : undefined)
 
 const failureOf = (error: unknown): HttpError =>
@@ -106,7 +108,7 @@ export function sourcesPlugin(options: SourcesPluginOptions): SourcesPlugin {
     agentTools: sourceTools({
       providers,
       linked: (worktreeId) => started?.linked(worktreeId) ?? [],
-      mapped: (worktreeId, provider) => started?.mapped(worktreeId, provider) ?? [],
+      mapped: (worktreeId, provider) => started?.mapped(worktreeId, provider) ?? new Map(),
       detail: (...args) => live().detail(...args),
       comment: (...args) => live().comment(...args),
     }),
@@ -197,6 +199,12 @@ export function sourcesPlugin(options: SourcesPluginOptions): SourcesPlugin {
         if (!mapping.scopesFor(projectId, provider.id).has(connectionId)) throw notFound('Item')
       }
 
+      /** Refuses an item outside the teams or projects the project maps of its connection. */
+      const inProject = (projectId: string, provider: SourceProvider, item: SourceDetail): void => {
+        const scopes = mapping.scopesFor(projectId, provider.id).get(item.connectionId)
+        if (!scopes || !provider.inScopes(item, scopes)) throw notInProject()
+      }
+
       /** Posts a comment on the item, read first so the source's own id for it is at hand. */
       const comment = async (provider: SourceProvider, connectionId: string, identifier: string, request: { body: string; parentId?: string; idempotencyKey: string }) => {
         const item = await readDetail(provider, connectionId, identifier, false)
@@ -243,7 +251,7 @@ export function sourcesPlugin(options: SourcesPluginOptions): SourcesPlugin {
       started = {
         providers,
         linked,
-        mapped: (worktreeId, provider) => [...mapping.scopesFor(ctx.worktrees.get(worktreeId).projectId, provider.id).keys()],
+        mapped: (worktreeId, provider) => mapping.scopesFor(ctx.worktrees.get(worktreeId).projectId, provider.id),
         detail: readDetail,
         comment: async (provider, connectionId, identifier, request) => {
           await comment(provider, connectionId, identifier, request)
@@ -359,9 +367,14 @@ export function sourcesPlugin(options: SourcesPluginOptions): SourcesPlugin {
         if (found == null) throw notFound('That part')
         return c.json(found)
       })
-      app.get('/v1/sources/:provider/items/:identifier/seed', async (c) => {
+      app.get('/v1/projects/:id/sources/:provider/items/:identifier/seed', async (c) => {
+        const project = ctx.projects.get(c.req.param('id'))
         const provider = providerOf(c.req.param('provider'))
-        return c.json(seedOf(provider, await readDetail(provider, connectionFor(c, provider), c.req.param('identifier'), false)))
+        const connectionId = connectionFor(c, provider)
+        mappedFor(project.id, provider, connectionId)
+        const item = await readDetail(provider, connectionId, c.req.param('identifier'), false)
+        inProject(project.id, provider, item)
+        return c.json(seedOf(provider, item))
       })
       /**
        * Starts a worktree for an item, as checking out a pull request does: named and branched for it,
@@ -377,6 +390,7 @@ export function sourcesPlugin(options: SourcesPluginOptions): SourcesPlugin {
         const held = ctx.worktrees.list().find((w) => w.archivedAt == null && holders.has(w.id))
         if (held) throw conflict('item_has_worktree', `${identifier} is already being worked on in ${held.name}.`, { worktreeId: held.id })
         const item = await readDetail(provider, connectionId, identifier, false)
+        inProject(project.id, provider, item)
         const seed = seedOf(provider, item)
         const body = await bodyOf(c)
         const worktree = await ctx.worktreeOps.create(
@@ -398,7 +412,9 @@ export function sourcesPlugin(options: SourcesPluginOptions): SourcesPlugin {
         if (!connectionId || connections.get(connectionId).provider !== provider.id) throw notFound('Connection')
         if (!identifier) throw badRequest('missing_identifier', 'Say which item to link.')
         mappedFor(worktree.projectId, provider, connectionId)
-        links.link(worktree.id, await readDetail(provider, connectionId, identifier, false), now())
+        const item = await readDetail(provider, connectionId, identifier, false)
+        inProject(worktree.projectId, provider, item)
+        links.link(worktree.id, item, now())
         announceLinks(worktree.id)
         return c.json(links.list(worktree.id), 201)
       })

@@ -60,8 +60,8 @@ const ERROR_TEXT = [
 ].join('\n')
 
 test("an error's seed names its worktree after it, on a rollbar-<counter>-<slug> branch, with the prompt that starts Claude", async () => {
-  const { svc, conn } = await boot()
-  expect((await svc.get(errorPath(conn, '#142', '/seed'))).body).toEqual({
+  const { svc, conn, project } = await boot()
+  expect((await svc.get(errorPath(conn, '#142', '/seed').replace('/v1/', `/v1/projects/${project.id}/`))).body).toEqual({
     name: 'TypeError: token is null',
     branch: 'rollbar-142-typeerror-token-is-null',
     prompt: PROMPT,
@@ -85,13 +85,13 @@ test('starting a worktree from an error marks it as made for the error and links
 })
 
 test('a long or wordless title still makes a safe branch', async () => {
-  const { svc, conn, rollbar } = await boot()
+  const { svc, conn, project, rollbar } = await boot()
   rollbar.state.projects.get(TOKEN)!.items.push(
     { id: 9100, counter: 8, title: `ReferenceError: ${'veryLongIdentifierName '.repeat(10)}` },
     { id: 9101, counter: 9, title: '!!! ??? ...' },
   )
-  expect(((await svc.get(errorPath(conn, '#8', '/seed'))).body as SourceSeed).branch).toBe('rollbar-8-referenceerror-verylongidentifiername-verylongiden')
-  expect(((await svc.get(errorPath(conn, '#9', '/seed'))).body as SourceSeed).branch).toBe('rollbar-9')
+  expect(((await svc.get(errorPath(conn, '#8', '/seed').replace('/v1/', `/v1/projects/${project.id}/`))).body as SourceSeed).branch).toBe('rollbar-8-referenceerror-verylongidentifiername-verylongiden')
+  expect(((await svc.get(errorPath(conn, '#9', '/seed').replace('/v1/', `/v1/projects/${project.id}/`))).body as SourceSeed).branch).toBe('rollbar-9')
 })
 
 test('the seeded prompt reaches Claude in a session started once the worktree is ready', async () => {

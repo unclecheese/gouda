@@ -25,7 +25,7 @@ export function StartWorktreeDialog(props: {
   const { provider, connectionId, identifier } = props.itemKey
   const item = `${encodeURIComponent(provider)}/items/${encodeURIComponent(identifier)}`
   const connection = `connection=${encodeURIComponent(connectionId)}`
-  const [seed] = createResource(() => props.api.get<SourceSeed>(`/v1/sources/${item}/seed?${connection}`))
+  const [seed] = createResource(() => props.api.get<SourceSeed>(`/v1/projects/${encodeURIComponent(props.projectId)}/sources/${item}/seed?${connection}`))
   const [choices] = createResource(() => props.api.get<Choices>(`/v1/projects/${encodeURIComponent(props.projectId)}/worktree-choices`))
   const seeded = () => (seed.error ? undefined : seed())
   const branches = () => (choices.error ? undefined : choices())

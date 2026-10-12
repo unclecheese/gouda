@@ -36,6 +36,8 @@ export type SourceProvider = SourceConnector & {
   detail(conn: OpenConnection, identifier: string): Promise<SourceDetail | null>
   /** How long a detail is served from the cache before it's read again. */
   detailTtlMs: number
+  /** Whether `item` is in any of `scopes`, the teams or projects a Gouda project maps of its connection. */
+  inScopes(item: SourceDetail, scopes: string[]): boolean
   /** What Claude is told about `item` while it's linked to Claude's worktree. Text the user didn't write goes in `body`. */
   summarize(item: SourceDetail): ContextItem
   /** How a worktree started from `item` is named and branched. A branch Gouda would refuse is derived from the name instead. */

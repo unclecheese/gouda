@@ -149,6 +149,15 @@ test("issue_detail reads a linked issue in full from the cache, Linear again on 
   expect(rollbar).toMatchObject({ status: 'failed', output: "There's no issue ENG-42 in this project's sources." })
 })
 
+test('issue_detail never reaches an issue in a team the project doesn’t map, though the workspace has it', async () => {
+  const { svc, conn, project } = await boot([LOGIN, stubIssue({ identifier: 'OPS-7', title: 'Rotate keys' })])
+  const session = await newSession(svc, await linkedWorktree(project, conn))
+
+  const call = await callTool(svc, session.id, 'issue_detail', { identifier: 'OPS-7' })
+
+  expect(call).toMatchObject({ status: 'failed', output: "There's no issue OPS-7 in this project's sources." })
+})
+
 test('issue_comment asks with the body on the card, then posts it with the call id as the comment id', async () => {
   const { svc, conn, project, linear } = await boot()
   const worktree = await linkedWorktree(project, conn)

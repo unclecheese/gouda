@@ -74,6 +74,9 @@ export function linearSource(options: LinearSourceOptions = {}): SourceProvider 
       return issues.nodes[0] ? issueDetail(conn.id, issues.nodes[0]) : null
     },
     detailTtlMs: DETAIL_TTL_MS,
+    inScopes(item, scopes) {
+      return (item.detail as LinearIssueDetail).scopeIds.some((id) => scopes.includes(id))
+    },
     summarize(item) {
       const issue = item.detail as LinearIssueDetail
       return {

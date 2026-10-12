@@ -48,6 +48,7 @@ function detail(given: Partial<LinearIssueDetail> = {}, cached: Partial<Pick<Cac
     dueDate: null,
     team: { key: 'ENG', name: 'Engineering' },
     project: 'Website',
+    scopeIds: ['team:t-eng', 'p-web'],
     cycle: null,
     attachments: [{ id: 'a1', title: 'PR #12', subtitle: 'Open', url: 'https://github.com/acme/web/pull/12', source: 'github' }],
     parent: { identifier: 'ENG-40', title: 'Login epic', state: { name: 'In Progress', type: 'started', color: '#f2c94c' } },
@@ -260,7 +261,7 @@ test("an issue that can't be loaded offers Try again", async () => {
   expect(await screen.findByRole('article')).toBeTruthy()
 })
 
-const SEED_PATH = '/v1/sources/linear/items/ENG-42/seed?connection=c1'
+const SEED_PATH = '/v1/projects/p1/sources/linear/items/ENG-42/seed?connection=c1'
 const START = '/v1/projects/p1/sources/linear/items/ENG-42/worktree?connection=c1'
 const PROMPT = 'Work on Linear issue ENG-42. Its details are in your context; read more with issue_detail.'
 const SEED: SourceSeed = { name: 'ENG-42 Fix login', branch: 'ada/eng-42-fix-login', prompt: PROMPT }

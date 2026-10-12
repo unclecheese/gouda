@@ -245,7 +245,7 @@ const MADE: Worktree = {
 test('Start a worktree names it after the error on its rollbar branch, with Ask Claude unticked, so no prompt is handed on', async () => {
   const sent: unknown[] = []
   const { started } = mount({
-    '/v1/sources/rollbar/items/%23142/seed?connection=r1': SEED,
+    '/v1/projects/p1/sources/rollbar/items/%23142/seed?connection=r1': SEED,
     '/v1/projects/p1/worktree-choices': CHOICES,
     'POST /v1/projects/p1/sources/rollbar/items/%23142/worktree?connection=r1': (body: unknown) => (sent.push(body), MADE),
   })

@@ -11,8 +11,8 @@ export type SourceAccess = {
   providers: readonly SourceProvider[]
   /** The items linked to the worktree, from Gouda's copy. */
   linked(worktreeId: string): LinkedItem[]
-  /** The connections of `provider`'s that the worktree's project shows items from. */
-  mapped(worktreeId: string, provider: SourceProvider): string[]
+  /** The connections of `provider`'s that the worktree's project shows items from, with the teams or projects it maps of each. */
+  mapped(worktreeId: string, provider: SourceProvider): ReadonlyMap<string, string[]>
   /** The item from Gouda's copy while it's fresh, else read again, or with `refresh`, read again regardless. */
   detail(provider: SourceProvider, connectionId: string, identifier: string, refresh: boolean): Promise<CachedSourceDetail>
   /** Posts a comment on the item. Retrying with the same `idempotencyKey` posts once. */
@@ -77,9 +77,10 @@ export function sourceTools(access: SourceAccess): AgentTool[] {
         if (linked) return shown(await access.detail(linked.provider, linked.link.connectionId, linked.link.identifier, refresh))
         let failure: unknown = null
         for (const source of access.providers.filter(wanted)) {
-          for (const connectionId of access.mapped(worktreeId, source)) {
+          for (const [connectionId, scopes] of access.mapped(worktreeId, source)) {
             try {
-              return shown(await access.detail(source, connectionId, identifier, refresh))
+              const item = await access.detail(source, connectionId, identifier, refresh)
+              if (source.inScopes(item, scopes)) return shown(item)
             } catch (error) {
               if (!(error instanceof HttpError && error.code === 'not_found')) failure ??= error
             }
