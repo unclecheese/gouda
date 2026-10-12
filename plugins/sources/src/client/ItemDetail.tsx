@@ -1,20 +1,28 @@
 import { Show } from 'solid-js'
-import { Alert, Button, EmptyState, IconButton, Spinner } from '@gouda/ui/kit.tsx'
+import { Alert, Badge, Button, EmptyState, IconButton, Spinner } from '@gouda/ui/kit.tsx'
 import type { SourceItemKey } from '../contract.ts'
 import type { SourcesApi } from './api.ts'
-import { createSourceDetail } from './state.ts'
+import { createSourceDetail, createWorktreeLinks } from './state.ts'
 import type { SourceView } from './view.ts'
 
-/** One item read in full: its title, Refresh, Copy link and state, then the provider's own detail. */
+/**
+ * One item read in full: its title, Refresh, Copy link and state, Start a worktree and Link to this worktree,
+ * then the provider's own detail.
+ */
 export function ItemDetail(props: {
   api: SourcesApi
   view: SourceView
   itemKey: SourceItemKey
+  /** The worktree selected in the project, which the item can be linked to. */
+  worktree: { id: string; name: string } | null
   onOpen(url: string): void
   onReconnect(): void
   onOpenItem(identifier: string): void
+  onStart(): void
+  onFail(error: unknown): void
 }) {
   const source = createSourceDetail({ api: props.api, key: props.itemKey })
+  const links = createWorktreeLinks(props.api, () => props.worktree?.id ?? null)
   const reconnect = (code: string) => (code === 'needs_auth' ? <Button variant="quiet" onClick={() => props.onReconnect()}>Reconnect</Button> : undefined)
 
   return (
@@ -48,6 +56,20 @@ export function ItemDetail(props: {
               <IconButton icon="refresh" title="Refresh issue" size={13} disabled={source.refreshing()} onClick={() => void source.refresh()} />
               <IconButton icon="copy" title="Copy link" size={13} onClick={() => void navigator.clipboard?.writeText(item().url)} />
               <IconButton icon="external-link" title={`Open in ${props.view.label}`} size={13} onClick={() => props.onOpen(item().url)} />
+            </div>
+            <div class="src-row">
+              <Button icon="folder-plus" onClick={() => props.onStart()}>Start a worktree</Button>
+              <Show when={props.worktree}>
+                {(worktree) => (
+                  <Show
+                    when={links.linked(props.itemKey)}
+                    fallback={<Button variant="quiet" icon="paperclip" onClick={() => void links.link(props.itemKey).catch(props.onFail)}>Link to this worktree</Button>}
+                  >
+                    <Badge tone="muted" title={`Linked to ${worktree().name}`}>Linked to {worktree().name}</Badge>
+                    <IconButton icon="x" title="Unlink from this worktree" size={13} onClick={() => void links.unlink(props.itemKey).catch(props.onFail)} />
+                  </Show>
+                )}
+              </Show>
             </div>
           </header>
           <Show when={source.stale()}>

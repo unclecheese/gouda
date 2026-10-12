@@ -20,6 +20,8 @@ export type SourceView = {
   /** Said when the mapped scopes have nothing active. */
   empty: string
   searchPlaceholder: string
+  /** Whether "Ask Claude to start" begins ticked when a worktree is started from an item. */
+  startsClaude: boolean
   /** One item's row. `workspace` names its connection when the list mixes several. */
   Row(props: { item: SourceItem; workspace: string | null }): JSX.Element
   /** The item's state, in the detail's header. */

@@ -1,8 +1,10 @@
 import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from 'solid-js'
+import type { Worktree } from '@gouda/protocol/domain.ts'
 import { Alert, Button, EmptyState, IconButton, SegmentedControl, Spinner, TextInput } from '@gouda/ui/kit.tsx'
 import { sameItem, type ProjectSource, type SourceConnection, type SourceFailure, type SourceItem, type SourceItemKey } from '../contract.ts'
 import type { SourcesApi } from './api.ts'
 import { ItemDetail } from './ItemDetail.tsx'
+import { StartWorktreeDialog } from './StartWorktreeDialog.tsx'
 import { createProjectSources, createSourceList } from './state.ts'
 import type { SourceView } from './view.ts'
 import './sources.css'
@@ -20,6 +22,12 @@ export type IssuesSectionProps = {
   /** Opens the project's settings, where its sources are mapped. */
   onMapSources(): void
   onOpen(url: string): void
+  /** The worktree selected in the project, which an item can be linked to. */
+  worktree: { id: string; name: string } | null
+  /** A worktree just started from an item, with the prompt Claude should start on when that was asked for. */
+  onStarted(worktree: Worktree, prompt: string | null): void
+  onGoToWorktree(worktreeId: string): void
+  onFail(error: unknown): void
 }
 
 /** The Issues section: a switch between the providers the project maps, the chosen one's items, and the one picked from them. */
@@ -32,6 +40,7 @@ export function IssuesSection(props: IssuesSectionProps) {
   createEffect(() => {
     if (view() && view()!.provider !== chosen()) setChosen(view()!.provider)
   })
+  const [starting, setStarting] = createSignal<SourceItemKey | null>(null)
 
   return (
     <div class="src-issues">
@@ -55,6 +64,7 @@ export function IssuesSection(props: IssuesSectionProps) {
                 view={shown}
                 connections={connections()!}
                 mapping={mapping()!}
+                onStart={setStarting}
                 switcher={
                   <Show when={mapped().length > 1}>
                     <SegmentedControl options={mapped().map((v) => ({ value: v.provider, label: v.label }))} value={shown.provider} onChange={setChosen} />
@@ -75,10 +85,26 @@ export function IssuesSection(props: IssuesSectionProps) {
                       onOpen={props.onOpen}
                       onReconnect={props.onReconnect}
                       onOpenItem={(identifier) => props.onSelect({ ...key, identifier })}
+                      worktree={props.worktree}
+                      onStart={() => setStarting(key)}
+                      onFail={props.onFail}
                     />
                   )}
                 </Show>
               </div>
+              <Show when={starting()} keyed>
+                {(key) => (
+                  <StartWorktreeDialog
+                    api={props.api}
+                    projectId={props.projectId}
+                    itemKey={key}
+                    view={shown}
+                    onStarted={props.onStarted}
+                    onGoToWorktree={props.onGoToWorktree}
+                    onClose={() => setStarting(null)}
+                  />
+                )}
+              </Show>
             </>
           )}
         </Show>
@@ -87,7 +113,9 @@ export function IssuesSection(props: IssuesSectionProps) {
   )
 }
 
-function IssueList(props: IssuesSectionProps & { view: SourceView; connections: SourceConnection[]; mapping: ProjectSource[]; switcher: JSX.Element }) {
+function IssueList(
+  props: IssuesSectionProps & { view: SourceView; connections: SourceConnection[]; mapping: ProjectSource[]; switcher: JSX.Element; onStart(item: SourceItemKey): void },
+) {
   const [search, setSearch] = createSignal('')
   const source = createSourceList({
     api: props.api,
@@ -141,6 +169,7 @@ function IssueList(props: IssuesSectionProps & { view: SourceView; connections: 
                     selected={sameItem(props.selected, item)}
                     onSelect={props.onSelect}
                     onOpen={props.onOpen}
+                    onStart={props.onStart}
                   />
                 )}
               </For>
@@ -177,7 +206,7 @@ export function FailureAlert(props: { failure: SourceFailure; label: string; onR
   )
 }
 
-/** One item in a list. Picking it selects it; with `onOpen` it also offers to open it at its source. */
+/** One item in a list. Picking it selects it; with `onStart` it offers to start a worktree for it, and with `onOpen` to open it at its source. */
 export function IssueRow(props: {
   item: SourceItem
   view: SourceView
@@ -185,6 +214,7 @@ export function IssueRow(props: {
   selected: boolean
   onSelect(item: SourceItemKey): void
   onOpen?(url: string): void
+  onStart?(item: SourceItemKey): void
 }) {
   const ref = (): SourceItemKey => ({ provider: props.item.provider, connectionId: props.item.connectionId, identifier: props.item.identifier })
   return (
@@ -192,6 +222,9 @@ export function IssueRow(props: {
       <button type="button" class="src-item-main" onClick={() => props.onSelect(ref())}>
         <props.view.Row item={props.item} workspace={props.workspace} />
       </button>
+      <Show when={props.onStart}>
+        {(start) => <IconButton icon="folder-plus" title="Start a worktree" size={13} onClick={() => start()(ref())} />}
+      </Show>
       <Show when={props.onOpen}>
         {(open) => <IconButton icon="external-link" title={`Open in ${props.view.label}`} size={13} onClick={() => open()(props.item.url)} />}
       </Show>

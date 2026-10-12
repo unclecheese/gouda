@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import type { ProjectSource, SourceConnection, SourceItem, SourceItemList, SourceItemKey } from '@gouda/plugin-sources/contract.ts'
+import type { Session, Worktree } from '@gouda/protocol/domain.ts'
+import type { ProjectSource, SourceConnection, SourceItem, SourceItemList, SourceItemKey, SourceSeed } from '@gouda/plugin-sources/contract.ts'
 import { IssuesSection } from '@gouda/plugin-sources/client/IssuesSection.tsx'
 import { MyIssues } from '@gouda/plugin-sources/client/MyIssues.tsx'
 import { SourcesSettings } from '@gouda/plugin-sources/client/SourcesSettings.tsx'
@@ -44,7 +45,7 @@ const list = (items: SourceItem[], failures: SourceItemList['failures'] = []): S
 
 const mount = (routes: Record<string, unknown> = {}, selected: SourceItemKey | null = null) => {
   const fake = fakeApi({ '/v1/sources/connections': [acme], '/v1/projects/p1/sources': MAPPED, [ITEMS]: list([]), ...routes })
-  const spies = { reconnect: vi.fn(), map: vi.fn(), open: vi.fn(), select: vi.fn() }
+  const spies = { reconnect: vi.fn(), map: vi.fn(), open: vi.fn(), select: vi.fn(), started: vi.fn() }
   render(() => (
     <IssuesSection
       api={fake.api}
@@ -55,6 +56,10 @@ const mount = (routes: Record<string, unknown> = {}, selected: SourceItemKey | n
       onReconnect={spies.reconnect}
       onMapSources={spies.map}
       onOpen={spies.open}
+      worktree={null}
+      onStarted={spies.started}
+      onGoToWorktree={() => {}}
+      onFail={(error) => { throw error }}
     />
   ))
   return { fake, ...spies }
@@ -189,6 +194,65 @@ test('picking an issue selects it by its workspace and identifier, and the selec
 
   fireEvent.click(within(rows[0]!).getByText('Acme login'))
   expect(select).toHaveBeenCalledWith({ provider: 'linear', connectionId: 'c1', identifier: 'ENG-42' })
+})
+
+const CHOICES = { defaultBranch: 'main', branches: ['main'], freeWorktrees: [], freeBranches: [], projectFolder: { available: false, branch: null } }
+const seed = (identifier: string, title: string): SourceSeed => ({
+  name: `${identifier} ${title}`,
+  branch: `ada/${identifier.toLowerCase()}`,
+  prompt: `Work on Linear issue ${identifier}. Its details are in your context; read more with issue_detail.`,
+})
+
+test("a row's Start a worktree opens the dialog for that issue", async () => {
+  mount({
+    [ITEMS]: list([issue('ENG-4', { title: 'Fix login' }), issue('ENG-9', { title: 'Tidy footer' })]),
+    '/v1/sources/linear/items/ENG-9/seed?connection=c1': seed('ENG-9', 'Tidy footer'),
+    '/v1/projects/p1/worktree-choices': CHOICES,
+  })
+  const rows = await screen.findAllByRole('listitem')
+  fireEvent.click(within(rows[1]!).getByTitle('Start a worktree'))
+  const dialog = await screen.findByRole('dialog', { name: 'Start a worktree' })
+  await waitFor(() => expect((within(dialog).getByLabelText('Name') as HTMLInputElement).value).toBe('ENG-9 Tidy footer'))
+  expect((within(dialog).getByLabelText('Branch') as HTMLInputElement).value).toBe('ada/eng-9')
+})
+
+test('starting a worktree from an issue jumps to it, and once it is created starts Claude on the seeded prompt', async () => {
+  const made: Worktree = {
+    id: 'w-new', projectId: 'p1', name: 'ENG-9 Tidy footer', branch: 'ada/eng-9', path: '/code/eng-9', isPrimary: false, archivedAt: null, prNumber: null,
+    provisioning: { status: 'running', log: '' }, origin: { kind: 'issue', provider: 'linear', identifier: 'ENG-9' }, order: 1, createdAt: 1,
+  }
+  const session: Session = { id: 's-new', worktreeId: 'w-new', title: 'session 1', harness: 'claude', acpSessionId: null, state: 'idle', order: 0, createdAt: 0, closedAt: null }
+  localStorage.setItem('gouda.ui', JSON.stringify({ section: 'issues' }))
+  const fake = mountShell({
+    '/v1/sources/connections': [acme],
+    '/v1/projects/p1/sources': MAPPED,
+    [MINE]: list([]),
+    [ITEMS]: list([issue('ENG-9', { title: 'Tidy footer' })]),
+    '/v1/sources/linear/items/ENG-9/seed?connection=c1': seed('ENG-9', 'Tidy footer'),
+    '/v1/projects/p1/worktree-choices': CHOICES,
+    'POST /v1/projects/p1/sources/linear/items/ENG-9/worktree?connection=c1': made,
+    'POST /v1/worktrees/w-new/sessions': session,
+    '/v1/sessions/s-new/events': [],
+    '/v1/sessions/s-new/commands': [],
+  })
+  const section = await screen.findByRole('list', { name: 'Linear issues' })
+  fireEvent.click(await within(section).findByTitle('Start a worktree'))
+  const dialog = await screen.findByRole('dialog', { name: 'Start a worktree' })
+  await waitFor(() => expect((within(dialog).getByLabelText('Name') as HTMLInputElement).value).toBe('ENG-9 Tidy footer'))
+  fireEvent.click(within(dialog).getByRole('button', { name: 'start' }))
+  await waitFor(() => expect(screen.queryByRole('list', { name: 'Linear issues' })).toBeNull())
+
+  fake.routes['/v1/worktrees'] = [...(fake.routes['/v1/worktrees'] as Worktree[]), made]
+  fake.emit('worktrees:changed', {})
+  expect(await screen.findAllByText('ENG-9 Tidy footer')).not.toHaveLength(0)
+  expect(fake.calls.some((c) => c.path === '/v1/worktrees/w-new/sessions')).toBe(false)
+
+  fake.routes['/v1/worktrees'] = (fake.routes['/v1/worktrees'] as Worktree[]).map((w) => (w.id === 'w-new' ? { ...w, provisioning: null } : w))
+  fake.emit('worktrees:changed', {})
+  await waitFor(() => expect(fake.calls.filter((c) => c.method === 'POST' && c.path === '/v1/sessions/s-new/prompt')).toEqual([
+    { method: 'POST', path: '/v1/sessions/s-new/prompt', body: { text: 'Work on Linear issue ENG-9. Its details are in your context; read more with issue_detail.' } },
+  ]))
+  expect(fake.calls.filter((c) => c.path === '/v1/worktrees/w-new/sessions')).toHaveLength(1)
 })
 
 const mountMine = (routes: Record<string, unknown> = {}, selected: SourceItemKey | null = null) => {

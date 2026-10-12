@@ -35,6 +35,7 @@ export const linearView: SourceView = {
   label: 'Linear',
   empty: 'No open issues in the linked Linear projects.',
   searchPlaceholder: 'Search by title, or ENG-42 or #42',
+  startsClaude: true,
   Row: LinearRow,
   Status: LinearStatus,
   Detail: LinearDetail,

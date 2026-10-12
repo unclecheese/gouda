@@ -1,3 +1,4 @@
+import { createEffect, createRoot } from 'solid-js'
 import type { Session, Worktree } from '@gouda/protocol/domain.ts'
 import type { App } from './app.tsx'
 
@@ -17,6 +18,30 @@ export async function startSession(app: App, worktree: Worktree): Promise<void> 
 /** Picks up a Claude Code session started outside Gouda. Throws, so the caller can say why it failed. */
 export async function resumeSession(app: App, worktree: Worktree, claudeSessionId: string): Promise<void> {
   show(app, worktree, await app.api.post<Session>(`/v1/worktrees/${worktree.id}/sessions`, { resume: claudeSessionId }))
+}
+
+/**
+ * Starts a session in the worktree once it has been created, and sends `text` as its first prompt. The
+ * session comes to the front only while its worktree is the one on screen.
+ */
+export function startWhenReady(app: App, worktreeId: string, text: string): void {
+  createRoot((dispose) => {
+    let seen = false
+    createEffect(() => {
+      const worktree = app.data.worktrees.find((w) => w.id === worktreeId) ?? null
+      if (worktree) seen = true
+      if (!seen || worktree?.provisioning?.status === 'running') return
+      dispose()
+      if (!canStartSession(worktree)) return app.notify('error', "Couldn't start Claude: the worktree wasn't created.")
+      void (async () => {
+        const session = await app.api.post<Session>(`/v1/worktrees/${worktree.id}/sessions`)
+        if (!app.data.sessions.some((s) => s.id === session.id)) app.setData('sessions', app.data.sessions.length, session)
+        app.setUi('sessionByWorktree', worktree.id, session.id)
+        if (app.worktree()?.id === worktree.id) app.setUi({ tool: 'agent', section: null })
+        await app.api.post(`/v1/sessions/${session.id}/prompt`, { text })
+      })().catch(app.fail)
+    })
+  })
 }
 
 function show(app: App, worktree: Worktree, session: Session): void {
