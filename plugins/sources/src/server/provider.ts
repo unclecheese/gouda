@@ -1,6 +1,6 @@
 import { HttpError } from '@gouda/server/http.ts'
 import type { ContextItem } from '@gouda/plugin-agents/contract/context.ts'
-import type { SourceDetail, SourceItem, SourceProviderInfo, SourceScope, SourceSeed } from '../contract.ts'
+import type { SourceDetail, SourceField, SourceItem, SourceProviderInfo, SourceScope, SourceSeed } from '../contract.ts'
 
 /** A connection's key, lent to a provider for one call. */
 export type OpenConnection = { id: string; secret: string }
@@ -12,7 +12,9 @@ export type OpenConnection = { id: string; secret: string }
 export type ValidatedKey = { secret: string; label: string; account: string }
 
 /** How a source connects: its form, and the check a key passes before Gouda keeps it. */
-export type SourceConnector = SourceProviderInfo & {
+export type SourceConnector = Omit<SourceProviderInfo, 'fields'> & {
+  /** The form's fields, the first being the secret one a stored key fills when it's checked again. */
+  fields: [SourceField & { secret: true }, ...SourceField[]]
   /** Throws `needsAuth` when the source turns the key down. */
   validate(fields: Record<string, string>): Promise<ValidatedKey>
 }
