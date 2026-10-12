@@ -15,7 +15,7 @@ let svc: TestService | null = null
 afterEach(async () => {
   await svc?.close()
   svc = null
-  for (const pgid of groups.splice(0)) alive(pgid) && process.kill(-pgid, 'SIGKILL')
+  for (const pgid of groups.splice(0)) if (alive(pgid)) process.kill(-pgid, 'SIGKILL')
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true })
 })
 
