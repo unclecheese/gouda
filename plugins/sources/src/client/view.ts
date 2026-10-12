@@ -13,6 +13,9 @@ export type SourceDetailProps = {
   onOpenItem(identifier: string): void
 }
 
+/** An item that text points at by its URL, before Gouda knows which connection it's in. */
+export type SourceRef = { identifier: string; url: string }
+
 /** How a provider's items look in the Issues section. */
 export type SourceView = {
   provider: string
@@ -28,4 +31,6 @@ export type SourceView = {
   Status(props: { item: SourceDetail }): JSX.Element
   /** The item read in full. */
   Detail(props: SourceDetailProps): JSX.Element
+  /** The items `text` links to, such as the issue URLs in a pull request's description. */
+  refsIn?(text: string): SourceRef[]
 }

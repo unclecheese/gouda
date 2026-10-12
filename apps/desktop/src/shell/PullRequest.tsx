@@ -6,6 +6,7 @@ import { openExternal } from '../state/dialogs.ts'
 import { useApp } from '../state/app.tsx'
 import { openInEditor } from '../state/editor.ts'
 import { archiveWorktree, resolveInWorktree } from '../state/worktrees.ts'
+import { PullLinkedIssues } from './Issues.tsx'
 
 export function PullRequest() {
   const app = useApp()
@@ -41,6 +42,7 @@ export function PullRequest() {
           onOpenInEditor={(path, line, from) => openInEditor(app, { path, line }, from)}
           onArchive={t.worktree.archivedAt == null ? () => void archiveWorktree(app, t.worktree) : undefined}
           onResolve={isLive(t.worktree) ? (way, base, force) => resolveInWorktree(app, t.worktree, way, base, force) : undefined}
+          linkedIssues={(body) => <PullLinkedIssues projectId={t.worktree.projectId} worktreeId={t.worktree.id} body={body()} />}
         />
       )}
     </Show>

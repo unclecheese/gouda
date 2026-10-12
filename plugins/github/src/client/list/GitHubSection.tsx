@@ -1,15 +1,17 @@
-import { Show } from 'solid-js'
+import { Show, type JSX } from 'solid-js'
 import { EmptyState } from '@gouda/ui/kit.tsx'
 import { PullRequestView, type PullRequestViewProps } from '../pr/PullRequestView.tsx'
 import { PullList, type PullListProps } from './PullList.tsx'
 
 /**
  * The GitHub section: the project's PR list beside the pull request picked from it. `archiveFor` and `resolveFor` give
- * what archives a pull's worktree and what takes its base in there, when it has one.
+ * what archives a pull's worktree and what takes its base in there, when it has one, and `linkedIssues` the issues a pull
+ * points at.
  */
 export function GitHubSection(props: PullListProps & Pick<PullRequestViewProps, 'onOpen' | 'onOpenInEditor'> & {
   archiveFor?(number: number): (() => void) | undefined
   resolveFor?(number: number): PullRequestViewProps['onResolve']
+  linkedIssues?(number: number, body: () => string | null): JSX.Element
 }) {
   return (
     <div class="gh-section">
@@ -26,6 +28,7 @@ export function GitHubSection(props: PullListProps & Pick<PullRequestViewProps, 
               onOpenInEditor={props.onOpenInEditor}
               onArchive={props.archiveFor?.(number)}
               onResolve={props.resolveFor?.(number)}
+              linkedIssues={props.linkedIssues && ((body) => props.linkedIssues!(number, body))}
             />
           )}
         </Show>

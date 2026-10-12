@@ -2,12 +2,15 @@ import { Show } from 'solid-js'
 import { EmptyState } from '@gouda/ui/kit.tsx'
 import type { SourceItemKey } from '@gouda/plugin-sources/contract.ts'
 import { IssuesSection } from '@gouda/plugin-sources/client/IssuesSection.tsx'
+import { LinkedIssues } from '@gouda/plugin-sources/client/LinkedIssues.tsx'
 import { MyIssues } from '@gouda/plugin-sources/client/MyIssues.tsx'
 import { linearView } from '@gouda/plugin-linear/client/view.tsx'
 import { useApp, type App } from '../state/app.tsx'
 import { openExternal } from '../state/dialogs.ts'
 import { startWhenReady } from '../state/sessions.ts'
 import { openWorktree } from './Workflows.tsx'
+
+const VIEWS = [linearView]
 
 /** The Issues section, on the selected project. */
 export function Issues() {
@@ -18,7 +21,7 @@ export function Issues() {
         <IssuesSection
           api={app.api}
           projectId={project.id}
-          views={[linearView]}
+          views={VIEWS}
           selected={app.ui.issueByProject[project.id] ?? null}
           onSelect={(item) => app.setUi('issueByProject', project.id, item)}
           onReconnect={() => app.setUi('settingsOpen', true)}
@@ -48,6 +51,25 @@ function linkable(app: App): { id: string; name: string } | null {
 function openIssue(app: App, projectId: string, item: SourceItemKey): void {
   app.setUi('issueByProject', projectId, item)
   app.setUi('section', 'issues')
+}
+
+/**
+ * A pull request's Linked issues: those its worktree links, when it has one, and those its description links to.
+ * Picking one opens it in the Issues section.
+ */
+export function PullLinkedIssues(props: { projectId: string; worktreeId: string | null; body: string | null }) {
+  const app = useApp()
+  return (
+    <LinkedIssues
+      api={app.api}
+      views={VIEWS}
+      worktreeId={props.worktreeId}
+      text={props.body}
+      onSelect={(item) => openIssue(app, props.projectId, item)}
+      onOpen={(url) => void openExternal(url).catch(app.fail)}
+      onConnect={() => app.setUi('settingsOpen', true)}
+    />
+  )
 }
 
 /** The sidebar's Issues segment. Picking an issue opens it in the Issues section. */
