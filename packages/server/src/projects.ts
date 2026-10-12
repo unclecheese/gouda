@@ -129,12 +129,18 @@ export class ProjectStore {
     return this.get(id)
   }
 
-  /** The project's remotes, read live from git. The GitHub repo is re-read from them on the way, in case they changed outside Gouda. */
+  /** The project's remotes, read live from git. */
   async remotes(id: string): Promise<ProjectRemotes> {
     const project = this.get(id)
     const remotes = (await this.#git.remotes(project.repoPath)).map(({ name, fetchUrl, githubRepo }) => ({ name, url: fetchUrl, githubRepo }))
-    this.#rederive(project, remotes.find((r) => r.name === project.baseRemote)?.githubRepo ?? null)
     return { base: project.baseRemote, remotes }
+  }
+
+  /** The project's remotes, with the GitHub repo re-read from the base remote's, in case it changed outside Gouda. */
+  async refreshRemotes(id: string): Promise<ProjectRemotes> {
+    const remotes = await this.remotes(id)
+    this.#rederive(this.get(id), remotes.remotes.find((r) => r.name === remotes.base)?.githubRepo ?? null)
+    return remotes
   }
 
   async addRemote(id: string, input: { name?: unknown; url?: unknown }): Promise<ProjectRemotes> {
@@ -145,7 +151,7 @@ export class ProjectStore {
     if (!isAllowedRemoteUrl(url)) throw badRequest('bad_remote_url', 'Remote URLs start with https://, ssh:// or git://, look like user@host:path, or are absolute paths.')
     if ((await this.#git.remotes(project.repoPath)).some((r) => r.name === name)) throw conflict('remote_exists', `There's already a remote called ${name}.`)
     await this.#git.run(project.repoPath, ['remote', 'add', '--', name, url])
-    return this.remotes(id)
+    return this.refreshRemotes(id)
   }
 
   /** Removes a remote, with its remote-tracking branches. The base remote can't go: pull requests would have nowhere to go. */
@@ -154,7 +160,7 @@ export class ProjectStore {
     if (name === project.baseRemote) throw conflict('remote_in_use', `Pull requests go to ${name}. Use another remote for pull requests first.`)
     if (!(await this.#git.remotes(project.repoPath)).some((r) => r.name === name)) throw notFound('Remote')
     await this.#git.run(project.repoPath, ['remote', 'remove', '--', name])
-    return this.remotes(id)
+    return this.refreshRemotes(id)
   }
 
   async #setBaseRemote(project: Project, input: unknown): Promise<void> {

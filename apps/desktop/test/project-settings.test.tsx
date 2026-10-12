@@ -89,7 +89,12 @@ const forkRemotes: ProjectRemotes = {
 }
 
 const settings = (routes: Record<string, unknown> = {}) =>
-  mount(() => <ProjectSettingsDialog project={project()} onClose={() => {}} />, { '/v1/projects/p1/icon-suggestion': { path: null }, '/v1/projects/p1/remotes': forkRemotes, ...routes })
+  mount(() => <ProjectSettingsDialog project={project()} onClose={() => {}} />, {
+    '/v1/projects/p1/icon-suggestion': { path: null },
+    '/v1/projects/p1/remotes': forkRemotes,
+    'POST /v1/projects/p1/remotes/refresh': forkRemotes,
+    ...routes,
+  })
 
 const rowOf = (name: string) => screen.getByText(name, { selector: '.project-remote-name' }).closest('.project-remote') as HTMLElement
 

@@ -113,15 +113,36 @@ test('remotes are read live, with credentials masked and each one’s GitHub rep
   })
 })
 
-test('a remote changed outside Gouda moves the project’s GitHub repo once it is read', async () => {
+test('a remote changed outside Gouda moves the project’s GitHub repo once refreshed, and reading the remotes changes nothing', async () => {
   svc = await bootService({ env })
   const repo = await initRepo({ origin: 'git@github.com:me/widgets.git' })
   const project = await addProject(svc, repo)
   git(repo, 'remote', 'set-url', 'origin', 'git@github.com:acme/widgets.git')
+  const events = await svc.events()
 
-  await remotesOf(project)
+  expect((await remotesOf(project)).remotes[0]).toMatchObject({ githubRepo: 'acme/widgets' })
+  expect(((await svc.get('/v1/projects')).body as Project[])[0]).toMatchObject({ githubRepo: 'me/widgets' })
 
+  const refreshed = await svc.post(`/v1/projects/${project.id}/remotes/refresh`, {})
+
+  expect(refreshed.body).toMatchObject({ base: 'origin', remotes: [{ name: 'origin', githubRepo: 'acme/widgets' }] })
   expect(((await svc.get('/v1/projects')).body as Project[])[0]).toMatchObject({ githubRepo: 'acme/widgets' })
+  await events.next((m) => m.channel === 'projects:changed')
+  events.close()
+})
+
+test('choosing another base remote publishes git:remotes and reads every worktree’s status again', async () => {
+  svc = await bootService({ env })
+  const { repo } = await forkRepo()
+  const project = await addProject(svc, repo)
+  const [primary] = (await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[]
+  const events = await svc.events()
+
+  await svc.patch(`/v1/projects/${project.id}`, { baseRemote: 'upstream' })
+
+  await events.next((m) => m.channel === 'git:remotes' && (m.payload as { projectId: string }).projectId === project.id)
+  await events.next((m) => m.channel === 'git:status' && (m.payload as { worktreeId: string }).worktreeId === primary!.id)
+  events.close()
 })
 
 test('adding a remote publishes git:remotes and reads every worktree’s status again', async () => {

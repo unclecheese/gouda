@@ -20,11 +20,13 @@ export function RemotesSection(props: { project: Project }) {
   const [url, setUrl] = createSignal('')
   const [parent, setParent] = createSignal<string | null>(null)
 
-  const load = () => {
+  // Opening the section re-reads the GitHub repo from the remotes, in case they changed outside Gouda.
+  const load = (refresh = false) => {
     void app.api.get<ParentRemote>(`/v1/projects/${props.project.id}/parent-remote`).then(({ remote }) => setParent(remote), () => setParent(null))
-    return app.api.get<ProjectRemotes>(path()).then(setRemotes, (e) => setError(messageOf(e)))
+    const read = refresh ? app.api.post<ProjectRemotes>(`${path()}/refresh`, {}) : app.api.get<ProjectRemotes>(path())
+    return read.then(setRemotes, (e) => setError(messageOf(e)))
   }
-  void load()
+  void load(true)
   onCleanup(app.api.on('git:remotes', (payload: RemotesChanged) => payload.projectId === props.project.id && void load()))
 
   const act = async (work: () => Promise<void>) => {
