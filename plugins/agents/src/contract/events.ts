@@ -17,6 +17,9 @@ export type AgentQuestion = {
   multiple?: boolean
 }
 
+/** An image a tool call showed, whose bytes the service serves at `/v1/agents/images/:id`. */
+export type AgentToolImage = { id: string; mimeType: string }
+
 export type AgentToolCall = {
   id: string
   title: string
@@ -36,6 +39,8 @@ export type AgentToolCall = {
   /** The row's own verb and subject, for a call that names them rather than leaving them to its kind and path. */
   verb?: string
   subject?: string
+  /** Absent means unchanged, as for `status`. */
+  images?: AgentToolImage[]
 }
 
 export type AgentPlanEntry = { id: string; text: string; status: 'pending' | 'in_progress' | 'completed' }

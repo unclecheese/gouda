@@ -52,12 +52,29 @@ export type AgentTool<Input = any> = {
   asked?(input: Input, caller: AgentToolCaller): object
   /** Reads what `asked` needs before the user is asked. Throws a `ToolError` to fail the call unasked. */
   beforeAsk?(input: Input, caller: AgentToolCaller): Promise<void>
-  /** Returns text, or a value Claude reads as JSON. Throws a `ToolError` to tell Claude what went wrong. */
+  /**
+   * Returns text, or a value Claude reads as JSON, or either one `WithImages`. Throws a `ToolError` to tell
+   * Claude what went wrong.
+   */
   handler(input: Input, context: AgentToolContext): unknown
 }
 
 /** Declares a tool with its input typed by its schema. */
 export const agentTool = <Schema extends z.ZodType>(tool: AgentTool<z.output<Schema>> & { input: Schema }): AgentTool => tool
+
+/** An image a tool shows Claude, which the transcript shows on the call's row too. */
+export type ToolImage = { mimeType: string; data: Uint8Array }
+
+/** A tool's result with images beside it: text, or a value Claude reads as JSON. */
+export class WithImages {
+  readonly result: unknown
+  readonly images: readonly ToolImage[]
+
+  constructor(result: unknown, images: readonly ToolImage[]) {
+    this.result = result
+    this.images = images
+  }
+}
 
 /** A failure Claude is told about in so many words. */
 export class ToolError extends Error {}
