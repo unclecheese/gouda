@@ -1,5 +1,5 @@
-// A stand-in for playwright-core's Chrome. Its page loads loopback URLs over real HTTP, hop by hop through the
-// context's route handler as Chrome would, so redirects meet the guard; other hosts answer 200 without a request.
+// A stand-in for playwright-core's Chrome. Its page loads loopback URLs over real HTTP, pausing each hop for CDP's
+// Fetch domain as Chrome does, so redirects meet the guard; other hosts answer 200 without a request.
 import { EventEmitter } from 'node:events'
 import type { Browser } from 'playwright-core'
 import type { CdpAxNode } from '../src/server/ax-tree.ts'
@@ -17,9 +17,6 @@ export const AX_NODES: CdpAxNode[] = [
 
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]'])
 
-type Handler = (route: FakeRoute) => Promise<void> | void
-type FakeRoute = { request(): FakeRequest; abort(code?: string): Promise<void>; continue(): Promise<void> }
-type FakeRequest = { url(): string; method(): string; isNavigationRequest(): boolean; frame(): { parentFrame(): null } }
 
 export class FakePage extends EventEmitter {
   readonly context: FakeContext
@@ -52,8 +49,7 @@ export class FakePage extends EventEmitter {
   async goto(url: string) {
     let current = url
     for (let hop = 0; hop < 10; hop++) {
-      const request: FakeRequest = { url: () => current, method: () => 'GET', isNavigationRequest: () => true, frame: () => this.frame }
-      if ((await this.context.intercept(request)) === 'abort') throw new Error(`page.goto: net::ERR_BLOCKED_BY_CLIENT at ${current}`)
+      if ((await this.context.cdp.pause(current)) === 'abort') throw new Error(`page.goto: net::ERR_ABORTED at ${current}`)
       this.requested.push(current)
       if (!LOOPBACK.has(new URL(current).hostname)) return this.#land(current, 200, '')
       const res = await fetch(current, { redirect: 'manual' })
@@ -78,7 +74,7 @@ export class FakePage extends EventEmitter {
     this.emit('console', { type: () => type, text: () => text })
   }
 
-  close() {
+  async close() {
     this.#closed = true
   }
 
@@ -90,32 +86,53 @@ export class FakePage extends EventEmitter {
   }
 }
 
-export class FakeCdp {
+export class FakeCdp extends EventEmitter {
   readonly sent: { method: string; params?: unknown }[] = []
+  #intercepting = false
+  #requests = 0
+  readonly #paused = new Map<string, (decision: 'continue' | 'abort') => void>()
 
   async send(method: string, params?: unknown) {
     this.sent.push({ method, params })
+    const { requestId } = (params ?? {}) as { requestId?: string }
+    if (method === 'Fetch.enable') this.#intercepting = true
+    if (method === 'Fetch.continueRequest' || method === 'Fetch.failRequest') this.#paused.get(requestId!)?.(method === 'Fetch.continueRequest' ? 'continue' : 'abort')
+    if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main' } } }
     if (method === 'Accessibility.getFullAXTree') return { nodes: AX_NODES }
     if (method === 'DOM.getBoxModel') return { model: { content: [10, 20, 110, 20, 110, 60, 10, 60] } }
     if (method === 'DOM.resolveNode') return { object: { objectId: `node-${(params as { backendNodeId: number }).backendNodeId}` } }
     return {}
   }
+
+  /** What the Fetch domain's client made of a main-frame request: let through, or aborted. */
+  pause(url: string): Promise<'continue' | 'abort'> {
+    if (!this.#intercepting) return Promise.resolve('continue')
+    const requestId = `request-${++this.#requests}`
+    return new Promise((resolve) => {
+      this.#paused.set(requestId, (decision) => {
+        this.#paused.delete(requestId)
+        resolve(decision)
+      })
+      this.emit('Fetch.requestPaused', { requestId, frameId: 'main', resourceType: 'Document', request: { url, method: 'GET' } })
+    })
+  }
 }
 
-export class FakeContext {
+export class FakeContext extends EventEmitter {
   readonly options: unknown
   readonly pages: FakePage[] = []
   readonly cdp = new FakeCdp()
   closed = false
-  #handler: Handler | null = null
 
   constructor(options: unknown) {
+    super()
     this.options = options
   }
 
   async newPage() {
     const page = new FakePage(this)
     this.pages.push(page)
+    this.emit('page', page)
     return page
   }
 
@@ -123,21 +140,9 @@ export class FakeContext {
     return this.cdp
   }
 
-  async route(_pattern: string, handler: Handler) {
-    this.#handler = handler
-  }
-
   async close() {
     this.closed = true
-    for (const page of this.pages) page.close()
-  }
-
-  /** What the route handler made of a request: let through, or aborted. */
-  async intercept(request: FakeRequest): Promise<'continue' | 'abort'> {
-    if (!this.#handler) return 'continue'
-    let decision: 'continue' | 'abort' = 'continue'
-    await this.#handler({ request: () => request, abort: async () => void (decision = 'abort'), continue: async () => void (decision = 'continue') })
-    return decision
+    for (const page of this.pages) await page.close()
   }
 }
 

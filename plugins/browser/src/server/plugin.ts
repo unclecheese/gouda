@@ -3,7 +3,7 @@ import type { DevServers } from '@gouda/plugin-terminal/server/dev-servers.ts'
 import type { Session } from '@gouda/protocol/domain.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import { browserTools, type BrowserToolServices } from './agent-tools.ts'
-import { BrowserPool, type Launch } from './pool.ts'
+import { BrowserPool, launchChromium, type Launch } from './pool.ts'
 import { originOf } from './url-policy.ts'
 
 export type BrowserPluginOptions = {
@@ -20,8 +20,6 @@ export type BrowserPlugin = ServerPlugin & {
   agentTools: AgentTool[]
 }
 
-const chromium: Launch = async (options) => (await import('playwright-core')).chromium.launch(options)
-
 export function browserPlugin(options: BrowserPluginOptions): BrowserPlugin {
   let services: BrowserToolServices | null = null
   return {
@@ -29,7 +27,7 @@ export function browserPlugin(options: BrowserPluginOptions): BrowserPlugin {
     agentTools: browserTools(() => services),
     init(ctx) {
       const pool = new BrowserPool({
-        launch: options.launch ?? chromium,
+        launch: options.launch ?? launchChromium,
         browserPath: () => ctx.settings.get().browserPath,
         devOrigin: (worktreeId) => originOf(options.devServers()?.status(worktreeId).url ?? null),
         idleMs: options.idleMs,

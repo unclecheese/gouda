@@ -117,6 +117,18 @@ test('a redirect to a site the session hasn’t allowed is stopped, and one that
   expect((await ok(svc, session.id, 'browser_console', { errorsOnly: true })).output).toContain('[blocked] Gouda stopped a navigation to https://evil.example/landing')
 })
 
+test('a popup the page opens is closed, and the console says so', async () => {
+  const { svc, worktree, fake } = await boot()
+  const session = await newSession(svc, worktree)
+  await ok(svc, session.id, 'browser_open', { path: '/' })
+
+  const popup = await fake.contexts()[0]!.newPage()
+
+  expect(popup.isClosed()).toBe(true)
+  expect(fake.pages()[0]!.isClosed()).toBe(false)
+  expect((await ok(svc, session.id, 'browser_console', { errorsOnly: true })).output).toBe("[blocked] Gouda closed a popup: Claude's browser keeps to one page.")
+})
+
 test('file:, chrome: and data: addresses are refused without asking', async () => {
   const { svc, worktree, fake } = await boot()
   const session = await newSession(svc, worktree)
@@ -178,7 +190,7 @@ test('the console reads what the page logged and failed at, or only the errors',
   page.log('log', 'hello')
   page.log('error', 'boom')
   page.emit('pageerror', new Error('undefined is not a function'))
-  page.emit('requestfailed', { method: () => 'GET', url: () => 'http://127.0.0.1:1/app.js', failure: () => ({ errorText: 'net::ERR_CONNECTION_REFUSED' }) })
+  page.emit('requestfailed', { isNavigationRequest: () => false, method: () => 'GET', url: () => 'http://127.0.0.1:1/app.js', failure: () => ({ errorText: 'net::ERR_CONNECTION_REFUSED' }) })
   page.emit('response', { status: () => 404, url: () => 'http://127.0.0.1:1/missing.css', request: () => ({ method: () => 'GET' }) })
 
   const all = await ok(svc, session.id, 'browser_console')
