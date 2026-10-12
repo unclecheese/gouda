@@ -19,6 +19,7 @@ import { DevServer, DevServerHeaderPill } from './DevServer.tsx'
 import { Docker, DockerTool } from './Docker.tsx'
 import { Editor } from './Editor.tsx'
 import { GitHub } from './GitHub.tsx'
+import { Issues } from './Issues.tsx'
 import { Notes } from './Notes.tsx'
 import { PullRequest } from './PullRequest.tsx'
 import { Terminal } from './Terminal.tsx'
@@ -26,6 +27,7 @@ import { Workflows, WorkflowsCommands, WorkflowsTool } from './Workflows.tsx'
 import { CreatePullDialog } from '@gouda/plugin-github/client/CreatePullDialog.tsx'
 import { GitHubSettings } from '@gouda/plugin-github/client/GitHubSettings.tsx'
 import { ServicesSettings } from '@gouda/plugin-sources/client/ServicesSettings.tsx'
+import { SourcesSettings } from '@gouda/plugin-sources/client/SourcesSettings.tsx'
 import { DockerStatus } from '@gouda/plugin-docker/client/DockerStatus.tsx'
 import { DatabaseSettings } from '@gouda/plugin-database/client/DatabaseSettings.tsx'
 import { DevServerSettings } from '@gouda/plugin-terminal/client/DevServerSettings.tsx'
@@ -74,6 +76,7 @@ export function Shell() {
           context={() => <Context />}
           editor={() => <Editor />}
           github={() => <GitHub />}
+          issues={() => <Issues />}
           notes={() => <Notes />}
           pullRequest={() => <PullRequest />}
           terminal={() => <Terminal />}
@@ -105,6 +108,7 @@ export function Shell() {
             onClose={() => app.setUi({ projectSettingsId: null, projectSettingsSection: null })}
             devServer={(register) => <DevServerSettings api={app.api} projectId={project().id} register={register} />}
             database={(register) => <DatabaseSettings api={app.api} projectId={project().id} register={register} focus={app.ui.projectSettingsSection === 'database'} />}
+            sources={(register) => <SourcesSettings api={app.api} projectId={project().id} register={register} />}
           />
         )}
       </Show>

@@ -1,13 +1,15 @@
 import type { Context } from 'hono'
 import { badRequest, HttpError } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
-import type { ConnectionStatus, SourceProviderInfo } from '../contract.ts'
+import type { ConnectionStatus, ProjectSource, ProjectSourcesChanged, SourceFailure, SourceItem, SourceItemList, SourceProviderInfo } from '../contract.ts'
 import { ConnectionStore } from './connections.ts'
 import { openSourcesDatabase } from './db.ts'
-import { needsAuth, type OpenConnection, type SourceConnector } from './provider.ts'
+import { ItemCache } from './items.ts'
+import { ProjectSourceStore } from './project-sources.ts'
+import { needsAuth, type OpenConnection, type SourceConnector, type SourceProvider } from './provider.ts'
 
 export type SourcesPluginOptions = {
-  providers: SourceConnector[]
+  providers: SourceProvider[]
 }
 
 const bodyOf = async (c: Context): Promise<Record<string, unknown>> => {
@@ -25,6 +27,21 @@ const fieldsOf = (provider: SourceConnector, given: unknown): Record<string, str
   }))
 }
 
+/** A mapping from a request, each row naming a known connection. */
+const sourcesOf = (given: unknown, connections: ConnectionStore): ProjectSource[] => {
+  if (!Array.isArray(given)) throw badRequest('invalid_sources', 'Send the sources as a list.')
+  const known = new Set(connections.list().map((c) => c.id))
+  return given.map((row) => {
+    const { connectionId, scopeId } = (row ?? {}) as Record<string, unknown>
+    if (typeof scopeId !== 'string' || !scopeId) throw badRequest('invalid_sources', 'Each source needs a scope.')
+    if (typeof connectionId !== 'string' || !known.has(connectionId)) throw badRequest('unknown_connection', 'That connection is gone. Reopen Project settings.')
+    return { connectionId, scopeId }
+  })
+}
+
+const failureOf = (error: unknown): HttpError =>
+  error instanceof HttpError ? error : new HttpError(502, 'source_unavailable', error instanceof Error ? error.message : String(error))
+
 /** The fields that validate a stored key again: its value in the provider's secret field. */
 const refill = (provider: SourceConnector, secret: string): Record<string, string> => {
   const field = provider.fields.find((f) => f.secret) ?? provider.fields[0]!
@@ -33,7 +50,7 @@ const refill = (provider: SourceConnector, secret: string): Record<string, strin
 
 export function sourcesPlugin(options: SourcesPluginOptions): ServerPlugin {
   const { providers } = options
-  const providerOf = (id: unknown): SourceConnector => {
+  const providerOf = (id: unknown): SourceProvider => {
     const provider = providers.find((p) => p.id === id)
     if (!provider) throw badRequest('unknown_provider', `Gouda can't connect ${typeof id === 'string' ? id : 'that'}.`)
     return provider
@@ -43,6 +60,8 @@ export function sourcesPlugin(options: SourcesPluginOptions): ServerPlugin {
     init(ctx) {
       const db = openSourcesDatabase(ctx.dataDir)
       const connections = new ConnectionStore(db, ctx.dataKey)
+      const mapping = new ProjectSourceStore(db)
+      const cache = new ItemCache(db)
       const announce = () => ctx.events.publish('sources:connections', connections.list())
       const mark = (id: string, status: ConnectionStatus) => {
         if (connections.get(id).status === status) return
@@ -62,6 +81,26 @@ export function sourcesPlugin(options: SourcesPluginOptions): ServerPlugin {
         }
       }
 
+      /**
+       * Every mapped connection's items, ordered together. One that fails is reported beside the others' items;
+       * when all fail, the failure is the answer, so it never looks like an empty list.
+       */
+      const listItems = async (projectId: string, provider: SourceProvider, query: string | undefined): Promise<SourceItemList> => {
+        const scoped = [...mapping.scopesFor(projectId, provider.id)]
+        const settled = await Promise.allSettled(scoped.map(([id, scopes]) => use(id, (conn) => provider.list(conn, scopes, query))))
+        const items: SourceItem[] = []
+        const failed: Array<{ connectionId: string; error: HttpError }> = []
+        settled.forEach((result, i) => {
+          if (result.status === 'fulfilled') items.push(...result.value)
+          else failed.push({ connectionId: scoped[i]![0], error: failureOf(result.reason) })
+        })
+        if (scoped.length && failed.length === scoped.length) throw (failed.find((f) => f.error.code === 'needs_auth') ?? failed[0]!).error
+        cache.keepSummaries(items)
+        const failures = failed.map(({ connectionId, error }): SourceFailure => ({ connectionId, error: error.code, message: error.message }))
+        return { items: items.sort(provider.compare), failures }
+      }
+
+      ctx.onRemoveProject((project) => mapping.forgetProject(project.id))
       ctx.onClose(() => db.close())
 
       const { app } = ctx
@@ -92,9 +131,30 @@ export function sourcesPlugin(options: SourcesPluginOptions): ServerPlugin {
         return c.json(tested)
       })
       app.delete('/v1/sources/connections/:id', (c) => {
-        connections.remove(c.req.param('id'))
+        const id = c.req.param('id')
+        connections.remove(id)
+        mapping.forgetConnection(id)
+        cache.forgetConnection(id)
         announce()
         return c.body(null, 204)
+      })
+      app.get('/v1/sources/connections/:id/scopes', async (c) => {
+        const id = c.req.param('id')
+        const provider = providerOf(connections.get(id).provider)
+        return c.json(await use(id, (conn) => provider.scopes(conn)))
+      })
+      app.get('/v1/projects/:id/sources', (c) => c.json(mapping.list(ctx.projects.get(c.req.param('id')).id)))
+      app.put('/v1/projects/:id/sources', async (c) => {
+        const projectId = ctx.projects.get(c.req.param('id')).id
+        mapping.replace(projectId, sourcesOf((await bodyOf(c)).sources, connections))
+        const sources = mapping.list(projectId)
+        ctx.events.publish('sources:projects', { projectId, sources } satisfies ProjectSourcesChanged)
+        return c.json(sources)
+      })
+      app.get('/v1/projects/:id/sources/:provider/items', async (c) => {
+        const projectId = ctx.projects.get(c.req.param('id')).id
+        const query = c.req.query('q')?.trim() || undefined
+        return c.json(await listItems(projectId, providerOf(c.req.param('provider')), query))
       })
     },
   }

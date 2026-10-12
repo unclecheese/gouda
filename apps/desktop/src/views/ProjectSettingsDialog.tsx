@@ -15,6 +15,8 @@ export function ProjectSettingsDialog(props: {
   database?: (register: (save: () => Promise<boolean>) => void) => JSX.Element
   /** The Dev server tool's section, saved the same way. */
   devServer?: (register: (save: () => Promise<boolean>) => void) => JSX.Element
+  /** Which teams and projects the Issues section shows, saved the same way. */
+  sources?: (register: (save: () => Promise<boolean>) => void) => JSX.Element
 }) {
   const app = useApp()
   const [name, setName] = createSignal(props.project.name)
@@ -124,6 +126,7 @@ export function ProjectSettingsDialog(props: {
         </Field>
         {props.devServer?.((save) => saves.push(save))}
         {props.database?.((save) => saves.push(save))}
+        {props.sources?.((save) => saves.push(save))}
         <button type="submit" hidden />
       </form>
       <RemotesSection project={props.project} />

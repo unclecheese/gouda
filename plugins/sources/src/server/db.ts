@@ -11,6 +11,22 @@ const MIGRATIONS = [
     status TEXT NOT NULL,
     created_at INTEGER NOT NULL
   )`,
+  `CREATE TABLE project_sources (
+    project_id TEXT NOT NULL,
+    connection_id TEXT NOT NULL,
+    scope_id TEXT NOT NULL,
+    PRIMARY KEY (project_id, connection_id, scope_id)
+  );
+  CREATE TABLE items (
+    provider TEXT NOT NULL,
+    connection_id TEXT NOT NULL,
+    identifier TEXT NOT NULL,
+    summary_json TEXT NOT NULL,
+    detail_json TEXT,
+    list_fetched_at INTEGER,
+    detail_fetched_at INTEGER,
+    PRIMARY KEY (provider, connection_id, identifier)
+  )`,
 ]
 
 export const openSourcesDatabase = (dataDir: string): Database => openDatabase(dataDir, 'sources.sqlite', MIGRATIONS)
