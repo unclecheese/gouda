@@ -106,6 +106,25 @@ test('a worktree a workflow makes never fires a worktree-created trigger', async
   expect(runs.map((run) => run.workflowId)).toEqual(['user:check'])
 })
 
+test('a worktree made for an issue or a pull request fires a worktree-created trigger, and one a workflow or a schedule made does not', async () => {
+  const t = await setup()
+  const made = { issue: await t.create({ name: 'Issue' }), pull: await t.create({ name: 'Pull' }), workflow: await t.create({ name: 'Run' }), schedule: await t.create({ name: 'Slot' }) }
+  await t.switchOn()
+  const origins: Record<keyof typeof made, WorktreeCreated['origin']> = {
+    issue: { kind: 'issue', provider: 'linear', identifier: 'ENG-42' },
+    pull: { kind: 'pull', number: 7 },
+    workflow: { kind: 'workflow', runId: 'r1', stepId: 's1' },
+    schedule: { kind: 'schedule', workflowId: 'user:setup', triggerId: 't1', slot: 's', base: 'main', branch: 'slot' },
+  }
+  for (const [kind, worktree] of Object.entries(made)) {
+    t.svc.service.ctx.events.publish('worktrees:created', { projectId: worktree.projectId, worktreeId: worktree.id, origin: origins[kind as keyof typeof made], base: 'main' } satisfies WorktreeCreated)
+  }
+  await waitFor(async () => (await t.runsIn(made.issue)).length && (await t.runsIn(made.pull)).length)
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  expect(await t.runsIn(made.workflow)).toEqual([])
+  expect(await t.runsIn(made.schedule)).toEqual([])
+})
+
 const pair = (...triggers: string[]) => flow('Pair', `${triggers.join('')}${scripted('look', 'say = "looked"')}`)
 const byWhat = (branch: string) => `[[triggers]]\non = "worktree-created"\nbranches = ["${branch}"]\n`
 const byId = (branch: string) => `[[triggers]]\nid = "second"\non = "worktree-created"\nbranches = ["${branch}"]\n`

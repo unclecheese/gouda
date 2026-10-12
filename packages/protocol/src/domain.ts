@@ -41,21 +41,22 @@ export type Worktree = {
   archivedAt: number | null
   prNumber: number | null
   provisioning: ProvisioningState | null
-  /** Absent for a worktree a person made. */
+  /** Absent for a worktree a person made from nothing in particular. */
   origin?: WorktreeOrigin
   order: number
   createdAt: number
 }
 
 /**
- * What made a worktree other than a person: a workflow step that runs in a worktree of its own, `key`
+ * What made a worktree, or what it was made for: a workflow step that runs in a worktree of its own, `key`
  * naming the For-each item, a workflow's schedule, for the slot it ran, on the `branch` it cut from `base`,
- * or checking out pull request `number`.
+ * checking out pull request `number`, or starting on a source's issue or error `identifier`.
  */
 export type WorktreeOrigin =
   | { kind: 'workflow'; runId: string; stepId: string; key?: string }
   | { kind: 'schedule'; workflowId: string; triggerId: string; slot: string; base: string; branch: string }
   | { kind: 'pull'; number: number }
+  | { kind: 'issue'; provider: string; identifier: string }
 
 /** Whether a worktree's branch follows what is checked out in it. One a workflow or a schedule made keeps the branch it was made on. */
 export const followsCheckout = (worktree: Pick<Worktree, 'origin'>): boolean => worktree.origin?.kind !== 'workflow' && worktree.origin?.kind !== 'schedule'

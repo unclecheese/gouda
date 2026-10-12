@@ -1,5 +1,5 @@
 import type { ChecksSettled, ChecksWatch, PrLinked } from '@gouda/plugin-github/contract.ts'
-import type { Project, Worktree, WorktreeCreated } from '@gouda/protocol/domain.ts'
+import { followsCheckout, type Project, type Worktree, type WorktreeCreated } from '@gouda/protocol/domain.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
 import type { JsonValue, LoadedWorkflow, WorkflowListing, WorkflowScheduleState, WorkflowTrigger, WorkflowTriggerOn, WorkflowTriggers, WorkflowTriggersChanged } from '../../contract.ts'
@@ -21,9 +21,11 @@ const SOURCES: Record<string, (payload: never, worktree: Worktree) => TriggerEve
     : null,
   'github:checks-settled': ({ worktreeId, pr, headSha, state, failing }: ChecksSettled) =>
     state === 'red' ? { on: 'checks-failed', worktreeId, subject: headSha, cause: `checks failed on #${pr.number}`, event: { pr, failing } } : null,
-  // A worktree a workflow made is left alone, so fan-out can't set off more workflows.
+  // A worktree a workflow or a schedule made is left alone, so fan-out can't set off more workflows.
   'worktrees:created': ({ worktreeId, origin, base }: WorktreeCreated, { name, branch }: Worktree) =>
-    origin ? null : { on: 'worktree-created', worktreeId, subject: worktreeId, cause: `${name} created`, event: { worktree: { name, branch, base } } },
+    followsCheckout({ origin: origin ?? undefined })
+      ? { on: 'worktree-created', worktreeId, subject: worktreeId, cause: `${name} created`, event: { worktree: { name, branch, base } } }
+      : null,
 }
 
 // After any of these, a different set of worktrees may have checks a trigger waits on.
