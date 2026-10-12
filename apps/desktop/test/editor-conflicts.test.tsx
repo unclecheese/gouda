@@ -16,7 +16,7 @@ afterEach(() => {
 const conflicted =
   'top\n<<<<<<< HEAD\nours one\n||||||| parent of 9bf09c2 (feat)\nbase one\n=======\ntheirs one\n>>>>>>> 9bf09c2 (feat)\nmiddle\n<<<<<<< HEAD\nours two\n=======\ntheirs two\n>>>>>>> 9bf09c2 (feat)\nend\n'
 
-const status: GitStatus = { branch: 'feature', head: 'c0ffee1', dirty: true, modified: 1, untracked: 0, ahead: 0, behind: 0, upstream: 'origin/feature', operation: 'rebase', conflicted: 1 }
+const status: GitStatus = { branch: 'feature', head: 'c0ffee1', dirty: true, modified: 1, untracked: 0, ahead: 0, behind: 0, upstream: 'origin/feature', remote: 'origin', operation: 'rebase', conflicted: 1 }
 const conflicts: Conflicts = {
   operation: 'rebase',
   sides: { ours: { label: 'origin/main' }, theirs: { label: 'Your commit 9bf09c2 feat' } },
