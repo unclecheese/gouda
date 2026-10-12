@@ -2,6 +2,7 @@ import type { Project } from '@gouda/protocol/domain.ts'
 import { addProject } from '@gouda/server/test/helpers.ts'
 import { initRepo } from '@gouda/server/test/repos.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
+import { bootWithAgents } from '@gouda/plugin-agents/test/support.ts'
 import type { SourceConnection } from '@gouda/plugin-sources/contract.ts'
 import { sourcesPlugin } from '@gouda/plugin-sources/server/plugin.ts'
 import { linearSource } from '../src/server/source.ts'
@@ -9,16 +10,20 @@ import { stubLinear } from './stub-linear.ts'
 
 export type StubLinear = Awaited<ReturnType<typeof stubLinear>>
 
-/** A service with the sources plugin and Linear pointed at a fresh stub, nothing connected yet. */
-export async function bootLinear(options: { dataDir?: string; stub?: StubLinear; now?: () => number } = {}) {
+/**
+ * A service with the sources plugin and Linear pointed at a fresh stub, nothing connected yet. With
+ * `agents`, Claude sessions run the fake agent, which keeps what it's sent in `agentState`.
+ */
+export async function bootLinear(options: { dataDir?: string; stub?: StubLinear; now?: () => number; agents?: boolean } = {}) {
   const linear = options.stub ?? await stubLinear()
-  const svc: TestService = await bootService({
-    dataDir: options.dataDir,
-    plugins: [sourcesPlugin({ providers: [linearSource({ apiBase: linear.base })], now: options.now })],
-  })
+  const sources = sourcesPlugin({ providers: [linearSource({ apiBase: linear.base })], now: options.now })
+  const { svc, agentState }: { svc: TestService; agentState: string | null } = options.agents
+    ? await bootWithAgents({ dataDir: options.dataDir, plugins: [sources] })
+    : { svc: await bootService({ dataDir: options.dataDir, plugins: [sources] }), agentState: null }
   return {
     svc,
     linear,
+    agentState,
     async close() {
       await svc.close()
       if (!options.stub) await linear.close()

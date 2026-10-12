@@ -1,11 +1,26 @@
 import { randomUUID } from 'node:crypto'
 import type { Context } from 'hono'
-import { badRequest, HttpError, notFound } from '@gouda/server/http.ts'
+import { branchFromName } from '@gouda/core/command/branch-name.ts'
+import { isSafeBranchName } from '@gouda/core/command/ref-safety.ts'
+import { badRequest, conflict, HttpError, notFound } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
-import type { CachedSourceDetail, ConnectionStatus, ProjectSource, ProjectSourcesChanged, SourceFailure, SourceItem, SourceItemList, SourceProviderInfo } from '../contract.ts'
+import type {
+  CachedSourceDetail,
+  ConnectionStatus,
+  ProjectSource,
+  ProjectSourcesChanged,
+  SourceDetail,
+  SourceFailure,
+  SourceItem,
+  SourceItemList,
+  SourceLinksChanged,
+  SourceProviderInfo,
+  SourceSeed,
+} from '../contract.ts'
 import { ConnectionStore } from './connections.ts'
 import { openSourcesDatabase } from './db.ts'
 import { ItemCache } from './items.ts'
+import { LinkStore } from './links.ts'
 import { ProjectSourceStore } from './project-sources.ts'
 import { needsAuth, type OpenConnection, type SourceConnector, type SourceProvider } from './provider.ts'
 
@@ -41,6 +56,8 @@ const sourcesOf = (given: unknown, connections: ConnectionStore): ProjectSource[
   })
 }
 
+const textOf = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() ? value.trim() : undefined)
+
 const failureOf = (error: unknown): HttpError =>
   error instanceof HttpError ? error : new HttpError(502, 'source_unavailable', error instanceof Error ? error.message : String(error))
 
@@ -65,7 +82,9 @@ export function sourcesPlugin(options: SourcesPluginOptions): ServerPlugin {
       const connections = new ConnectionStore(db, ctx.dataKey)
       const mapping = new ProjectSourceStore(db)
       const cache = new ItemCache(db)
+      const links = new LinkStore(db)
       const announce = () => ctx.events.publish('sources:connections', connections.list())
+      const announceLinks = (worktreeId: string) => ctx.events.publish('sources:links', { worktreeId, links: links.list(worktreeId) } satisfies SourceLinksChanged)
       const mark = (id: string, status: ConnectionStatus) => {
         if (connections.get(id).status === status) return
         connections.setStatus(id, status)
@@ -135,6 +154,18 @@ export function sourcesPlugin(options: SourcesPluginOptions): ServerPlugin {
         }
       }
 
+      /** The provider's seed for `item`, with a branch Gouda would refuse derived from the name instead. */
+      const seedOf = (provider: SourceProvider, item: SourceDetail): SourceSeed => {
+        const seed = provider.seed(item)
+        return isSafeBranchName(seed.branch) ? seed : { ...seed, branch: branchFromName(seed.name) }
+      }
+
+      /** Refuses a connection the project doesn't map, so a project never reaches items it doesn't show. */
+      const mappedFor = (projectId: string, provider: SourceProvider, connectionId: string): void => {
+        if (!mapping.scopesFor(projectId, provider.id).has(connectionId)) throw notFound('Item')
+      }
+
+      ctx.onDelete((worktree) => links.forgetWorktree(worktree.id))
       ctx.onRemoveProject((project) => mapping.forgetProject(project.id))
       ctx.onClose(() => db.close())
 
@@ -170,6 +201,7 @@ export function sourcesPlugin(options: SourcesPluginOptions): ServerPlugin {
         connections.remove(id)
         mapping.forgetConnection(id)
         cache.forgetConnection(id)
+        links.forgetConnection(id)
         announce()
         return c.body(null, 204)
       })
@@ -215,6 +247,56 @@ export function sourcesPlugin(options: SourcesPluginOptions): ServerPlugin {
         const item = await readDetail(provider, connectionId, identifier, false)
         await use(connectionId, (conn) => provider.comment!(conn, item, { body: body.trim(), parentId, idempotencyKey: randomUUID() }))
         return c.json(await readDetail(provider, connectionId, identifier, true), 201)
+      })
+      app.get('/v1/sources/:provider/items/:identifier/seed', async (c) => {
+        const provider = providerOf(c.req.param('provider'))
+        return c.json(seedOf(provider, await readDetail(provider, connectionFor(c, provider), c.req.param('identifier'), false)))
+      })
+      /**
+       * Starts a worktree for an item, as checking out a pull request does: named and branched for it,
+       * marked as made for it, and linked to it. An item a live worktree already links is refused.
+       */
+      app.post('/v1/projects/:id/sources/:provider/items/:identifier/worktree', async (c) => {
+        const project = ctx.projects.get(c.req.param('id'))
+        const provider = providerOf(c.req.param('provider'))
+        const connectionId = connectionFor(c, provider)
+        const identifier = c.req.param('identifier')
+        mappedFor(project.id, provider, connectionId)
+        const holders = new Set(links.holders({ provider: provider.id, connectionId, identifier }))
+        const held = ctx.worktrees.list().find((w) => w.archivedAt == null && holders.has(w.id))
+        if (held) throw conflict('item_has_worktree', `${identifier} is already being worked on in ${held.name}.`, { worktreeId: held.id })
+        const item = await readDetail(provider, connectionId, identifier, false)
+        const seed = seedOf(provider, item)
+        const body = await bodyOf(c)
+        const worktree = await ctx.worktreeOps.create(
+          project.id,
+          { kind: 'new', name: textOf(body.name) ?? seed.name, branch: textOf(body.branch) ?? seed.branch, base: textOf(body.base) },
+          { origin: { kind: 'issue', provider: provider.id, identifier } },
+        )
+        links.link(worktree.id, item, now())
+        announceLinks(worktree.id)
+        return c.json(ctx.worktrees.get(worktree.id), 201)
+      })
+      app.get('/v1/worktrees/:id/links', (c) => c.json(links.list(c.req.param('id'))))
+      app.post('/v1/worktrees/:id/links', async (c) => {
+        const worktree = ctx.worktrees.get(c.req.param('id'))
+        const body = await bodyOf(c)
+        const provider = providerOf(body.provider)
+        const connectionId = textOf(body.connectionId)
+        const identifier = textOf(body.identifier)
+        if (!connectionId || connections.get(connectionId).provider !== provider.id) throw notFound('Connection')
+        if (!identifier) throw badRequest('missing_identifier', 'Say which item to link.')
+        mappedFor(worktree.projectId, provider, connectionId)
+        links.link(worktree.id, await readDetail(provider, connectionId, identifier, false), now())
+        announceLinks(worktree.id)
+        return c.json(links.list(worktree.id), 201)
+      })
+      app.delete('/v1/worktrees/:id/links', (c) => {
+        const worktreeId = ctx.worktrees.get(c.req.param('id')).id
+        const provider = providerOf(c.req.query('provider'))
+        links.unlink(worktreeId, { provider: provider.id, connectionId: connectionFor(c, provider), identifier: c.req.query('identifier') ?? '' })
+        announceLinks(worktreeId)
+        return c.json(links.list(worktreeId))
       })
     },
   }

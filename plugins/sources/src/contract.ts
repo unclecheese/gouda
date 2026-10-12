@@ -65,6 +65,15 @@ export type CachedSourceDetail<Detail = unknown, Summary = unknown> = SourceDeta
 /** A comment to post on an item, or with `parentId`, a reply to one of its comments. */
 export type SourceCommentRequest = { body: string; parentId?: string }
 
+/** How a worktree started from an item is named and branched, and what Claude is first told to do there. */
+export type SourceSeed = { name: string; branch: string; prompt: string }
+
+/** An item linked to a worktree, such as the one it was started from. A worktree can link several. */
+export type SourceLink = SourceItemKey & { worktreeId: string; title: string; url: string; linkedAt: number }
+
+/** Published on `sources:links` when a worktree's links change. */
+export type SourceLinksChanged = { worktreeId: string; links: SourceLink[] }
+
 /** One team or project of a connection's that a Gouda project shows items from. */
 export type ProjectSource = { connectionId: string; scopeId: string }
 
