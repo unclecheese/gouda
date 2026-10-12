@@ -14,7 +14,7 @@ export type IssuesSectionProps = {
   views: SourceView[]
   /** The item open beside the list. */
   selected: SourceItemKey | null
-  onSelect(key: SourceItemKey): void
+  onSelect(item: SourceItemKey): void
   /** Opens Settings, where a turned-down key is replaced. */
   onReconnect(): void
   /** Opens the project's settings, where its sources are mapped. */
@@ -27,14 +27,11 @@ export function IssuesSection(props: IssuesSectionProps) {
   const { connections, mapping, providers } = createProjectSources(props.api, () => props.projectId)
   const mapped = createMemo(() => props.views.filter((view) => providers().has(view.provider)))
   const [chosen, setChosen] = createSignal<string | null>(props.selected?.provider ?? null)
+  createEffect(on(() => props.selected?.provider, (provider) => provider && setChosen(provider), { defer: true }))
   const view = createMemo(() => mapped().find((v) => v.provider === chosen()) ?? mapped()[0])
   createEffect(() => {
     if (view() && view()!.provider !== chosen()) setChosen(view()!.provider)
   })
-  // An item opened from elsewhere, such as the sidebar, brings its provider's list with it.
-  createEffect(on(() => props.selected?.provider, (provider) => {
-    if (provider && mapped().some((v) => v.provider === provider)) setChosen(provider)
-  }))
 
   return (
     <div class="src-issues">
@@ -192,7 +189,7 @@ export function IssueRow(props: {
   const ref = (): SourceItemKey => ({ provider: props.item.provider, connectionId: props.item.connectionId, identifier: props.item.identifier })
   return (
     <div class="src-item" role="listitem" data-selected={props.selected ? '' : undefined}>
-      <button type="button" class="src-item-main" aria-current={props.selected ? 'true' : undefined} onClick={() => props.onSelect(ref())}>
+      <button type="button" class="src-item-main" onClick={() => props.onSelect(ref())}>
         <props.view.Row item={props.item} workspace={props.workspace} />
       </button>
       <Show when={props.onOpen}>
