@@ -23,6 +23,11 @@ export class LinkStore {
     return this.#db.all('SELECT * FROM links WHERE worktree_id = ? ORDER BY linked_at, rowid', worktreeId).map(link)
   }
 
+  /** Every worktree's links. */
+  all(): SourceLink[] {
+    return this.#db.all('SELECT * FROM links ORDER BY linked_at, rowid').map(link)
+  }
+
   /** The worktrees linked to the item. */
   holders(key: SourceItemKey): string[] {
     return this.#db

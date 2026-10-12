@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto'
 import type { Context } from 'hono'
 import { branchFromName } from '@gouda/core/command/branch-name.ts'
 import { isSafeBranchName } from '@gouda/core/command/ref-safety.ts'
+import type { ContextSection } from '@gouda/plugin-agents/server/context.ts'
+import type { AgentTool } from '@gouda/plugin-agents/server/tools.ts'
 import { badRequest, conflict, HttpError, notFound } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type {
@@ -13,20 +15,34 @@ import type {
   SourceFailure,
   SourceItem,
   SourceItemList,
+  SourceItemsChanged,
   SourceLinksChanged,
   SourceProviderInfo,
   SourceSeed,
 } from '../contract.ts'
 import { ConnectionStore } from './connections.ts'
+import { issuesSection, type LinkedItem } from './context.ts'
 import { openSourcesDatabase } from './db.ts'
 import { ItemCache } from './items.ts'
 import { LinkStore } from './links.ts'
 import { ProjectSourceStore } from './project-sources.ts'
 import { needsAuth, type OpenConnection, type SourceConnector, type SourceProvider } from './provider.ts'
+import { sourceTools, type SourceAccess } from './tools.ts'
+
+const REFRESH_MS = 10 * 60_000
 
 export type SourcesPluginOptions = {
   providers: SourceProvider[]
   now?: () => number
+  /** How often linked items are read again in the background. 0 turns it off, for tests. */
+  refreshMs?: number
+}
+
+export type SourcesPlugin = ServerPlugin & {
+  /** The items linked to a worktree, as a section of what Claude is told. */
+  contextSection: ContextSection
+  /** Claude's tools for reading linked items and commenting on them. */
+  agentTools: AgentTool[]
 }
 
 const bodyOf = async (c: Context): Promise<Record<string, unknown>> => {
@@ -67,7 +83,7 @@ const refill = (provider: SourceConnector, secret: string): Record<string, strin
   return { [field.id]: secret }
 }
 
-export function sourcesPlugin(options: SourcesPluginOptions): ServerPlugin {
+export function sourcesPlugin(options: SourcesPluginOptions): SourcesPlugin {
   const { providers } = options
   const now = options.now ?? Date.now
   const providerOf = (id: unknown): SourceProvider => {
@@ -75,8 +91,22 @@ export function sourcesPlugin(options: SourcesPluginOptions): ServerPlugin {
     if (!provider) throw badRequest('unknown_provider', `Gouda can't connect ${typeof id === 'string' ? id : 'that'}.`)
     return provider
   }
+  // What Claude's section and tools read with while the plugin runs. Before it starts, nothing is linked.
+  let started: SourceAccess | null = null
+  const live = () => {
+    if (!started) throw new Error('The sources plugin has not started.')
+    return started
+  }
   return {
     id: 'sources',
+    contextSection: issuesSection((worktreeId) => started?.linked(worktreeId) ?? []),
+    agentTools: sourceTools({
+      providers,
+      linked: (worktreeId) => started?.linked(worktreeId) ?? [],
+      mapped: (worktreeId, provider) => started?.mapped(worktreeId, provider) ?? [],
+      detail: (...args) => live().detail(...args),
+      comment: (...args) => live().comment(...args),
+    }),
     init(ctx) {
       const db = openSourcesDatabase(ctx.dataDir)
       const connections = new ConnectionStore(db, ctx.dataKey)
@@ -165,9 +195,68 @@ export function sourcesPlugin(options: SourcesPluginOptions): ServerPlugin {
         if (!mapping.scopesFor(projectId, provider.id).has(connectionId)) throw notFound('Item')
       }
 
+      /** Posts a comment on the item, read first so the source's own id for it is at hand. */
+      const comment = async (provider: SourceProvider, connectionId: string, identifier: string, request: { body: string; parentId?: string; idempotencyKey: string }) => {
+        const item = await readDetail(provider, connectionId, identifier, false)
+        await use(connectionId, (conn) => provider.comment!(conn, item, request))
+      }
+
+      const linked = (worktreeId: string): LinkedItem[] =>
+        links.list(worktreeId).flatMap((link) => {
+          const provider = providers.find((p) => p.id === link.provider)
+          return provider ? [{ link, provider, item: cache.detail(link)?.item ?? null }] : []
+        })
+
+      /**
+       * Reads every item a live worktree links again, so Claude's context stays current, and publishes
+       * those that answered. A connection that needs a new key is left alone.
+       */
+      const refreshLinked = async () => {
+        const active = new Set(ctx.worktrees.list().filter((w) => w.archivedAt == null).map((w) => w.id))
+        const connected = new Set(connections.list().filter((c) => c.status === 'connected').map((c) => c.id))
+        const keys = new Map(links.all()
+          .filter((link) => active.has(link.worktreeId) && connected.has(link.connectionId))
+          .map((link) => [JSON.stringify([link.provider, link.connectionId, link.identifier]), link]))
+        const items: SourceItem[] = []
+        for (const link of keys.values()) {
+          const provider = providers.find((p) => p.id === link.provider)
+          if (!provider) continue
+          try {
+            const { detail: _detail, fetchedAt: _fetchedAt, stale, ...item } = await readDetail(provider, link.connectionId, link.identifier, true)
+            if (!stale) items.push(item)
+          } catch {
+            // Gouda's copy stays as it was until the next round.
+          }
+        }
+        if (items.length) ctx.events.publish('sources:items', { items } satisfies SourceItemsChanged)
+      }
+      let refreshing: Promise<void> | null = null
+      const refreshMs = options.refreshMs ?? REFRESH_MS
+      const timer = refreshMs > 0
+        ? setInterval(() => {
+          refreshing ??= refreshLinked().finally(() => (refreshing = null))
+        }, refreshMs)
+        : null
+
+      started = {
+        providers,
+        linked,
+        mapped: (worktreeId, provider) => [...mapping.scopesFor(ctx.worktrees.get(worktreeId).projectId, provider.id).keys()],
+        detail: readDetail,
+        comment: async (provider, connectionId, identifier, request) => {
+          await comment(provider, connectionId, identifier, request)
+          await readDetail(provider, connectionId, identifier, true)
+        },
+      }
+
       ctx.onDelete((worktree) => links.forgetWorktree(worktree.id))
       ctx.onRemoveProject((project) => mapping.forgetProject(project.id))
-      ctx.onClose(() => db.close())
+      ctx.onClose(async () => {
+        if (timer) clearInterval(timer)
+        await refreshing
+        started = null
+        db.close()
+      })
 
       const { app } = ctx
       app.get('/v1/sources/providers', (c) => c.json(providers.map(({ id, label, fields, hint }): SourceProviderInfo => ({ id, label, fields, hint }))))
@@ -244,8 +333,7 @@ export function sourcesPlugin(options: SourcesPluginOptions): ServerPlugin {
         if (!provider.comment) throw badRequest('comments_unsupported', `Gouda can't comment on ${provider.label} items.`)
         if (typeof body !== 'string' || !body.trim()) throw badRequest('missing_body', 'Write a comment first.')
         if (parentId !== undefined && typeof parentId !== 'string') throw badRequest('invalid_parent', 'Reply to a comment by its id.')
-        const item = await readDetail(provider, connectionId, identifier, false)
-        await use(connectionId, (conn) => provider.comment!(conn, item, { body: body.trim(), parentId, idempotencyKey: randomUUID() }))
+        await comment(provider, connectionId, identifier, { body: body.trim(), parentId, idempotencyKey: randomUUID() })
         return c.json(await readDetail(provider, connectionId, identifier, true), 201)
       })
       app.get('/v1/sources/:provider/items/:identifier/seed', async (c) => {

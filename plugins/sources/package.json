@@ -17,6 +17,7 @@
     "@gouda/server": "workspace:*",
     "@gouda/ui": "workspace:*",
     "hono": "catalog:",
-    "solid-js": "catalog:"
+    "solid-js": "catalog:",
+    "zod": "catalog:"
   }
 }

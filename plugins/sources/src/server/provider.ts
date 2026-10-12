@@ -1,4 +1,5 @@
 import { HttpError } from '@gouda/server/http.ts'
+import type { ContextItem } from '@gouda/plugin-agents/contract/context.ts'
 import type { SourceDetail, SourceItem, SourceProviderInfo, SourceScope, SourceSeed } from '../contract.ts'
 
 /** A connection's key, lent to a provider for one call. */
@@ -33,6 +34,8 @@ export type SourceProvider = SourceConnector & {
   detail(conn: OpenConnection, identifier: string): Promise<SourceDetail | null>
   /** How long a detail is served from the cache before it's read again. */
   detailTtlMs: number
+  /** What Claude is told about `item` while it's linked to Claude's worktree. Text the user didn't write goes in `body`. */
+  summarize(item: SourceDetail): ContextItem
   /** How a worktree started from `item` is named and branched. A branch Gouda would refuse is derived from the name instead. */
   seed(item: SourceDetail): SourceSeed
   /**
