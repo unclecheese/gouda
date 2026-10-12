@@ -101,10 +101,11 @@ export class ProcessRegistry {
    * command line, so a pid the system has since given to something else is left alone.
    */
   async sweep(): Promise<void> {
-    await Promise.all(this.#leftover.splice(0).map(async (entry) => {
+    await Promise.all(this.#leftover.map(async (entry) => {
       const now = await identify(entry.pgid)
       if (now?.pgid === entry.pgid && now.started === entry.started && now.command === entry.command) await terminateGroup(entry.pgid, this.#graceMs)
     }))
+    this.#leftover.length = 0
     this.#save()
   }
 
