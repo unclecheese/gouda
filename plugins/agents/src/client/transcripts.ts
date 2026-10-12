@@ -1,11 +1,16 @@
 import { createStore, produce } from 'solid-js/store'
-import type { AgentEventRecord } from '../contract/events.ts'
+import type { AgentEventRecord, QueueChanged, QueuedPrompt } from '../contract/events.ts'
 import type { AgentsApi } from './api.ts'
 
-/** Transcripts keyed by session, loaded on first view and kept current from `agents:event`. */
+/**
+ * Transcripts keyed by session, loaded on first view and kept current from `agents:event`, with the
+ * prompts each session has queued, kept current from `agents:queue`.
+ */
 export function createTranscripts(api: AgentsApi) {
   const [state, setState] = createStore<Record<string, AgentEventRecord[]>>({})
+  const [queues, setQueues] = createStore<Record<string, QueuedPrompt[]>>({})
   const loading = new Set<string>()
+  const heard = new Set<string>()
 
   const upsert = (record: AgentEventRecord) => {
     if (!state[record.sessionId]) return
@@ -21,6 +26,10 @@ export function createTranscripts(api: AgentsApi) {
     }))
   }
   const off = api.on('agents:event', upsert)
+  const offQueue = api.on('agents:queue', ({ sessionId, queue }: QueueChanged) => {
+    heard.add(sessionId)
+    setQueues(sessionId, queue)
+  })
 
   const load = async (sessionId: string) => {
     if (loading.has(sessionId)) return
@@ -46,7 +55,23 @@ export function createTranscripts(api: AgentsApi) {
       }
       return state[sessionId] ?? []
     },
-    dispose: off,
+    queued(sessionId: string): QueuedPrompt[] {
+      if (!queues[sessionId]) {
+        setQueues(sessionId, [])
+        heard.delete(sessionId)
+        api.get<QueuedPrompt[]>(`/v1/sessions/${sessionId}/queue`)
+          // A change heard while the read was in flight is newer than what it read.
+          .then((queue) => {
+            if (!heard.has(sessionId)) setQueues(sessionId, queue)
+          })
+          .catch(() => undefined)
+      }
+      return queues[sessionId] ?? []
+    },
+    dispose() {
+      off()
+      offQueue()
+    },
   }
 }
 

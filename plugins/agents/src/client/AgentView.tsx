@@ -62,6 +62,10 @@ export function AgentView(props: {
       return false
     }
   }
+  const unqueue = (promptId: string) => {
+    const session = active()
+    if (session) props.api.del(`/v1/sessions/${session.id}/queue/${promptId}`).catch(props.onError)
+  }
   const interrupt = () => {
     const session = active()
     if (session) props.api.post(`/v1/sessions/${session.id}/cancel`).catch(props.onError)
@@ -101,7 +105,9 @@ export function AgentView(props: {
                 root={props.worktreePath}
                 files={props.worktreeFiles}
                 records={props.transcripts.records(session.id)}
+                queued={props.transcripts.queued(session.id)}
                 onAnswer={answer}
+                onUnqueue={unqueue}
                 onPeek={props.peek.open}
                 onOpenUrl={props.onOpenUrl}
               />
@@ -115,7 +121,7 @@ export function AgentView(props: {
               commands={commands()[session.id]}
               draft={props.drafts.get(session.id)}
               onDraft={(text) => props.drafts.set(session.id, text)}
-              disabled={session.closedAt != null}
+              closed={session.closedAt != null}
               onSend={send}
               onInterrupt={interrupt}
             />
