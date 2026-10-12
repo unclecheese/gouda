@@ -45,6 +45,8 @@ export type AgentTool<Input = any> = {
   risk: 'read' | 'write'
   /** Whether it runs unasked (`auto`, the default), or Gouda asks the user before each call (`ask`). */
   approval?: 'auto' | 'ask'
+  /** For a tool that asks, whether this call does: every call does without it. One that doesn't runs with no `allowed`. */
+  asks?(input: Input, caller: AgentToolCaller): boolean
   /** The call's row, from its input and, once it has finished, what it told Claude. */
   row(input: Input, output?: string): AgentToolRow
   /**

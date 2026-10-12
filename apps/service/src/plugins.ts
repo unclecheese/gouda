@@ -1,5 +1,6 @@
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import { agentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
+import { browserPlugin } from '@gouda/plugin-browser/server/plugin.ts'
 import { changesPlugin } from '@gouda/plugin-changes/server/plugin.ts'
 import { databasePlugin } from '@gouda/plugin-database/server/plugin.ts'
 import { dockerPlugin } from '@gouda/plugin-docker/server/plugin.ts'
@@ -15,12 +16,13 @@ export const plugins = (): ServerPlugin[] => {
   const notes = notesPlugin()
   const github = githubPlugin()
   const terminal = terminalPlugin()
+  const browser = browserPlugin({ devServers: () => terminal.devServers() })
   const sources = sourcesPlugin({ providers: [linearSource()] })
   const agents = agentsPlugin({
     sections: [github.contextSection, sources.contextSection, notes.contextSection],
-    tools: [...notes.agentTools, ...github.agentTools, ...terminal.agentTools, ...sources.agentTools],
+    tools: [...notes.agentTools, ...github.agentTools, ...terminal.agentTools, ...browser.agentTools, ...sources.agentTools],
   })
   const workflows = workflowsPlugin({ github, agents, notes })
   terminal.offerSteps(workflows)
-  return [agents, changesPlugin({ busy: [agents.busy, workflows.busy] }), terminal, github, notes, sources, dockerPlugin(), editorPlugin({ markers: [github.lineMarkers], terminals: terminal.terminals }), databasePlugin({ workflows }), workflows]
+  return [agents, changesPlugin({ busy: [agents.busy, workflows.busy] }), terminal, browser, github, notes, sources, dockerPlugin(), editorPlugin({ markers: [github.lineMarkers], terminals: terminal.terminals }), databasePlugin({ workflows }), workflows]
 }
