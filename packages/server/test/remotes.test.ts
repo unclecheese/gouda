@@ -27,8 +27,8 @@ async function forkRepo() {
   git(repo, 'remote', 'add', 'upstream', upstream)
   git(repo, 'push', '-q', 'origin', 'main')
   git(repo, 'push', '-q', 'upstream', 'main', 'main:trunk')
+  git(upstream, 'symbolic-ref', 'HEAD', 'refs/heads/trunk')
   git(repo, 'fetch', '-q', 'upstream')
-  git(repo, 'remote', 'set-head', 'upstream', 'trunk')
   return { repo, origin, upstream }
 }
 
@@ -44,6 +44,21 @@ test('the base remote is the one gh marked as the base, and the default branch c
   expect(project).toMatchObject({ baseRemote: 'upstream', defaultBranch: 'trunk' })
 })
 
+test('a base remote whose HEAD can’t be read takes its own main, master or develop, not the local one', async () => {
+  svc = await bootService({ env })
+  const { repo, upstream } = await forkRepo()
+  git(repo, 'push', '-q', 'upstream', 'main:develop')
+  git(upstream, 'symbolic-ref', 'HEAD', 'refs/heads/nope')
+  git(upstream, 'branch', '-q', '-D', 'main', 'trunk')
+  git(repo, 'fetch', '-q', '--prune', 'upstream')
+  git(repo, 'remote', 'set-head', 'upstream', '--delete')
+  const project = await addProject(svc, repo)
+
+  const res = await svc.patch(`/v1/projects/${project.id}`, { baseRemote: 'upstream' })
+
+  expect(res.body).toMatchObject({ baseRemote: 'upstream', defaultBranch: 'develop' })
+})
+
 test('with nothing marked, the base remote is origin', async () => {
   svc = await bootService({ env })
   const { repo } = await forkRepo()
@@ -53,11 +68,14 @@ test('with nothing marked, the base remote is origin', async () => {
   expect(project).toMatchObject({ baseRemote: 'origin', defaultBranch: 'main' })
 })
 
-test('choosing another base remote re-reads the GitHub repo and the default branch', async () => {
+test('choosing another base remote re-reads the GitHub repo and the default branch, asking the remote where its HEAD is when the repo has no record of it', async () => {
   svc = await bootService({ env })
-  const { repo } = await forkRepo()
+  const { repo, origin, upstream } = await forkRepo()
+  git(repo, 'remote', 'set-head', 'upstream', '--delete')
   git(repo, 'remote', 'set-url', 'origin', 'git@github.com:me/widgets.git')
   git(repo, 'remote', 'set-url', 'upstream', 'https://github.com/acme/widgets.git')
+  git(repo, 'config', `url.${origin}.insteadOf`, 'git@github.com:me/widgets.git')
+  git(repo, 'config', `url.${upstream}.insteadOf`, 'https://github.com/acme/widgets.git')
   const project = await addProject(svc, repo)
   expect(project).toMatchObject({ baseRemote: 'origin', githubRepo: 'me/widgets' })
   const events = await svc.events()

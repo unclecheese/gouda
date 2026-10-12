@@ -161,7 +161,7 @@ export class ProjectStore {
     const remote = typeof input === 'string' ? (await this.#git.remotes(project.repoPath)).find((r) => r.name === input) : undefined
     if (!remote) throw badRequest('unknown_remote', `${String(input)} isn't one of this project's remotes.`)
     if (remote.name === project.baseRemote) return
-    const defaultBranch = await this.#git.defaultBranch(project.repoPath, remote.name)
+    const defaultBranch = await this.#git.defaultBranch(project.repoPath, remote.name, { ask: true })
     this.#db.run('UPDATE projects SET base_remote = ?, github_repo = ?, default_branch = ? WHERE id = ?', remote.name, remote.githubRepo, defaultBranch, project.id)
   }
 

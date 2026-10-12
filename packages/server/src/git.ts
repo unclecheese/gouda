@@ -81,14 +81,28 @@ export class Git {
     return this.tryRun(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD'])
   }
 
-  /** What `remote`'s HEAD points at, else main, master or develop, whichever exists locally. */
-  async defaultBranch(cwd: string, remote = 'origin'): Promise<string> {
+  /**
+   * What `remote`'s HEAD points at as last fetched, else, when `ask` is set, as the remote answers now, else main, master
+   * or develop, whichever `remote` has, then whichever exists locally.
+   */
+  async defaultBranch(cwd: string, remote: string, options: { ask?: boolean } = {}): Promise<string> {
     const remoteHead = await this.tryRun(cwd, ['symbolic-ref', '--quiet', '--short', `refs/remotes/${remote}/HEAD`])
     if (remoteHead?.startsWith(`${remote}/`)) return remoteHead.slice(remote.length + 1)
-    for (const candidate of ['main', 'master', 'develop']) {
-      if (await this.tryRun(cwd, ['rev-parse', '--verify', '--quiet', `refs/heads/${candidate}`])) return candidate
+    const answered = options.ask ? await this.#remoteHead(cwd, remote) : null
+    if (answered) return answered
+    for (const ref of [`refs/remotes/${remote}/`, 'refs/heads/']) {
+      for (const candidate of ['main', 'master', 'develop']) {
+        if (await this.tryRun(cwd, ['rev-parse', '--verify', '--quiet', `${ref}${candidate}`])) return candidate
+      }
     }
     return (await this.currentBranch(cwd)) ?? 'main'
+  }
+
+  /** The branch `remote` says its HEAD points at, or null when it can't be reached or doesn't say. */
+  async #remoteHead(cwd: string, remote: string): Promise<string | null> {
+    const result = await exec('git', [...NO_EXT_TRANSPORT, 'ls-remote', '--symref', remote, 'HEAD'], { cwd, env: this.#env, timeoutMs: 15_000 })
+    if (result.code !== 0) return null
+    return result.stdout.match(/^ref: refs\/heads\/(\S+)\tHEAD$/m)?.[1] ?? null
   }
 
   /** The ref a branch's own commits are counted against: `remote`'s copy of `base` when there is one, the local branch otherwise. */
