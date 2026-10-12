@@ -42,9 +42,9 @@ export type SourceItem<Summary = unknown> = {
 }
 
 /** Which item is meant, across every source and workspace. */
-export type SourceItemRef = Pick<SourceItem, 'provider' | 'connectionId' | 'identifier'>
+export type SourceItemKey = { provider: string; connectionId: string; identifier: string }
 
-export const sameItem = (a: SourceItemRef | null | undefined, b: SourceItemRef): boolean =>
+export const sameItem = (a: SourceItemKey | null | undefined, b: SourceItemKey): boolean =>
   !!a && a.provider === b.provider && a.connectionId === b.connectionId && a.identifier === b.identifier
 
 /** One item read in full, in the provider's own shape. */

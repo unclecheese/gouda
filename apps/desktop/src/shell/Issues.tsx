@@ -1,6 +1,6 @@
 import { Show } from 'solid-js'
 import { EmptyState } from '@gouda/ui/kit.tsx'
-import type { SourceItemRef } from '@gouda/plugin-sources/contract.ts'
+import type { SourceItemKey } from '@gouda/plugin-sources/contract.ts'
 import { IssuesSection } from '@gouda/plugin-sources/client/IssuesSection.tsx'
 import { MyIssues } from '@gouda/plugin-sources/client/MyIssues.tsx'
 import { linearView } from '@gouda/plugin-linear/client/view.tsx'
@@ -29,7 +29,7 @@ export function Issues() {
 }
 
 /** Selects `item` in the Issues section and opens it there. */
-function openIssue(app: App, projectId: string, item: SourceItemRef): void {
+function openIssue(app: App, projectId: string, item: SourceItemKey): void {
   app.setUi('issueByProject', projectId, item)
   app.setUi('section', 'issues')
 }

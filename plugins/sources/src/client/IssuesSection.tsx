@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from 'solid-js'
 import { Alert, Button, EmptyState, IconButton, SegmentedControl, Spinner, TextInput } from '@gouda/ui/kit.tsx'
-import { sameItem, type ProjectSource, type SourceConnection, type SourceFailure, type SourceItem, type SourceItemRef } from '../contract.ts'
+import { sameItem, type ProjectSource, type SourceConnection, type SourceFailure, type SourceItem, type SourceItemKey } from '../contract.ts'
 import type { SourcesApi } from './api.ts'
 import { createProjectSources, createSourceList } from './state.ts'
 import type { SourceView } from './view.ts'
@@ -11,8 +11,8 @@ export type IssuesSectionProps = {
   projectId: string
   /** The providers Gouda can show, in switch order. */
   views: SourceView[]
-  selected: SourceItemRef | null
-  onSelect(item: SourceItemRef): void
+  selected: SourceItemKey | null
+  onSelect(item: SourceItemKey): void
   /** Opens Settings, where a turned-down key is replaced. */
   onReconnect(): void
   /** Opens the project's settings, where its sources are mapped. */
@@ -161,10 +161,10 @@ export function IssueRow(props: {
   view: SourceView
   workspace: string | null
   selected: boolean
-  onSelect(item: SourceItemRef): void
+  onSelect(item: SourceItemKey): void
   onOpen?(url: string): void
 }) {
-  const ref = (): SourceItemRef => ({ provider: props.item.provider, connectionId: props.item.connectionId, identifier: props.item.identifier })
+  const ref = (): SourceItemKey => ({ provider: props.item.provider, connectionId: props.item.connectionId, identifier: props.item.identifier })
   return (
     <div class="src-item" role="listitem" data-selected={props.selected ? '' : undefined}>
       <button type="button" class="src-item-main" onClick={() => props.onSelect(ref())}>

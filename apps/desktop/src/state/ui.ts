@@ -1,5 +1,5 @@
 import { createStore } from 'solid-js/store'
-import type { SourceItemRef } from '@gouda/plugin-sources/contract.ts'
+import type { SourceItemKey } from '@gouda/plugin-sources/contract.ts'
 
 export type ToolId = 'agent' | 'pr' | 'changes' | 'notes' | 'context' | 'editor' | 'database' | 'api' | 'terminal' | 'docker' | 'workflows' | 'dev-server'
 export type SectionId = 'github' | 'issues' | 'docker' | 'workflows' | 'archive'
@@ -13,8 +13,8 @@ export type UiState = {
   sessionByWorktree: Record<string, string>
   /** The pull request open in the GitHub section, per project. */
   pullByProject: Record<string, number>
-  /** The issue selected in the Issues section, per project. */
-  issueByProject: Record<string, SourceItemRef>
+  /** The issue open in the Issues section, per project. */
+  issueByProject: Record<string, SourceItemKey>
   tool: ToolId
   section: SectionId | null
   railCollapsed: boolean

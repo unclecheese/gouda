@@ -1,6 +1,6 @@
 import { For, Show } from 'solid-js'
 import { Button, Spinner } from '@gouda/ui/kit.tsx'
-import { sameItem, type ProjectSource, type SourceConnection, type SourceItemRef } from '../contract.ts'
+import { sameItem, type ProjectSource, type SourceConnection, type SourceItemKey } from '../contract.ts'
 import type { SourcesApi } from './api.ts'
 import { createWorkspaceOf, FailureAlert, IssueRow, labelIn } from './IssuesSection.tsx'
 import { createProjectSources, createSourceList } from './state.ts'
@@ -12,8 +12,8 @@ export type MyIssuesProps = {
   projectId: string
   /** A provider whose items are assigned to people. */
   view: SourceView
-  selected: SourceItemRef | null
-  onSelect(item: SourceItemRef): void
+  selected: SourceItemKey | null
+  onSelect(item: SourceItemKey): void
   onReconnect(): void
   onMapSources(): void
 }

@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import type { ProjectSource, SourceConnection, SourceItem, SourceItemList, SourceItemRef } from '@gouda/plugin-sources/contract.ts'
+import type { ProjectSource, SourceConnection, SourceItem, SourceItemList, SourceItemKey } from '@gouda/plugin-sources/contract.ts'
 import { IssuesSection } from '@gouda/plugin-sources/client/IssuesSection.tsx'
 import { MyIssues } from '@gouda/plugin-sources/client/MyIssues.tsx'
 import { SourcesSettings } from '@gouda/plugin-sources/client/SourcesSettings.tsx'
@@ -42,7 +42,7 @@ function issue(identifier: string, given: Partial<LinearIssueSummary> = {}, conn
 
 const list = (items: SourceItem[], failures: SourceItemList['failures'] = []): SourceItemList => ({ items, failures })
 
-const mount = (routes: Record<string, unknown> = {}, selected: SourceItemRef | null = null) => {
+const mount = (routes: Record<string, unknown> = {}, selected: SourceItemKey | null = null) => {
   const fake = fakeApi({ '/v1/sources/connections': [acme], '/v1/projects/p1/sources': MAPPED, [ITEMS]: list([]), ...routes })
   const spies = { reconnect: vi.fn(), map: vi.fn(), open: vi.fn(), select: vi.fn() }
   render(() => (
@@ -191,7 +191,7 @@ test('picking an issue selects it by its workspace and identifier, and the selec
   expect(select).toHaveBeenCalledWith({ provider: 'linear', connectionId: 'c1', identifier: 'ENG-42' })
 })
 
-const mountMine = (routes: Record<string, unknown> = {}, selected: SourceItemRef | null = null) => {
+const mountMine = (routes: Record<string, unknown> = {}, selected: SourceItemKey | null = null) => {
   const fake = fakeApi({ '/v1/sources/connections': [acme], '/v1/projects/p1/sources': MAPPED, [MINE]: list([]), ...routes })
   const spies = { reconnect: vi.fn(), map: vi.fn(), select: vi.fn() }
   render(() => (
