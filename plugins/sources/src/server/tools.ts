@@ -63,7 +63,7 @@ export function sourceTools(access: SourceAccess): AgentTool[] {
     }),
     agentTool({
       name: 'issue_detail',
-      description: "One issue or error in full: for Linear, its description, facts, relations, comments and activity. A linked issue is read from Gouda's copy unless it's stale or refresh is set; any other is looked up in the sources the worktree's project shows.",
+      description: "One issue or error in full: for Linear, its description, facts, relations, comments and activity; for Rollbar, its facts, recent occurrences and the newest occurrence's stack trace. A linked issue is read from Gouda's copy unless it's stale or refresh is set; any other is looked up in the sources the worktree's project shows.",
       input: z.object({
         identifier: identifierInput,
         provider: z.string().optional().describe(`The source it's from: ${access.providers.map((p) => p.id).join(' or ')}. Every source when left out.`),

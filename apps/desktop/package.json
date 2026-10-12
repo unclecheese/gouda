@@ -21,6 +21,7 @@
     "@gouda/plugin-github": "workspace:*",
     "@gouda/plugin-linear": "workspace:*",
     "@gouda/plugin-notes": "workspace:*",
+    "@gouda/plugin-rollbar": "workspace:*",
     "@gouda/plugin-sources": "workspace:*",
     "@gouda/plugin-terminal": "workspace:*",
     "@gouda/plugin-workflows": "workspace:*",

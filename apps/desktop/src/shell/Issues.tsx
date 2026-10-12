@@ -5,12 +5,13 @@ import { IssuesSection } from '@gouda/plugin-sources/client/IssuesSection.tsx'
 import { LinkedIssues } from '@gouda/plugin-sources/client/LinkedIssues.tsx'
 import { MyIssues } from '@gouda/plugin-sources/client/MyIssues.tsx'
 import { linearView } from '@gouda/plugin-linear/client/view.tsx'
+import { rollbarView } from '@gouda/plugin-rollbar/client/view.tsx'
 import { useApp, type App } from '../state/app.tsx'
 import { openExternal } from '../state/dialogs.ts'
 import { startWhenReady } from '../state/sessions.ts'
 import { openWorktree } from './Workflows.tsx'
 
-const VIEWS = [linearView]
+const VIEWS = [linearView, rollbarView]
 
 /** The Issues section, on the selected project. */
 export function Issues() {

@@ -86,6 +86,7 @@ export function ItemDetail(props: {
             postFailure={source.postFailure()}
             onOpen={props.onOpen}
             onOpenItem={props.onOpenItem}
+            readPart={source.readPart}
           />
         </article>
       )}

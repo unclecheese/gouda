@@ -395,5 +395,5 @@ test("a connection whose teams can't be read says why, and keeps its mapping", a
 
 test('with nothing connected it points at Settings', async () => {
   mountSettings({ '/v1/sources/connections': [] })
-  expect(await screen.findByText('Connect Linear in Settings to show its issues here.')).toBeTruthy()
+  expect(await screen.findByText('Connect Linear or Rollbar in Settings to show issues here.')).toBeTruthy()
 })

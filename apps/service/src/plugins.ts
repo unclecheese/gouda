@@ -8,6 +8,7 @@ import { editorPlugin } from '@gouda/plugin-editor/server/plugin.ts'
 import { githubPlugin } from '@gouda/plugin-github/server/plugin.ts'
 import { linearSource } from '@gouda/plugin-linear/server/source.ts'
 import { notesPlugin } from '@gouda/plugin-notes/server/plugin.ts'
+import { rollbarSource } from '@gouda/plugin-rollbar/server/source.ts'
 import { sourcesPlugin } from '@gouda/plugin-sources/server/plugin.ts'
 import { terminalPlugin } from '@gouda/plugin-terminal/server/plugin.ts'
 import { workflowsPlugin } from '@gouda/plugin-workflows/server/plugin.ts'
@@ -17,7 +18,7 @@ export const plugins = (): ServerPlugin[] => {
   const github = githubPlugin()
   const terminal = terminalPlugin()
   const browser = browserPlugin({ devServers: () => terminal.devServers() })
-  const sources = sourcesPlugin({ providers: [linearSource()] })
+  const sources = sourcesPlugin({ providers: [linearSource(), rollbarSource()] })
   const agents = agentsPlugin({
     sections: [github.contextSection, sources.contextSection, notes.contextSection],
     tools: [...notes.agentTools, ...github.agentTools, ...terminal.agentTools, ...browser.agentTools, ...sources.agentTools],

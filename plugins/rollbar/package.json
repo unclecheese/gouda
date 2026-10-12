@@ -1,0 +1,22 @@
+{
+  "name": "@gouda/plugin-rollbar",
+  "private": true,
+  "type": "module",
+  "description": "Rollbar as a source: a project read token per Rollbar project, checked against Rollbar's REST API.",
+  "exports": {
+    "./*": "./src/*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@gouda/core": "workspace:*",
+    "@gouda/plugin-agents": "workspace:*",
+    "@gouda/plugin-sources": "workspace:*",
+    "@gouda/protocol": "workspace:*",
+    "@gouda/server": "workspace:*",
+    "@gouda/ui": "workspace:*",
+    "solid-js": "catalog:"
+  }
+}
