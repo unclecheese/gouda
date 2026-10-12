@@ -1,6 +1,6 @@
 import { HttpError } from '@gouda/server/http.ts'
 import type { SourceProvider } from '@gouda/plugin-sources/server/provider.ts'
-import type { LinearIssueDetail } from '../contract.ts'
+import type { LinearIssueDetail, LinearIssueSummary } from '../contract.ts'
 import { linearQuery } from './client.ts'
 import { COMMENT_MUTATION, DETAIL_QUERY, identifierFilter, issueDetail, type DetailData } from './detail.ts'
 import { compareIssues, issueItem, issuesFilter, ISSUES_QUERY, myIssuesFilter, scopesOf, SCOPES_QUERY, type IssuesData, type ScopesData } from './issues.ts'
@@ -50,6 +50,14 @@ export function linearSource(options: LinearSourceOptions = {}): SourceProvider 
       return issues.nodes[0] ? issueDetail(conn.id, issues.nodes[0]) : null
     },
     detailTtlMs: DETAIL_TTL_MS,
+    // Linear's own branch name lets its GitHub integration link the pull request and move the issue along.
+    seed(item) {
+      return {
+        name: `${item.identifier} ${item.title}`,
+        branch: (item.summary as LinearIssueSummary).branchName,
+        prompt: `Work on Linear issue ${item.identifier}. Its details are in your context; read more with issue_detail.`,
+      }
+    },
     // Linear keys comments on the issue's UUID, and takes the idempotency key as the new comment's id.
     async comment(conn, item, { body, parentId, idempotencyKey }) {
       const input = { issueId: (item.detail as LinearIssueDetail).id, body, id: idempotencyKey, ...(parentId ? { parentId } : {}) }

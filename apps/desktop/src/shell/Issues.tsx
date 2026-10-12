@@ -6,6 +6,8 @@ import { MyIssues } from '@gouda/plugin-sources/client/MyIssues.tsx'
 import { linearView } from '@gouda/plugin-linear/client/view.tsx'
 import { useApp, type App } from '../state/app.tsx'
 import { openExternal } from '../state/dialogs.ts'
+import { startWhenReady } from '../state/sessions.ts'
+import { openWorktree } from './Workflows.tsx'
 
 /** The Issues section, on the selected project. */
 export function Issues() {
@@ -22,10 +24,24 @@ export function Issues() {
           onReconnect={() => app.setUi('settingsOpen', true)}
           onMapSources={() => app.setUi('projectSettingsId', project.id)}
           onOpen={(url) => void openExternal(url).catch(app.fail)}
+          worktree={linkable(app)}
+          onStarted={(worktree, prompt) => {
+            app.setUi('worktreeByProject', project.id, worktree.id)
+            app.setUi('section', null)
+            if (prompt) startWhenReady(app, worktree.id, prompt)
+          }}
+          onGoToWorktree={(id) => openWorktree(app, id)}
+          onFail={app.fail}
         />
       )}
     </Show>
   )
+}
+
+/** The worktree on screen, which an issue can be linked to unless it's archived. */
+function linkable(app: App): { id: string; name: string } | null {
+  const worktree = app.worktree()
+  return worktree && worktree.archivedAt == null ? { id: worktree.id, name: worktree.name } : null
 }
 
 /** Selects `item` in the Issues section and opens it there. */

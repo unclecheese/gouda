@@ -27,6 +27,16 @@ const MIGRATIONS = [
     detail_fetched_at INTEGER,
     PRIMARY KEY (provider, connection_id, identifier)
   )`,
+  `CREATE TABLE links (
+    worktree_id TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    connection_id TEXT NOT NULL,
+    identifier TEXT NOT NULL,
+    title TEXT NOT NULL,
+    url TEXT NOT NULL,
+    linked_at INTEGER NOT NULL,
+    PRIMARY KEY (worktree_id, provider, connection_id, identifier)
+  )`,
 ]
 
 export const openSourcesDatabase = (dataDir: string): Database => openDatabase(dataDir, 'sources.sqlite', MIGRATIONS)

@@ -1,6 +1,17 @@
 import { createEffect, createResource, createSignal, on, onCleanup } from 'solid-js'
 import { ApiError, messageOf } from '@gouda/ui/errors.ts'
-import type { CachedSourceDetail, ProjectSource, ProjectSourcesChanged, SourceCommentRequest, SourceConnection, SourceItemKey, SourceItemList } from '../contract.ts'
+import {
+  sameItem,
+  type CachedSourceDetail,
+  type ProjectSource,
+  type ProjectSourcesChanged,
+  type SourceCommentRequest,
+  type SourceConnection,
+  type SourceItemKey,
+  type SourceItemList,
+  type SourceLink,
+  type SourceLinksChanged,
+} from '../contract.ts'
 import type { SourcesApi } from './api.ts'
 
 /** The list reads again on window focus at most this often. */
@@ -155,4 +166,21 @@ export function createSourceDetail(scope: { api: SourcesApi; key: SourceItemKey 
 
   void load(false)
   return { item, failure, stale, refreshing, posting, postFailure, refresh: () => load(true), comment }
+}
+
+/** The items a worktree links, kept current as they're linked and unlinked anywhere. Empty without a worktree. */
+export function createWorktreeLinks(api: SourcesApi, worktreeId: () => string | null) {
+  const [links, { mutate }] = createResource(worktreeId, (id) => api.get<SourceLink[]>(`/v1/worktrees/${encodeURIComponent(id)}/links`))
+  onCleanup(api.on('sources:links', (changed: SourceLinksChanged) => {
+    if (changed.worktreeId === worktreeId()) mutate(changed.links)
+  }))
+  const base = () => `/v1/worktrees/${encodeURIComponent(worktreeId()!)}/links`
+  return {
+    linked: (key: SourceItemKey) => !!worktreeId() && (links.error ? [] : links() ?? []).some((link) => sameItem(link, key)),
+    link: async (key: SourceItemKey) => mutate(await api.post<SourceLink[]>(base(), key)),
+    unlink: async ({ provider, connectionId, identifier }: SourceItemKey) => {
+      const query = new URLSearchParams({ provider, connection: connectionId, identifier })
+      mutate(await api.del<SourceLink[]>(`${base()}?${query}`))
+    },
+  }
 }

@@ -1,7 +1,8 @@
-import { cleanup, fireEvent, render, screen, within } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, expect, test, vi } from 'vitest'
-import type { CachedSourceDetail, ProjectSource, SourceConnection, SourceItemKey } from '@gouda/plugin-sources/contract.ts'
+import type { Worktree } from '@gouda/protocol/domain.ts'
+import type { CachedSourceDetail, ProjectSource, SourceConnection, SourceItemKey, SourceLink, SourceSeed } from '@gouda/plugin-sources/contract.ts'
 import { IssuesSection } from '@gouda/plugin-sources/client/IssuesSection.tsx'
 import { linearView } from '@gouda/plugin-linear/client/view.tsx'
 import type { LinearIssueDetail, LinearIssueSummary } from '@gouda/plugin-linear/contract.ts'
@@ -73,7 +74,7 @@ function detail(given: Partial<LinearIssueDetail> = {}, cached: Partial<Pick<Cac
 
 const listed = { provider: 'linear', connectionId: 'c1', identifier: 'ENG-42', title: SUMMARY.title, url: SUMMARY.url, summary: SUMMARY }
 
-const mount = (routes: Record<string, unknown> = {}, selected: SourceItemKey | null = KEY) => {
+const mount = (routes: Record<string, unknown> = {}, selected: SourceItemKey | null = KEY, worktree: { id: string; name: string } | null = null) => {
   const fake = fakeApi({
     '/v1/sources/connections': [acme],
     '/v1/projects/p1/sources': MAPPED,
@@ -82,7 +83,7 @@ const mount = (routes: Record<string, unknown> = {}, selected: SourceItemKey | n
     ...routes,
   })
   const [chosen, setChosen] = createSignal<SourceItemKey | null>(selected)
-  const spies = { reconnect: vi.fn(), open: vi.fn(), select: vi.fn((key: SourceItemKey) => setChosen(key)) }
+  const spies = { reconnect: vi.fn(), open: vi.fn(), select: vi.fn((key: SourceItemKey) => setChosen(key)), started: vi.fn(), goTo: vi.fn(), fail: vi.fn() }
   render(() => (
     <IssuesSection
       api={fake.api}
@@ -93,6 +94,10 @@ const mount = (routes: Record<string, unknown> = {}, selected: SourceItemKey | n
       onReconnect={spies.reconnect}
       onMapSources={() => {}}
       onOpen={spies.open}
+      worktree={worktree}
+      onStarted={spies.started}
+      onGoToWorktree={spies.goTo}
+      onFail={spies.fail}
     />
   ))
   return { fake, ...spies }
@@ -253,4 +258,86 @@ test("an issue that can't be loaded offers Try again", async () => {
   fake.routes[REFRESH] = detail()
   fireEvent.click(screen.getByText('Try again'))
   expect(await screen.findByRole('article')).toBeTruthy()
+})
+
+const SEED_PATH = '/v1/sources/linear/items/ENG-42/seed?connection=c1'
+const START = '/v1/projects/p1/sources/linear/items/ENG-42/worktree?connection=c1'
+const PROMPT = 'Work on Linear issue ENG-42. Its details are in your context; read more with issue_detail.'
+const SEED: SourceSeed = { name: 'ENG-42 Fix login', branch: 'ada/eng-42-fix-login', prompt: PROMPT }
+const CHOICES = { defaultBranch: 'main', branches: ['develop', 'main'], freeWorktrees: [], freeBranches: [], projectFolder: { available: false, branch: null } }
+const MADE: Worktree = {
+  id: 'w-new', projectId: 'p1', name: 'ENG-42 Fix login', branch: 'ada/eng-42-fix-login', path: '/code/eng-42', isPrimary: false, archivedAt: null, prNumber: null,
+  provisioning: { status: 'running', log: '' }, origin: { kind: 'issue', provider: 'linear', identifier: 'ENG-42' }, order: 0, createdAt: 0,
+}
+
+const openStart = async () => {
+  fireEvent.click(await within(await screen.findByRole('article')).findByRole('button', { name: 'Start a worktree' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Start a worktree' })
+  const field = (label: string) => within(dialog).getByLabelText(label) as HTMLInputElement
+  await waitFor(() => expect(field('Name').value).toBe('ENG-42 Fix login'))
+  return { dialog, field }
+}
+
+test("Start a worktree in the header fills in the issue's name and branch on the default base with Ask Claude ticked, and hands on the worktree and the prompt", async () => {
+  const sent: unknown[] = []
+  const { started } = mount({ [SEED_PATH]: SEED, '/v1/projects/p1/worktree-choices': CHOICES, [`POST ${START}`]: (body: unknown) => (sent.push(body), MADE) })
+  const { dialog, field } = await openStart()
+  expect(field('Branch').value).toBe('ada/eng-42-fix-login')
+  await waitFor(() => expect((within(dialog).getByLabelText('Base') as HTMLSelectElement).value).toBe('main'))
+  expect(field('Ask Claude to start').checked).toBe(true)
+
+  fireEvent.click(within(dialog).getByRole('button', { name: 'start' }))
+  await waitFor(() => expect(started).toHaveBeenCalledWith(MADE, PROMPT))
+  expect(sent).toEqual([{ name: 'ENG-42 Fix login', branch: 'ada/eng-42-fix-login', base: 'main' }])
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+test('what is typed in the dialog is sent, and with Ask Claude unticked no prompt is handed on', async () => {
+  const sent: unknown[] = []
+  const { started } = mount({ [SEED_PATH]: SEED, '/v1/projects/p1/worktree-choices': CHOICES, [`POST ${START}`]: (body: unknown) => (sent.push(body), MADE) })
+  const { dialog, field } = await openStart()
+  fireEvent.input(field('Name'), { target: { value: 'Login fix' } })
+  fireEvent.input(field('Branch'), { target: { value: 'fix/login' } })
+  fireEvent.change(within(dialog).getByLabelText('Base'), { target: { value: 'develop' } })
+  fireEvent.click(field('Ask Claude to start'))
+  fireEvent.click(within(dialog).getByRole('button', { name: 'start' }))
+  await waitFor(() => expect(started).toHaveBeenCalledWith(MADE, null))
+  expect(sent).toEqual([{ name: 'Login fix', branch: 'fix/login', base: 'develop' }])
+})
+
+test('an issue already being worked on says where, and offers Go to worktree', async () => {
+  const held = new ApiError(409, 'item_has_worktree', 'ENG-42 is already being worked on in ENG-42 Fix login.', { worktreeId: 'w-old' })
+  const { started, goTo } = mount({ [SEED_PATH]: SEED, '/v1/projects/p1/worktree-choices': CHOICES, [`POST ${START}`]: held })
+  const { dialog } = await openStart()
+  fireEvent.click(within(dialog).getByRole('button', { name: 'start' }))
+  expect(await within(dialog).findByText('ENG-42 is already being worked on in ENG-42 Fix login.')).toBeTruthy()
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Go to worktree' }))
+  expect(goTo).toHaveBeenCalledWith('w-old')
+  expect(started).not.toHaveBeenCalled()
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+test('Link to this worktree links the issue to the worktree on screen, which then says so and offers to unlink', async () => {
+  const LINKS = '/v1/worktrees/w1/links'
+  const link: SourceLink = { ...KEY, worktreeId: 'w1', title: 'Fix login', url: SUMMARY.url, linkedAt: 1 }
+  const sent: unknown[] = []
+  const { fake } = mount({ [LINKS]: [], [`POST ${LINKS}`]: (body: unknown) => (sent.push(body), [link]), [`DELETE ${LINKS}?provider=linear&connection=c1&identifier=ENG-42`]: [] }, KEY, { id: 'w1', name: 'Feature' })
+  const pane = await screen.findByRole('article')
+  fireEvent.click(await within(pane).findByRole('button', { name: 'Link to this worktree' }))
+  expect(await within(pane).findByText('Linked to Feature')).toBeTruthy()
+  expect(sent).toEqual([KEY])
+
+  fireEvent.click(within(pane).getByTitle('Unlink from this worktree'))
+  expect(await within(pane).findByRole('button', { name: 'Link to this worktree' })).toBeTruthy()
+  expect(fake.calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual([`${LINKS}?provider=linear&connection=c1&identifier=ENG-42`])
+
+  fake.emit('sources:links', { worktreeId: 'w1', links: [link] })
+  expect(await within(pane).findByText('Linked to Feature')).toBeTruthy()
+})
+
+test('with no worktree on screen there is nothing to link to', async () => {
+  mount()
+  const pane = await screen.findByRole('article')
+  expect(within(pane).getByRole('button', { name: 'Start a worktree' })).toBeTruthy()
+  expect(within(pane).queryByRole('button', { name: 'Link to this worktree' })).toBeNull()
 })

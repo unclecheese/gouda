@@ -1,5 +1,5 @@
 import { HttpError } from '@gouda/server/http.ts'
-import type { SourceDetail, SourceItem, SourceProviderInfo, SourceScope } from '../contract.ts'
+import type { SourceDetail, SourceItem, SourceProviderInfo, SourceScope, SourceSeed } from '../contract.ts'
 
 /** A connection's key, lent to a provider for one call. */
 export type OpenConnection = { id: string; secret: string }
@@ -33,6 +33,8 @@ export type SourceProvider = SourceConnector & {
   detail(conn: OpenConnection, identifier: string): Promise<SourceDetail | null>
   /** How long a detail is served from the cache before it's read again. */
   detailTtlMs: number
+  /** How a worktree started from `item` is named and branched. A branch Gouda would refuse is derived from the name instead. */
+  seed(item: SourceDetail): SourceSeed
   /**
    * Posts a comment on `item`, read in full so the source's own id for it is at hand. Retrying with the
    * same `idempotencyKey` posts once.
