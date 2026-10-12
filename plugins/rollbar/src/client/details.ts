@@ -1,5 +1,5 @@
 import type { Tone } from '@gouda/ui/kit.tsx'
-import type { RollbarItemDetail, RollbarOccurrence, RollbarOccurrenceSummary } from '../contract.ts'
+import { frameLine, type RollbarItemDetail, type RollbarOccurrence, type RollbarOccurrenceSummary } from '../contract.ts'
 
 const LEVEL_TONES: Record<string, Tone> = { critical: 'danger', error: 'danger', warning: 'warn', info: 'neutral', debug: 'muted' }
 
@@ -17,9 +17,7 @@ export function errorText(error: RollbarItemDetail, url: string, occurrence: Rol
   const lines = [`Rollbar #${error.counter}${error.level ? ` [${error.level}]` : ''} ${error.title}`]
   if (occurrence) {
     lines.push('', occurrenceTitle(occurrence))
-    for (const frame of occurrence.frames) {
-      lines.push(`  at ${frame.filename}${frame.line == null ? '' : `:${frame.line}`}${frame.method ? ` (${frame.method})` : ''}`)
-    }
+    lines.push(...occurrence.frames.map(frameLine))
   }
   const request = occurrence?.request?.url ? [occurrence.request.method, occurrence.request.url].filter(Boolean).join(' ') : null
   const facts = [

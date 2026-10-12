@@ -1,8 +1,8 @@
 import { branchFromName } from '@gouda/core/command/branch-name.ts'
 import { truncateBytes } from '@gouda/plugin-agents/server/context.ts'
-import type { SourceDetail, SourceItem } from '@gouda/plugin-sources/contract.ts'
+import type { SourceItem } from '@gouda/plugin-sources/contract.ts'
 import type { SourceProvider } from '@gouda/plugin-sources/server/provider.ts'
-import type { RollbarItemDetail, RollbarItemSummary, RollbarOccurrence } from '../contract.ts'
+import { frameLine, type RollbarItemDetail, type RollbarItemSummary, type RollbarOccurrence } from '../contract.ts'
 import { rollbarGet, unavailable } from './client.ts'
 import { itemDetail, itemSummary, itemUrl, occurrenceOf, type RollbarRaw } from './normalize.ts'
 
@@ -39,14 +39,11 @@ function itemOf(connectionId: string, summary: RollbarItemSummary): SourceItem<R
 export function traceText(occurrence: RollbarOccurrence): string {
   const thrown = [occurrence.exceptionClass, occurrence.message].filter(Boolean).join(': ')
   const frames = occurrence.frames.filter((frame) => frame.inProject !== false).slice(-TRACE_FRAMES)
-  const lines = frames.map((frame) => `  at ${frame.filename}${frame.line == null ? '' : `:${frame.line}`}${frame.method ? ` in ${frame.method}` : ''}`)
-  return [thrown, ...lines].filter(Boolean).join('\n')
+  return [thrown, ...frames.map(frameLine)].filter(Boolean).join('\n')
 }
 
 /** Most recently seen first. */
-export function compareErrors(a: SourceItem, b: SourceItem): number {
-  const left = a.summary as RollbarItemSummary
-  const right = b.summary as RollbarItemSummary
+export function compareErrors({ summary: left }: SourceItem<RollbarItemSummary>, { summary: right }: SourceItem<RollbarItemSummary>): number {
   return (right.lastOccurrenceAt ?? 0) - (left.lastOccurrenceAt ?? 0) || right.counter - left.counter
 }
 
@@ -56,7 +53,7 @@ function matches(summary: RollbarItemSummary, query: string): boolean {
   return (counter != null && Number(counter[1]) === summary.counter) || summary.title.toLowerCase().includes(query.toLowerCase())
 }
 
-export function rollbarSource(options: RollbarSourceOptions = {}): SourceProvider {
+export function rollbarSource(options: RollbarSourceOptions = {}): SourceProvider<RollbarItemSummary, RollbarItemDetail> {
   const apiBase = options.apiBase ?? 'https://api.rollbar.com'
   const project = async (token: string): Promise<Project> => {
     const found = await rollbarGet<Project>(apiBase, token, '/project')
@@ -80,7 +77,7 @@ export function rollbarSource(options: RollbarSourceOptions = {}): SourceProvide
     },
     // A token reads one project, so the mapped scope is the connection itself.
     async list(conn, _scopes, query) {
-      const items: SourceItem[] = []
+      const items: SourceItem<RollbarItemSummary>[] = []
       for (let page = 1; page <= MAX_PAGES; page++) {
         const result = await rollbarGet<{ items?: RollbarRaw[] }>(apiBase, conn.secret, `/items?status=active&page=${page}`)
         const raw = Array.isArray(result?.items) ? result.items : []
@@ -116,11 +113,11 @@ export function rollbarSource(options: RollbarSourceOptions = {}): SourceProvide
       const instance = await rollbarGet<RollbarRaw>(apiBase, conn.secret, `/instance/${id}`)
       if (!instance) return null
       const itemId = instance.item_id
-      if (itemId != null && String(itemId) !== (item.detail as RollbarItemDetail).id) return null
+      if (itemId != null && String(itemId) !== item.detail.id) return null
       return occurrenceOf({ ...instance, id: instance.id ?? id })
     },
     summarize(item) {
-      const error = item.detail as RollbarItemDetail
+      const error = item.detail
       const details = [
         error.level && `Level: ${error.level}`,
         error.environment && `Environment: ${error.environment}`,
@@ -136,8 +133,8 @@ export function rollbarSource(options: RollbarSourceOptions = {}): SourceProvide
         ...(trace ? { body: truncateBytes(trace, TRACE_BYTES) } : {}),
       }
     },
-    seed(item: SourceDetail) {
-      const { counter, title } = item.summary as RollbarItemSummary
+    seed(item) {
+      const { counter, title } = item.summary
       const slug = branchFromName(title).replaceAll('/', '-').slice(0, SLUG_LENGTH).replace(/-+$/, '')
       return {
         name: title,
