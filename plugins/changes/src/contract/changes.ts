@@ -1,5 +1,6 @@
+import type { ConflictKind, ConflictSides } from '@gouda/core/conflicts.ts'
 import type { PatchAction } from '@gouda/core/diff-lines.ts'
-import type { GitStatus, Usage } from '@gouda/protocol/domain.ts'
+import type { GitOperation, GitStatus, Usage } from '@gouda/protocol/domain.ts'
 
 export type FileStatus = 'modified' | 'added' | 'deleted' | 'renamed' | 'untracked' | 'conflicted'
 
@@ -136,3 +137,15 @@ export type SwitchRequest = { branch: string; remote?: string; create?: { base?:
 
 /** The worktree's status after a switch, and the stash made before it, if any. */
 export type Switched = { status: GitStatus; stashed: string | null }
+
+/** A conflicted file: what each side did to it, and how many marker blocks it has left, the first opening on `line`. */
+export type ConflictFile = { path: string; kind: ConflictKind; binary: boolean; markers: number; line: number | null }
+
+/**
+ * The worktree's conflicted files and git's two sides, each named for what it is. A take of `ours` keeps git's
+ * ours, which during a rebase is what's being rebased onto.
+ */
+export type Conflicts = { operation: GitOperation | null; sides: ConflictSides; files: ConflictFile[] }
+
+/** Resolves a conflicted file whole with one side's copy, deleting it when that side has none. */
+export type TakeRequest = { path: string; side: keyof ConflictSides; force?: boolean }

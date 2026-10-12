@@ -13,17 +13,18 @@ afterEach(cleanup)
 
 const base = '/v1/worktrees/w1/changes'
 
-const clean: GitStatus = { branch: 'feature', head: 'c0ffee1', dirty: false, modified: 0, untracked: 0, ahead: 0, behind: 0, upstream: 'origin/feature', operation: null, conflicted: 0 }
+const clean: GitStatus = { branch: 'feature', head: 'c0ffee1', dirty: false, modified: 0, untracked: 0, ahead: 0, behind: 0, upstream: 'origin/feature', remote: 'origin', operation: null, conflicted: 0 }
 const rebasing: Partial<GitStatus> = { operation: 'rebase', conflicted: 1, modified: 1, dirty: true }
 const conflictedFile = { path: 'src/a.txt', staged: null, unstaged: 'conflicted', additions: 0, deletions: 0 }
 
 function setup(files: unknown[], git: Partial<GitStatus>, routes: Record<string, unknown> = {}) {
   const fake = fakeApi({
     [base]: { files },
+    [`${base}/conflicts`]: { operation: 'rebase', sides: { ours: { label: 'origin/main' }, theirs: { label: 'Your commit' } }, files: [{ path: 'src/a.txt', kind: 'both-modified', binary: false, markers: 1, line: 3 }] },
     [`POST ${base}/fetch`]: { status: clean },
     ...routes,
   })
-  const handlers = { onPushed: vi.fn(), onPulled: vi.fn(), onRebased: vi.fn(), onOpenInEditor: vi.fn() }
+  const handlers = { onPushed: vi.fn(), onPulled: vi.fn(), onRebased: vi.fn(), onMerged: vi.fn(), onOpenInEditor: vi.fn() }
   render(() => (
     <ChangesView api={fake.api} worktreeId="w1" projectId="p1" git={{ ...clean, ...git }} defaultBranch="main" onError={(e) => { throw e }} {...handlers} />
   ))
@@ -45,10 +46,13 @@ test('the menu offers every remote action, with the git each runs', async () => 
   const items = await menuItems()
   expect(items.map((i) => [i.textContent, i.title, i.disabled])).toEqual([
     ['Fetch', 'git fetch origin', false],
+    ['Fetch all remotes', 'git fetch --all --prune', false],
     ['Pull', 'git fetch origin && git merge --ff-only origin/feature', false],
     ['Pull with rebase', 'git fetch origin && git rebase origin/feature', false],
     ['Rebase on main', 'git fetch origin && git rebase origin/main', false],
+    ['Merge main into this branch', 'git fetch origin && git merge --no-edit origin/main', false],
     ['Push', 'git push --set-upstream origin HEAD:feature', false],
+    ['Push to…', 'git push --set-upstream <remote> HEAD:feature && git config branch.feature.pushRemote <remote>', false],
     ['Force push', 'git push --force-with-lease --set-upstream origin HEAD:feature', false],
   ])
   expect(screen.getByRole('menu').querySelector('.g-menu-separator')).toBeTruthy()
@@ -83,6 +87,20 @@ test('rebase on the default branch says so when it finishes, but not when it sto
   expect(onRebased).toHaveBeenCalledTimes(1)
 })
 
+test('merge <default> in says so when it finishes, but not when it stops at a conflict', async () => {
+  let result: Partial<GitStatus> = {}
+  const { calls, onMerged, onRebased } = setup([], {}, { [`POST ${base}/merge`]: () => ({ status: { ...clean, ...result } }) })
+  fireEvent.click(item(await menuItems(), 'Merge main into this branch'))
+  await waitFor(() => expect(onMerged).toHaveBeenCalledTimes(1))
+  expect(onRebased).not.toHaveBeenCalled()
+
+  result = { operation: 'merge', conflicted: 1, modified: 1, dirty: true }
+  fireEvent.click(item(await menuItems(), 'Merge main into this branch'))
+  await waitFor(() => expect(posts(calls, 'merge')).toHaveLength(2))
+  await waitFor(() => expect(button('Remote actions').disabled).toBe(false))
+  expect(onMerged).toHaveBeenCalledTimes(1)
+})
+
 test('force push arms first, then pushes with a lease', async () => {
   const { calls, onPushed } = setup([], { ahead: 1, behind: 1 }, { [`POST ${base}/push`]: { status: clean } })
   fireEvent.click(item(await menuItems(), 'Force push'))
@@ -110,8 +128,11 @@ test('a rebase in progress shows a banner listing the conflicted files, each ope
   expect(within(banner).getByText('1 conflicted')).toBeTruthy()
   expect((within(banner).getByRole('button', { name: 'Continue' }) as HTMLButtonElement).disabled).toBe(true)
 
-  fireEvent.click(await within(banner).findByTitle('Open src/a.txt in the editor'))
-  expect(onOpenInEditor).toHaveBeenCalledWith('src/a.txt')
+  const open = await within(banner).findByTitle('Open src/a.txt in the editor')
+  await waitFor(() => {
+    fireEvent.click(open)
+    expect(onOpenInEditor).toHaveBeenLastCalledWith('src/a.txt', 3)
+  })
 })
 
 test('remote actions say why they can’t run while a rebase is in progress', async () => {

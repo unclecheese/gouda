@@ -10,7 +10,7 @@ import { fakeApi } from './fake-api.ts'
 afterEach(cleanup)
 
 const base = '/v1/worktrees/w1/changes'
-const clean: GitStatus = { branch: 'feature', head: 'c0ffee1', dirty: false, modified: 0, untracked: 0, ahead: 0, behind: 0, upstream: 'origin/feature', operation: null, conflicted: 0 }
+const clean: GitStatus = { branch: 'feature', head: 'c0ffee1', dirty: false, modified: 0, untracked: 0, ahead: 0, behind: 0, upstream: 'origin/feature', remote: 'origin', operation: null, conflicted: 0 }
 const dirty: GitStatus = { ...clean, dirty: true, modified: 1 }
 const changed: ChangedFile = { path: 'src/a.ts', staged: null, unstaged: 'modified', additions: 1, deletions: 0 }
 

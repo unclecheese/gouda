@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack, type JSX } from 'solid-js'
-import { switchBlocked, type GitStatus, type WorktreeOrigin } from '@gouda/protocol/domain.ts'
+import { switchBlocked, type GitStatus, type ProjectRemotes, type WorktreeOrigin } from '@gouda/protocol/domain.ts'
 import { ApiError, messageOf } from '@gouda/ui/errors.ts'
 import { Button, ContextMenu, Icon, IconButton } from '@gouda/ui/kit.tsx'
 import type { Branch, BranchWorktree, SwitchRequest, Switched } from '../contract/changes.ts'
@@ -7,12 +7,13 @@ import type { ChangesApi } from './api.ts'
 import { BranchPicker, type BranchChoice } from './BranchPicker.tsx'
 import { BusyConfirm, createBusyHold } from './busy.tsx'
 import { FETCH_EVERY_MS, FETCH_FRESH_MS, fetchedOf } from './fetched.ts'
-import { primaryRemote, REMOTE_MENU, remoteActions, type RemoteAction, type RemoteActionId } from './remote.ts'
+import { primaryRemote, pushToActions, REMOTE_MENU, remoteActions, type RemoteAction, type RemoteActionId } from './remote.ts'
 
+/** How the branch stands against its push remote's copy, naming the remote when it isn't origin. */
 function syncLabel(git: GitStatus): string {
-  if (!git.upstream) return 'Not pushed'
-  const parts = [git.ahead && `${git.ahead} ahead`, git.behind && `${git.behind} behind`].filter(Boolean)
-  return parts.length ? parts.join(' · ') : 'Up to date'
+  const counts = [git.ahead && `${git.ahead} ahead`, git.behind && `${git.behind} behind`].filter(Boolean)
+  const label = !git.upstream ? 'Not pushed' : counts.length ? counts.join(' · ') : 'Up to date'
+  return git.remote && git.remote !== 'origin' ? `${label} · ${git.remote}` : label
 }
 
 /** Props for switching the worktree's branch from the branch bar. */
@@ -33,7 +34,7 @@ export type BranchSwitching = {
 type DirtyHold = { choice: BranchChoice; force: boolean; message: string }
 
 /**
- * The worktree's branch, which opens the branch picker, how it stands against origin's copy of it, any `actions` of
+ * The worktree's branch, which opens the branch picker, how it stands against its push remote's copy, any `actions` of
  * its own, and the remote actions: a main button for the obvious next step and a menu of the rest. It fetches on
  * opening a worktree that hasn't fetched for a minute, and every few minutes while it's showing.
  */
@@ -43,21 +44,23 @@ export function BranchBar(props: BranchSwitching & {
   /** The worktree's project, which Open in a new worktree makes the worktree in. */
   projectId: string
   git: GitStatus
-  /** The branch Rebase on <default> rebases onto. */
+  /** The branch Rebase on <default> rebases onto and Merge <default> merges in. */
   defaultBranch: string
-  /** The remote whose copy of the default branch Rebase on <default> rebases onto. Origin unless the project says otherwise. */
+  /** The remote whose copy of the default branch Rebase on <default> and Merge <default> take in. Origin unless the project says otherwise. */
   baseRemote?: string
   actions?: JSX.Element
   onPushed?(): void
   onPulled?(): void
   onRebased?(): void
+  onMerged?(): void
 }) {
   const fetched = fetchedOf(props.api)
   const [running, setRunning] = createSignal<RemoteActionId | null>(null)
   const [error, setError] = createSignal<string | null>(null)
   const [fetchFailed, setFetchFailed] = createSignal<string | null>(null)
   const busy = createBusyHold()
-  const [menu, setMenu] = createSignal<{ x: number; y: number } | null>(null)
+  // Push to… swaps the menu for one of the remotes, at the same place.
+  const [menu, setMenu] = createSignal<{ x: number; y: number; remotes?: string[] } | null>(null)
   const actions = createMemo(() => remoteActions(props.git, props.defaultBranch, props.baseRemote))
   const main = () => actions()[primaryRemote(props.git)]
   const [picking, setPicking] = createSignal(false)
@@ -89,10 +92,11 @@ export function BranchBar(props: BranchSwitching & {
       const res = await post(worktreeId, action, force)
       if (action.route === 'push') props.onPushed?.()
       else noteFetch(worktreeId, null)
-      // A rebase that stopped at a conflict waits in the operation banner rather than reading as done.
+      // A rebase or merge that stopped at a conflict waits in the operation banner rather than reading as done.
       if (res?.status?.operation) return
       if (action.route === 'pull') props.onPulled?.()
       if (action.route === 'rebase') props.onRebased?.()
+      if (action.route === 'merge') props.onMerged?.()
     } catch (e) {
       if (!busy.hold(e, action.label, () => void run(action, true))) setError(messageOf(e))
     } finally {
@@ -208,6 +212,26 @@ export function BranchBar(props: BranchSwitching & {
     setMenu({ x: rect.left, y: rect.bottom + 4 })
   }
 
+  const pushTo = async (at: { x: number; y: number }) => {
+    setError(null)
+    try {
+      const { remotes } = await props.api.get<ProjectRemotes>(`/v1/projects/${props.projectId}/remotes`)
+      setMenu({ ...at, remotes: remotes.map((remote) => remote.name) })
+    } catch (e) {
+      setError(messageOf(e))
+    }
+  }
+
+  const menuItem = (action: RemoteAction, onSelect = () => void run(action)) => ({
+    label: action.label,
+    icon: action.icon,
+    title: action.blocked ?? action.command,
+    disabled: action.blocked != null,
+    confirm: action.confirm,
+    danger: action.confirm != null,
+    onSelect,
+  })
+
   return (
     <div class="changes-bar">
       <div class="changes-branch">
@@ -255,19 +279,14 @@ export function BranchBar(props: BranchSwitching & {
             x={at().x}
             y={at().y}
             onClose={() => setMenu(null)}
-            items={REMOTE_MENU.map((id) => {
-              if (id === 'separator') return id
-              const action = actions()[id]
-              return {
-                label: action.label,
-                icon: action.icon,
-                title: action.blocked ?? action.command,
-                disabled: action.blocked != null,
-                confirm: action.confirm,
-                danger: action.confirm != null,
-                onSelect: () => void run(action),
-              }
-            })}
+            items={at().remotes
+              ? pushToActions(props.git, at().remotes!).map((action) => menuItem(action))
+              : REMOTE_MENU.map((id) => {
+                if (id === 'separator') return id
+                const action = actions()[id]
+                const place = { x: at().x, y: at().y }
+                return id === 'push-to' ? menuItem(action, () => void pushTo(place)) : menuItem(action)
+              })}
           />
         )}
       </Show>

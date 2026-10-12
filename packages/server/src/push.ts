@@ -9,9 +9,8 @@ export const REMOTE_MESSAGES: Record<'no_remote' | 'auth', string> = {
   auth: "Git couldn't sign in to the remote. Check your git credentials, then try again.",
 }
 
-const PUSH_MESSAGES: Record<PushFailure, string> = {
+const PUSH_MESSAGES: Record<Exclude<PushFailure, 'lease_stale'>, string> = {
   rejected: "The remote has commits this branch doesn't. Pull them in, then push again.",
-  lease_stale: "origin's copy of this branch has moved since the last fetch, so a force push could lose commits. Fetch first, then try again.",
   ...REMOTE_MESSAGES,
 }
 
@@ -19,12 +18,14 @@ const PUSH_MESSAGES: Record<PushFailure, string> = {
 function pushMessage(error: PushError): string {
   const refused = error.stderr.match(/! \[remote rejected\][^(\n]*\(([^)\n]+)\)/)
   if (refused) return `The remote refused the push (${refused[1]}).`
-  if (error.rewritten) return "This branch was rewritten since it was pushed, by a rebase or an amend, so origin's copy no longer fits. Force push to replace it."
+  if (error.rewritten) return `This branch was rewritten since it was pushed, by a rebase or an amend, so ${error.remote}'s copy no longer fits. Force push to replace it.`
+  if (error.reason === 'lease_stale') return `${error.remote}'s copy of this branch has moved since the last fetch, so a force push could lose commits. Fetch first, then try again.`
+  if (error.reason === 'no_remote' && error.remote !== 'origin') return `This repository has no remote called ${error.remote}. Add it, or push somewhere else.`
   return PUSH_MESSAGES[error.reason]
 }
 
 /** Pushes the worktree's branch, failing as a 409 that names why: `push_rejected`, `push_lease_stale`, `push_no_remote`, `push_auth` or `push_failed`. */
-export async function pushWorktree(ctx: ServiceContext, worktree: Worktree, options: { force?: boolean } = {}): Promise<void> {
+export async function pushWorktree(ctx: ServiceContext, worktree: Worktree, options: { force?: boolean; remote?: string } = {}): Promise<void> {
   try {
     await ctx.git.push(worktree.path, options)
   } catch (error) {
