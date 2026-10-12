@@ -87,7 +87,9 @@ export function rollbarSource(options: RollbarSourceOptions = {}): SourceProvide
       for (let page = 1; page <= MAX_PAGES; page++) {
         const result = await rollbarGet<{ items?: RollbarRaw[] }>(apiBase, conn.secret, `/items?status=active&page=${page}`)
         const raw = Array.isArray(result?.items) ? result.items : []
-        for (const summary of raw.map(itemSummary)) if (summary && (!query || matches(summary, query))) items.push(itemOf(conn.id, summary))
+        for (const summary of raw.map(itemSummary)) {
+          if (summary && (!query || matches(summary, query))) items.push(itemOf(conn.id, summary))
+        }
         if (raw.length < PER_PAGE) break
       }
       return items

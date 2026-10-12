@@ -164,8 +164,10 @@ export function createSourceDetail(scope: { api: SourcesApi; key: SourceItemKey 
     return refreshFailure() ?? (kept ? { code: kept.error, text: kept.message } : null)
   }
 
+  const readPart = <T>(id: string) => scope.api.get<T>(`${base}/parts/${encodeURIComponent(id)}?${connection}`)
+
   void load(false)
-  return { item, failure, stale, refreshing, posting, postFailure, refresh: () => load(true), comment }
+  return { item, failure, stale, refreshing, posting, postFailure, refresh: () => load(true), comment, readPart }
 }
 
 /** The items a worktree links, kept current as they're linked and unlinked anywhere. Empty without a worktree. */

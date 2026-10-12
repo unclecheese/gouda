@@ -103,6 +103,7 @@ test('an occurrence over every cap is cut to fit, with control characters stripp
   expect(Buffer.byteLength(JSON.stringify(occurrence))).toBeLessThanOrEqual(CAPS.maxDetailBytes)
   for (const value of [occurrence.message!, occurrence.request!.url!]) {
     expect(Buffer.byteLength(value)).toBeLessThanOrEqual(CAPS.maxStringBytes + 3)
+    // eslint-disable-next-line no-control-regex -- C0 controls are what must be gone.
     expect(value).not.toMatch(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/)
   }
   expect(occurrence.exceptionClass).toBe('Error0')

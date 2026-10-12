@@ -11,6 +11,8 @@ export type SourceDetailProps = {
   onOpen(url: string): void
   /** Opens another item of the same connection, such as a sub-issue. */
   onOpenItem(identifier: string): void
+  /** Reads one piece of the item that isn't kept with it, such as one Rollbar occurrence. */
+  readPart<T>(id: string): Promise<T>
 }
 
 /** An item that text points at by its URL, before Gouda knows which connection it's in. */
