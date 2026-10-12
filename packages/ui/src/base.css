@@ -46,6 +46,8 @@ button:focus-visible, a:focus-visible { outline: 1px solid var(--accent); outlin
   50% { top: 100%; }
   100% { top: -40%; }
 }
+@property --g-orbit { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+@keyframes g-orbit { to { --g-orbit: 360deg; } }
 @keyframes g-blink {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.3; }

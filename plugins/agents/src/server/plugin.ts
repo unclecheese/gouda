@@ -194,6 +194,14 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
         const { mode } = await c.req.json().catch(() => ({}))
         return c.json(await runtime.setMode(c.req.param('id'), typeof mode === 'string' ? mode : ''))
       })
+      app.put('/v1/sessions/:id/model', async (c) => {
+        const { model } = await c.req.json().catch(() => ({}))
+        return c.json(await runtime.setConfig(c.req.param('id'), 'model', typeof model === 'string' ? model : ''))
+      })
+      app.put('/v1/sessions/:id/effort', async (c) => {
+        const { effort } = await c.req.json().catch(() => ({}))
+        return c.json(await runtime.setConfig(c.req.param('id'), 'effort', typeof effort === 'string' ? effort : ''))
+      })
       app.patch('/v1/sessions/:id', async (c) => c.json(runtime.rename(c.req.param('id'), String((await c.req.json()).title ?? ''))))
       app.post('/v1/sessions/:id/close', async (c) => c.json(await runtime.close(c.req.param('id'))))
     },

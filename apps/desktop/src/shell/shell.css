@@ -41,11 +41,21 @@
   transition: background var(--ease); color: var(--faint);
 }
 .project-tile:hover { background: var(--surface-low); }
-.project-tile[data-active] { background: var(--surface-low); box-shadow: inset 0 0 0 1px var(--stroke); color: var(--ink); }
+.project-tile[data-active] { background: var(--surface-low); box-shadow: inset 0 0 0 1px var(--ink-2); color: var(--ink); }
 .project-tile[data-dragging] { opacity: 0.4; }
 .project-tile[data-drop-target] { box-shadow: inset 0 2px 0 var(--accent); }
 .project-badge { flex: none; display: grid; place-items: center; font-weight: 700; letter-spacing: 0.02em; object-fit: contain; }
 .project-tile:not([data-active]) .project-badge { opacity: 0.85; }
+.project-tile .orbit {
+  position: absolute; inset: 0; border-radius: inherit; padding: 2px; pointer-events: none;
+  background:
+    conic-gradient(from var(--g-orbit), rgba(255, 147, 87, 0) 0 60%, var(--accent-glow) 92%, rgba(255, 147, 87, 0)),
+    linear-gradient(var(--accent-bar), var(--accent-bar));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: g-orbit 2.2s linear infinite;
+}
 .project-tile .badge { position: absolute; top: 4px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
 .add-tile {
   width: 54px; height: 36px; border-radius: 8px; border: 1px dashed var(--stroke); color: var(--faint);

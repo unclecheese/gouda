@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { PermissionMode, Session, SessionOrigin, SessionState, Usage } from '@gouda/protocol/domain.ts'
+import type { PermissionMode, Session, SessionChoice, SessionOrigin, SessionState, Usage } from '@gouda/protocol/domain.ts'
 import { openDatabase, type Database, type Row } from '@gouda/server/db.ts'
 import type { AgentCommand, AgentEvent, AgentEventRecord } from '../contract/events.ts'
 import type { PlanLimit } from '../contract/limits.ts'
@@ -47,6 +47,10 @@ const MIGRATIONS = [
   `ALTER TABLE images ADD COLUMN bytes INTEGER NOT NULL DEFAULT 0;`,
   `ALTER TABLE sessions ADD COLUMN mode TEXT;
   ALTER TABLE sessions ADD COLUMN modes TEXT;`,
+  `ALTER TABLE sessions ADD COLUMN model TEXT;
+  ALTER TABLE sessions ADD COLUMN models TEXT;
+  ALTER TABLE sessions ADD COLUMN effort TEXT;
+  ALTER TABLE sessions ADD COLUMN efforts TEXT;`,
 ]
 
 /**
@@ -54,6 +58,9 @@ const MIGRATIONS = [
  * `mode` is the permission mode to run it in.
  */
 export type NewSession = { acpSessionId?: string; title?: string; origin?: SessionOrigin; mode?: string }
+
+/** The model and effort a session runs with, and the ones Claude offers. Null clears one; absent leaves it be. */
+export type SessionConfig = { model?: string; models?: SessionChoice[]; effort?: string | null; efforts?: SessionChoice[] | null }
 
 const toSession = (row: Row): Session => ({
   id: row.id as string,
@@ -75,6 +82,10 @@ const toSession = (row: Row): Session => ({
   ...(row.context_size ? { contextWindow: { used: row.context_used as number, size: row.context_size as number } } : {}),
   ...(row.mode ? { mode: row.mode as string } : {}),
   ...(row.modes ? { modes: JSON.parse(row.modes as string) as PermissionMode[] } : {}),
+  ...(row.model ? { model: row.model as string } : {}),
+  ...(row.models ? { models: JSON.parse(row.models as string) as SessionChoice[] } : {}),
+  ...(row.effort ? { effort: row.effort as string } : {}),
+  ...(row.efforts ? { efforts: JSON.parse(row.efforts as string) as SessionChoice[] } : {}),
 })
 
 export class SessionStore {
@@ -175,6 +186,14 @@ export class SessionStore {
   setMode(id: string, mode: string, available?: PermissionMode[]): Session {
     if (available) this.db.run('UPDATE sessions SET mode = ?, modes = ? WHERE id = ?', mode, JSON.stringify(available), id)
     else this.db.run('UPDATE sessions SET mode = ? WHERE id = ?', mode, id)
+    return this.get(id)!
+  }
+
+  setConfig(id: string, config: SessionConfig): Session {
+    const json = (value: unknown) => (value == null ? value : JSON.stringify(value))
+    const columns = Object.entries({ model: config.model, models: json(config.models), effort: config.effort, efforts: json(config.efforts) })
+      .filter(([, value]) => value !== undefined)
+    if (columns.length) this.db.run(`UPDATE sessions SET ${columns.map(([name]) => `${name} = ?`).join(', ')} WHERE id = ?`, ...columns.map(([, value]) => value as string | null), id)
     return this.get(id)!
   }
 

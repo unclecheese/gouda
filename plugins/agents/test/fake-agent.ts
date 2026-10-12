@@ -17,6 +17,8 @@
 //   history          says how many prompts this session has seen (survives a restart via FAKE_AGENT_STATE)
 //   mode             says which permission mode the session is in
 //   switch <mode>    moves the session to another permission mode itself, the way Claude leaves plan mode
+//   model            says which model and effort the session runs with
+//   switchmodel <id> moves the session to another model itself and reports its settings, the way `/model` does
 //   json <value>     ends its reply with <value> in a fenced json block
 //   nojson           replies without a json block, and still has none when told to carry on
 //   slowjson <value> replies without a json block, then gives <value> in one when told to carry on
@@ -34,6 +36,11 @@
 // the user's Claude settings, or `default`. A loaded session starts in it again, as it does in a new Claude process.
 // FAKE_AGENT_NO_AUTO leaves out `auto`, as a model without it does. Each `session/set_mode` is appended to
 // modes.jsonl in FAKE_AGENT_STATE.
+//
+// Each session's settings also offer models and effort levels, the way Claude's adapter's do: `default` and `opus`
+// have effort levels, and `haiku` has none and leaves out `auto`, so moving to it puts an `auto` session in `default`.
+// A session starts on FAKE_AGENT_MODEL, or `default`, at the `default` effort, a loaded one too. Each
+// `session/set_config_option` is appended to config.jsonl in FAKE_AGENT_STATE.
 //
 // FAKE_AGENT_PERMISSIONS=ask asks before every one of Gouda's tools, `allowedTools` or not, whatever the mode.
 //
@@ -77,6 +84,9 @@ const recordPrompt = (sessionId: string, text: string) =>
 const recordMode = (sessionId: string, modeId: string) =>
   stateDir && appendFileSync(join(stateDir, 'modes.jsonl'), `${JSON.stringify({ sessionId, modeId })}\n`)
 
+const recordConfig = (sessionId: string, configId: string, value: string) =>
+  stateDir && appendFileSync(join(stateDir, 'config.jsonl'), `${JSON.stringify({ sessionId, configId, value })}\n`)
+
 const MODES: acp.SessionMode[] = [
   ...(process.env.FAKE_AGENT_NO_AUTO === '1' ? [] : [{ id: 'auto', name: 'Auto', description: 'Use a model classifier to approve/deny permission prompts' }]),
   { id: 'default', name: 'Default', description: 'Standard behavior, prompts for dangerous operations' },
@@ -86,6 +96,15 @@ const MODES: acp.SessionMode[] = [
   { id: 'bypassPermissions', name: 'Bypass Permissions', description: 'Bypass all permission checks' },
 ]
 const startMode = process.env.FAKE_AGENT_MODE ?? 'default'
+
+const MODELS: acp.SessionConfigSelectOption[] = [
+  { value: 'default', name: 'Default (recommended)', description: 'Opus · Best for everyday tasks' },
+  { value: 'opus', name: 'Opus', description: 'For complex work' },
+  { value: 'haiku', name: 'Haiku', description: 'Fastest for quick answers' },
+]
+const EFFORTS: acp.SessionConfigSelectOption[] = ['default', 'low', 'medium', 'high', 'max'].map((value) => ({ value, name: value[0]!.toUpperCase() + value.slice(1) }))
+const startModel = process.env.FAKE_AGENT_MODEL ?? 'default'
+const hasEffort = (model: string) => model !== 'haiku'
 
 type TurnSpend = { input: number; output: number; cachedRead?: number; cachedWrite?: number; cost: number }
 const spend: TurnSpend | null = process.env.FAKE_AGENT_USAGE ? JSON.parse(process.env.FAKE_AGENT_USAGE) : null
@@ -108,6 +127,8 @@ class FakeAgent implements acp.Agent {
   readonly #costs = new Map<string, number>()
   /** Each session's permission mode. */
   readonly #modes = new Map<string, string>()
+  /** Each session's model and effort. */
+  readonly #config = new Map<string, { model: string; effort: string }>()
 
   constructor(conn: acp.AgentSideConnection) {
     this.#conn = conn
@@ -131,7 +152,7 @@ class FakeAgent implements acp.Agent {
     save(this.#sessions)
     await this.#say(sessionId, `cwd=${params.cwd}`, 'boot')
     this.#announceCommands(sessionId)
-    return { sessionId, modes: this.#startModes(sessionId) }
+    return { sessionId, ...this.#startSettings(sessionId) }
   }
 
   async loadSession(params: acp.LoadSessionRequest): Promise<acp.LoadSessionResponse> {
@@ -148,25 +169,65 @@ class FakeAgent implements acp.Agent {
       await update({ sessionUpdate: 'agent_message_chunk', messageId: 'a1', content: { type: 'text', text: 'it was CSS.' } })
       await update({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Read header.css', kind: 'read', status: 'completed' })
       this.#sessions[sessionId] ??= 1
-      return { modes: this.#startModes(sessionId) }
+      return this.#startSettings(sessionId)
     }
     if (!(sessionId in this.#sessions)) throw acp.RequestError.resourceNotFound(sessionId)
     const carried = loadCosts()[sessionId]
     if (carried != null) this.#costs.set(sessionId, carried)
-    return { modes: this.#startModes(sessionId) }
+    return this.#startSettings(sessionId)
   }
 
   async setSessionMode(params: acp.SetSessionModeRequest): Promise<acp.SetSessionModeResponse> {
-    if (!MODES.some((mode) => mode.id === params.modeId)) throw acp.RequestError.invalidParams(params.modeId)
+    if (!this.#availableModes(params.sessionId).some((mode) => mode.id === params.modeId)) throw acp.RequestError.invalidParams(params.modeId)
     this.#modes.set(params.sessionId, params.modeId)
     recordMode(params.sessionId, params.modeId)
     return {}
   }
 
-  #startModes(sessionId: string): acp.SessionModeState {
-    const currentModeId = MODES.some((mode) => mode.id === startMode) ? startMode : 'default'
+  async setSessionConfigOption(params: acp.SetSessionConfigOptionRequest): Promise<acp.SetSessionConfigOptionResponse> {
+    const { sessionId, configId } = params
+    const value = String(params.value)
+    const config = this.#config.get(sessionId)!
+    if (configId === 'model' && MODELS.some((m) => m.value === value)) await this.#moveTo(sessionId, value)
+    else if (configId === 'effort' && hasEffort(config.model) && EFFORTS.some((e) => e.value === value)) config.effort = value
+    else throw acp.RequestError.invalidParams({ configId, value })
+    recordConfig(sessionId, configId, value)
+    return { configOptions: this.#configOptions(sessionId) }
+  }
+
+  /** Puts the session on another model, leaving a mode or effort the model doesn't have, as Claude's adapter does. */
+  async #moveTo(sessionId: string, model: string): Promise<void> {
+    const config = this.#config.get(sessionId)!
+    config.model = model
+    if (!hasEffort(model)) config.effort = 'default'
+    if (!this.#availableModes(sessionId).some((mode) => mode.id === this.#modes.get(sessionId))) {
+      this.#modes.set(sessionId, 'default')
+      await this.#update(sessionId, { sessionUpdate: 'current_mode_update', currentModeId: 'default' })
+    }
+  }
+
+  #availableModes(sessionId: string): acp.SessionMode[] {
+    return this.#config.get(sessionId)?.model === 'haiku' ? MODES.filter((mode) => mode.id !== 'auto') : MODES
+  }
+
+  #startSettings(sessionId: string): { modes: acp.SessionModeState; configOptions: acp.SessionConfigOption[] } {
+    this.#config.set(sessionId, { model: MODELS.some((m) => m.value === startModel) ? startModel : 'default', effort: 'default' })
+    const availableModes = this.#availableModes(sessionId)
+    const currentModeId = availableModes.some((mode) => mode.id === startMode) ? startMode : 'default'
     this.#modes.set(sessionId, currentModeId)
-    return { currentModeId, availableModes: MODES }
+    return { modes: { currentModeId, availableModes }, configOptions: this.#configOptions(sessionId) }
+  }
+
+  #configOptions(sessionId: string): acp.SessionConfigOption[] {
+    const { model, effort } = this.#config.get(sessionId)!
+    return [
+      {
+        id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: this.#modes.get(sessionId)!,
+        options: this.#availableModes(sessionId).map((mode) => ({ value: mode.id, name: mode.name, description: mode.description })),
+      },
+      { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model, options: MODELS },
+      ...(hasEffort(model) ? [{ id: 'effort', name: 'Effort', category: 'thought_level', type: 'select' as const, currentValue: effort, options: EFFORTS }] : []),
+    ]
   }
 
   async cancel(params: acp.CancelNotification): Promise<void> {
@@ -372,6 +433,15 @@ class FakeAgent implements acp.Agent {
         case 'switch':
           this.#modes.set(sessionId, value)
           await this.#update(sessionId, { sessionUpdate: 'current_mode_update', currentModeId: value })
+          break
+        case 'model': {
+          const { model, effort } = this.#config.get(sessionId)!
+          await this.#say(sessionId, `model ${model} effort ${effort}`, 'm7')
+          break
+        }
+        case 'switchmodel':
+          await this.#moveTo(sessionId, value)
+          await this.#update(sessionId, { sessionUpdate: 'config_option_update', configOptions: this.#configOptions(sessionId) })
           break
         default:
           await this.#say(sessionId, `unknown: ${text}`, 'm0')

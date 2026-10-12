@@ -99,8 +99,11 @@ export const roundCost = (usd: number): number => Math.round(usd * 1e6) / 1e6
 /** A Claude subscription usage window, such as five_hour or seven_day: the percent of it used, 0–100, and when it resets. */
 export type PlanWindow = { window: string; utilization: number | null; resetsAt: number | null }
 
+/** One of the values Claude offers for a session setting, such as a permission mode, a model or an effort level. */
+export type SessionChoice = { id: string; name: string; description?: string }
+
 /** A permission mode Claude offers a session, such as Default or Plan. */
-export type PermissionMode = { id: string; name: string; description?: string }
+export type PermissionMode = SessionChoice
 
 /** The permission modes Claude's adapter knows, as Gouda names them. A session offers the ones its model allows. */
 export const PERMISSION_MODES: PermissionMode[] = [
@@ -121,8 +124,8 @@ export const BYPASS_PERMISSIONS = 'bypassPermissions'
 /** What bypassing permissions lets Claude do, wherever it can be picked. */
 export const BYPASS_WARNING = 'Claude runs commands and edits files without asking'
 
-/** Why a workflow step's session can't change its permission mode. */
-export const STEP_MODE_FIXED = 'A workflow step’s session keeps the permission mode its step runs in.'
+/** Why a workflow step's session can't change its permission mode, model or effort. */
+export const STEP_SETTINGS_FIXED = 'A workflow step’s session keeps the model, effort and permission mode its step runs in.'
 
 /** What Gouda calls a mode, or what Claude does for one Gouda doesn't know. */
 export const permissionModeName = (mode: PermissionMode): string => PERMISSION_MODES.find((m) => m.id === mode.id)?.name ?? mode.name
@@ -150,6 +153,14 @@ export type Session = {
   mode?: string
   /** The permission modes Claude offers the session, once it has reported them. */
   modes?: PermissionMode[]
+  /** The model Claude runs the session on, as last chosen or reported. */
+  model?: string
+  /** The models Claude offers the session, once it has reported them. */
+  models?: SessionChoice[]
+  /** How much effort Claude puts into a turn, as last chosen or reported. Absent while the model has no effort levels. */
+  effort?: string
+  /** The effort levels the session's model offers. Absent while it has none. */
+  efforts?: SessionChoice[]
 }
 
 /** A session a person started, rather than one a workflow step did. */

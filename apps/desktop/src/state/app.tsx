@@ -60,6 +60,8 @@ function createApp(api: ApiClient) {
   })
   const projectNeedsInput = (projectId: string) =>
     data.worktrees.some((w) => w.projectId === projectId && w.archivedAt == null && stateOf(w.id) === 'needs_input')
+  const projectRunning = (projectId: string) =>
+    data.worktrees.some((w) => w.projectId === projectId && w.archivedAt == null && sessionsFor(w.id).some((s) => s.state === 'running'))
   const attentionCount = createMemo(() =>
     data.worktrees.filter((w) => w.archivedAt == null && stateOf(w.id) === 'needs_input').length)
 
@@ -169,6 +171,7 @@ function createApp(api: ApiClient) {
     peeks,
     stateOf,
     projectNeedsInput,
+    projectRunning,
     attentionCount,
     data,
     setData,

@@ -7,6 +7,7 @@ import { Composer } from './Composer.tsx'
 import type { Drafts } from './drafts.ts'
 import { FilePeek } from './FilePeek.tsx'
 import type { PeekControls } from './peek.ts'
+import type { SettingKey } from './SessionSettings.tsx'
 import { SessionTabs } from './SessionTabs.tsx'
 import { Transcript } from './Transcript.tsx'
 import type { Transcripts } from './transcripts.ts'
@@ -75,8 +76,8 @@ export function AgentView(props: {
     if (session) answerRequest(props.api, session.id, requestId, resolution).catch(props.onError)
   }
 
-  const setMode = (id: string, mode: string): Promise<boolean> =>
-    props.api.put(`/v1/sessions/${id}/mode`, { mode }).then(() => true, (error) => {
+  const setSetting = (id: string, key: SettingKey, value: string): Promise<boolean> =>
+    props.api.put(`/v1/sessions/${id}/${key}`, { [key]: value }).then(() => true, (error) => {
       props.onError(error)
       return false
     })
@@ -130,7 +131,11 @@ export function AgentView(props: {
               closed={session.closedAt != null}
               mode={session.mode}
               modes={session.modes}
-              onMode={session.origin ? undefined : (mode) => setMode(session.id, mode)}
+              model={session.model}
+              models={session.models}
+              effort={session.effort}
+              efforts={session.efforts}
+              onSetting={session.origin ? undefined : (key, value) => setSetting(session.id, key, value)}
               onSend={send}
               onInterrupt={interrupt}
             />

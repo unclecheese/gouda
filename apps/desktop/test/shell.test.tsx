@@ -63,6 +63,24 @@ test('the project tile and bell flag needs-input anywhere, and update live', asy
   expect(document.querySelector('.bell-badge')!.textContent).toBe('1')
 })
 
+test('another project’s tile circles while one of its agents works, and stops when it’s the open project or done', async () => {
+  const fake = mount([session('s1', 'busy', 'running'), session('s2', 'busy', 'idle')])
+  await waitFor(() => expect(screen.getByTitle('Beta')).toBeTruthy())
+  expect(screen.getByTitle('Alpha').querySelector('.orbit')).toBeNull()
+  expect(screen.getByTitle('Beta').querySelector('.orbit')).toBeNull()
+
+  fake.emit('agents:session', session('s9', 'b-wait', 'running'))
+  fake.emit('agents:session', session('s8', 'b-main', 'needs_input'))
+  await waitFor(() => expect(screen.getByTitle('Beta').querySelector('.orbit')).not.toBeNull())
+
+  fireEvent.click(screen.getByTitle('Beta'))
+  await waitFor(() => expect(screen.getByTitle('Beta').querySelector('.orbit')).toBeNull())
+  expect(screen.getByTitle('Alpha').querySelector('.orbit')).not.toBeNull()
+
+  fake.emit('agents:session', session('s1', 'busy', 'idle'))
+  await waitFor(() => expect(screen.getByTitle('Alpha').querySelector('.orbit')).toBeNull())
+})
+
 test('collapsing the rail moves the project into the sections rail with a hover menu', async () => {
   mount([])
   await waitFor(() => expect(screen.getByLabelText('Projects')).toBeTruthy())

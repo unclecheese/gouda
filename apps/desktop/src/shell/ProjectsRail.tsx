@@ -40,6 +40,7 @@ export function ProjectsRail(props: { onAdd(): void; onReorder(ids: string[]): v
             onDragEnd={() => { setDragging(null); setOver(null) }}
           >
             <ProjectBadge project={project} size={32} />
+            <Show when={app.project()?.id !== project.id && app.projectRunning(project.id)}><span class="orbit" /></Show>
             <Show when={app.projectNeedsInput(project.id)}><span class="badge" title="A session needs input" /></Show>
           </button>
         )}

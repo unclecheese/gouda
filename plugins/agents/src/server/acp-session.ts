@@ -1,6 +1,6 @@
 // Adapted from acorn's startAcpSession (plugins/agents/src/server/drivers/acpSession.ts @ 4311a678e):
 // one ACP child per Gouda session, with parked permission and form requests answered from the UI.
-import type { Agent, Client, CreateElicitationRequest, CreateElicitationResponse, McpServer, RequestPermissionResponse, SessionModeState } from '@agentclientprotocol/sdk'
+import type { Agent, Client, CreateElicitationRequest, CreateElicitationResponse, McpServer, RequestPermissionResponse, SessionConfigOption, SessionModeState } from '@agentclientprotocol/sdk'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { Readable, Writable } from 'node:stream'
@@ -9,7 +9,7 @@ import { scrubbedEnv } from '@gouda/server/child-env.ts'
 import { track, type ProcessRegistry } from '@gouda/server/processes.ts'
 import type { AgentEvent } from '../contract/events.ts'
 import type { AcpLaunch } from './harness.ts'
-import { acpElicitationResponse, normalizeAcpElicitation, normalizeAcpModes, normalizeAcpPermission, normalizeAcpUpdate, type AskTool, type SaveImage } from './normalizer.ts'
+import { acpConfigModes, acpElicitationResponse, configChoices, normalizeAcpConfig, normalizeAcpElicitation, normalizeAcpModes, normalizeAcpPermission, normalizeAcpSettings, normalizeAcpUpdate, type AskTool, type SaveImage } from './normalizer.ts'
 
 // "The session this row points at is gone": resource-not-found from session/load, or invalid params
 // from an agent that never stored it. Either one falls back to a fresh session.
@@ -37,6 +37,10 @@ export type DriverOptions = {
   allowedTools?: string[]
   /** The permission mode to run the session in, when Claude offers it. Absent keeps the one Claude starts it in. */
   mode?: string
+  /** The model to run the session on, when Claude offers it. Absent keeps the one Claude starts it on. */
+  model?: string
+  /** The effort level to run the session at, when its model offers it. Absent keeps the one Claude starts it at. */
+  effort?: string
   /** How a permission request for one of Gouda's own tools reads. */
   askTool?: AskTool
   /** Where a tool call's images go, so its event carries only their ids. Absent drops them. */
@@ -58,6 +62,8 @@ export type DriverSession = {
   cancel(): Promise<void>
   resolveRequest(requestId: string, resolution: unknown): void
   setMode(modeId: string): Promise<void>
+  /** Changes one of the session's settings, such as its model or effort, and reports what its settings are then. */
+  setConfig(configId: 'model' | 'effort', value: string): Promise<void>
   stop(): Promise<void>
 }
 
@@ -183,11 +189,13 @@ export async function startAcpSession(launch: AcpLaunch, options: DriverOptions)
     const meta = Object.keys(fields).length ? { _meta: fields } : {}
     const mcpServers = options.mcpServers ?? []
     let modes: SessionModeState | null | undefined
+    let config: SessionConfigOption[] | null | undefined
 
     const createSession = async () => {
       const created = await agent.newSession({ cwd: options.cwd, mcpServers, ...meta })
       acpSessionId = created.sessionId
       modes = created.modes
+      config = created.configOptions
     }
     const startFresh = async (reason: string) => {
       await createSession()
@@ -197,7 +205,9 @@ export async function startAcpSession(launch: AcpLaunch, options: DriverOptions)
       await startFresh("This Claude can't resume earlier sessions")
     } else if (acpSessionId) {
       try {
-        modes = (await agent.loadSession!({ sessionId: acpSessionId, cwd: options.cwd, mcpServers, ...meta }))?.modes
+        const loaded = await agent.loadSession!({ sessionId: acpSessionId, cwd: options.cwd, mcpServers, ...meta })
+        modes = loaded?.modes
+        config = loaded?.configOptions
       } catch (error) {
         const code = error instanceof RequestError ? error.code : null
         if (code !== ACP_RESOURCE_NOT_FOUND && code !== ACP_INVALID_PARAMS) throw error
@@ -207,7 +217,28 @@ export async function startAcpSession(launch: AcpLaunch, options: DriverOptions)
       await createSession()
     }
     replaying = false
-    // Claude starts every session, a loaded one too, in the mode its own settings name.
+    // Claude starts every session, a loaded one too, on the model, effort and mode its own settings name. The model
+    // goes first, since it decides which efforts and modes there are.
+    const configure = async (configId: 'model' | 'effort', value: string | undefined) => {
+      const option = config?.find((o) => o.id === configId)
+      if (!value || option?.type !== 'select' || option.currentValue === value) return
+      const offered = configChoices(option)
+      if (!offered.some((c) => c.id === value)) {
+        if (configId === 'model') {
+          const named = (id: string) => offered.find((c) => c.id === id)?.name ?? id
+          await options.onEvent({ type: 'diagnostic', level: 'warning', message: `Claude doesn’t offer the ${value} model in this session, so it runs on ${named(option.currentValue)}.` })
+        }
+        return
+      }
+      try {
+        config = (await agent.setSessionConfigOption!({ sessionId: acpSessionId!, configId, value })).configOptions
+        modes = acpConfigModes(config) ?? modes
+      } catch (error) {
+        await options.onEvent({ type: 'diagnostic', level: 'warning', message: `Claude couldn't switch to the ${value} ${configId}. ${error instanceof Error ? error.message : String(error)}` })
+      }
+    }
+    await configure('model', options.model)
+    await configure('effort', options.effort)
     if (modes && options.mode && options.mode !== modes.currentModeId) {
       const named = (id: string) => permissionModeName({ id, name: modes!.availableModes.find((m) => m.id === id)?.name ?? id })
       if (!modes.availableModes.some((m) => m.id === options.mode)) {
@@ -222,6 +253,8 @@ export async function startAcpSession(launch: AcpLaunch, options: DriverOptions)
       }
     }
     if (modes) await options.onEvent(normalizeAcpModes(modes))
+    const settings = config && normalizeAcpConfig(config)
+    if (settings) await options.onEvent(settings)
   } catch (error) {
     await stop()
     throw error
@@ -276,6 +309,10 @@ export async function startAcpSession(launch: AcpLaunch, options: DriverOptions)
     },
     async setMode(modeId) {
       await agent.setSessionMode!({ sessionId: acpSessionId!, modeId })
+    },
+    async setConfig(configId, value) {
+      const { configOptions } = await agent.setSessionConfigOption!({ sessionId: acpSessionId!, configId, value })
+      for (const event of normalizeAcpSettings(configOptions)) await options.onEvent(event)
     },
     stop,
   }

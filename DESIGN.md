@@ -75,7 +75,7 @@ Same token roles, swapped values: **Fjord** (slate, accent `#4fc3f7`), **Paper**
 ```
 - Window: 12px radius, 1px `stroke`, flat panes split by `stroke-soft` hairlines. No inset/rounded content panel.
 - **Title bar:** traffic lights · sidebar toggle · centered breadcrumb `gouda / project / worktree` · `⌘K jump to…` pill · notifications bell with `accent` count badge.
-- **Projects rail (outer):** 54×50 tiles, initials, 4px left color bar per project, `warn` dot when any worktree needs input. Active: `surface-low` + inset 1px `stroke`.
+- **Projects rail (outer):** 54×50 tiles, initials, 4px left color bar per project, `warn` dot when any worktree needs input. Active: `surface-low` + inset 1px `ink-2`. Another project with an agent running: a 2px `accent` @35% ring round the tile with a glow orbiting it (2.2s).
 - **Sections rail (inner):** GitHub, Issues, Docker, Workflows, Archive. 54px items, 18px icons, 2px stroke, optional 9px uppercase labels.
 - **Collapsed mode:** the sidebar toggle hides the projects rail; the current project tile moves to the top of the sections rail. Hovering it opens a 230px menu listing projects (✓ for current, warn dot) and "Add project".
 - **Sidebar:** header (project name + chevron, `~/code/<slug>` path, cog + pencil-square icon buttons) · My Work | Reviews segmented control · grouped worktree list (In progress, Awaiting feedback, Merged, Archived).
@@ -93,12 +93,12 @@ Same token roles, swapped values: **Fjord** (slate, accent `#4fc3f7`), **Paper**
 - **Usage meter:** 10 segments 4×10px (`accent` filled / `stroke` empty), percent, `↻` reset time. Near the limit the filled segments turn `warn` and the figure `warn-ink`; at the limit both turn `bad`. When Claude gives a status but no percent, a status word (`ok`, `near limit`, `limit reached`) stands in for the segments and percent.
 - **Transcript:** 56px timestamp gutter. Speaker labels uppercase (`YOU` muted, `CLAUDE` accent). User prompts in `surface-low` card with `›` accent glyph. Tool calls as a list with a `stroke-soft` left rule: `● verb  path  meta`. Todos as `[x] [~] [ ]`.
 - **Needs-input card:** `warn` 55% border, 7% fill, numbered answer rows with `→`, hover border `accent`.
-- **Composer:** `surface-low`, 1px `stroke`, 10px radius; `›` prompt, `attach` pill, permission mode pill (26px, 10px radius, 11px; `bad` text and a `bad` 45% border for Bypass, with a one-line `bad` warning above the input), hint line, `send ⏎` (filled `accent` when there's text, `surface-high` when empty). The hint line gives the keys (`⏎ send`, or `⏎ queue` while Claude works), or why sending is blocked, such as a closed session.
+- **Composer:** `surface-low`, 1px `stroke`, 10px radius; `›` prompt, `attach` pill, then on the right by `send ⏎` (filled `accent` when there's text, `surface-high` when empty) the session's model, effort and permission mode as quiet `key value` toggles (24px, 6px radius, 11px, `faint` key, `muted` value, `surface-high` on hover). The model opens a menu above it; effort and mode step to the next choice on click, back on shift-click. A pick shows at once and goes to Claude once picking pauses (400ms) or on send, so stepping past Bypass never applies it. Bypass shows `bad` text, with a one-line `bad` warning above the input. A closed session says so in the bar.
 - **Menus:** `surface-low`, 1px `stroke`, 10px radius, `0 12px 32px rgba(0,0,0,.5)`.
 
 ## Motion
 - Hover: 150ms ease-out on color, background, border.
-- Running: row bar highlight sweep 2.2s; dot pulse ring 1.6s; "working" dot blink 1.2s.
+- Running: row bar highlight sweep 2.2s; project tile glow orbit 2.2s; dot pulse ring 1.6s; "working" dot blink 1.2s.
 - No other animation.
 
 ## Iconography

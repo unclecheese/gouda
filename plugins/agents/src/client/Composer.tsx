@@ -1,7 +1,8 @@
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
-import { BYPASS_PERMISSIONS, BYPASS_WARNING, permissionModeLabel, STEP_MODE_FIXED, type PermissionMode } from '@gouda/protocol/domain.ts'
+import { BYPASS_PERMISSIONS, BYPASS_WARNING, permissionModeName, STEP_SETTINGS_FIXED, type PermissionMode, type SessionChoice } from '@gouda/protocol/domain.ts'
 import { Icon } from '@gouda/ui/kit.tsx'
 import type { AgentCommand } from '../contract/events.ts'
+import { createSetting, CyclePill, MenuPill, type SettingKey } from './SessionSettings.tsx'
 
 export type ComposerHandle = { focus(): void }
 
@@ -16,8 +17,14 @@ export function Composer(props: {
   /** The permission mode Claude runs the session in, and the ones it offers. */
   mode?: string
   modes?: PermissionMode[]
-  /** Absent shows the mode without letting it change; false when the mode didn't change, which puts the picker back. */
-  onMode?(mode: string): Promise<boolean> | boolean
+  /** The model Claude runs the session on, and the ones it offers. */
+  model?: string
+  models?: SessionChoice[]
+  /** The effort Claude puts into a turn, and the levels the model offers. */
+  effort?: string
+  efforts?: SessionChoice[]
+  /** Absent shows the settings without letting them change; false when one didn't change, which puts it back. */
+  onSetting?(key: SettingKey, value: string): Promise<boolean> | boolean
   onSend(text: string): Promise<boolean> | boolean
   onInterrupt(): void
   ref?: (handle: ComposerHandle) => void
@@ -68,9 +75,19 @@ export function Composer(props: {
 
   const blocked = () => (props.closed ? 'This session is closed' : !draft().trim() ? 'Type a message' : null)
 
+  const setting = (key: SettingKey, current: () => string | undefined) =>
+    createSetting(current, (value) => props.onSetting?.(key, value) ?? false)
+  const mode = setting('mode', () => props.mode)
+  const model = setting('model', () => props.model)
+  const effort = setting('effort', () => props.effort)
+  const fixed = () => (props.closed ? 'This session is closed' : props.onSetting ? undefined : STEP_SETTINGS_FIXED)
+
   const send = async () => {
     if (blocked()) return
-    if (await props.onSend(draft().trim())) setDraft('')
+    const text = draft().trim()
+    const settling = [model, effort, mode].filter((s) => s.pending())
+    if (settling.length) await Promise.all(settling.map((s) => s.flush()))
+    if (await props.onSend(text)) setDraft('')
   }
 
   const onKey = (event: KeyboardEvent) => {
@@ -118,7 +135,7 @@ export function Composer(props: {
         </div>
       </Show>
       <div class="composer">
-        <Show when={props.mode === BYPASS_PERMISSIONS}>
+        <Show when={mode.shown() === BYPASS_PERMISSIONS}>
           <div class="mode-warning" role="alert">Bypass permissions: {BYPASS_WARNING}.</div>
         </Show>
         <div class="composer-input">
@@ -137,27 +154,26 @@ export function Composer(props: {
         </div>
         <div class="composer-bar">
           <button type="button" class="attach-pill" title="Attach files (coming soon)"><Icon name="paperclip" size={12} stroke={2.2} />attach</button>
-          <Show when={props.mode && props.modes?.length}>
-            <select
-              class="mode-pill"
-              aria-label="Permission mode"
-              title={props.onMode ? 'Permission mode' : STEP_MODE_FIXED}
-              value={props.mode}
-              disabled={!props.onMode || props.closed}
-              data-danger={props.mode === BYPASS_PERMISSIONS ? '' : undefined}
-              onChange={async (e) => {
-                const picker = e.currentTarget
-                if ((await props.onMode?.(picker.value)) === false) picker.value = props.mode ?? ''
-              }}
-            >
-              <For each={props.modes}>
-                {(mode) => <option value={mode.id} title={mode.description}>{permissionModeLabel(mode)}</option>}
-              </For>
-            </select>
-          </Show>
-          <span class="composer-hint">
-            {props.closed ? blocked() : `${blocked() ?? (props.running ? '⏎ queue' : '⏎ send')} · ⇧⏎ newline · esc interrupt`}
-          </span>
+          <Show when={props.closed}><span class="composer-hint">This session is closed</span></Show>
+          <div class="composer-settings">
+            <Show when={props.model && props.models?.length}>
+              <MenuPill label="Model" value={model.shown()} choices={props.models!} name={modelName} fixed={fixed()} onPick={model.pick} />
+            </Show>
+            <Show when={props.effort && props.efforts?.length}>
+              <CyclePill label="Effort" value={effort.shown()} choices={props.efforts!} name={(c) => c.name.toLowerCase()} fixed={fixed()} onPick={effort.pick} />
+            </Show>
+            <Show when={props.mode && props.modes?.length}>
+              <CyclePill
+                label="Mode"
+                value={mode.shown()}
+                choices={props.modes!}
+                name={permissionModeName}
+                fixed={fixed()}
+                danger={mode.shown() === BYPASS_PERMISSIONS}
+                onPick={mode.pick}
+              />
+            </Show>
+          </div>
           <button
             type="button"
             class="g-button send"
@@ -174,3 +190,6 @@ export function Composer(props: {
     </div>
   )
 }
+
+/** A model as its pill names it, without Claude's recommendation. */
+const modelName = (model: SessionChoice): string => model.name.replace(/\s*\(recommended\)$/i, '')

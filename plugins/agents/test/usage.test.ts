@@ -40,6 +40,7 @@ test('a session republishes what it has spent and how full its context is, a cos
 test('usage that changes many times in a turn is republished about once a second, ending on the latest figures', async () => {
   ;({ svc } = await bootWithAgents())
   const session = await newSession(svc, await primaryWorktree(svc))
+  await waitFor(async () => ((await svc!.get('/v1/sessions')).body as Session[]).find((s) => s.id === session.id)?.acpSessionId)
   const stream = await svc.events()
 
   await turn(svc, session.id, 'costs 30')

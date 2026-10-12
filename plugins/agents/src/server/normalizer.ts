@@ -1,6 +1,7 @@
 // Ported from acorn's acpNormalizer (plugins/agents/src/server/drivers/acpNormalizer.ts @ 4311a678e),
-// trimmed to what Gouda's transcript renders: no subagent roster, web activity or config options.
-import type { CreateElicitationRequest, CreateElicitationResponse, RequestPermissionRequest, SessionModeState, SessionUpdate, ToolCallContent, ToolCallLocation } from '@agentclientprotocol/sdk'
+// trimmed to what Gouda's transcript renders: no subagent roster or web activity.
+import type { CreateElicitationRequest, CreateElicitationResponse, RequestPermissionRequest, SessionConfigOption, SessionModeState, SessionUpdate, ToolCallContent, ToolCallLocation } from '@agentclientprotocol/sdk'
+import type { SessionChoice } from '@gouda/protocol/domain.ts'
 import type { PlanLimit } from '../contract/limits.ts'
 import type { AgentEvent, AgentPermissionOption, AgentToolCall, AgentToolImage } from '../contract/events.ts'
 import type { ImageBlock } from './attachments.ts'
@@ -42,6 +43,38 @@ export const normalizeAcpModes = (modes: SessionModeState): AgentEvent => ({
   mode: modes.currentModeId,
   available: modes.availableModes.map(({ id, name, description }) => ({ id, name, ...(description ? { description } : {}) })),
 })
+
+type SelectOption = Extract<SessionConfigOption, { type: 'select' }>
+
+const selectOption = (options: SessionConfigOption[], id: string): SelectOption | undefined =>
+  options.find((o): o is SelectOption => o.id === id && o.type === 'select')
+
+/** The values a session setting offers, as Gouda lists them. */
+export const configChoices = (option: SelectOption): SessionChoice[] =>
+  option.options
+    .flatMap((o) => ('group' in o ? o.options : [o]))
+    .map(({ value, name, description }) => ({ id: value, name, ...(description ? { description } : {}) }))
+
+/** The session's permission mode and the ones Claude offers, as its settings hold them. */
+export function acpConfigModes(options: SessionConfigOption[]): SessionModeState | null {
+  const mode = selectOption(options, 'mode')
+  return mode ? { currentModeId: mode.currentValue, availableModes: configChoices(mode) } : null
+}
+
+/** The model and effort a session's settings hold, and the ones Claude offers. A model with no effort levels has no effort setting. */
+export function normalizeAcpConfig(options: SessionConfigOption[]): AgentEvent | null {
+  const model = selectOption(options, 'model')
+  const effort = selectOption(options, 'effort')
+  if (!model) return null
+  return { type: 'session_config', model: model.currentValue, models: configChoices(model), effort: effort?.currentValue ?? null, efforts: effort ? configChoices(effort) : [] }
+}
+
+/** Everything a session's settings say: its permission mode, model and effort. */
+export function normalizeAcpSettings(options: SessionConfigOption[]): AgentEvent[] {
+  const modes = acpConfigModes(options)
+  const config = normalizeAcpConfig(options)
+  return [...(modes ? [normalizeAcpModes(modes)] : []), ...(config ? [config] : [])]
+}
 
 export function normalizeAcpElicitation(requestId: string, request: CreateElicitationRequest): AgentEvent {
   return normalizeFormElicitation(requestId, {
@@ -227,6 +260,8 @@ export function normalizeAcpUpdate(update: SessionUpdate, saveImage?: SaveImage)
       return update.title ? [{ type: 'session_title', title: update.title }] : []
     case 'current_mode_update':
       return [{ type: 'permission_mode', mode: update.currentModeId }]
+    case 'config_option_update':
+      return normalizeAcpSettings(update.configOptions)
     default:
       return []
   }

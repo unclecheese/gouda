@@ -1,4 +1,4 @@
-import type { PermissionMode, Usage } from '@gouda/protocol/domain.ts'
+import type { PermissionMode, SessionChoice, Usage } from '@gouda/protocol/domain.ts'
 import type { PlanLimit } from './limits.ts'
 // Normalized transcript events, a trimmed copy of acorn's AgentNormalizedEvent
 // (plugins/agents/src/contract/wire.ts @ 4311a678e).
@@ -72,6 +72,8 @@ export type AgentEvent =
   | { type: 'session_title'; title: string }
   /** The permission mode the session runs in, and the ones Claude offers when it says. */
   | { type: 'permission_mode'; mode: string; available?: PermissionMode[] }
+  /** The model and effort the session runs with, and the ones Claude offers. Efforts are empty while the model has none. */
+  | { type: 'session_config'; model: string; models: SessionChoice[]; effort: string | null; efforts: SessionChoice[] }
   /** `usage` is what the turn spent, a cost Claude reports after it ended included. */
   | { type: 'turn_completed'; stopReason?: string; usage?: Usage }
   | { type: 'error'; code: string; message: string }

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { roundCost, STEP_MODE_FIXED, type Session, type SessionState, type Usage } from '@gouda/protocol/domain.ts'
+import { roundCost, STEP_SETTINGS_FIXED, type Session, type SessionState, type Usage } from '@gouda/protocol/domain.ts'
 import type { EventBus } from '@gouda/server/events.ts'
 import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
 import type { ProcessRegistry } from '@gouda/server/processes.ts'
@@ -159,7 +159,7 @@ export class AgentRuntime {
    */
   async setMode(sessionId: string, mode: string): Promise<Session> {
     const session = this.#session(sessionId)
-    if (session.origin) throw conflict('mode_fixed', STEP_MODE_FIXED)
+    if (session.origin) throw conflict('mode_fixed', STEP_SETTINGS_FIXED)
     if (session.closedAt != null) throw conflict('session_closed', 'That session is closed.')
     if (!session.modes?.some((m) => m.id === mode)) throw badRequest('invalid_mode', 'Claude doesn’t offer that permission mode in this session.')
     const live = this.#live.get(sessionId)
@@ -168,6 +168,23 @@ export class AgentRuntime {
     const updated = this.#deps.store.setMode(sessionId, mode)
     this.#publishSession(updated)
     return updated
+  }
+
+  /**
+   * Runs the session on another of the models Claude offers it, or at another of its model's effort levels, now if
+   * Claude is running and whenever it starts again. A workflow step's session keeps the ones its step runs with.
+   */
+  async setConfig(sessionId: string, key: 'model' | 'effort', value: string): Promise<Session> {
+    const session = this.#session(sessionId)
+    if (session.origin) throw conflict('settings_fixed', STEP_SETTINGS_FIXED)
+    if (session.closedAt != null) throw conflict('session_closed', 'That session is closed.')
+    if (key === 'model' && !session.models?.some((m) => m.id === value)) throw badRequest('invalid_model', 'Claude doesn’t offer that model in this session.')
+    if (key === 'effort' && !session.efforts?.some((e) => e.id === value)) throw badRequest('invalid_effort', 'The session’s model doesn’t offer that effort level.')
+    const live = this.#live.get(sessionId)
+    const driver = live?.driver ?? (await live?.starting?.catch(() => null))
+    if (driver) await driver.setConfig(key, value)
+    else this.#publishSession(this.#deps.store.setConfig(sessionId, { [key]: value }))
+    return this.#session(sessionId)
   }
 
   /** Starts a turn and returns once it's under way; the reply streams over events. */
@@ -537,7 +554,7 @@ export class AgentRuntime {
       const caller: AgentToolCaller = { sessionId, worktreeId: session.worktreeId, origin: session.origin ?? null }
       const access = live.toolset ? null : (this.#deps.grantTools?.(caller) ?? null)
       live.access = access
-      const mode = session.origin ? undefined : this.#session(sessionId).mode
+      const { mode, model, effort } = session.origin ? {} : this.#session(sessionId)
       let driver: DriverSession
       try {
         driver = await startAcpSession(launch, {
@@ -549,6 +566,8 @@ export class AgentRuntime {
           mcpServers: access?.mcpServers,
           allowedTools: access?.allowedTools,
           mode,
+          model,
+          effort,
           askTool: (title, rawInput) => this.#deps.askTool?.(title, rawInput, caller) ?? null,
           saveImage: (image) => this.#deps.saveImage?.(session.worktreeId, image) ?? null,
           processes: this.#deps.processes,
@@ -653,6 +672,11 @@ export class AgentRuntime {
       }
       case 'permission_mode':
         this.#publishSession(this.#deps.store.setMode(sessionId, event.mode, event.available))
+        return
+      case 'session_config':
+        this.#publishSession(this.#deps.store.setConfig(sessionId, {
+          model: event.model, models: event.models, effort: event.effort, efforts: event.efforts.length ? event.efforts : null,
+        }))
         return
       case 'usage':
         if (event.usage.contextSize) this.#deps.store.setContextWindow(sessionId, event.usage.contextUsed ?? 0, event.usage.contextSize)

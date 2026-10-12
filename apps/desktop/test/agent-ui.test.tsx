@@ -4,13 +4,14 @@ import { afterEach, expect, test, vi } from 'vitest'
 import type { AgentsApi } from '@gouda/plugin-agents/client/api.ts'
 import { AgentView } from '@gouda/plugin-agents/client/AgentView.tsx'
 import { Composer } from '@gouda/plugin-agents/client/Composer.tsx'
+import { SETTLE_MS } from '@gouda/plugin-agents/client/SessionSettings.tsx'
 import { createDrafts } from '@gouda/plugin-agents/client/drafts.ts'
 import type { PeekControls } from '@gouda/plugin-agents/client/peek.ts'
 import { RequestCard } from '@gouda/plugin-agents/client/RequestCard.tsx'
 import { SessionTabs } from '@gouda/plugin-agents/client/SessionTabs.tsx'
 import { Transcript } from '@gouda/plugin-agents/client/Transcript.tsx'
 import { createTranscripts } from '@gouda/plugin-agents/client/transcripts.ts'
-import type { Session } from '@gouda/protocol/domain.ts'
+import { STEP_SETTINGS_FIXED, type Session } from '@gouda/protocol/domain.ts'
 
 afterEach(cleanup)
 
@@ -155,7 +156,6 @@ test('sending mid-turn goes through, by enter or the button, and escape still in
   fireEvent.input(input, { target: { value: 'more' } })
   expect(send.getAttribute('aria-disabled')).toBe('false')
   expect(send.title).toMatch(/after this turn/)
-  expect(screen.getByText(/⏎ queue/)).toBeTruthy()
   fireEvent.keyDown(input, { key: 'Enter' })
   expect(onSend).toHaveBeenCalledWith('more')
   await Promise.resolve()
@@ -167,14 +167,14 @@ test('sending mid-turn goes through, by enter or the button, and escape still in
   expect(onInterrupt).toHaveBeenCalled()
 })
 
-test('when sending can’t work, the send button and the hint say why', () => {
+test('when sending can’t work, the send button says why, and a closed session says so in the bar', () => {
   const onSend = vi.fn()
   const [closed, setClosed] = createSignal(false)
   render(() => <Composer placeholder="x" running={false} closed={closed()} onSend={onSend} onInterrupt={() => {}} />)
   const send = screen.getByRole('button', { name: 'Send' })
   expect(send.getAttribute('aria-disabled')).toBe('true')
   expect(send.title).toBe('Type a message')
-  expect(screen.getByText(/Type a message/, { selector: '.composer-hint' })).toBeTruthy()
+  expect(document.querySelector('.composer-hint')).toBeNull()
   fireEvent.click(send)
   fireEvent.keyDown(screen.getByLabelText('Prompt'), { key: 'Enter' })
   expect(onSend).not.toHaveBeenCalled()
@@ -267,6 +267,14 @@ test('a prompt sent while Claude is working is posted, shows as queued, and can 
   expect(onError).not.toHaveBeenCalled()
 })
 
+const MODELS = [
+  { id: 'default', name: 'Default (recommended)', description: 'Opus · Best for everyday tasks' },
+  { id: 'opus', name: 'Opus', description: 'For complex work' },
+  { id: 'haiku', name: 'Haiku' },
+]
+
+const EFFORTS = ['default', 'low', 'medium', 'high', 'Xhigh'].map((id) => ({ id: id.toLowerCase(), name: id[0]!.toUpperCase() + id.slice(1) }))
+
 const MODES = [
   { id: 'default', name: 'Default', description: 'Standard behavior, prompts for dangerous operations' },
   { id: 'acceptEdits', name: 'Accept Edits' },
@@ -274,33 +282,121 @@ const MODES = [
   { id: 'bypassPermissions', name: 'Bypass Permissions' },
 ]
 
-test('the permission picker lists the session’s modes, shows the current one and changes it', () => {
-  const onMode = vi.fn()
-  render(() => <Composer placeholder="x" running={false} mode="acceptEdits" modes={MODES} onMode={onMode} onSend={vi.fn()} onInterrupt={() => {}} />)
-  const picker = screen.getByLabelText('Permission mode') as HTMLSelectElement
-  expect([...picker.options].map((o) => o.textContent)).toEqual(['Default', 'Accept edits', 'Plan', 'Bypass permissions (dangerous)'])
-  expect(picker.value).toBe('acceptEdits')
-  expect(screen.queryByRole('alert')).toBeNull()
+test('the mode steps to the next one on click and back on shift-click, and goes to Claude once picking stops', async () => {
+  vi.useFakeTimers()
+  try {
+    const onSetting = vi.fn().mockResolvedValue(true)
+    render(() => <Composer placeholder="x" running={false} mode="acceptEdits" modes={MODES} onSetting={onSetting} onSend={vi.fn()} onInterrupt={() => {}} />)
+    const pill = screen.getByRole('button', { name: 'Mode: Accept edits' })
+    expect(pill.title).toBe('Mode: Accept edits. Click for Plan, shift-click for Default.')
+    expect(screen.queryByRole('alert')).toBeNull()
 
-  fireEvent.change(picker, { target: { value: 'plan' } })
-  expect(onMode).toHaveBeenCalledWith('plan')
+    fireEvent.click(pill)
+    expect(pill.getAttribute('aria-label')).toBe('Mode: Plan')
+    fireEvent.click(pill, { shiftKey: true })
+    fireEvent.click(pill, { shiftKey: true })
+    expect(pill.getAttribute('aria-label')).toBe('Mode: Default')
+    expect(onSetting).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(SETTLE_MS)
+    expect(onSetting).toHaveBeenCalledExactlyOnceWith('mode', 'default')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('stepping past Bypass permissions never applies it', async () => {
+  vi.useFakeTimers()
+  try {
+    const onSetting = vi.fn().mockResolvedValue(true)
+    render(() => <Composer placeholder="x" running={false} mode="plan" modes={MODES} onSetting={onSetting} onSend={vi.fn()} onInterrupt={() => {}} />)
+    const pill = screen.getByRole('button', { name: 'Mode: Plan' })
+    fireEvent.click(pill)
+    expect(pill.hasAttribute('data-danger')).toBe(true)
+    expect(screen.getByRole('alert')).toBeTruthy()
+    await vi.advanceTimersByTimeAsync(SETTLE_MS / 2)
+    fireEvent.click(pill)
+    await vi.advanceTimersByTimeAsync(SETTLE_MS)
+    expect(onSetting.mock.calls).toEqual([['mode', 'default']])
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('a setting picked just before sending reaches Claude before the message does', async () => {
+  const order: string[] = []
+  const onSetting = vi.fn(async (key: string, value: string) => {
+    order.push(`${key} ${value}`)
+    return true
+  })
+  const onSend = vi.fn(async (text: string) => {
+    order.push(`send ${text}`)
+    return true
+  })
+  render(() => <Composer placeholder="x" running={false} effort="low" efforts={EFFORTS} onSetting={onSetting} onSend={onSend} onInterrupt={() => {}} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Effort: low' }))
+  fireEvent.input(screen.getByLabelText('Prompt'), { target: { value: 'go' } })
+  fireEvent.keyDown(screen.getByLabelText('Prompt'), { key: 'Enter' })
+  await waitFor(() => expect(order).toEqual(['effort medium', 'send go']))
+})
+
+test('the model is picked from a menu above its pill', async () => {
+  const onSetting = vi.fn().mockResolvedValue(true)
+  render(() => <Composer placeholder="x" running={false} model="default" models={MODELS} onSetting={onSetting} onSend={vi.fn()} onInterrupt={() => {}} />)
+  const pill = screen.getByRole('button', { name: 'Model: Default' })
+  expect(pill.title).toBe('Opus · Best for everyday tasks')
+  fireEvent.click(pill)
+  expect(pill.getAttribute('aria-expanded')).toBe('true')
+  const items = screen.getAllByRole('menuitemradio')
+  expect(items.map((i) => i.textContent)).toEqual(['Default (recommended)', 'Opus', 'Haiku'])
+  expect(items[0]!.getAttribute('aria-checked')).toBe('true')
+
+  fireEvent.click(items[2]!)
+  expect(screen.queryByRole('menu')).toBeNull()
+  expect(pill.getAttribute('aria-label')).toBe('Model: Haiku')
+
+  fireEvent.click(pill)
+  fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
+  expect(screen.queryByRole('menu')).toBeNull()
+  fireEvent.click(pill)
+  fireEvent.mouseDown(document.body)
+  expect(screen.queryByRole('menu')).toBeNull()
+  await waitFor(() => expect(onSetting).toHaveBeenCalledExactlyOnceWith('model', 'haiku'))
+})
+
+test('a setting Claude refuses goes back to what Claude runs with', async () => {
+  vi.useFakeTimers()
+  try {
+    const onSetting = vi.fn().mockResolvedValue(false)
+    render(() => <Composer placeholder="x" running={false} effort="low" efforts={EFFORTS} onSetting={onSetting} onSend={vi.fn()} onInterrupt={() => {}} />)
+    const pill = screen.getByRole('button', { name: 'Effort: low' })
+    fireEvent.click(pill)
+    expect(pill.getAttribute('aria-label')).toBe('Effort: medium')
+    await vi.advanceTimersByTimeAsync(SETTLE_MS)
+    expect(pill.getAttribute('aria-label')).toBe('Effort: low')
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 test('bypassing permissions warns in one line', () => {
-  render(() => <Composer placeholder="x" running={false} mode="bypassPermissions" modes={MODES} onMode={vi.fn()} onSend={vi.fn()} onInterrupt={() => {}} />)
+  render(() => <Composer placeholder="x" running={false} mode="bypassPermissions" modes={MODES} onSetting={vi.fn()} onSend={vi.fn()} onInterrupt={() => {}} />)
   expect(screen.getByRole('alert').textContent).toMatch(/^Bypass permissions: Claude runs commands and edits files without asking\.$/)
-  expect(screen.getByLabelText('Permission mode').hasAttribute('data-danger')).toBe(true)
+  expect(screen.getByRole('button', { name: 'Mode: Bypass permissions' }).hasAttribute('data-danger')).toBe(true)
 })
 
-test('a session whose mode can’t change shows it read-only, and one with no modes yet shows no picker', () => {
-  render(() => <Composer placeholder="x" running={false} mode="default" modes={MODES} onSend={vi.fn()} onInterrupt={() => {}} />)
-  const picker = screen.getByLabelText('Permission mode') as HTMLSelectElement
-  expect(picker.disabled).toBe(true)
-  expect(picker.value).toBe('default')
+test('a session whose settings can’t change shows them read-only, and settings Claude hasn’t reported don’t show', () => {
+  render(() => <Composer placeholder="x" running={false} mode="default" modes={MODES} model="opus" models={MODELS} effort="low" efforts={EFFORTS} onSend={vi.fn()} onInterrupt={() => {}} />)
+  for (const name of ['Mode: Default', 'Model: Opus', 'Effort: low']) {
+    const pill = screen.getByRole('button', { name }) as HTMLButtonElement
+    expect(pill.disabled).toBe(true)
+    expect(pill.title).toBe(STEP_SETTINGS_FIXED)
+  }
   cleanup()
 
-  render(() => <Composer placeholder="x" running={false} onSend={vi.fn()} onInterrupt={() => {}} />)
-  expect(screen.queryByLabelText('Permission mode')).toBeNull()
+  render(() => <Composer placeholder="x" running={false} model="haiku" models={MODELS} onSend={vi.fn()} onInterrupt={() => {}} />)
+  expect(screen.queryByRole('button', { name: /^Mode:/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: /^Effort:/ })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Model: Haiku' })).toBeTruthy()
 })
 
 const session = (id: string, state: Session['state']): Session => ({
@@ -396,7 +492,7 @@ test('clicking a command completes it', () => {
   expect(input.value).toBe('/tdd ')
 })
 
-test('the permission picker goes back to the session’s mode when changing it fails', async () => {
+test('the mode goes back to the session’s when changing it fails', async () => {
   const { api } = fakeApi()
   api.put.mockRejectedValueOnce(new Error('Claude doesn’t offer that permission mode in this session.'))
   const onError = vi.fn()
@@ -421,12 +517,43 @@ test('the permission picker goes back to the session’s mode when changing it f
       onOpenUrl={() => {}}
     />
   ))
-  const picker = screen.getByLabelText('Permission mode') as HTMLSelectElement
+  const pill = screen.getByRole('button', { name: 'Mode: Accept edits' })
 
-  fireEvent.change(picker, { target: { value: 'plan' } })
-  expect(api.put).toHaveBeenCalledWith('/v1/sessions/s1/mode', { mode: 'plan' })
+  fireEvent.click(pill)
+  expect(pill.getAttribute('aria-label')).toBe('Mode: Plan')
+  await waitFor(() => expect(api.put).toHaveBeenCalledWith('/v1/sessions/s1/mode', { mode: 'plan' }))
   await waitFor(() => expect(onError).toHaveBeenCalled())
-  expect(picker.value).toBe('acceptEdits')
+  expect(pill.getAttribute('aria-label')).toBe('Mode: Accept edits')
+})
+
+test('the model and effort go to the session’s own routes', async () => {
+  const { api } = fakeApi()
+  const sessions = [{ ...session('s1', 'idle'), model: 'default', models: MODELS, effort: 'low', efforts: EFFORTS }]
+  const transcripts = createTranscripts(api)
+  const drafts = createDrafts()
+  render(() => (
+    <AgentView
+      api={api}
+      transcripts={transcripts}
+      drafts={drafts}
+      worktreeId="w"
+      worktreeName="main"
+      worktreePath="/w"
+      sessions={sessions}
+      activeId="s1"
+      onSelect={() => {}}
+      onNew={() => {}}
+      onClose={() => {}}
+      onError={() => {}}
+      peek={noPeek}
+      onOpenUrl={() => {}}
+    />
+  ))
+  fireEvent.click(screen.getByRole('button', { name: 'Model: Default' }))
+  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Opus' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Effort: low' }))
+  await waitFor(() => expect(api.put).toHaveBeenCalledWith('/v1/sessions/s1/model', { model: 'opus' }))
+  await waitFor(() => expect(api.put).toHaveBeenCalledWith('/v1/sessions/s1/effort', { effort: 'medium' }))
 })
 
 test('queued prompts are read again when the events socket comes back, so ones a restarted service never had go', async () => {
