@@ -573,6 +573,7 @@ export class GitChanges {
   async conflicts(root: string): Promise<Conflicts> {
     const [entries, { operation, sides }] = await Promise.all([this.#unmerged(root), this.#sides(root)])
     const files = await Promise.all(entries.map(async (entry): Promise<ConflictFile> => {
+      if (entry.link) return { path: entry.path, kind: entry.kind, binary: false, link: true, markers: 0, line: null }
       const binary = await this.#binary(root, entry)
       const { count, line } = binary ? { count: 0, line: null } : await markersIn(join(root, entry.path))
       return { path: entry.path, kind: entry.kind, binary, markers: count, line }
@@ -596,6 +597,7 @@ export class GitChanges {
   async restart(root: string, path: string): Promise<void> {
     const entry = await this.#conflict(root, path)
     if (!entry.ours || !entry.theirs) throw new GitFailure('no_stage')
+    if (entry.link) throw badRequest('whole_file_only', 'A symlink can only be resolved by keeping one side.')
     if (await this.#binary(root, entry)) throw badRequest('whole_file_only', 'A binary file can only be resolved by keeping one side.')
     const base = entry.base ?? (await this.#git(root, ['hash-object', '-w', '--stdin'], { input: '' })).stdout.trim()
     const { sides } = await this.#sides(root)
@@ -765,8 +767,10 @@ export class GitChanges {
   }
 }
 
-/** An unmerged file: its kind, and the blobs of its base, ours and theirs, null where a side has none. */
-type Unmerged = { path: string; kind: ConflictKind; base: string | null; ours: string | null; theirs: string | null }
+/** An unmerged file: its kind, the blobs of its base, ours and theirs, null where a side has none, and whether any side is a symlink. */
+type Unmerged = { path: string; kind: ConflictKind; base: string | null; ours: string | null; theirs: string | null; link: boolean }
+
+const SYMLINK_MODE = '120000'
 
 /** The unmerged entries of `status --porcelain=v2 -z`. */
 function parseUnmerged(out: string): Unmerged[] {
@@ -778,13 +782,15 @@ function parseUnmerged(out: string): Unmerged[] {
     // A rename's old path follows it as an entry of its own.
     if (fields[0] === '2') i++
     const kind = fields[0] === 'u' ? conflictKind(fields[1] ?? '') : null
-    if (kind) unmerged.push({ path: fields.slice(10).join(' '), kind, base: blob(fields[7]), ours: blob(fields[8]), theirs: blob(fields[9]) })
+    const link = fields.slice(3, 6).includes(SYMLINK_MODE)
+    if (kind) unmerged.push({ path: fields.slice(10).join(' '), kind, base: blob(fields[7]), ours: blob(fields[8]), theirs: blob(fields[9]), link })
   }
   return unmerged
 }
 
-/** How many conflict blocks the file at `path` has, none when it's gone or binary. */
+/** How many conflict blocks the file at `path` has, none when it's gone, binary or a symlink. */
 async function markersIn(path: string): Promise<{ count: number; line: number | null }> {
+  if ((await lstat(path).catch(() => null))?.isSymbolicLink()) return { count: 0, line: null }
   const bytes = await readFile(path).catch(() => null)
   return !bytes || bytes.subarray(0, 8000).includes(0) ? { count: 0, line: null } : conflictMarkers(bytes.toString('utf8'))
 }

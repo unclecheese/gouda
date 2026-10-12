@@ -141,7 +141,15 @@ export type SwitchRequest = { branch: string; remote?: string; create?: { base?:
 export type Switched = { status: GitStatus; stashed: string | null }
 
 /** A conflicted file: what each side did to it, and how many marker blocks it has left, the first opening on `line`. */
-export type ConflictFile = { path: string; kind: ConflictKind; binary: boolean; markers: number; line: number | null }
+export type ConflictFile = {
+  path: string
+  kind: ConflictKind
+  binary: boolean
+  /** A side of it is a symlink, which only resolves by keeping a side whole. */
+  link?: true
+  markers: number
+  line: number | null
+}
 
 /**
  * The worktree's conflicted files and git's two sides, each named for what it is. A take of `ours` keeps git's

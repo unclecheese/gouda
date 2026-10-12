@@ -1,4 +1,4 @@
-import { readFile, rm, writeFile } from 'node:fs/promises'
+import { readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import type { Worktree } from '@gouda/protocol/domain.ts'
@@ -195,6 +195,32 @@ test('a delete/modify conflict resolves by keeping the change or the deletion', 
   expect((await post(worktree.id, 'conflicts/take', { path: 'gone.txt', side: 'ours' })).status).toBe(200)
   expect(porcelain(repo)).toBe('')
   expect(git(repo, 'ls-files', 'gone.txt')).toBe('')
+})
+
+test('a conflicted symlink is resolved by keeping a side, never merged through the link', async () => {
+  const { repo, worktree } = await setup()
+  await writeFile(join(repo, 'target.txt'), 'line\n<<<<<<< x\na\n=======\nb\n>>>>>>> y\n')
+  git(repo, 'add', 'target.txt')
+  git(repo, 'commit', '-qm', 'Add target')
+  await symlink('nowhere', join(repo, 'link'))
+  git(repo, 'add', 'link')
+  git(repo, 'commit', '-qm', 'Add link')
+  git(repo, 'checkout', '-q', '-b', 'side')
+  await rm(join(repo, 'link'))
+  await symlink('elsewhere', join(repo, 'link'))
+  git(repo, 'commit', '-qam', 'Point link elsewhere')
+  git(repo, 'checkout', '-q', 'main')
+  await rm(join(repo, 'link'))
+  await symlink('target.txt', join(repo, 'link'))
+  git(repo, 'commit', '-qam', 'Point link at target')
+  attempt(repo, 'merge', '-q', 'side')
+
+  expect((await conflicts(worktree.id)).files).toEqual([{ path: 'link', kind: 'both-modified', binary: false, link: true, markers: 0, line: null }])
+  const restart = await post(worktree.id, 'conflicts/restart', { path: 'link' })
+  expect([restart.status, restart.body.error]).toEqual([400, 'whole_file_only'])
+  expect(await read(repo, 'target.txt')).toBe('line\n<<<<<<< x\na\n=======\nb\n>>>>>>> y\n')
+  expect((await post(worktree.id, 'stage', { paths: ['link'] })).status).toBe(204)
+  expect(await readlink(join(repo, 'link'))).toBe('target.txt')
 })
 
 test('a binary conflict reads as binary, with no markers, and take resolves it', async () => {
