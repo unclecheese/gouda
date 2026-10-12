@@ -12,6 +12,7 @@ import { HarnessUnavailable } from './harness.ts'
 import type { ToolAccess } from './mcp.ts'
 import { ASK_OPTIONS, type AgentToolAsk, type AgentToolCaller } from './tools.ts'
 import { continuationPrompt, MAX_CONTINUATIONS, parseStructuredResult, turnText, validResultSchema } from './result-contract.ts'
+import { Eviction } from './eviction.ts'
 import type { NewSession, SessionStore } from './store.ts'
 import type { LimitsTracker } from './usage.ts'
 
@@ -20,8 +21,6 @@ type Live = {
   starting: Promise<DriverSession> | null
   /** The driver stopped for sitting idle, until it has exited. The next driver waits for it. */
   releasing: Promise<void> | null
-  /** Stops the driver once the session has sat idle long enough. */
-  idle: NodeJS.Timeout | null
   turn: boolean
   /** The turn under way, settling with what it spent once it has ended. */
   ending: Promise<Usage> | null
@@ -89,8 +88,6 @@ const CLAIMED = 'Another caller is already waiting on a turn in that session.'
 const STOPPED = 'The session stopped before Claude started.'
 /** How often, at most, a session is republished for what it spends alone. */
 const USAGE_INTERVAL_MS = 1000
-export const IDLE_MS = 15 * 60_000
-export const MAX_DRIVERS = 6
 
 const ended = (sessionId: string, status: TurnStatus, fields: Partial<Omit<TurnResult, 'status' | 'sessionId'>> = {}): TurnResult =>
   ({ status, text: '', structured: null, sessionId, usage: NO_USAGE, ...fields })
@@ -107,10 +104,18 @@ export class AgentRuntime {
   readonly #observers = new Map<string, (record: AgentEventRecord) => void>()
   /** Sessions republished for what they spent within the last interval, and whether they've spent more since. */
   readonly #usageShown = new Map<string, { changed: boolean; timer: NodeJS.Timeout }>()
+  readonly #eviction: Eviction
 
   constructor(deps: RuntimeDeps) {
     this.#deps = deps
     deps.store.resetStates()
+    this.#eviction = new Eviction({
+      idleMs: deps.idleMs,
+      maxDrivers: deps.maxDrivers,
+      idle: (sessionId) => this.#idle(this.#live.get(sessionId)),
+      running: (sessionId) => this.#live.get(sessionId)?.driver != null,
+      release: (sessionId) => void this.#release(sessionId),
+    })
   }
 
   list(worktreeId?: string): Session[] {
@@ -269,7 +274,7 @@ export class AgentRuntime {
     live.spent = NO_USAGE
     live.late = late ?? null
     live.completed = null
-    this.#touch(sessionId, live)
+    this.#eviction.touch(sessionId)
     this.#write(sessionId, { type: 'user_message', text })
     this.#recompute(sessionId)
     live.ending = this.#runTurn(sessionId, text)
@@ -422,7 +427,7 @@ export class AgentRuntime {
   #liveFor(sessionId: string): Live {
     let live = this.#live.get(sessionId)
     if (!live) {
-      live = { driver: null, access: null, stopped: false, starting: null, releasing: null, idle: null, turn: false, ending: null, spent: NO_USAGE, late: null, completed: null, cancelled: false, pending: new Map(), asks: new Map(), queue: [], error: false, message: null, tools: new Map(), changes: new Map(), planSeq: null }
+      live = { driver: null, access: null, stopped: false, starting: null, releasing: null, turn: false, ending: null, spent: NO_USAGE, late: null, completed: null, cancelled: false, pending: new Map(), asks: new Map(), queue: [], error: false, message: null, tools: new Map(), changes: new Map(), planSeq: null }
       this.#live.set(sessionId, live)
     }
     return live
@@ -453,7 +458,7 @@ export class AgentRuntime {
         this.#setQueue(sessionId, live, rest)
       } else {
         this.#recompute(sessionId)
-        this.#idleLater(sessionId, live)
+        this.#eviction.idleLater(sessionId)
       }
     }
     return live.spent
@@ -572,8 +577,8 @@ export class AgentRuntime {
         this.#deps.store.setCostSeen(sessionId, 0)
         this.#publishSession(this.#deps.store.update(sessionId, { acpSessionId: driver.acpSessionId }))
       }
-      this.#idleLater(sessionId, live)
-      this.#trim(sessionId)
+      this.#eviction.idleLater(sessionId)
+      this.#eviction.trim(sessionId)
       return driver
     })()
     live.starting
@@ -590,7 +595,7 @@ export class AgentRuntime {
     const live = this.#live.get(sessionId)
     if (!live) return
     live.stopped = true
-    if (live.idle) clearTimeout(live.idle)
+    this.#eviction.forget(sessionId)
     const driver = live.driver ?? (await live.starting?.catch(() => null))
     await live.releasing
     live.driver = null
@@ -603,48 +608,20 @@ export class AgentRuntime {
     this.#live.delete(sessionId)
   }
 
-  /** Marks a session as just used: last to stop at the cap, and its idle stop put off until its turn ends. */
-  #touch(sessionId: string, live: Live): void {
-    if (live.idle) clearTimeout(live.idle)
-    live.idle = null
-    this.#live.delete(sessionId)
-    this.#live.set(sessionId, live)
-  }
-
   /** Nothing the driver is doing or waiting on: no turn, no prompt queued and no request or card open. */
-  #idle(live: Live): boolean {
-    return live.driver != null && !live.stopped && !live.turn && !live.queue.length && !live.pending.size && !live.asks.size
-  }
-
-  #idleLater(sessionId: string, live: Live): void {
-    if (live.idle) clearTimeout(live.idle)
-    live.idle = null
-    if (!this.#idle(live)) return
-    live.idle = setTimeout(() => void this.#release(sessionId, live), this.#deps.idleMs ?? IDLE_MS)
-    live.idle.unref()
-  }
-
-  /** Stops the least recently used idle drivers, other than the session's just started, while more than the cap run. */
-  #trim(started: string): void {
-    const running = [...this.#live].filter(([, live]) => live.driver)
-    let over = running.length - (this.#deps.maxDrivers ?? MAX_DRIVERS)
-    for (const [sessionId, live] of running) {
-      if (over <= 0) return
-      if (sessionId === started || !this.#idle(live)) continue
-      over--
-      void this.#release(sessionId, live)
-    }
+  #idle(live: Live | undefined): boolean {
+    return live?.driver != null && !live.stopped && !live.turn && !live.queue.length && !live.pending.size && !live.asks.size
   }
 
   /**
    * Stops an idle session's driver and leaves the session as it was, so the next turn resumes it through
    * its ACP session id as it would after a restart.
    */
-  async #release(sessionId: string, live: Live): Promise<void> {
-    const driver = live.driver
-    if (!driver || this.#live.get(sessionId) !== live || !this.#idle(live)) return
-    if (live.idle) clearTimeout(live.idle)
-    live.idle = null
+  async #release(sessionId: string): Promise<void> {
+    const live = this.#live.get(sessionId)
+    const driver = live?.driver
+    if (!live || !driver || !this.#idle(live)) return
+    this.#eviction.cancel(sessionId)
     live.driver = null
     live.releasing = (async () => {
       await driver.stop()
