@@ -25,3 +25,6 @@ getrandom = "0.2"
 hex = "0.4"
 libc = "0.2"
 tauri-plugin-autostart = "2"
+
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }
