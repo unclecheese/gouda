@@ -19,7 +19,7 @@ const urlFailed = (source: DatabaseUrlSource, detail: string) =>
 const commandFailure = (result: Exclude<CommandResult, { stdout: string }>): string => {
   switch (result.error) {
     case 'exit':
-      return `The command exited with code ${result.code}.`
+      return result.stderr ? `The command exited with code ${result.code}: ${result.stderr}` : `The command exited with code ${result.code}.`
     case 'timeout':
       return `The command took longer than ${COMMAND_TIMEOUT_MS / 1000} seconds.`
     case 'too_large':

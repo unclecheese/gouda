@@ -209,7 +209,7 @@ test("a URL that couldn't be worked out names its source, with Database settings
 })
 
 test("any other failure keeps the driver's text out of the headline", async () => {
-  await open(mount(new ApiError(422, 'database_error', 'The server does not support SSL connections', { source: 'env-file', detail: 'The server does not support SSL connections' })))
+  await open(mount(new ApiError(422, 'database_error', "Couldn't connect to the database (from .env).", { source: 'env-file', detail: 'The server does not support SSL connections' })))
   expect(title()).toBe("Couldn't connect to the database")
   expect(document.querySelector('.database')!.textContent).not.toContain('SSL')
   expect(actions()).toEqual(['Try again', 'Database settings'])

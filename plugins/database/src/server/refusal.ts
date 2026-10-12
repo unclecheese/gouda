@@ -34,5 +34,5 @@ export function connectRefusal(error: unknown, target: ConnectionTarget): HttpEr
   if ((code && UNREACHABLE.has(code)) || (!code && NO_ANSWER.test(detail))) {
     return new HttpError(422, 'database_unreachable', `Nothing is answering at ${target.host}:${target.port} ${from}.`, { host: target.host, port: target.port, source, detail })
   }
-  return new HttpError(422, 'database_error', detail, { source, detail })
+  return new HttpError(422, 'database_error', `Couldn't connect to the database ${from}.`, { source, detail })
 }
