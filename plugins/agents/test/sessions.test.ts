@@ -1,3 +1,6 @@
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import type { Session, Worktree } from '@gouda/protocol/domain.ts'
 import { createWorktree, addProject, waitFor } from '@gouda/server/test/helpers.ts'
@@ -7,10 +10,21 @@ import type { AgentEvent } from '../src/contract/events.ts'
 import { bootWithAgents, newSession, primaryWorktree, prompt, transcript, turn, waitForState } from './support.ts'
 
 let svc: TestService | undefined
+const grandchildren: number[] = []
 afterEach(async () => {
   await svc?.close()
   svc = undefined
+  for (const pid of grandchildren.splice(0)) if (running(pid)) process.kill(pid, 'SIGKILL')
 })
+
+const running = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
 
 test('a new session starts idle and is listed for its worktree', async () => {
   ;({ svc } = await bootWithAgents())
@@ -172,6 +186,19 @@ test('sessions can be renamed and closed', async () => {
   const closed = (await svc.post(`/v1/sessions/${session.id}/close`)).body as Session
   expect(closed.closedAt).toEqual(expect.any(Number))
   expect((await svc.post(`/v1/sessions/${session.id}/prompt`, { text: 'echo x' })).status).toBe(409)
+})
+
+test('closing a session stops everything its agent started, not just the agent', async () => {
+  const pidFile = join(mkdtempSync(join(tmpdir(), 'gouda-grandchild-')), 'pid')
+  ;({ svc } = await bootWithAgents({ agentEnv: { FAKE_AGENT_GRANDCHILD: pidFile } }))
+  const session = await newSession(svc, await primaryWorktree(svc))
+  await turn(svc, session.id, 'echo hi')
+  const grandchild = await waitFor(async () => existsSync(pidFile) && Number(readFileSync(pidFile, 'utf8')))
+  grandchildren.push(grandchild)
+  expect(running(grandchild)).toBe(true)
+
+  await svc.post(`/v1/sessions/${session.id}/close`)
+  await waitFor(async () => !running(grandchild))
 })
 
 test('a missing claude CLI is reported in the transcript', async () => {

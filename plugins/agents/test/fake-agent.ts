@@ -40,8 +40,12 @@
 // FAKE_AGENT_USAGE, as JSON `{input, output, cachedRead?, cachedWrite?, cost}`, is what each turn that ends
 // spends. The tokens come back with the turn, and the cost as a usage update holding the session's running
 // total, the way Claude's adapter reports it. A loaded session's total carries on, as a resumed one's does.
+// FAKE_AGENT_GRANDCHILD names a file the agent writes the pid of a child of its own to, a `sleep` standing in for
+// the claude CLI and its MCP servers, which ignores the agent's stdin closing.
+//
 // FAKE_AGENT_LATE_COST adds that much more to the running total in a usage update a moment after each such
 // turn's response, the way a background task Claude left running reports its cost once the turn has ended.
+import { spawn } from 'node:child_process'
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Readable, Writable } from 'node:stream'
@@ -389,6 +393,12 @@ class FakeAgent implements acp.Agent {
 }
 
 const fenced = (value: string) => `Here is the result.\n\n\`\`\`json\n${value}\n\`\`\``
+
+if (process.env.FAKE_AGENT_GRANDCHILD) {
+  const grandchild = spawn('sleep', ['600'], { stdio: 'ignore' })
+  grandchild.unref()
+  writeFileSync(process.env.FAKE_AGENT_GRANDCHILD, String(grandchild.pid))
+}
 
 const stream = acp.ndJsonStream(Writable.toWeb(process.stdout) as WritableStream<Uint8Array>, Readable.toWeb(process.stdin) as unknown as ReadableStream<Uint8Array>)
 new acp.AgentSideConnection((conn) => new FakeAgent(conn), stream)

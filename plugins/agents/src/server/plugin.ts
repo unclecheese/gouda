@@ -66,6 +66,7 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
         store,
         events: ctx.events,
         env: ctx.env,
+        processes: ctx.processes,
         cwdFor: (worktreeId) => ctx.worktrees.get(worktreeId).path,
         contextFor: async (worktreeId) => (await contextOf(worktreeId)).block || null,
         launch: options.launch ?? (() => claudeLaunch(ctx.env, ctx.settings.get().claudePath)),
