@@ -4,7 +4,7 @@ import type { EventBus } from '@gouda/server/events.ts'
 import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
 import type { ProcessRegistry } from '@gouda/server/processes.ts'
 import type { PlanLimit } from '../contract/limits.ts'
-import type { AgentCommand, AgentEvent, AgentEventRecord, AgentToolCall, AgentToolImage } from '../contract/events.ts'
+import type { AgentCommand, AgentEvent, AgentEventRecord, AgentToolCall, AgentToolImage, QueueChanged, QueuedPrompt } from '../contract/events.ts'
 import { addUsage, NO_USAGE, type TurnRequest, type TurnResult, type TurnStatus } from '../contract/turns.ts'
 import { startAcpSession, type DriverSession } from './acp-session.ts'
 import type { ImageBlock } from './attachments.ts'
@@ -43,7 +43,7 @@ type Live = {
   /** The cards Gouda raised for calls to its tools that ask, each told the user's answer. */
   asks: Map<string, (resolution: unknown) => void>
   /** Prompts waiting for the turn to end, delivered in order unless the turn is interrupted or fails. */
-  queue: string[]
+  queue: QueuedPrompt[]
   error: boolean
   message: { type: string; messageId: string; seq: number } | null
   /** Each tool call's transcript row, with what the agent gave it, so updates that leave some of it out are labelled too. */
@@ -269,8 +269,27 @@ export class AgentRuntime {
       this.prompt(sessionId, text)
       return { queued: false }
     }
-    live.queue.push(text)
+    this.#setQueue(sessionId, live, [...live.queue, { id: randomUUID(), text }])
     return { queued: true }
+  }
+
+  queued(sessionId: string): QueuedPrompt[] {
+    this.#session(sessionId)
+    return this.#live.get(sessionId)?.queue ?? []
+  }
+
+  /** Takes a queued prompt back before its turn starts. */
+  unqueue(sessionId: string, promptId: string): void {
+    this.#session(sessionId)
+    const live = this.#live.get(sessionId)
+    if (!live?.queue.some((q) => q.id === promptId)) throw conflict('prompt_gone', 'That prompt is no longer queued.')
+    this.#setQueue(sessionId, live, live.queue.filter((q) => q.id !== promptId))
+  }
+
+  #setQueue(sessionId: string, live: Live, queue: QueuedPrompt[]): void {
+    if (!queue.length && !live.queue.length) return
+    live.queue = queue
+    this.#deps.events.publish('agents:queue', { sessionId, queue } satisfies QueueChanged)
   }
 
   async cancel(sessionId: string): Promise<void> {
@@ -278,7 +297,7 @@ export class AgentRuntime {
     const live = this.#live.get(sessionId)
     if (!live?.turn) return
     live.cancelled = true
-    live.queue = []
+    this.#setQueue(sessionId, live, [])
     this.#withdraw(sessionId, live)
     const driver = live.driver ?? (await live.starting?.catch(() => null))
     await driver?.cancel()
@@ -409,10 +428,12 @@ export class AgentRuntime {
     } finally {
       this.#withdraw(sessionId, live)
       live.turn = false
-      if (live.error) live.queue = []
-      const next = this.#live.get(sessionId) === live ? live.queue.shift() : undefined
-      if (next != null) this.#deliver(sessionId, next)
-      else {
+      if (live.error) this.#setQueue(sessionId, live, [])
+      const [next, ...rest] = this.#live.get(sessionId) === live ? live.queue : []
+      if (next) {
+        this.#deliver(sessionId, next.text)
+        this.#setQueue(sessionId, live, rest)
+      } else {
         this.#recompute(sessionId)
         this.#idleLater(sessionId, live)
       }
@@ -555,7 +576,7 @@ export class AgentRuntime {
     live.driver = null
     this.#withdraw(sessionId, live)
     live.pending.clear()
-    live.queue = []
+    this.#setQueue(sessionId, live, [])
     live.turn = false
     await driver?.stop()
     this.#revoke(live)

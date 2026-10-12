@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show
 import type { Session } from '@gouda/protocol/domain.ts'
 import { Icon } from '@gouda/ui/kit.tsx'
 import { UsageLine } from '@gouda/ui/usage.tsx'
-import type { AgentEventRecord, AgentToolCall, RequestResolution } from '../contract/events.ts'
+import type { AgentEventRecord, AgentToolCall, QueuedPrompt, RequestResolution } from '../contract/events.ts'
 import type { AgentsApi } from './api.ts'
 import { Markdown } from './markdown.tsx'
 import { isAbsolute } from './paths.ts'
@@ -21,9 +21,12 @@ export function Transcript(props: {
   session: Session
   root: string
   records: AgentEventRecord[]
+  /** Prompts waiting for the session's next turn. */
+  queued?: QueuedPrompt[]
   /** The worktree's files, relative to `root`; a relative path in Claude's text is linked when it's one of them. */
   files?: ReadonlySet<string>
   onAnswer(requestId: string, resolution: RequestResolution): void
+  onUnqueue?(promptId: string): void
   /** A file link was clicked. */
   onPeek(target: PeekTarget): void
   /** A web link was clicked. */
@@ -40,7 +43,7 @@ export function Transcript(props: {
   const onScroll = () => {
     if (scroller) pinned = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80
   }
-  createEffect(on(() => [props.records.length, props.records.at(-1), props.session.state], () => {
+  createEffect(on(() => [props.records.length, props.records.at(-1), props.session.state, props.queued?.length], () => {
     if (pinned && scroller) queueMicrotask(() => scroller && (scroller.scrollTop = scroller.scrollHeight))
   }))
   createEffect(on(() => props.session.id, () => {
@@ -118,6 +121,23 @@ export function Transcript(props: {
             }}
           </Match>
         </Switch>
+        <For each={props.queued}>
+          {(queued) => (
+            <div class="turn" data-queued>
+              <span class="turn-time" />
+              <div class="turn-body" style={{ gap: '6px' }}>
+                <span class="speaker">you · queued</span>
+                <div class="prompt-card">
+                  <span class="glyph">›</span>
+                  <span class="text">{queued.text}</span>
+                  <button type="button" class="unqueue" title="Remove from queue" onClick={() => props.onUnqueue?.(queued.id)}>
+                    <Icon name="x" size={10} stroke={2.4} />
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </For>
       </div>
     </div>
   )
