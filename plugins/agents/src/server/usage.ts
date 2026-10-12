@@ -87,9 +87,7 @@ export class PlanUsage {
       if (this.#stopped) return
       this.#available = usage.available
       if (usage.available) {
-        for (const { window, utilization, resetsAt } of usage.windows) {
-          this.#deps.store.recordLimit({ window, utilization, resetsAt, status: utilization != null && utilization >= 100 ? 'rejected' : 'allowed' })
-        }
+        for (const { window, utilization, resetsAt } of usage.windows) this.#deps.store.recordLimit({ window, utilization, resetsAt })
       }
       this.#publish()
     } catch {

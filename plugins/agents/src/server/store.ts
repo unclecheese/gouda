@@ -4,6 +4,12 @@ import { openDatabase, type Database, type Row } from '@gouda/server/db.ts'
 import type { AgentCommand, AgentEvent, AgentEventRecord } from '../contract/events.ts'
 import type { PlanLimit } from '../contract/limits.ts'
 
+// Readings of the same window can put its reset this far apart.
+const RESET_DRIFT_MS = 60_000
+
+const sameWindow = (a: PlanLimit | undefined, b: Pick<PlanLimit, 'resetsAt'>): a is PlanLimit =>
+  a != null && (a.resetsAt === b.resetsAt || (a.resetsAt != null && b.resetsAt != null && Math.abs(a.resetsAt - b.resetsAt) < RESET_DRIFT_MS))
+
 const MIGRATIONS = [
   `CREATE TABLE sessions (
     id TEXT PRIMARY KEY,
@@ -91,14 +97,16 @@ export class SessionStore {
   }
 
   /**
-   * Records a reading. One without a utilization keeps the last known figure while the window hasn't reset:
-   * readings of the same window can put its reset a moment apart.
+   * Records a reading. While the window hasn't reset, one without a utilization keeps the last known figure, and one
+   * without a status, as a read of Claude's plan usage is, keeps the status a turn last reported until it shows less used.
    */
-  recordLimit(reading: Omit<PlanLimit, 'at'>): PlanLimit[] {
+  recordLimit(reading: Omit<PlanLimit, 'at' | 'status'> & { status?: PlanLimit['status'] }): PlanLimit[] {
     const previous = this.limits().find((l) => l.window === reading.window)
-    const sameWindow = previous != null && (previous.resetsAt === reading.resetsAt || (previous.resetsAt != null && reading.resetsAt != null && Math.abs(previous.resetsAt - reading.resetsAt) < 60_000))
-    const utilization = reading.utilization ?? (sameWindow ? previous.utilization : null)
-    const limit: PlanLimit = { ...reading, utilization, at: Date.now() }
+    const same = sameWindow(previous, reading)
+    const utilization = reading.utilization ?? (same ? previous.utilization : null)
+    const eased = same && reading.utilization != null && previous.utilization != null && reading.utilization < previous.utilization
+    const status = reading.status ?? (same && !eased ? previous.status : 'allowed')
+    const limit: PlanLimit = { ...reading, status, utilization, at: Date.now() }
     this.db.run('INSERT INTO plan_limits (window, payload) VALUES (?, ?) ON CONFLICT(window) DO UPDATE SET payload = excluded.payload', limit.window, JSON.stringify(limit))
     return this.limits()
   }

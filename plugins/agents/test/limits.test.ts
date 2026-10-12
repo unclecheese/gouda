@@ -87,7 +87,7 @@ test('plan usage read from Claude is published as the plan limits', async () => 
   })
 })
 
-test('a reading Claude sends during a turn wins over the last read until the next, keeping its figure for the same window', async () => {
+test('a reading Claude sends during a turn wins over the last read, keeping its figure for the same window', async () => {
   const { read } = reader(PLAN, 'hang')
   const svc = await boot(undefined, { readUsage: read })
   await waitFor(async () => (await limits(svc)).length === 2)
@@ -95,6 +95,36 @@ test('a reading Claude sends during a turn wins over the last read until the nex
   await turn(svc, (await newSession(svc, await primaryWorktree(svc))).id, 'limit allowed_warning')
 
   expect((await limits(svc))[0]).toMatchObject({ window: 'five_hour', status: 'allowed_warning', utilization: 42 })
+})
+
+test('a turn’s near-limit status stays through later reads of the same window until one shows less used', async () => {
+  const eased: PlanUsage = { available: true, windows: [{ window: 'five_hour', utilization: 30, resetsAt: FIVE_HOUR_RESET }] }
+  const { read, reads } = reader(PLAN, PLAN, eased)
+  const svc = await boot(undefined, { readUsage: read, usageTiming: { gapMs: 0 } })
+  await waitFor(async () => (await limits(svc)).length === 2)
+  const session = await newSession(svc, await primaryWorktree(svc))
+
+  await turn(svc, session.id, 'limit allowed_warning')
+  await waitFor(async () => reads.length === 2)
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  expect((await limits(svc))[0]).toMatchObject({ window: 'five_hour', status: 'allowed_warning', utilization: 42 })
+
+  await turn(svc, session.id, 'echo again')
+  await waitFor(async () => (await limits(svc))[0]?.utilization === 30)
+  expect((await limits(svc))[0]).toMatchObject({ status: 'allowed' })
+})
+
+test('a turn’s limit-reached status goes once its window resets', async () => {
+  const nextReset = FIVE_HOUR_RESET + 5 * 3_600_000
+  const next: PlanUsage = { available: true, windows: [{ window: 'five_hour', utilization: 42, resetsAt: nextReset }] }
+  const { read, reads } = reader(PLAN, next)
+  const svc = await boot(undefined, { readUsage: read, usageTiming: { gapMs: 0 } })
+  await waitFor(async () => (await limits(svc)).length === 2)
+
+  await turn(svc, (await newSession(svc, await primaryWorktree(svc))).id, 'limit rejected')
+  await waitFor(async () => reads.length === 2)
+  await waitFor(async () => (await limits(svc))[0]?.resetsAt === nextReset)
+  expect((await limits(svc))[0]).toMatchObject({ status: 'allowed' })
 })
 
 test('a read that fails or times out leaves the last plan limits', async () => {
