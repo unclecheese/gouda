@@ -68,6 +68,12 @@ export function forkPullOn(worktree: Pick<Worktree, 'origin' | 'branch'>): numbe
   return origin?.kind === 'pull' && origin.fork && worktree.branch === `pr/${origin.number}` ? origin.number : null
 }
 
+/** Why nothing can push from a worktree, which is a fork's pull request checked out read-only, or null when it can. */
+export function readOnlyReason(worktree: Pick<Worktree, 'origin' | 'branch'>): string | null {
+  const fork = forkPullOn(worktree)
+  return fork == null ? null : `#${fork} comes from a fork, so this worktree is read-only: Gouda can’t push to the fork’s branch.`
+}
+
 /** Whether a worktree can be worked in: neither archived nor still being created. */
 export const isLive = (worktree: Pick<Worktree, 'archivedAt' | 'provisioning'>): boolean => worktree.archivedAt == null && !worktree.provisioning
 

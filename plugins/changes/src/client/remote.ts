@@ -21,14 +21,16 @@ export type RemoteAction = {
   blocked: string | null
 }
 
+const PUSHES: RemoteActionId[] = ['publish', 'push', 'push-to', 'force-push']
+
 /** The chevron menu's actions, in order. Push to… opens a menu of the remotes. */
 export const REMOTE_MENU: Array<RemoteActionId | 'separator'> = ['fetch', 'fetch-all', 'pull', 'pull-rebase', 'rebase', 'merge', 'push', 'push-to', 'separator', 'force-push']
 
 /**
  * Each action against the branch's push remote. `baseRemote` is the remote whose copy of the default branch Rebase on
- * <default> and Merge <default> fetch and take in, which Fetch fetches too.
+ * <default> and Merge <default> fetch and take in, which Fetch fetches too. `readOnly`, why nothing can push, blocks the pushes.
  */
-export function remoteActions(git: GitStatus, defaultBranch: string, baseRemote = 'origin'): Record<RemoteActionId, RemoteAction> {
+export function remoteActions(git: GitStatus, defaultBranch: string, baseRemote = 'origin', readOnly: string | null = null): Record<RemoteActionId, RemoteAction> {
   const branch = git.branch ?? 'HEAD'
   const remote = git.remote ?? 'origin'
   const push = `git push --set-upstream ${remote} HEAD:${branch}`
@@ -115,9 +117,12 @@ export function remoteActions(git: GitStatus, defaultBranch: string, baseRemote 
       blocked: unpushed ?? (git.ahead || git.behind ? null : `${remote}'s copy already matches this branch.`),
     },
   }
-  if (!git.operation) return actions
-  const reason = operationInProgress(git.operation)
-  for (const action of Object.values(actions)) action.blocked = reason
+  if (git.operation) {
+    const reason = operationInProgress(git.operation)
+    for (const action of Object.values(actions)) action.blocked = reason
+  } else if (readOnly) {
+    for (const id of PUSHES) actions[id].blocked = readOnly
+  }
   return actions
 }
 
@@ -139,10 +144,10 @@ export function pushToActions(git: GitStatus, remotes: string[]): RemoteAction[]
 
 /**
  * The branch bar's main action: Publish an unpushed branch, else Pull when behind (a push would be refused), else Push when ahead, else Fetch.
- * While an operation is in progress it's Fetch, and blocked like every other.
+ * While an operation is in progress it's Fetch, and blocked like every other. A read-only branch never pushes, so it's Fetch.
  */
-export function primaryRemote(git: GitStatus): RemoteActionId {
-  if (git.operation) return 'fetch'
+export function primaryRemote(git: GitStatus, readOnly = false): RemoteActionId {
+  if (git.operation || readOnly) return 'fetch'
   if (!git.upstream) return 'publish'
   if (git.behind > 0) return 'pull'
   if (git.ahead > 0) return 'push'
