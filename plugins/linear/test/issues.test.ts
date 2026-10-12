@@ -98,6 +98,28 @@ test('searching asks for a title match, or a team key and number, or a bare numb
   ])
 })
 
+test('my issues ask for active issues assigned to whoever connected, in the mapped scopes', async () => {
+  const { svc, linear } = await boot()
+  const conn = await connectLinear(svc)
+  const project = await linearProject(svc)
+  expect((await svc.get(`/v1/projects/${project.id}/sources/linear/mine`)).body).toEqual({ items: [], failures: [] })
+  expect(issueRequests()).toEqual([])
+
+  await mapScopes(svc, project, conn, ['team:t-eng', 'p-web'])
+  linear.state.workspaces.get('lin_api_acme')!.issues = [stubIssue({ identifier: 'ENG-2', priority: 4 }), stubIssue({ identifier: 'ENG-1', priority: 1 })]
+  const list = (await svc.get(`/v1/projects/${project.id}/sources/linear/mine`)).body as SourceItemList
+  expect(list.items.map((i) => [i.connectionId, i.identifier])).toEqual([[conn.id, 'ENG-1'], [conn.id, 'ENG-2']])
+  expect(issueRequests().map((r) => r.variables)).toEqual([{
+    filter: {
+      and: [
+        { or: [{ team: { id: { in: ['t-eng'] } } }, { project: { id: { in: ['p-web'] } } }] },
+        { assignee: { isMe: { eq: true } } },
+        { state: { type: { nin: ['completed', 'canceled'] } } },
+      ],
+    },
+  }])
+})
+
 test('issues sort urgent to low, then no priority, then most recently updated', async () => {
   const { svc, linear } = await boot()
   const conn = await connectLinear(svc)

@@ -73,6 +73,9 @@ function searchFilter(query: string) {
 /** The active issues in `scopes`, or with `query`, any issue in them that matches it. */
 export const issuesFilter = (scopes: string[], query?: string) => ({ and: [scopeFilter(scopes), query ? searchFilter(query) : ACTIVE] })
 
+/** The active issues in `scopes` assigned to whoever the key belongs to. */
+export const myIssuesFilter = (scopes: string[]) => ({ and: [scopeFilter(scopes), { assignee: { isMe: { eq: true } } }, ACTIVE] })
+
 export function issueItem(connectionId: string, node: IssueNode): SourceItem<LinearIssueSummary> {
   return {
     provider: 'linear',

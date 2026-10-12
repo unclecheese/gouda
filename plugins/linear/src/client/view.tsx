@@ -21,7 +21,7 @@ export const stateIcon = (type: string): IconName => STATE_ICONS[type as LinearS
 export function LinearRow(props: { item: SourceItem; workspace: string | null }) {
   const issue = () => props.item.summary as LinearIssueSummary
   return (
-    <div class="lin-row">
+    <span class="lin-row">
       <span class="lin-row-line">
         <span class="lin-state" title={issue().state.name} style={{ color: issue().state.color }}>
           <Icon name={stateIcon(issue().state.type)} size={13} />
@@ -35,7 +35,7 @@ export function LinearRow(props: { item: SourceItem; workspace: string | null })
         <Show when={issue().assignee}>{(name) => <span>{name()}</span>}</Show>
         <span>{relativeAge(issue().updatedAt)}</span>
       </span>
-    </div>
+    </span>
   )
 }
 
