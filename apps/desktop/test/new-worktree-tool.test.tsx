@@ -37,7 +37,7 @@ const summary: LinearIssueSummary = {
 const CHOICES = { defaultBranch: 'main', branches: ['main'], freeWorktrees: [], freeBranches: [], projectFolder: { available: false, branch: null } }
 
 /** The shell on `feature`, linked to acme/widgets#7, with `tool` chosen and the Issues section open. */
-function mount(tool: ToolId) {
+function mount(tool: ToolId, routes: Record<string, unknown> = {}) {
   localStorage.setItem('gouda.ui', JSON.stringify({ tool, section: 'issues', worktreeByProject: { p1: 'feature' } }))
   const fake = fakeApi({
     '/v1/projects': [project],
@@ -56,6 +56,7 @@ function mount(tool: ToolId) {
     'POST /v1/worktrees/w-new/sessions': session,
     '/v1/sessions/s-new/events': [],
     '/v1/sessions/s-new/commands': [],
+    ...routes,
   })
   render(() => (
     <StaticServiceProvider client={fake.api}>
@@ -137,5 +138,12 @@ test('a tool the new worktree has nothing for gives way to the agent', async () 
 test('a tool the worktree started from an issue has nothing for gives way to the agent', async () => {
   const fake = mount('pr')
   await startFromIssue(fake, false)
+  expect(shownTool()).toBe('Agent')
+})
+
+test('a tool hidden for the new worktree gives way to the agent', async () => {
+  const fake = mount('docker', { '/v1/docker/summaries': [{ worktreeId: 'feature', running: 1, total: 1 }] })
+  await waitFor(() => expect(shownTool()).toBe('Docker'))
+  await createFromDialog(fake)
   expect(shownTool()).toBe('Agent')
 })
