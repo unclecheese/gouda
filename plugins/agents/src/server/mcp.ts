@@ -31,6 +31,9 @@ const succeeded = (result: unknown): CallToolResult => {
   }
 }
 
+// Claude Code names the tool use each call is for, which is the id its ACP adapter gives the call's row.
+const TOOL_USE_ID = 'claudecode/toolUseId'
+
 const unauthorized = () => Response.json({ error: 'unauthorized' }, { status: 401 })
 
 export class McpEndpoint {
@@ -98,7 +101,8 @@ export class McpEndpoint {
         if (asks) await tool.beforeAsk?.(input.data, caller)
         const allowed = asks ? tool.asked?.(input.data, caller) ?? input.data : undefined
         if (asks && !(await this.#approve(caller, this.#tools.card(tool, input.data, allowed), extra.signal))) return failed(DECLINED)
-        return succeeded(await tool.handler(input.data, { ...caller, signal: extra.signal, allowed }))
+        const toolCallId = request.params._meta?.[TOOL_USE_ID]
+        return succeeded(await tool.handler(input.data, { ...caller, signal: extra.signal, allowed, ...(typeof toolCallId === 'string' ? { toolCallId } : {}) }))
       } catch (error) {
         if (error instanceof ToolError || error instanceof HttpError) return failed(error.message)
         console.error(error)

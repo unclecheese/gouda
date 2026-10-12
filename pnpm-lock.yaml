@@ -591,6 +591,9 @@ importers:
       solid-js:
         specifier: 'catalog:'
         version: 1.9.15
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.5
 
   plugins/terminal:
     dependencies:

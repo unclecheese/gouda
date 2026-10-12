@@ -20,8 +20,8 @@
 //   refuse           declines the request
 //   costs <n>        reports the session's running cost <n> times in the turn, a cent and a thousand tokens of context more each time
 //   mcp:<tool> <json> calls <tool> on the session's `gouda` MCP server with <json> as its input, as a real MCP
-//                    client over HTTP with the token it was given, and reports the call as a tool row the way
-//                    Claude's adapter does, with the result's text and images as its content. A tool the session's
+//                    client over HTTP with the token it was given, naming the call's id as Claude Code does, and
+//                    reports the call as a tool row the way Claude's adapter does, with the result's text and images as its content. A tool the session's
 //                    `allowedTools` leaves out asks permission first, and "Always Allow" lets it through unasked for
 //                    the rest of the session
 //
@@ -355,7 +355,7 @@ class FakeAgent implements acp.Agent {
     const headers = Object.fromEntries(server.headers.map((h) => [h.name, h.value]))
     try {
       await client.connect(new StreamableHTTPClientTransport(new URL(server.url), { requestInit: { headers } }))
-      const result = await client.callTool({ name: tool, arguments: args })
+      const result = await client.callTool({ name: tool, arguments: args, _meta: { 'claudecode/toolUseId': toolCallId } })
       const content = result.content as { type: string; text?: string; data?: string; mimeType?: string }[]
       const text = content.flatMap((c) => (c.type === 'text' ? [c.text ?? ''] : [])).join('\n')
       const images = content.flatMap((c) => (c.type === 'image' ? [{ type: 'image' as const, data: c.data!, mimeType: c.mimeType! }] : []))

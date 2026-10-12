@@ -12,13 +12,14 @@ export type StubLinear = Awaited<ReturnType<typeof stubLinear>>
 
 /**
  * A service with the sources plugin and Linear pointed at a fresh stub, nothing connected yet. With
- * `agents`, Claude sessions run the fake agent, which keeps what it's sent in `agentState`.
+ * `agents`, Claude sessions run the fake agent, which keeps what it's sent in `agentState`, and get the
+ * linked issues section and tools. Linked issues are only read again in the background given `refreshMs`.
  */
-export async function bootLinear(options: { dataDir?: string; stub?: StubLinear; now?: () => number; agents?: boolean } = {}) {
+export async function bootLinear(options: { dataDir?: string; stub?: StubLinear; now?: () => number; agents?: boolean; refreshMs?: number } = {}) {
   const linear = options.stub ?? await stubLinear()
-  const sources = sourcesPlugin({ providers: [linearSource({ apiBase: linear.base })], now: options.now })
+  const sources = sourcesPlugin({ providers: [linearSource({ apiBase: linear.base })], now: options.now, refreshMs: options.refreshMs ?? 0 })
   const { svc, agentState }: { svc: TestService; agentState: string | null } = options.agents
-    ? await bootWithAgents({ dataDir: options.dataDir, plugins: [sources] })
+    ? await bootWithAgents({ dataDir: options.dataDir, plugins: [sources], sections: [sources.contextSection], tools: sources.agentTools })
     : { svc: await bootService({ dataDir: options.dataDir, plugins: [sources] }), agentState: null }
   return {
     svc,

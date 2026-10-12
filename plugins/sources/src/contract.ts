@@ -74,6 +74,9 @@ export type SourceLink = SourceItemKey & { worktreeId: string; title: string; ur
 /** Published on `sources:links` when a worktree's links change. */
 export type SourceLinksChanged = { worktreeId: string; links: SourceLink[] }
 
+/** Published on `sources:items` when linked items are read again in the background: each one as it now reads. */
+export type SourceItemsChanged = { items: SourceItem[] }
+
 /** One team or project of a connection's that a Gouda project shows items from. */
 export type ProjectSource = { connectionId: string; scopeId: string }
 
