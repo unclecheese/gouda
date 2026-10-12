@@ -5,6 +5,7 @@ import type { IPty } from 'node-pty'
 import type { WebSocket } from 'ws'
 import { scrubbedEnv } from '@gouda/server/child-env.ts'
 import type { EventBus } from '@gouda/server/events.ts'
+import { terminateGroup, type ProcessRegistry } from '@gouda/server/processes.ts'
 import type { Terminal, TerminalInput, TerminalNotice } from '../contract.ts'
 import { pty } from './pty.ts'
 
@@ -31,11 +32,13 @@ export class Terminals {
   readonly #events: EventBus
   readonly #env: NodeJS.ProcessEnv
   readonly #shell: string
+  readonly #processes: ProcessRegistry | null
 
-  constructor(deps: { events: EventBus; env: NodeJS.ProcessEnv; shell?: string }) {
+  constructor(deps: { events: EventBus; env: NodeJS.ProcessEnv; shell?: string; processes?: ProcessRegistry }) {
     this.#events = deps.events
     this.#env = scrubbedEnv(deps.env)
     this.#shell = deps.shell ?? deps.env.SHELL ?? '/bin/zsh'
+    this.#processes = deps.processes ?? null
   }
 
   list(worktreeId?: string): Terminal[] {
@@ -66,6 +69,8 @@ export class Terminals {
       cwd,
       env: { ...this.#env, ...options.env, TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'Gouda' },
     })
+    // node-pty starts each terminal in its own session, so its pid is also its process group's id.
+    const release = this.#processes?.add(proc.pid) ?? (() => {})
     const live: Live = { terminal, listed: !options.unlisted, proc, pid: proc.pid, scrollback: [], size: 0, clients: new Set(), watchers: new Set(), exitCode: null }
     this.#live.set(terminal.id, live)
     proc.onData((data) => {
@@ -77,6 +82,7 @@ export class Terminals {
       for (const watcher of live.watchers) watcher.data?.(data)
     })
     proc.onExit(({ exitCode, signal }) => {
+      release()
       live.proc = null
       live.exitCode = exitCode
       live.terminal = { ...live.terminal, exited: true }
@@ -133,26 +139,7 @@ export class Terminals {
    */
   async terminate(id: string, graceMs: number): Promise<void> {
     const pid = this.#live.get(id)?.pid
-    if (pid != null) {
-      // node-pty starts each terminal in its own session, so its pid is also its process group's id.
-      const signal = (name: NodeJS.Signals | 0) => {
-        try {
-          process.kill(-pid, name)
-          return true
-        } catch {
-          return false
-        }
-      }
-      const gone = async (ms: number) => {
-        const deadline = Date.now() + ms
-        while (signal(0)) {
-          if (Date.now() >= deadline) return false
-          await new Promise((r) => setTimeout(r, 50))
-        }
-        return true
-      }
-      if (signal('SIGTERM') && !(await gone(graceMs)) && signal('SIGKILL')) await gone(1_000)
-    }
+    if (pid != null) await terminateGroup(pid, graceMs)
   }
 
   resize(id: string, cols: number, rows: number): void {

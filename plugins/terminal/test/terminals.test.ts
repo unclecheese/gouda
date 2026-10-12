@@ -16,7 +16,7 @@ afterEach(async () => {
 })
 
 async function setup() {
-  svc = await bootService({ plugins: [terminalPlugin({ shell: '/bin/sh' })] })
+  svc = await bootService({ killGraceMs: 200, plugins: [terminalPlugin({ shell: '/bin/sh' })] })
   const repo = await initRepo()
   const project = await addProject(svc, repo)
   const worktree = ((await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[])[0]!
@@ -120,6 +120,18 @@ test('removing a project kills the terminals in its worktrees', async () => {
   expect((await svc.del(`/v1/projects/${worktree.projectId}`)).status).toBe(204)
   await waitFor(async () => term.exit() !== null)
   expect((await svc.get('/v1/terminals')).body).toEqual([])
+})
+
+test('a terminal whose shell ignores the hangup is stopped when the service closes', async () => {
+  const { worktree } = await setup()
+  const res = await svc.post(`/v1/worktrees/${worktree.id}/terminals`, { command: "trap '' HUP TERM; echo pid-$$-; sleep 600" })
+  const term = await open((res.body as Terminal).id)
+  await term.until('-\r')
+  const leader = Number(/pid-(\d+)-/.exec(term.output())![1])
+  term.ws.terminate()
+
+  await svc.close()
+  expect(() => process.kill(-leader, 0)).toThrow()
 })
 
 test('a terminal can run a command under a title', async () => {
