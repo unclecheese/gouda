@@ -1,4 +1,4 @@
-import { Show } from 'solid-js'
+import { Show, type JSX } from 'solid-js'
 import { Button, Fold, IconButton, StatusDot } from '@gouda/ui/kit.tsx'
 import { Checks } from './Checks.tsx'
 import { Conversation } from './Conversation.tsx'
@@ -13,11 +13,12 @@ import { createDraft, createKept } from './lazy.ts'
 import type { Pull } from './state.ts'
 
 /** The folds under the overview. A section with nothing to say is left out. */
-export function Sections(props: { pull: Pull; onOpen(url: string): void }) {
+export function Sections(props: { pull: Pull; onOpen(url: string): void; linkedIssues?(body: () => string | null): JSX.Element }) {
   const checks = () => props.pull.detail()?.checks ?? []
   return (
     <>
       <Description pull={props.pull} onOpen={props.onOpen} />
+      {props.linkedIssues?.(() => props.pull.pull()?.body ?? null)}
       <Fold title="Labels" count={props.pull.detail()?.labels.length ?? 0}>
         <Labels pull={props.pull} />
       </Fold>
