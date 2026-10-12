@@ -36,6 +36,9 @@ async function site() {
   return `http://127.0.0.1:${(server.address() as { port: number }).port}`
 }
 
+/** Gouda's own shutdown handles these signals, so Playwright never exits the service under it. */
+const QUIET = { handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false }
+
 const requests = async (svc: TestService, sessionId: string) => (await transcript(svc, sessionId)).filter((e) => e.type === 'request')
 
 const ok = async (svc: TestService, sessionId: string, tool: string, input: object = {}) => {
@@ -64,7 +67,7 @@ test('opening a path starts the dev server and opens it there, returning the URL
     '  - textbox "Email" [e2]',
     '  - button "Save" [e3]',
   ])
-  expect(fake.attempts).toEqual([{ channel: 'chrome' }])
+  expect(fake.attempts).toEqual([{ channel: 'chrome', ...QUIET }])
   expect(fake.contexts()[0]!.options).toEqual({ viewport: { width: 1280, height: 800 } })
   expect(await requests(svc, session.id)).toEqual([])
 })
@@ -258,12 +261,12 @@ test('with no Chrome or Chromium every tool says so, and a browser path is tried
   for (const [tool, input] of [['browser_open', { path: '/' }], ['browser_snapshot', {}], ['browser_click', { ref: 'e1' }], ['browser_type', { ref: 'e1', text: 'x' }], ['browser_screenshot', {}], ['browser_console', {}]] as const) {
     expect(await callTool(svc, session.id, tool, input), tool).toMatchObject({ status: 'failed', output: NO_BROWSER })
   }
-  expect(fake.attempts.slice(0, 2)).toEqual([{ channel: 'chrome' }, { channel: 'chromium' }])
+  expect(fake.attempts.slice(0, 2)).toEqual([{ channel: 'chrome', ...QUIET }, { channel: 'chromium', ...QUIET }])
 
   await svc.patch('/v1/settings', { browserPath: '/Applications/Brave.app/Contents/MacOS/Brave' })
   const missing = await callTool(svc, session.id, 'browser_console')
   expect(missing.output).toBe("No Chrome or Chromium on this Mac, and the browser at /Applications/Brave.app/Contents/MacOS/Brave didn't start. Check the browser path in Settings.")
-  expect(fake.attempts.at(-1)).toEqual({ executablePath: '/Applications/Brave.app/Contents/MacOS/Brave' })
+  expect(fake.attempts.at(-1)).toEqual({ executablePath: '/Applications/Brave.app/Contents/MacOS/Brave', ...QUIET })
 })
 
 test('a browser path setting starts that browser when Chrome and Chromium are missing', async () => {
@@ -274,5 +277,5 @@ test('a browser path setting starts that browser when Chrome and Chromium are mi
 
   await ok(svc, session.id, 'browser_console')
 
-  expect(fake.browsers.map((b) => b.options)).toEqual([{ executablePath: brave }])
+  expect(fake.browsers.map((b) => b.options)).toEqual([{ executablePath: brave, ...QUIET }])
 })

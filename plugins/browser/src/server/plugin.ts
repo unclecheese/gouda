@@ -31,6 +31,7 @@ export function browserPlugin(options: BrowserPluginOptions): BrowserPlugin {
         browserPath: () => ctx.settings.get().browserPath,
         devOrigin: (worktreeId) => originOf(options.devServers()?.status(worktreeId).url ?? null),
         idleMs: options.idleMs,
+        processes: ctx.processes,
       })
       services = {
         pool,
