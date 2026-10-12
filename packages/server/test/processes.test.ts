@@ -92,7 +92,7 @@ test('the mirror drops a child once it exits', async () => {
   const dataDir = folder()
   const registry = new ProcessRegistry({ file: join(dataDir, CHILDREN_FILE) })
   const pgid = group('sleep 600')
-  const release = registry.add(pgid)
+  const { release } = registry.add(pgid)
   await waitFor(async () => mirrored(dataDir).some((e) => e.pgid === pgid))
 
   release()

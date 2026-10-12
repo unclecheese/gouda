@@ -5,7 +5,7 @@ import type { IPty } from 'node-pty'
 import type { WebSocket } from 'ws'
 import { scrubbedEnv } from '@gouda/server/child-env.ts'
 import type { EventBus } from '@gouda/server/events.ts'
-import { GRACE_MS, terminateGroup, terminateTree, type ProcessRegistry } from '@gouda/server/processes.ts'
+import { GRACE_MS, terminateGroup, terminateTree, track, type ProcessRegistry, type Tracking } from '@gouda/server/processes.ts'
 import type { Terminal, TerminalInput, TerminalNotice } from '../contract.ts'
 import { pty } from './pty.ts'
 
@@ -17,7 +17,8 @@ type Live = {
   proc: IPty | null
   /** The process group's id, kept after the shell exits for whatever it left running. */
   pid: number
-  release: () => void
+  /** The registry's hold on the group, kept after the shell exits for whatever it left running. */
+  tracking: Tracking
   scrollback: Buffer[]
   size: number
   clients: Set<WebSocket>
@@ -72,8 +73,8 @@ export class Terminals {
       env: { ...this.#env, ...options.env, TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'Gouda' },
     })
     // node-pty starts each terminal in its own session, so its pid is also its process group's id.
-    const release = this.#processes?.add(proc.pid) ?? (() => {})
-    const live: Live = { terminal, listed: !options.unlisted, proc, pid: proc.pid, release, scrollback: [], size: 0, clients: new Set(), watchers: new Set(), exitCode: null }
+    const tracking = track(this.#processes, proc.pid)
+    const live: Live = { terminal, listed: !options.unlisted, proc, pid: proc.pid, tracking, scrollback: [], size: 0, clients: new Set(), watchers: new Set(), exitCode: null }
     this.#live.set(terminal.id, live)
     proc.onData((data) => {
       const chunk = Buffer.from(data)
@@ -84,7 +85,6 @@ export class Terminals {
       for (const watcher of live.watchers) watcher.data?.(data)
     })
     proc.onExit(({ exitCode, signal }) => {
-      release()
       live.proc = null
       live.exitCode = exitCode
       live.terminal = { ...live.terminal, exited: true }
@@ -174,7 +174,8 @@ export class Terminals {
 
   /**
    * Hangs up the shell's process group and each group its jobs moved into, then SIGTERMs and SIGKILLs them the way
-   * `terminate` does, since a `nohup`ed job or one that traps SIGHUP outlives the shell.
+   * `terminate` does, since a `nohup`ed job or one that traps SIGHUP outlives the shell. Whatever the registry last saw
+   * of them goes after, which is all that can be found of the jobs of a shell that has already exited.
    */
   #kill(live: Live): Promise<void> {
     const proc = live.proc
@@ -183,11 +184,9 @@ export class Terminals {
     for (const ws of live.clients) ws.close(1000)
     live.clients.clear()
     live.watchers.clear()
-    if (!proc) return Promise.resolve()
-    const ending = terminateTree(live.pid, this.#processes?.graceMs ?? GRACE_MS).finally(() => {
-      live.release()
-      this.#ending.delete(ending)
-    })
+    const ending = (proc ? terminateTree(live.pid, this.#processes?.graceMs ?? GRACE_MS) : Promise.resolve())
+      .then(() => live.tracking.stop())
+      .finally(() => this.#ending.delete(ending))
     this.#ending.add(ending)
     return ending
   }

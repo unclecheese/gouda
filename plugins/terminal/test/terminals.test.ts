@@ -177,6 +177,19 @@ test('a terminal whose shell ignores the hangup is stopped when the service clos
   expect(() => process.kill(-leader, 0)).toThrow()
 })
 
+test('a job left in the group of a shell that exited is stopped when the service closes', async () => {
+  const { worktree } = await setup()
+  const res = await svc.post(`/v1/worktrees/${worktree.id}/terminals`, { command: "(trap '' HUP; exec sleep 1005) & echo job-$!-; sleep 0.5" })
+  const term = await open((res.body as Terminal).id)
+  await waitFor(async () => term.exit() !== null)
+  const job = Number(/job-(\d+)-/.exec(term.output())![1])
+  started.push(job)
+  expect(alive(job)).toBe(true)
+
+  await svc.close()
+  await waitFor(async () => !alive(job), 1_000)
+})
+
 test('a terminal can run a command under a title', async () => {
   const { worktree } = await setup()
   const res = await svc.post(`/v1/worktrees/${worktree.id}/terminals`, { command: 'echo ran-$((20+1)); exit 4', title: 'docker: web' })

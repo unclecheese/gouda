@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import type { ProcessRegistry } from '@gouda/server/processes.ts'
+import { track, type ProcessRegistry } from '@gouda/server/processes.ts'
 
 // oxlint-disable-next-line no-control-regex
 const ANSI = /\x1b(?:\[[0-9;?]*[A-Za-z]|\(B)/g
@@ -20,7 +20,7 @@ export function runCommand(
   return new Promise((resolve) => {
     // Its own process group, so a timeout or runaway output kills the whole pipeline, not just bash.
     const child = spawn('bash', ['-lc', command], { cwd, env, stdio: ['ignore', 'pipe', 'ignore'], detached: true })
-    const release = processes?.add(child.pid) ?? (() => {})
+    const { release } = track(processes, child.pid)
     const chunks: Buffer[] = []
     let size = 0
     let settled = false

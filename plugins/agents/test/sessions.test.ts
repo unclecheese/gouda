@@ -192,6 +192,18 @@ test('closing a session stops everything its agent started, not just the agent',
   await waitFor(async () => !running(grandchild))
 })
 
+test('an agent that crashes takes what it started with it', async () => {
+  const pidFile = join(mkdtempSync(join(tmpdir(), 'gouda-grandchild-')), 'pid')
+  ;({ svc } = await bootWithAgents({ agentEnv: { FAKE_AGENT_GRANDCHILD: pidFile } }))
+  const session = await newSession(svc, await primaryWorktree(svc))
+  const grandchild = await waitFor(async () => existsSync(pidFile) && Number(readFileSync(pidFile, 'utf8')))
+  grandchildren.push(grandchild)
+
+  await prompt(svc, session.id, 'crash')
+  await waitForState(svc, session.id, 'error')
+  await waitFor(async () => !running(grandchild), 5_000)
+})
+
 test('a missing claude CLI is reported in the transcript', async () => {
   ;({ svc } = await bootWithAgents({ launch: {} }))
   await svc.patch('/v1/settings', { claudePath: '/nope/claude' })

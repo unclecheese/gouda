@@ -8,7 +8,7 @@
 // Nothing is downloaded: this drives the Chrome or Chromium already installed, or the browser path setting.
 import type { Browser, BrowserContext, CDPSession, Page } from 'playwright-core'
 import { ToolError, type AgentToolCaller } from '@gouda/plugin-agents/server/tools.ts'
-import type { ProcessRegistry } from '@gouda/server/processes.ts'
+import { track, type ProcessRegistry } from '@gouda/server/processes.ts'
 import { buildAxTree, capSnapshot, renderAxTree, resolveRef, type AxRef, type AxSnapshot, type CdpAxNode } from './ax-tree.ts'
 import { BrowserDiagnostics } from './diagnostics.ts'
 import { urlVerdict, type UrlVerdict } from './url-policy.ts'
@@ -332,7 +332,7 @@ export class BrowserPool {
   async #track(browser: Browser): Promise<void> {
     const pid = await browserPid(browser)
     if (pid == null) return
-    const release = this.#deps.processes?.add(pid) ?? (() => {})
+    const { release } = track(this.#deps.processes, pid)
     if (browser.isConnected()) browser.once('disconnected', release)
     else release()
   }

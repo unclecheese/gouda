@@ -143,6 +143,20 @@ export async function terminateTree(leader: number, graceMs: number): Promise<vo
   await Promise.all([...groups].map((pgid) => terminateGroup(pgid, graceMs)))
 }
 
+/** A child's process group as the registry tracks it. */
+export type Tracking = {
+  /** Stops tracking the group, once nothing is left of it. */
+  release(): void
+  /** Ends what is left of the group, and what it started, by the processes last seen in it, then stops tracking it. */
+  stop(): Promise<void>
+}
+
+/** Tracks the group `pid` leads in `processes`; without a registry, stopping it signals its group. */
+export function track(processes: ProcessRegistry | null | undefined, pid: number | undefined): Tracking {
+  if (processes) return processes.add(pid)
+  return { release: () => {}, stop: async () => void (pid && (await terminateGroup(pid, GRACE_MS))) }
+}
+
 const read = (path: string): Proc[] => {
   try {
     const entries = JSON.parse(readFileSync(path, 'utf8')) as unknown
@@ -182,9 +196,9 @@ export class ProcessRegistry {
     return this.#graceMs
   }
 
-  /** Tracks the process group `pid` leads, and what it starts, until the returned function is called. */
-  add(pid: number | undefined): () => void {
-    if (!pid) return () => {}
+  /** Tracks the process group `pid` leads, and what it starts, until it is released or stopped. */
+  add(pid: number | undefined): Tracking {
+    if (!pid) return { release: () => {}, stop: async () => {} }
     const tracked: Tracked = { pgid: pid, started: null, members: null }
     this.#tracked.add(tracked)
     if (!this.#timer) {
@@ -192,7 +206,14 @@ export class ProcessRegistry {
       this.#timer.unref()
     }
     void this.#snapshot()
-    return () => this.#untrack(tracked)
+    return {
+      release: () => this.#untrack(tracked),
+      stop: async () => {
+        if (!this.#tracked.has(tracked)) return
+        await this.#snapshot()
+        await this.#end(tracked)
+      },
+    }
   }
 
   /**
@@ -208,10 +229,7 @@ export class ProcessRegistry {
   /** Stops every group still tracked, and what it started, waiting out the grace before SIGKILL. */
   async killAll(): Promise<void> {
     await this.#snapshot()
-    await Promise.all([...this.#tracked].map(async (tracked) => {
-      await terminateProcs(tracked.members ?? [], this.#graceMs)
-      this.#untrack(tracked)
-    }))
+    await Promise.all([...this.#tracked].map((tracked) => this.#end(tracked)))
   }
 
   /** SIGKILLs every group still tracked, and what it started, for a process that's exiting and can't wait. */
@@ -225,6 +243,11 @@ export class ProcessRegistry {
       else signalProcess(row.pid, 'SIGKILL')
     }
     for (const tracked of this.#tracked) this.#untrack(tracked)
+  }
+
+  async #end(tracked: Tracked): Promise<void> {
+    await terminateProcs(tracked.members ?? [], this.#graceMs)
+    this.#untrack(tracked)
   }
 
   #untrack(tracked: Tracked): void {
@@ -270,15 +293,19 @@ export class ProcessRegistry {
 }
 
 /**
- * What is left of a tracked group: the processes last seen in it that are still running, whatever command they've
- * since become, and everything sharing a group with them or started by them. Once none is left the group isn't
- * followed again, since its pgid may by then lead someone else's.
+ * What is left of a tracked group: its processes, the ones last seen in it that are still running whatever command
+ * they've since become, and everything sharing a group with them or started by them. Until its last process exits a
+ * group's pgid can't be reused, so a group whose leader has gone is still the one tracked; once a pid leads another
+ * group, only the processes seen before are followed.
  */
 function follow(tracked: Tracked, table: Row[]): Proc[] | null {
-  const { members } = tracked
-  if (members) return closure(table, table.filter((row) => members.some((p) => p.pid === row.pid && p.started === row.started)))
-  const leader = table.find((row) => row.pid === tracked.pgid && (tracked.started == null || row.started === tracked.started))
-  if (!leader) return []
-  tracked.started = leader.started
-  return leader.pgid === leader.pid ? closure(table, [leader]) : null
+  const leader = table.find((row) => row.pid === tracked.pgid)
+  if (!tracked.members) {
+    if (!leader || (tracked.started != null && leader.started !== tracked.started)) return []
+    tracked.started = leader.started
+    if (leader.pgid !== leader.pid) return null
+  }
+  const seen = tracked.members ?? []
+  const ours = tracked.started != null && (!leader || leader.started === tracked.started)
+  return closure(table, table.filter((row) => (ours && row.pgid === tracked.pgid) || seen.some((p) => p.pid === row.pid && p.started === row.started)))
 }
