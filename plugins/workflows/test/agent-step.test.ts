@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import type { Session } from '@gouda/protocol/domain.ts'
 import type { AgentEventRecord } from '@gouda/plugin-agents/contract/events.ts'
-import { promptsReceived, sessionStarts, sessionState, transcript } from '@gouda/plugin-agents/test/support.ts'
+import { agentProcesses, alive, promptsReceived, sessionStarts, sessionState, transcript } from '@gouda/plugin-agents/test/support.ts'
 import { waitFor } from '@gouda/server/test/helpers.ts'
 import type { TestService } from '@gouda/server/testkit'
 import type { WorkflowRun } from '../src/contract.ts'
@@ -102,6 +102,23 @@ test('a run that ends stops the Claude processes behind its sessions, and a retr
   expect(run.status).toBe('done')
   expect(run.steps[1]).toMatchObject({ status: 'done', result: 'seen 2' })
   expect(sessionStarts(agentState).map((s) => s.method)).toEqual(['new', 'new', 'load'])
+})
+
+test('a run parked at a gate stops its idle step’s Claude, and carries on once the gate is answered', async () => {
+  const { svc, agentState, write, start, until, settled } = await boot({ idleMs: 100 })
+  write('ship', 'format_version = 1\nname = "Ship"\n[[steps]]\nid = "plan"\nname = "Plan"\nprompt = "echo planned"\n[[steps]]\nid = "ok"\nname = "Approve"\nkind = "gate-human"\nafter = ["plan"]\n[[steps]]\nid = "build"\nname = "Build"\nprompt = "echo built"\nafter = ["ok"]\n')
+  const runId = await start('repo:ship')
+  const gated = await until(runId, (run) => run.status === 'gated')
+  const pids = agentProcesses(agentState).map((p) => p.pid)
+  expect(pids).toHaveLength(1)
+
+  await waitFor(async () => !pids.some(alive))
+  expect(await sessionState(svc, gated.steps[0]!.sessionId!)).toBe('idle')
+  expect((await svc.post(`/v1/workflow-runs/${runId}/gate`, { stepId: 'ok', approved: true })).status).toBe(200)
+
+  const run = await settled(runId)
+  expect(run.status).toBe('done')
+  expect(run.steps[2]).toMatchObject({ status: 'done', result: 'built' })
 })
 
 for (const [posture, run] of [['gated', 'a gated run'], ['autonomous', 'even an autonomous run']]) {
