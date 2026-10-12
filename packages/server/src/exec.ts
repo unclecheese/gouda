@@ -1,4 +1,5 @@
 import { execFile, spawn } from 'node:child_process'
+import type { ProcessRegistry } from './processes.ts'
 
 export type ExecResult<Output = string> = {
   stdout: Output
@@ -53,6 +54,8 @@ export type ShellOptions = {
   signal?: AbortSignal
   /** How much of each stream is kept. The callbacks still see everything. */
   maxOutputBytes?: number
+  /** Tracks the command's process group while it runs, so the service stops it when it closes. */
+  processes?: ProcessRegistry
 }
 
 export type ShellResult = {
@@ -79,6 +82,7 @@ export function runShell(command: string, options: ShellOptions): Promise<ShellR
     const shell = options.env.SHELL || '/bin/zsh'
     // Its own process group, so stopping it reaches whatever the command started too.
     const child = spawn(shell, ['-lc', command], { cwd: options.cwd, env: options.env, stdio: ['ignore', 'pipe', 'pipe'], detached: true })
+    const release = options.processes?.add(child.pid) ?? (() => {})
     let output = ''
     const kept = { stdout: [] as Buffer[], stderr: [] as Buffer[] }
     const sizes = { stdout: 0, stderr: 0 }
@@ -128,6 +132,7 @@ export function runShell(command: string, options: ShellOptions): Promise<ShellR
     }
     options.signal?.addEventListener('abort', onAbort, { once: true })
     const finish = (code: number, extra = '') => {
+      release()
       if (timer) clearTimeout(timer)
       if (escalation) clearTimeout(escalation)
       options.signal?.removeEventListener('abort', onAbort)

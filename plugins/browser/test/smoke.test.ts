@@ -1,7 +1,11 @@
 // Claude's browser against the real Chrome. Opt in with GOUDA_BROWSER_SMOKE=1: it launches the installed browser,
 // and skips, saying why, on a Mac without one.
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { expect, test } from 'vitest'
+import { ProcessRegistry } from '@gouda/server/processes.ts'
 import { BrowserPool, launchChromium, NO_BROWSER } from '../src/server/pool.ts'
 
 const PAGE = `<!doctype html><html><head><title>Sign in</title></head><body>
@@ -21,7 +25,9 @@ async function serve() {
 }
 
 test.runIf(process.env.GOUDA_BROWSER_SMOKE)('the real Chrome opens a page, types, clicks, reads the console, screenshots and stops navigations away', { timeout: 60_000 }, async (ctx) => {
-  const pool = new BrowserPool({ launch: launchChromium, browserPath: () => null, devOrigin: () => null })
+  const folder = mkdtempSync(join(tmpdir(), 'gouda-smoke-'))
+  const children = join(folder, 'children.json')
+  const pool = new BrowserPool({ launch: launchChromium, browserPath: () => null, devOrigin: () => null, processes: new ProcessRegistry({ file: children }) })
   const caller = { sessionId: 'smoke', worktreeId: 'smoke' }
   const page = await serve()
   try {
@@ -30,6 +36,7 @@ test.runIf(process.env.GOUDA_BROWSER_SMOKE)('the real Chrome opens a page, types
       throw error
     })
     expect(opened).toMatchObject({ url: page.url, title: 'Sign in', status: 200 })
+    await expect.poll(() => (existsSync(children) ? readFileSync(children, 'utf8') : ''), { timeout: 5_000 }).toMatch(/--remote-debugging-pipe/)
     const email = /- textbox "Email".*?\[(e\d+)\]/.exec(opened.snapshot)?.[1]
     const button = /- button "Sign in".*?\[(e\d+)\]/.exec(opened.snapshot)?.[1]
     const away = /- link "Away".*?\[(e\d+)\]/.exec(opened.snapshot)?.[1]
@@ -52,5 +59,6 @@ test.runIf(process.env.GOUDA_BROWSER_SMOKE)('the real Chrome opens a page, types
   } finally {
     await pool.close()
     page.close()
+    rmSync(folder, { recursive: true, force: true })
   }
 })

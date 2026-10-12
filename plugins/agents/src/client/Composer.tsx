@@ -6,7 +6,7 @@ export type ComposerHandle = { focus(): void }
 
 export function Composer(props: {
   placeholder: string
-  disabled?: boolean
+  closed?: boolean
   running: boolean
   commands?: AgentCommand[]
   /** The text being written, when the caller keeps it, e.g. so it outlives the composer. */
@@ -60,10 +60,11 @@ export function Composer(props: {
     setDismissed(false)
   }
 
+  const blocked = () => (props.closed ? 'This session is closed' : !draft().trim() ? 'Type a message' : null)
+
   const send = async () => {
-    const text = draft().trim()
-    if (!text || props.disabled || props.running) return
-    if (await props.onSend(text)) setDraft('')
+    if (blocked()) return
+    if (await props.onSend(draft().trim())) setDraft('')
   }
 
   const onKey = (event: KeyboardEvent) => {
@@ -88,8 +89,6 @@ export function Composer(props: {
       props.onInterrupt()
     }
   }
-
-  const ready = () => draft().trim().length > 0 && !props.disabled && !props.running
 
   return (
     <div class="composer-wrap">
@@ -120,7 +119,7 @@ export function Composer(props: {
             rows={2}
             value={draft()}
             placeholder={props.placeholder}
-            disabled={props.disabled}
+            disabled={props.closed}
             spellcheck={false}
             aria-label="Prompt"
             onInput={(e) => edit(e.currentTarget.value)}
@@ -129,13 +128,16 @@ export function Composer(props: {
         </div>
         <div class="composer-bar">
           <button type="button" class="attach-pill" title="Attach files (coming soon)"><Icon name="paperclip" size={12} stroke={2.2} />attach</button>
-          <span class="composer-hint">⏎ send · ⇧⏎ newline · esc interrupt</span>
+          <span class="composer-hint">
+            {props.closed ? blocked() : `${blocked() ?? (props.running ? '⏎ queue' : '⏎ send')} · ⇧⏎ newline · esc interrupt`}
+          </span>
           <button
             type="button"
             class="g-button send"
-            data-variant={ready() ? 'filled' : 'quiet'}
-            disabled={!ready()}
-            title="Send"
+            data-variant={blocked() ? 'quiet' : 'filled'}
+            aria-label="Send"
+            aria-disabled={blocked() != null}
+            title={blocked() ?? (props.running ? 'Send. Claude takes it after this turn' : 'Send')}
             onClick={() => void send()}
           >
             send <span>⏎</span>

@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { Readable, Writable } from 'node:stream'
 import { scrubbedEnv } from '@gouda/server/child-env.ts'
+import { terminateGroup, type ProcessRegistry } from '@gouda/server/processes.ts'
 import type { AgentEvent } from '../contract/events.ts'
 import type { AcpLaunch } from './harness.ts'
 import { acpElicitationResponse, normalizeAcpElicitation, normalizeAcpPermission, normalizeAcpUpdate, type AskTool, type SaveImage } from './normalizer.ts'
@@ -14,6 +15,7 @@ import { acpElicitationResponse, normalizeAcpElicitation, normalizeAcpPermission
 const ACP_RESOURCE_NOT_FOUND = -32002
 const ACP_INVALID_PARAMS = -32602
 const EXIT_GRACE_MS = 5000
+const GROUP_GRACE_MS = 2000
 
 type PendingRequest = { resolve(resolution: unknown): void; drain(): void }
 
@@ -35,6 +37,8 @@ export type DriverOptions = {
   askTool?: AskTool
   /** Where a tool call's images go, so its event carries only their ids. Absent drops them. */
   saveImage?: SaveImage
+  /** Tracks the agent's process group while it runs, so the service stops it when it closes. */
+  processes?: ProcessRegistry
   onEvent(event: AgentEvent): void | Promise<void>
   /** The child went away without being asked to. */
   onClosed(error?: Error): void
@@ -55,7 +59,16 @@ export type DriverSession = {
 export async function startAcpSession(launch: AcpLaunch, options: DriverOptions): Promise<DriverSession> {
   const { ClientSideConnection, ndJsonStream, RequestError } = await import('@agentclientprotocol/sdk')
   const env = scrubbedEnv({ ...options.env, ...launch.env })
-  const child = spawn(launch.file, launch.args, { cwd: options.cwd, env, stdio: ['pipe', 'pipe', 'pipe'] })
+  // Its own process group, so stopping it reaches the claude CLI and the MCP servers it started too.
+  const child = spawn(launch.file, launch.args, { cwd: options.cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: true })
+  const release = options.processes?.add(child.pid) ?? (() => {})
+  const signal = (name: NodeJS.Signals) => {
+    try {
+      process.kill(-child.pid!, name)
+    } catch {
+      child.kill(name)
+    }
+  }
   let stderr = ''
   child.stderr.on('data', (chunk: Buffer) => {
     stderr = (stderr + chunk.toString()).slice(-4000)
@@ -74,16 +87,19 @@ export async function startAcpSession(launch: AcpLaunch, options: DriverOptions)
   let agent!: Agent
 
   const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
+  void exited.then(release)
   const stop = async (): Promise<void> => {
     if (stopped) return
     stopped = true
     drain()
     child.stdin.end()
-    const killed = setTimeout(() => child.kill('SIGTERM'), 2000)
-    const forced = setTimeout(() => child.kill('SIGKILL'), 5000)
+    const killed = setTimeout(() => signal('SIGTERM'), 2000)
+    const forced = setTimeout(() => signal('SIGKILL'), 5000)
     await exited
     clearTimeout(killed)
     clearTimeout(forced)
+    // The agent leaves on its stdin closing, and whatever it started that didn't follow goes with its group.
+    if (child.pid) await terminateGroup(child.pid, GROUP_GRACE_MS)
   }
 
   // Parked before announcing, so an answer that arrives during the announcement finds its entry.

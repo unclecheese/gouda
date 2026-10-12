@@ -1,8 +1,15 @@
-import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
 import { afterEach, expect, test, vi } from 'vitest'
+import type { AgentsApi } from '@gouda/plugin-agents/client/api.ts'
+import { AgentView } from '@gouda/plugin-agents/client/AgentView.tsx'
 import { Composer } from '@gouda/plugin-agents/client/Composer.tsx'
+import { createDrafts } from '@gouda/plugin-agents/client/drafts.ts'
+import type { PeekControls } from '@gouda/plugin-agents/client/peek.ts'
 import { RequestCard } from '@gouda/plugin-agents/client/RequestCard.tsx'
 import { SessionTabs } from '@gouda/plugin-agents/client/SessionTabs.tsx'
+import { Transcript } from '@gouda/plugin-agents/client/Transcript.tsx'
+import { createTranscripts } from '@gouda/plugin-agents/client/transcripts.ts'
 import type { Session } from '@gouda/protocol/domain.ts'
 
 afterEach(cleanup)
@@ -125,7 +132,7 @@ test('enter sends, shift-enter does not, and the send button reflects the draft'
   const onSend = vi.fn().mockResolvedValue(true)
   render(() => <Composer placeholder="Tell Claude" running={false} onSend={onSend} onInterrupt={() => {}} />)
   const input = screen.getByLabelText('Prompt') as HTMLTextAreaElement
-  const send = screen.getByTitle('Send')
+  const send = screen.getByRole('button', { name: 'Send' })
   expect(send.getAttribute('data-variant')).toBe('quiet')
 
   fireEvent.input(input, { target: { value: 'line one' } })
@@ -139,16 +146,125 @@ test('enter sends, shift-enter does not, and the send button reflects the draft'
   expect(input.value).toBe('')
 })
 
-test('escape interrupts only while running, and sending is blocked mid-turn', () => {
+test('sending mid-turn goes through, by enter or the button, and escape still interrupts', async () => {
   const onInterrupt = vi.fn()
-  const onSend = vi.fn()
+  const onSend = vi.fn().mockResolvedValue(true)
   render(() => <Composer placeholder="x" running onSend={onSend} onInterrupt={onInterrupt} />)
-  const input = screen.getByLabelText('Prompt')
+  const input = screen.getByLabelText('Prompt') as HTMLTextAreaElement
+  const send = screen.getByRole('button', { name: 'Send' })
   fireEvent.input(input, { target: { value: 'more' } })
+  expect(send.getAttribute('aria-disabled')).toBe('false')
+  expect(send.title).toMatch(/after this turn/)
+  expect(screen.getByText(/⏎ queue/)).toBeTruthy()
   fireEvent.keyDown(input, { key: 'Enter' })
-  expect(onSend).not.toHaveBeenCalled()
+  expect(onSend).toHaveBeenCalledWith('more')
+  await Promise.resolve()
+  await Promise.resolve()
+  fireEvent.input(input, { target: { value: 'and more' } })
+  fireEvent.click(send)
+  expect(onSend).toHaveBeenLastCalledWith('and more')
   fireEvent.keyDown(input, { key: 'Escape' })
   expect(onInterrupt).toHaveBeenCalled()
+})
+
+test('when sending can’t work, the send button and the hint say why', () => {
+  const onSend = vi.fn()
+  const [closed, setClosed] = createSignal(false)
+  render(() => <Composer placeholder="x" running={false} closed={closed()} onSend={onSend} onInterrupt={() => {}} />)
+  const send = screen.getByRole('button', { name: 'Send' })
+  expect(send.getAttribute('aria-disabled')).toBe('true')
+  expect(send.title).toBe('Type a message')
+  expect(screen.getByText(/Type a message/, { selector: '.composer-hint' })).toBeTruthy()
+  fireEvent.click(send)
+  fireEvent.keyDown(screen.getByLabelText('Prompt'), { key: 'Enter' })
+  expect(onSend).not.toHaveBeenCalled()
+
+  setClosed(true)
+  expect(send.title).toBe('This session is closed')
+  expect(screen.getByText('This session is closed', { selector: '.composer-hint' })).toBeTruthy()
+})
+
+test('queued prompts show after the turn as queued, and each can be removed', () => {
+  const onUnqueue = vi.fn()
+  render(() => (
+    <Transcript
+      api={{ blob: async () => new Blob() }}
+      session={session('s1', 'running')}
+      root="/w"
+      records={[]}
+      queued={[{ id: 'q1', text: 'then the tests' }, { id: 'q2', text: 'and the docs' }]}
+      onAnswer={() => {}}
+      onUnqueue={onUnqueue}
+      onPeek={() => {}}
+      onOpenUrl={() => {}}
+    />
+  ))
+  const queued = screen.getByText('then the tests').closest('[data-queued]') as HTMLElement
+  expect(queued.textContent).toContain('queued')
+  fireEvent.click(within(queued).getByRole('button', { name: 'Remove from queue' }))
+  expect(onUnqueue).toHaveBeenCalledWith('q1')
+})
+
+function fakeApi() {
+  const handlers = new Map<string, Set<(payload: any) => void>>()
+  const api = {
+    get: vi.fn(async () => []),
+    blob: vi.fn(async () => new Blob()),
+    post: vi.fn(async () => ({ queued: true })),
+    put: vi.fn(async () => null),
+    patch: vi.fn(async () => null),
+    del: vi.fn(async () => null),
+    on: (channel: string, handler: (payload: any) => void) => {
+      const set = handlers.get(channel) ?? new Set()
+      handlers.set(channel, set.add(handler))
+      return () => set.delete(handler)
+    },
+  }
+  return { api: api as unknown as AgentsApi & typeof api, emit: (channel: string, payload: unknown) => handlers.get(channel)?.forEach((handler) => handler(payload)) }
+}
+
+const noPeek: PeekControls = {
+  current: () => null, open: () => {}, close: () => {}, reload: () => {}, back: () => {}, forward: () => {},
+  read: async () => { throw new Error('no peek') }, openInEditor: () => {}, reveal: () => {}, width: () => null, setWidth: () => {},
+}
+
+test('a prompt sent while Claude is working is posted, shows as queued, and can be taken back', async () => {
+  const { api, emit } = fakeApi()
+  const onError = vi.fn()
+  const transcripts = createTranscripts(api)
+  const drafts = createDrafts()
+  const sessions = [session('s1', 'running')]
+  render(() => (
+    <AgentView
+      api={api}
+      transcripts={transcripts}
+      drafts={drafts}
+      worktreeId="w"
+      worktreeName="main"
+      worktreePath="/w"
+      sessions={sessions}
+      activeId="s1"
+      onSelect={() => {}}
+      onNew={() => {}}
+      onClose={() => {}}
+      onError={onError}
+      peek={noPeek}
+      onOpenUrl={() => {}}
+    />
+  ))
+  const input = screen.getByLabelText('Prompt') as HTMLTextAreaElement
+  fireEvent.input(input, { target: { value: 'then the tests' } })
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(api.post).toHaveBeenCalledWith('/v1/sessions/s1/prompt', { text: 'then the tests' })
+  await waitFor(() => expect(input.value).toBe(''))
+
+  emit('agents:queue', { sessionId: 's1', queue: [{ id: 'q1', text: 'then the tests' }] })
+  const queued = (await screen.findByText('then the tests')).closest('[data-queued]') as HTMLElement
+  fireEvent.click(within(queued).getByRole('button', { name: 'Remove from queue' }))
+  expect(api.del).toHaveBeenCalledWith('/v1/sessions/s1/queue/q1')
+  emit('agents:queue', { sessionId: 's1', queue: [] })
+  await waitFor(() => expect(screen.queryByText('then the tests')).toBeNull())
+  expect(onError).not.toHaveBeenCalled()
 })
 
 const session = (id: string, state: Session['state']): Session => ({

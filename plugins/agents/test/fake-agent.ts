@@ -9,6 +9,7 @@
 //   wait             runs until cancelled
 //   fail             the turn fails with an error
 //   doomed           asks for permission, then the turn fails whatever the answer
+//   die              asks for permission, then the process exits mid-turn whatever the answer
 //   title <text>     sets the session title
 //   crash            the process closes its output mid-turn, then exits a moment later, the way a dying agent does.
 //                    The commands announcement goes out after the output has closed, as it can for a session that
@@ -40,8 +41,12 @@
 // FAKE_AGENT_USAGE, as JSON `{input, output, cachedRead?, cachedWrite?, cost}`, is what each turn that ends
 // spends. The tokens come back with the turn, and the cost as a usage update holding the session's running
 // total, the way Claude's adapter reports it. A loaded session's total carries on, as a resumed one's does.
+// FAKE_AGENT_GRANDCHILD names a file the agent writes the pid of a child of its own to, a `sleep` standing in for
+// the claude CLI and its MCP servers, which ignores the agent's stdin closing.
+//
 // FAKE_AGENT_LATE_COST adds that much more to the running total in a usage update a moment after each such
 // turn's response, the way a background task Claude left running reports its cost once the turn has ended.
+import { spawn } from 'node:child_process'
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Readable, Writable } from 'node:stream'
@@ -276,6 +281,13 @@ class FakeAgent implements acp.Agent {
             options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }],
           })
           throw new Error('fake failure')
+        case 'die':
+          await this.#conn.requestPermission({
+            sessionId,
+            toolCall: { toolCallId: 'x1', title: 'Run make', kind: 'execute' },
+            options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }],
+          })
+          process.exit(3)
         case 'title':
           await this.#update(sessionId, { sessionUpdate: 'session_info_update', title: arg })
           break
@@ -393,6 +405,12 @@ class FakeAgent implements acp.Agent {
 }
 
 const fenced = (value: string) => `Here is the result.\n\n\`\`\`json\n${value}\n\`\`\``
+
+if (process.env.FAKE_AGENT_GRANDCHILD) {
+  const grandchild = spawn('sleep', ['600'], { stdio: 'ignore' })
+  grandchild.unref()
+  writeFileSync(process.env.FAKE_AGENT_GRANDCHILD, String(grandchild.pid))
+}
 
 const stream = acp.ndJsonStream(Writable.toWeb(process.stdout) as WritableStream<Uint8Array>, Readable.toWeb(process.stdin) as unknown as ReadableStream<Uint8Array>)
 new acp.AgentSideConnection((conn) => new FakeAgent(conn), stream)

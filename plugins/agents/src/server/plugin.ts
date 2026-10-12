@@ -78,6 +78,7 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
         events: ctx.events,
         usage,
         env: ctx.env,
+        processes: ctx.processes,
         cwdFor: (worktreeId) => ctx.worktrees.get(worktreeId).path,
         contextFor: async (worktreeId) => (await contextOf(worktreeId)).block || null,
         launch: options.launch ?? (() => claudeLaunch(ctx.env, ctx.settings.get().claudePath)),
@@ -160,8 +161,12 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
       app.get('/v1/sessions/:id/events', (c) => c.json(runtime.transcript(c.req.param('id'))))
       app.post('/v1/sessions/:id/prompt', async (c) => {
         const { text } = await c.req.json()
-        runtime.prompt(c.req.param('id'), typeof text === 'string' ? text : '')
-        return c.body(null, 202)
+        return c.json(runtime.send(c.req.param('id'), typeof text === 'string' ? text : ''), 202)
+      })
+      app.get('/v1/sessions/:id/queue', (c) => c.json(runtime.queued(c.req.param('id'))))
+      app.delete('/v1/sessions/:id/queue/:promptId', (c) => {
+        runtime.unqueue(c.req.param('id'), c.req.param('promptId'))
+        return c.body(null, 204)
       })
       app.post('/v1/sessions/:id/context', async (c) => {
         const session = store.get(c.req.param('id'))

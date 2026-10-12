@@ -79,3 +79,9 @@ export type AgentEvent =
 export type AgentEventRecord = { sessionId: string; seq: number; event: AgentEvent; at: number }
 
 export type RequestResolution = { optionId: string } | { answers: Record<string, string | string[]> } | { cancelled: true }
+
+/** A prompt sent while Claude was busy, waiting for the session's next turn. */
+export type QueuedPrompt = { id: string; text: string }
+
+/** What `agents:queue` carries whenever a session's queued prompts change. */
+export type QueueChanged = { sessionId: string; queue: QueuedPrompt[] }

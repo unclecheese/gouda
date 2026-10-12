@@ -1,6 +1,9 @@
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, expect, test } from 'vitest'
 import type { Worktree } from '@gouda/protocol/domain.ts'
-import { createWorktree } from '@gouda/server/test/helpers.ts'
+import { createWorktree, waitFor } from '@gouda/server/test/helpers.ts'
 import type { TestService } from '@gouda/server/testkit'
 import { startPostgres, type TestPostgres } from './postgres.ts'
 import { bootWithDatabase, DEAD_URL, primaryWorktree, refusingPostgres, writeEnvFile } from './support.ts'
@@ -128,6 +131,22 @@ test("a database the server doesn't have is missing, naming it and the source", 
   } finally {
     await server.close()
   }
+})
+
+test('a connection URL command still running is stopped when the service closes, without holding it up', async () => {
+  const pidFile = join(mkdtempSync(join(tmpdir(), 'gouda-pid-')), 'pid')
+  svc = await bootWithDatabase()
+  const { project, worktree } = await primaryWorktree(svc)
+  await svc.patch(`/v1/projects/${project.id}/database/settings`, { urlCommand: `echo $$ > ${pidFile}; sleep 600` })
+  const connecting = svc.post(`/v1/worktrees/${worktree.id}/database/connect`).catch(() => null)
+  const leader = await waitFor(async () => existsSync(pidFile) && Number(readFileSync(pidFile, 'utf8')))
+
+  const started = Date.now()
+  await svc.close()
+  svc = undefined
+  expect(Date.now() - started).toBeLessThan(5_000)
+  expect(() => process.kill(-leader, 0)).toThrow()
+  await connecting
 })
 
 test("a URL that won't parse, or isn't Postgres's, fails without echoing it", async () => {
