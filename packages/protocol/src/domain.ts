@@ -170,4 +170,6 @@ export type Settings = {
   dockerShowStopped: boolean | null
   /** Keep the Mac from idle-sleeping while a workflow run or Claude turn is working. Null means the default, on. */
   keepAwake: boolean | null
+  /** A Chromium browser for Claude's browser, tried when neither Chrome nor Chromium is installed. */
+  browserPath: string | null
 }

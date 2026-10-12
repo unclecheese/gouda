@@ -153,6 +153,9 @@ importers:
       '@gouda/plugin-agents':
         specifier: workspace:*
         version: link:../../plugins/agents
+      '@gouda/plugin-browser':
+        specifier: workspace:*
+        version: link:../../plugins/browser
       '@gouda/plugin-changes':
         specifier: workspace:*
         version: link:../../plugins/changes
