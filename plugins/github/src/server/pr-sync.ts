@@ -1,4 +1,4 @@
-import type { Project, PullRequest, Worktree } from '@gouda/protocol/domain.ts'
+import { forkPullOn, type Project, type PullRequest, type Worktree } from '@gouda/protocol/domain.ts'
 import type { Git } from '@gouda/server/git.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
 import type { PrLinked, PrLinkVia, PullRequestRef } from '../contract.ts'
@@ -36,7 +36,7 @@ const headKey = (repo: string, branch: string) => `${repo.toLowerCase()}:${branc
 /**
  * Picks each live worktree's pull request into `repo` by head branch: open first, then the most recent. Only
  * pulls from the repo the branch pushes to count, as `heads` has it by branch, never a stranger's fork, and a
- * branch with two open pulls links to neither.
+ * branch with two open pulls links to neither. A fork's pull request checked out read-only links by its number.
  */
 export function linkPulls(worktrees: Worktree[], pulls: RepoPull[], repo: string, heads: ReadonlyMap<string, string | null>): Record<string, RepoPull> {
   const byHead = new Map<string, RepoPull | null>()
@@ -52,9 +52,10 @@ export function linkPulls(worktrees: Worktree[], pulls: RepoPull[], repo: string
   }
   const linked: Record<string, RepoPull> = {}
   for (const worktree of worktrees) {
+    if (worktree.archivedAt != null) continue
+    const fork = forkPullOn(worktree)
     const head = heads.get(worktree.branch)
-    if (worktree.archivedAt != null || !head) continue
-    const pr = byHead.get(headKey(head, worktree.branch))
+    const pr = fork != null ? pulls.find((p) => p.number === fork && sameRepo(p.baseRepo, repo)) : head ? byHead.get(headKey(head, worktree.branch)) : undefined
     if (pr) linked[worktree.id] = pr
   }
   return linked
