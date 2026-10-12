@@ -88,7 +88,7 @@ export function Shell() {
           devServerPill={() => <DevServerHeaderPill />}
           workflows={() => <Workflows />}
           workflowsTool={() => <WorkflowsTool transcripts={transcripts} />}
-          usage={() => <UsageMeter limits={app.limits()} />}
+          usage={() => <UsageMeter limits={app.limits()} window={app.ui.usageWindow} onWindow={(usageWindow) => app.setUi({ usageWindow })} />}
         />
         <ToolsRail />
       </div>

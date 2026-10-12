@@ -163,6 +163,10 @@
 .usage[data-status="allowed_warning"] .strong { color: var(--warn-ink); }
 .usage[data-status="rejected"] .usage-segments span[data-on] { background: var(--bad); }
 .usage[data-status="rejected"] .strong { color: var(--bad); }
+.usage { transition: border-color var(--ease); }
+.usage:hover { border-color: var(--faint); }
+.usage-hidden { width: 6px; height: 6px; border-radius: 50%; background: var(--warn); }
+.usage-hidden[data-status="rejected"] { background: var(--bad); }
 .muted { color: var(--faint); }
 .strong { font-weight: 600; }
 

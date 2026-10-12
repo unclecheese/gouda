@@ -1,4 +1,4 @@
-import { cleanup, render, waitFor } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import type { Project, Worktree } from '@gouda/protocol/domain.ts'
 import type { PlanLimit } from '@gouda/plugin-agents/contract/limits.ts'
@@ -89,6 +89,90 @@ test('the tooltip lists every window with its percentage or status and when it r
   ])
   await waitFor(() => expect(meter().textContent).toContain('42%'))
   expect(meter().title.split('\n')).toEqual(['5-hour: 42% used, resets in 2h 5m', '7-day: 7% used, resets in 3d 0h', '7-day Sonnet: near limit'])
+})
+
+const DAY = 24 * 60 * 60_000
+const shown = () => meter().querySelector('.usage-window')!.textContent
+
+test('clicking the meter switches between the 5-hour and weekly windows, each with its own figure and reset time', async () => {
+  mount([limit({ utilization: 42 }), limit({ window: 'seven_day', utilization: 18, resetsAt: Date.now() + 3 * DAY + 30_000 })])
+  await waitFor(() => expect(meter().textContent).toContain('42%'))
+  expect(shown()).toBe('5h')
+  expect(meter().textContent).toContain('↻ 2h 5m')
+
+  fireEvent.click(meter())
+  expect(shown()).toBe('week')
+  expect(meter().textContent).toContain('18%')
+  expect(meter().textContent).toContain('↻ 3d 0h')
+  expect(meter().querySelectorAll('.usage-segments [data-on]')).toHaveLength(2)
+
+  fireEvent.click(meter())
+  expect(shown()).toBe('5h')
+})
+
+test('clicking steps through any other window the plan reports, in order', async () => {
+  mount([
+    limit({ window: 'seven_day_sonnet', utilization: 30 }),
+    limit({ window: 'seven_day', utilization: 18 }),
+    limit({ utilization: 42 }),
+  ])
+  await waitFor(() => expect(meter().textContent).toContain('42%'))
+  const seen = [shown()]
+  for (let i = 0; i < 3; i++) {
+    fireEvent.click(meter())
+    seen.push(shown())
+  }
+  expect(seen).toEqual(['5h', 'week', 'sonnet week', '5h'])
+})
+
+test('the window the meter shows is remembered across restarts', async () => {
+  const limits = [limit({ utilization: 42 }), limit({ window: 'seven_day', utilization: 18 })]
+  mount(limits)
+  await waitFor(() => expect(meter().textContent).toContain('42%'))
+  fireEvent.click(meter())
+  cleanup()
+
+  mount(limits)
+  await waitFor(() => expect(meter().textContent).toContain('18%'))
+  expect(shown()).toBe('week')
+})
+
+test('the meter falls back to the 5-hour window while the chosen one isn’t reported, and goes back to it once it is', async () => {
+  const limits = [limit({ utilization: 42 }), limit({ window: 'seven_day', utilization: 18 })]
+  mount(limits)
+  await waitFor(() => expect(meter().textContent).toContain('42%'))
+  fireEvent.click(meter())
+  cleanup()
+
+  const fake = mount([limit({ utilization: 42 })])
+  await waitFor(() => expect(meter().textContent).toContain('42%'))
+  expect(shown()).toBe('5h')
+  fake.emit('agents:limits', { available: true, limits })
+  await waitFor(() => expect(shown()).toBe('week'))
+})
+
+test('a hidden window near or at its limit shows on the meter without switching to it', async () => {
+  const fake = mount([limit({ utilization: 42 }), limit({ window: 'seven_day', utilization: 18 })])
+  await waitFor(() => expect(meter().textContent).toContain('42%'))
+  expect(meter().querySelector('.usage-hidden')).toBeNull()
+
+  fake.emit('agents:limits', { available: true, limits: [limit({ utilization: 42 }), limit({ window: 'seven_day', utilization: 85, status: 'allowed_warning' })] })
+  await waitFor(() => expect(meter().querySelector<HTMLElement>('.usage-hidden')?.dataset.status).toBe('allowed_warning'))
+  expect(meter().querySelector<HTMLElement>('.usage-hidden')!.title).toBe('7-day: near limit')
+
+  fake.emit('agents:limits', { available: true, limits: [limit({ utilization: 42 }), limit({ window: 'seven_day', utilization: 100 })] })
+  await waitFor(() => expect(meter().querySelector<HTMLElement>('.usage-hidden')?.dataset.status).toBe('rejected'))
+  expect(meter().querySelector<HTMLElement>('.usage-hidden')!.title).toBe('7-day: limit reached')
+
+  fireEvent.click(meter())
+  expect(meter().querySelector('.usage-hidden')).toBeNull()
+  expect(meter().dataset.status).toBe('rejected')
+})
+
+test('a hidden window that has reset doesn’t warn', async () => {
+  mount([limit({ utilization: 42 }), limit({ window: 'seven_day', utilization: 100, status: 'rejected', resetsAt: Date.now() - 1000 })])
+  await waitFor(() => expect(meter().textContent).toContain('42%'))
+  expect(meter().querySelector('.usage-hidden')).toBeNull()
 })
 
 test('the meter is hidden where plan limits don’t apply', async () => {

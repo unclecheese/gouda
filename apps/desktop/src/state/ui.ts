@@ -34,6 +34,8 @@ export type UiState = {
   createPullWorktreeId: string | null
   /** The worktree whose branch picker was asked for, until the Changes tool opens it. */
   branchPickerWorktreeId: string | null
+  /** The plan usage window the usage meter shows. Null means the 5-hour one. */
+  usageWindow: string | null
 }
 
 const KEY = 'gouda.ui'
@@ -56,6 +58,7 @@ const DEFAULTS: UiState = {
   resumeWorktreeId: null,
   createPullWorktreeId: null,
   branchPickerWorktreeId: null,
+  usageWindow: null,
 }
 
 function load(): UiState {
