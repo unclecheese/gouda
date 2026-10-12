@@ -66,7 +66,7 @@ function ready(services: () => DatabaseStepServices | null, ctx: StepHandlerCont
 /** A step has no tool to have pressed Connect in, so it opens the worktree's pool when there isn't one. */
 async function connect({ services, worktree }: Ready): Promise<void> {
   if (services.engine.connected(worktree.id)) return
-  const target = await connectionUrl(worktree, services.env, services.store.settings(worktree.projectId).urlCommand, services.processes)
+  const target = await connectionUrl(worktree, services, services.store.settings(worktree.projectId).urlCommand)
   await services.engine.connect(worktree.id, target.url).catch((error: unknown) => {
     throw connectRefusal(error, target)
   })
@@ -139,12 +139,13 @@ export function generateStep(services: () => DatabaseStepServices | null): StepK
       const readiness = ready(services, ctx)
       if (!readiness.ok) return { status: 'failed', error: readiness.error }
       const { target } = readiness
-      const { services: { store, env, engine, generate, processes }, worktree } = target
+      const { services: current, worktree } = target
+      const { store, engine, generate } = current
       const settings = store.settings(worktree.projectId)
       let schema: string
       try {
         await connect(target)
-        schema = await readSchema(settings, worktree, env, () => engine.catalog(worktree.id), processes)
+        schema = await readSchema(settings, worktree, current, () => engine.catalog(worktree.id))
       } catch (error) {
         return { status: 'failed', error: `The database schema could not be read: ${messageOf(error)}` }
       }

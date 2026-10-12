@@ -148,7 +148,7 @@ export function databasePlugin(options: DatabasePluginOptions = {}): ServerPlugi
       })
       app.post('/v1/worktrees/:id/database/connect', async (c) => {
         const worktree = ctx.worktrees.get(c.req.param('id'))
-        const target = await connectionUrl(worktree, ctx.env, urlCommand(worktree), ctx.processes)
+        const target = await connectionUrl(worktree, ctx, urlCommand(worktree))
         const connection = await engine.connect(worktree.id, target.url).catch((error: unknown) => {
           throw connectRefusal(error, target)
         })
@@ -215,7 +215,7 @@ export function databasePlugin(options: DatabasePluginOptions = {}): ServerPlugi
         const worktree = ctx.worktrees.get(c.req.param('id'))
         const { prompt, queryIds } = generateInput(await bodyOf(c))
         const settings = store.settings(worktree.projectId)
-        const schema = await readSchema(settings, worktree, ctx.env, () => engine.catalog(worktree.id), ctx.processes)
+        const schema = await readSchema(settings, worktree, ctx, () => engine.catalog(worktree.id))
         const examples = store.savedQueries(worktree.projectId).filter((q) => queryIds.includes(q.id))
         let reply: string
         try {
