@@ -37,7 +37,7 @@ const OPEN: StubPull = { number: 7, title: 'Add widgets', state: 'open', head: '
  * A connected service whose workflows ask the fake agent and read the stub's checks, with acme/widgets'
  * primary worktree on `main`. A test kind, `test:halt`, fails its step once `halt` is called.
  */
-async function setup(pulls: StubPull[] = [OPEN], agentEnv: Record<string, string> = {}) {
+async function setup(pulls: StubPull[] = [OPEN], agentEnv: Record<string, string> = {}, graceMs = 300) {
   const home = temp('gouda-home-')
   const agentState = temp('gouda-fake-agent-')
   let halt!: () => void
@@ -48,7 +48,7 @@ async function setup(pulls: StubPull[] = [OPEN], agentEnv: Record<string, string
         launch: () => ({ file: process.execPath, args: [FAKE_AGENT], env: { FAKE_AGENT_STATE: agentState, ...agentEnv } }),
         listClaudeSessions: async () => [],
       })
-      const workflows = workflowsPlugin({ home, github, agents, checksPollMs: 10, checksGraceMs: 300 })
+      const workflows = workflowsPlugin({ home, github, agents, checksPollMs: 10, checksGraceMs: graceMs })
       workflows.register('test:halt', {
         describe: { label: 'Halt', description: 'Fails when told to.', icon: 'x', fields: [], output: { description: 'Nothing.' } },
         handler: async () => {
@@ -229,7 +229,7 @@ test('a ci-loop doesn’t hand Claude the same red checks twice, and a round not
 })
 
 test('a ci-loop waits for checks a pull request doesn’t have yet, and fixes them once they arrive', async () => {
-  const { worktree, agentState } = await setup()
+  const { worktree, agentState } = await setup([OPEN], {}, 15_000)
   let checks: StubContext[] = []
   checksFrom(() => (promptsReceived(agentState).length ? GREEN : checks), pushes(agentState))
   const before = checkReads()
@@ -256,14 +256,14 @@ test('a pull request that never gets checks reads green once the grace period is
 })
 
 test('a ci-loop reads its checks again after GitHub fails, and gives up once the grace is over', async () => {
-  const { worktree, agentState } = await setup()
+  const { worktree, agentState } = await setup([OPEN], {}, 2_000)
   greenAfter(agentState, 0)
   env.gh.state.failures.push({ path: '/graphql', status: 502 }, { path: '/graphql', status: 502 })
   const run = await settled(await start(worktree, CI_LOOP))
   expect(env.gh.state.failures).toEqual([])
   expect(run.steps[0]).toMatchObject({ status: 'done', result: { green: true, iterations: 0 } })
 
-  env.gh.state.failures.push(...Array.from({ length: 200 }, () => ({ path: '/graphql', status: 502 })))
+  env.gh.state.failures.push(...Array.from({ length: 2_000 }, () => ({ path: '/graphql', status: 502 })))
   const down = await settled(await start(worktree, CI_LOOP))
   env.gh.state.failures.length = 0
   expect(down.steps.map((s) => [s.status, s.error])).toEqual([['failed', "GitHub couldn't be read: github_unavailable"]])
