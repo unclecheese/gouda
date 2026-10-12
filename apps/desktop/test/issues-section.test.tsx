@@ -206,7 +206,7 @@ const seed = (identifier: string, title: string): SourceSeed => ({
 test("a row's Start a worktree opens the dialog for that issue", async () => {
   mount({
     [ITEMS]: list([issue('ENG-4', { title: 'Fix login' }), issue('ENG-9', { title: 'Tidy footer' })]),
-    '/v1/sources/linear/items/ENG-9/seed?connection=c1': seed('ENG-9', 'Tidy footer'),
+    '/v1/projects/p1/sources/linear/items/ENG-9/seed?connection=c1': seed('ENG-9', 'Tidy footer'),
     '/v1/projects/p1/worktree-choices': CHOICES,
   })
   const rows = await screen.findAllByRole('listitem')
@@ -228,7 +228,7 @@ test('starting a worktree from an issue jumps to it, and once it is created star
     '/v1/projects/p1/sources': MAPPED,
     [MINE]: list([]),
     [ITEMS]: list([issue('ENG-9', { title: 'Tidy footer' })]),
-    '/v1/sources/linear/items/ENG-9/seed?connection=c1': seed('ENG-9', 'Tidy footer'),
+    '/v1/projects/p1/sources/linear/items/ENG-9/seed?connection=c1': seed('ENG-9', 'Tidy footer'),
     '/v1/projects/p1/worktree-choices': CHOICES,
     'POST /v1/projects/p1/sources/linear/items/ENG-9/worktree?connection=c1': made,
     'POST /v1/worktrees/w-new/sessions': session,

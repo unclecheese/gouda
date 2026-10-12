@@ -1,5 +1,5 @@
 import type { ChecksSettled, ChecksWatch, PrLinked } from '@gouda/plugin-github/contract.ts'
-import { followsCheckout, type Project, type Worktree, type WorktreeCreated } from '@gouda/protocol/domain.ts'
+import type { Project, Worktree, WorktreeCreated, WorktreeOrigin } from '@gouda/protocol/domain.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
 import type { JsonValue, LoadedWorkflow, WorkflowListing, WorkflowScheduleState, WorkflowTrigger, WorkflowTriggerOn, WorkflowTriggers, WorkflowTriggersChanged } from '../../contract.ts'
@@ -13,6 +13,9 @@ import { triggerKey, type ScheduleKey, type TriggerStore } from './store.ts'
 /** Something that happened in a worktree that a trigger may start a run for. `subject` is what it fires for at most once. */
 export type TriggerEvent = { on: WorkflowTriggerOn; worktreeId: string; subject: string; cause: string; event: JsonValue }
 
+/** Whether a person made the worktree, rather than a workflow or a schedule. */
+const personMade = (origin: WorktreeOrigin | null | undefined) => origin?.kind !== 'workflow' && origin?.kind !== 'schedule'
+
 /** The bus events triggers listen for. Each reads its payload, with the worktree it names, as the trigger event it is, or null when it isn't one. */
 const SOURCES: Record<string, (payload: never, worktree: Worktree) => TriggerEvent | null> = {
   // A pull request a branch switch or a checkout brings was opened before, not just now.
@@ -23,7 +26,7 @@ const SOURCES: Record<string, (payload: never, worktree: Worktree) => TriggerEve
     state === 'red' ? { on: 'checks-failed', worktreeId, subject: headSha, cause: `checks failed on #${pr.number}`, event: { pr, failing } } : null,
   // A worktree a workflow or a schedule made is left alone, so fan-out can't set off more workflows.
   'worktrees:created': ({ worktreeId, origin, base }: WorktreeCreated, { name, branch }: Worktree) =>
-    followsCheckout({ origin: origin ?? undefined })
+    personMade(origin)
       ? { on: 'worktree-created', worktreeId, subject: worktreeId, cause: `${name} created`, event: { worktree: { name, branch, base } } }
       : null,
 }

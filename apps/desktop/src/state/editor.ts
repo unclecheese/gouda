@@ -70,7 +70,7 @@ export function editorConflicts(app: App, worktreeId: string): Accessor<EditorCo
     app.api.get<Conflicts>(`/v1/worktrees/${worktreeId}/changes/conflicts`).then(
       ({ sides, files }) => {
         if (ask !== asked) return
-        setConflicts({ sides: { ours: sides.ours.label, theirs: sides.theirs.label }, paths: files.filter((file) => !file.binary).map((file) => file.path) })
+        setConflicts({ sides: { ours: sides.ours.label, theirs: sides.theirs.label }, paths: files.filter((file) => !file.binary && !file.link).map((file) => file.path) })
       },
       () => {},
     )

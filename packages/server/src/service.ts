@@ -116,13 +116,20 @@ export function createService(options: ServiceOptions) {
     projects.reorder((await c.req.json()).ids)
     return c.body(null, 204)
   })
-  app.patch('/v1/projects/:id', async (c) => c.json(await projects.update(c.req.param('id'), await c.req.json())))
   // Remote config is shared by every worktree of the project, so each one's status is read again.
   const remotesChanged = (projectId: string) => {
     events.publish('git:remotes', { projectId } satisfies RemotesChanged)
     for (const worktree of worktrees.list(projectId).filter(isLive)) void gitStatus.refresh(worktree, { force: true })
   }
+  // A new base remote reorders the branch picker and moves what rebases and merges take in.
+  app.patch('/v1/projects/:id', async (c) => {
+    const before = projects.get(c.req.param('id')).baseRemote
+    const project = await projects.update(c.req.param('id'), await c.req.json())
+    if (project.baseRemote !== before) remotesChanged(project.id)
+    return c.json(project)
+  })
   app.get('/v1/projects/:id/remotes', async (c) => c.json(await projects.remotes(c.req.param('id'))))
+  app.post('/v1/projects/:id/remotes/refresh', async (c) => c.json(await projects.refreshRemotes(c.req.param('id'))))
   app.post('/v1/projects/:id/remotes', async (c) => {
     const remotes = await projects.addRemote(c.req.param('id'), await c.req.json())
     remotesChanged(c.req.param('id'))

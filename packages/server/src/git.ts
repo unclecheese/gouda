@@ -19,7 +19,7 @@ export class GitError extends Error {
 export const NO_EXT_TRANSPORT = ['-c', 'protocol.ext.allow=never']
 
 /** A remote as git config has it, with credentials masked in its URLs. */
-export type GitRemote = { name: string; fetchUrl: string; pushUrl: string; githubRepo: string | null }
+export type GitRemote = { name: string; fetchUrl: string; githubRepo: string | null }
 
 export type PushFailure = 'rejected' | 'lease_stale' | 'no_remote' | 'auth'
 
@@ -81,26 +81,36 @@ export class Git {
     return this.tryRun(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD'])
   }
 
-  /** What `remote`'s HEAD points at, else main, master or develop, whichever exists locally. */
-  async defaultBranch(cwd: string, remote = 'origin'): Promise<string> {
+  /**
+   * What `remote`'s HEAD points at as last fetched, else, when `ask` is set, as the remote answers now, else main, master
+   * or develop, whichever `remote` has, then whichever exists locally.
+   */
+  async defaultBranch(cwd: string, remote: string, options: { ask?: boolean } = {}): Promise<string> {
     const remoteHead = await this.tryRun(cwd, ['symbolic-ref', '--quiet', '--short', `refs/remotes/${remote}/HEAD`])
     if (remoteHead?.startsWith(`${remote}/`)) return remoteHead.slice(remote.length + 1)
-    for (const candidate of ['main', 'master', 'develop']) {
-      if (await this.tryRun(cwd, ['rev-parse', '--verify', '--quiet', `refs/heads/${candidate}`])) return candidate
+    const answered = options.ask ? await this.#remoteHead(cwd, remote) : null
+    if (answered) return answered
+    for (const ref of [`refs/remotes/${remote}/`, 'refs/heads/']) {
+      for (const candidate of ['main', 'master', 'develop']) {
+        if (await this.tryRun(cwd, ['rev-parse', '--verify', '--quiet', `${ref}${candidate}`])) return candidate
+      }
     }
     return (await this.currentBranch(cwd)) ?? 'main'
   }
 
+  /** The branch `remote` says its HEAD points at, or null when it can't be reached or doesn't say. */
+  async #remoteHead(cwd: string, remote: string): Promise<string | null> {
+    const result = await exec('git', [...NO_EXT_TRANSPORT, 'ls-remote', '--symref', remote, 'HEAD'], { cwd, env: this.#env, timeoutMs: 15_000 })
+    if (result.code !== 0) return null
+    return result.stdout.match(/^ref: refs\/heads\/(\S+)\tHEAD$/m)?.[1] ?? null
+  }
+
   /** The ref a branch's own commits are counted against: `remote`'s copy of `base` when there is one, the local branch otherwise. */
-  async baseRef(cwd: string, base: string, remote = 'origin'): Promise<string | null> {
+  async baseRef(cwd: string, base: string, remote: string): Promise<string | null> {
     for (const ref of [`refs/remotes/${remote}/${base}`, `refs/heads/${base}`]) {
       if (await this.tryRun(cwd, ['rev-parse', '--verify', '--quiet', ref])) return ref
     }
     return null
-  }
-
-  remoteUrl(cwd: string, remote = 'origin'): Promise<string | null> {
-    return this.tryRun(cwd, ['remote', 'get-url', remote])
   }
 
   /** The repo's remotes, in config order. A remote's GitHub repo is read from its URL as written, else as `insteadOf` rewrites it. */
@@ -108,9 +118,14 @@ export class Git {
     const config = await this.#remoteConfig(cwd)
     return Promise.all([...config].filter(([, keys]) => keys.url).map(async ([name, keys]) => {
       const url = keys.url!
-      const githubRepo = githubRepoFromRemote(url) ?? githubRepoFromRemote((await this.remoteUrl(cwd, name)) ?? '')
-      return { name, fetchUrl: maskCredentials(url), pushUrl: maskCredentials(keys.pushurl ?? url), githubRepo }
+      const githubRepo = githubRepoFromRemote(url) ?? githubRepoFromRemote((await this.tryRun(cwd, ['remote', 'get-url', name])) ?? '')
+      return { name, fetchUrl: maskCredentials(url), githubRepo }
     }))
+  }
+
+  /** The repo's remote called `name`, or null when it has none by that name. */
+  async remote(cwd: string, name: string): Promise<GitRemote | null> {
+    return (await this.remotes(cwd)).find((remote) => remote.name === name) ?? null
   }
 
   /** The remote `gh repo set-default` marked as the base, else origin. */
@@ -147,6 +162,11 @@ export class Git {
       || 'origin'
   }
 
+  /** Makes `branch` push to `remote` from now on, whatever it tracks. */
+  async setPushRemote(cwd: string, branch: string, remote: string): Promise<void> {
+    await this.run(cwd, ['config', `branch.${branch}.pushRemote`, remote])
+  }
+
   async branchExists(cwd: string, branch: string): Promise<boolean> {
     return (await this.tryRun(cwd, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])) != null
   }
@@ -176,7 +196,7 @@ export class Git {
   }
 
   /** Brings `remote`'s copy of `branch` up to date, as its remote-tracking branch. */
-  async fetchBranch(cwd: string, branch: string, remote = 'origin'): Promise<void> {
+  async fetchBranch(cwd: string, branch: string, remote: string): Promise<void> {
     await this.run(cwd, [...NO_EXT_TRANSPORT, 'fetch', '--no-tags', '--quiet', remote, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`], { timeoutMs: 120_000 })
   }
 
@@ -184,7 +204,7 @@ export class Git {
    * Fetches pull request `number`'s head as GitHub keeps it on `remote`, into a ref of Gouda's own, which it returns.
    * FETCH_HEAD is left alone, since every worktree shares it.
    */
-  async fetchPull(cwd: string, number: number, remote = 'origin'): Promise<string> {
+  async fetchPull(cwd: string, number: number, remote: string): Promise<string> {
     const ref = `refs/gouda/pull/${number}`
     await this.run(cwd, [...NO_EXT_TRANSPORT, 'fetch', '--no-tags', '--no-write-fetch-head', '--quiet', remote, `+refs/pull/${number}/head:${ref}`], { timeoutMs: 120_000 })
     return ref
@@ -198,20 +218,22 @@ export class Git {
    * Pushes the current branch to the branch of the same name on its push remote, with the user's own credentials,
    * and makes that its upstream. Whatever the branch tracked before, such as the base it was cut from, is left alone.
    * `force` replaces the remote's copy only while it's still what the last fetch saw of it. `remote` pushes there
-   * instead, and keeps it as the branch's push remote from then on; it has to be one of the repo's remotes.
+   * instead, and once that push succeeds keeps it as the branch's push remote; it has to be one of the repo's remotes.
    */
   async push(cwd: string, options: { force?: boolean; remote?: string } = {}): Promise<void> {
     const branch = await this.currentBranch(cwd)
     if (!branch) throw new GitError(['push'], 'HEAD is detached, so there is no branch to push.')
     const current = await this.pushRemote(cwd, branch)
     const remote = options.remote ?? current
-    if (!(await this.remoteUrl(cwd, remote))) throw new PushError('no_remote', remote)
-    if (remote !== current) await this.run(cwd, ['config', `branch.${branch}.pushRemote`, remote])
+    if (!(await this.remote(cwd, remote))) throw new PushError('no_remote', remote)
     const seen = options.force ? ((await this.tryRun(cwd, ['rev-parse', '--verify', '--quiet', `refs/remotes/${remote}/${branch}`])) ?? '') : null
     const lease = seen == null ? [] : [`--force-with-lease=refs/heads/${branch}:${seen}`]
     const args = [...NO_EXT_TRANSPORT, 'push', '--set-upstream', ...lease, remote, `HEAD:refs/heads/${branch}`]
     const result = await exec('git', args, { cwd, env: this.#env, timeoutMs: 120_000 })
-    if (result.code === 0) return
+    if (result.code === 0) {
+      if (remote !== current) await this.setPushRemote(cwd, branch, remote)
+      return
+    }
     const reason = pushFailure(result.stderr)
     if (!reason) throw new GitError(args, result.stderr)
     throw new PushError(reason, remote, result.stderr, reason === 'rejected' && (await this.#rewritten(cwd, branch, remote)))

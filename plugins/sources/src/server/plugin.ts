@@ -1,32 +1,18 @@
 import { randomUUID } from 'node:crypto'
 import type { Context } from 'hono'
-import { branchFromName } from '@gouda/core/command/branch-name.ts'
-import { isSafeBranchName } from '@gouda/core/command/ref-safety.ts'
 import type { ContextSection } from '@gouda/plugin-agents/server/context.ts'
 import type { AgentTool } from '@gouda/plugin-agents/server/tools.ts'
-import { badRequest, conflict, HttpError, notFound } from '@gouda/server/http.ts'
+import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
-import type {
-  CachedSourceDetail,
-  ConnectionStatus,
-  ProjectSource,
-  ProjectSourcesChanged,
-  SourceDetail,
-  SourceFailure,
-  SourceItem,
-  SourceItemList,
-  SourceItemsChanged,
-  SourceLinksChanged,
-  SourceProviderInfo,
-  SourceSeed,
-} from '../contract.ts'
+import type { ProjectSource, ProjectSourcesChanged, SourceProviderInfo } from '../contract.ts'
 import { ConnectionStore } from './connections.ts'
-import { issuesSection, type LinkedItem } from './context.ts'
+import { issuesSection } from './context.ts'
 import { openSourcesDatabase } from './db.ts'
 import { ItemCache } from './items.ts'
 import { LinkStore } from './links.ts'
 import { ProjectSourceStore } from './project-sources.ts'
-import { needsAuth, type OpenConnection, type SourceConnector, type SourceProvider } from './provider.ts'
+import type { SourceConnector, SourceProvider } from './provider.ts'
+import { sourcesService } from './service.ts'
 import { sourceTools, type SourceAccess } from './tools.ts'
 
 const REFRESH_MS = 10 * 60_000
@@ -77,14 +63,15 @@ const sourcesOf = (given: unknown, connections: ConnectionStore): ProjectSource[
 
 const textOf = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() ? value.trim() : undefined)
 
-const failureOf = (error: unknown): HttpError =>
-  error instanceof HttpError ? error : new HttpError(502, 'source_unavailable', error instanceof Error ? error.message : String(error))
+/** The provider's optional `name` call, bound to it, refusing with `code` and `message` when it has none. */
+function capability<K extends 'mine' | 'lookup' | 'part' | 'comment'>(provider: SourceProvider, name: K, code: string, message: string): NonNullable<SourceProvider[K]> {
+  const call = provider[name] as ((...args: never[]) => unknown) | undefined
+  if (!call) throw badRequest(code, message)
+  return call.bind(provider) as NonNullable<SourceProvider[K]>
+}
 
 /** The fields that validate a stored key again: its value in the provider's secret field. */
-const refill = (provider: SourceConnector, secret: string): Record<string, string> => {
-  const field = provider.fields.find((f) => f.secret) ?? provider.fields[0]!
-  return { [field.id]: secret }
-}
+const refill = (provider: SourceConnector, secret: string): Record<string, string> => ({ [provider.fields[0].id]: secret })
 
 export function sourcesPlugin(options: SourcesPluginOptions): SourcesPlugin {
   const { providers } = options
@@ -106,7 +93,7 @@ export function sourcesPlugin(options: SourcesPluginOptions): SourcesPlugin {
     agentTools: sourceTools({
       providers,
       linked: (worktreeId) => started?.linked(worktreeId) ?? [],
-      mapped: (worktreeId, provider) => started?.mapped(worktreeId, provider) ?? [],
+      mapped: (worktreeId, provider) => started?.mapped(worktreeId, provider) ?? new Map(),
       detail: (...args) => live().detail(...args),
       comment: (...args) => live().comment(...args),
     }),
@@ -116,47 +103,8 @@ export function sourcesPlugin(options: SourcesPluginOptions): SourcesPlugin {
       const mapping = new ProjectSourceStore(db)
       const cache = new ItemCache(db)
       const links = new LinkStore(db)
-      const announce = () => ctx.events.publish('sources:connections', connections.list())
-      const announceLinks = (worktreeId: string) => ctx.events.publish('sources:links', { worktreeId, links: links.list(worktreeId) } satisfies SourceLinksChanged)
-      const mark = (id: string, status: ConnectionStatus) => {
-        if (connections.get(id).status === status) return
-        connections.setStatus(id, status)
-        announce()
-      }
-
-      /** Makes a call with the connection's key, marking the connection when the source turns the key down. */
-      const use = async <T>(id: string, call: (conn: OpenConnection) => Promise<T>): Promise<T> => {
-        const secret = await connections.secret(id)
-        try {
-          if (secret === null) throw needsAuth("Gouda can't read this key any more. Replace it.")
-          return await call({ id, secret })
-        } catch (error) {
-          if (error instanceof HttpError && error.code === 'needs_auth') mark(id, 'needs-auth')
-          throw error
-        }
-      }
-
-      /**
-       * Items read from several connections, ordered together. One that fails is reported beside the others' items;
-       * when all fail, the failure is the answer, so it never looks like an empty list.
-       */
-      const gather = async (provider: SourceProvider, reads: Array<[string, (conn: OpenConnection) => Promise<SourceItem[]>]>): Promise<SourceItemList> => {
-        const settled = await Promise.allSettled(reads.map(([id, read]) => use(id, read)))
-        const items: SourceItem[] = []
-        const failed: Array<{ connectionId: string; error: HttpError }> = []
-        settled.forEach((result, i) => {
-          if (result.status === 'fulfilled') items.push(...result.value)
-          else failed.push({ connectionId: reads[i]![0], error: failureOf(result.reason) })
-        })
-        if (reads.length && failed.length === reads.length) throw (failed.find((f) => f.error.code === 'needs_auth') ?? failed[0]!).error
-        cache.keepSummaries(items, now())
-        const failures = failed.map(({ connectionId, error }): SourceFailure => ({ connectionId, error: error.code, message: error.message }))
-        return { items: items.sort(provider.compare), failures }
-      }
-
-      /** Every mapped connection's items. */
-      const listItems = (projectId: string, provider: SourceProvider, read: (conn: OpenConnection, scopes: string[]) => Promise<SourceItem[]>) =>
-        gather(provider, [...mapping.scopesFor(projectId, provider.id)].map(([id, scopes]) => [id, (conn) => read(conn, scopes)]))
+      const service = sourcesService({ ctx, providers, connections, mapping, cache, links, now })
+      const { announce, announceLinks, use, gather, listItems, readDetail, seedOf, mappedFor, inProject } = service
 
       /** The connection a request names in `?connection=`, which must be one of `provider`'s. */
       const connectionFor = (c: Context, provider: SourceProvider): string => {
@@ -166,89 +114,23 @@ export function sourcesPlugin(options: SourcesPluginOptions): SourcesPlugin {
         return id
       }
 
-      /**
-       * The item from the cache while it's younger than the provider's TTL, else read again. When reading
-       * again fails, the cached copy is the answer, marked with why.
-       */
-      const readDetail = async (provider: SourceProvider, connectionId: string, identifier: string, refresh: boolean): Promise<CachedSourceDetail> => {
-        const cached = cache.detail({ provider: provider.id, connectionId, identifier })
-        if (cached && !refresh && now() - cached.fetchedAt < provider.detailTtlMs) return { ...cached.item, fetchedAt: cached.fetchedAt, stale: null }
-        try {
-          const item = await use(connectionId, (conn) => provider.detail(conn, identifier))
-          if (!item) throw notFound('Item')
-          const fetchedAt = now()
-          cache.keepDetail(item, fetchedAt)
-          return { ...item, fetchedAt, stale: null }
-        } catch (error) {
-          if (!cached) throw error
-          const failure = failureOf(error)
-          return { ...cached.item, fetchedAt: cached.fetchedAt, stale: { error: failure.code, message: failure.message } }
-        }
-      }
+      /** The item a request names by its path and `?connection=`. */
+      const itemKey = (c: Context, provider: SourceProvider) => ({ provider: provider.id, connectionId: connectionFor(c, provider), identifier: c.req.param('identifier') ?? '' })
 
-      /** The provider's seed for `item`, with a branch Gouda would refuse derived from the name instead. */
-      const seedOf = (provider: SourceProvider, item: SourceDetail): SourceSeed => {
-        const seed = provider.seed(item)
-        return isSafeBranchName(seed.branch) ? seed : { ...seed, branch: branchFromName(seed.name) }
-      }
-
-      /** Refuses a connection the project doesn't map, so a project never reaches items it doesn't show. */
-      const mappedFor = (projectId: string, provider: SourceProvider, connectionId: string): void => {
-        if (!mapping.scopesFor(projectId, provider.id).has(connectionId)) throw notFound('Item')
-      }
-
-      /** Posts a comment on the item, read first so the source's own id for it is at hand. */
-      const comment = async (provider: SourceProvider, connectionId: string, identifier: string, request: { body: string; parentId?: string; idempotencyKey: string }) => {
-        const item = await readDetail(provider, connectionId, identifier, false)
-        await use(connectionId, (conn) => provider.comment!(conn, item, request))
-      }
-
-      const linked = (worktreeId: string): LinkedItem[] =>
-        links.list(worktreeId).flatMap((link) => {
-          const provider = providers.find((p) => p.id === link.provider)
-          return provider ? [{ link, provider, item: cache.detail(link)?.item ?? null }] : []
-        })
-
-      /**
-       * Reads every item a live worktree links again, so Claude's context stays current, and publishes
-       * those that answered. A connection that needs a new key is left alone.
-       */
-      const refreshLinked = async () => {
-        const active = new Set(ctx.worktrees.list().filter((w) => w.archivedAt == null).map((w) => w.id))
-        const connected = new Set(connections.list().filter((c) => c.status === 'connected').map((c) => c.id))
-        const keys = new Map(links.all()
-          .filter((link) => active.has(link.worktreeId) && connected.has(link.connectionId))
-          .map((link) => [JSON.stringify([link.provider, link.connectionId, link.identifier]), link]))
-        const items: SourceItem[] = []
-        for (const link of keys.values()) {
-          const provider = providers.find((p) => p.id === link.provider)
-          if (!provider) continue
-          try {
-            const { detail: _detail, fetchedAt: _fetchedAt, stale, ...item } = await readDetail(provider, link.connectionId, link.identifier, true)
-            if (!stale) items.push(item)
-          } catch {
-            // Gouda's copy stays as it was until the next round.
-          }
-        }
-        if (items.length) ctx.events.publish('sources:items', { items } satisfies SourceItemsChanged)
-      }
       let refreshing: Promise<void> | null = null
       const refreshMs = options.refreshMs ?? REFRESH_MS
       const timer = refreshMs > 0
         ? setInterval(() => {
-          refreshing ??= refreshLinked().finally(() => (refreshing = null))
+          refreshing ??= service.refreshLinked().finally(() => (refreshing = null))
         }, refreshMs)
         : null
 
       started = {
         providers,
-        linked,
-        mapped: (worktreeId, provider) => [...mapping.scopesFor(ctx.worktrees.get(worktreeId).projectId, provider.id).keys()],
+        linked: service.linked,
+        mapped: (worktreeId, provider) => mapping.scopesFor(ctx.worktrees.get(worktreeId).projectId, provider.id),
         detail: readDetail,
-        comment: async (provider, connectionId, identifier, request) => {
-          await comment(provider, connectionId, identifier, request)
-          await readDetail(provider, connectionId, identifier, true)
-        },
+        comment: async (key, request) => void (await service.comment(key, request)),
       }
 
       ctx.onDelete((worktree) => links.forgetWorktree(worktree.id))
@@ -318,17 +200,14 @@ export function sourcesPlugin(options: SourcesPluginOptions): SourcesPlugin {
       app.get('/v1/projects/:id/sources/:provider/mine', async (c) => {
         const projectId = ctx.projects.get(c.req.param('id')).id
         const provider = providerOf(c.req.param('provider'))
-        const mine = provider.mine?.bind(provider)
-        if (!mine) throw badRequest('no_mine', `${provider.label} doesn't assign items to people.`)
-        return c.json(await listItems(projectId, provider, mine))
+        return c.json(await listItems(projectId, provider, capability(provider, 'mine', 'no_mine', `${provider.label} doesn't assign items to people.`)))
       })
       /** The items with these identifiers in every connection of the provider's, such as the issues a pull request names. */
       app.post('/v1/sources/:provider/lookup', async (c) => {
         const provider = providerOf(c.req.param('provider'))
         const { identifiers } = await bodyOf(c)
         if (!Array.isArray(identifiers) || identifiers.some((i) => typeof i !== 'string')) throw badRequest('invalid_identifiers', 'Send the identifiers as a list.')
-        const lookup = provider.lookup?.bind(provider)
-        if (!lookup) throw badRequest('no_lookup', `Gouda can't look up ${provider.label} items.`)
+        const lookup = capability(provider, 'lookup', 'no_lookup', `Gouda can't look up ${provider.label} items.`)
         const wanted = [...new Set(identifiers.map((i: string) => i.trim()).filter(Boolean))].slice(0, LOOKUP_LIMIT)
         const ids = wanted.length ? connections.list().filter((conn) => conn.provider === provider.id).map((conn) => conn.id) : []
         return c.json(await gather(provider, ids.map((id) => [id, (conn) => lookup(conn, wanted)])))
@@ -336,32 +215,34 @@ export function sourcesPlugin(options: SourcesPluginOptions): SourcesPlugin {
       app.get('/v1/sources/:provider/items/:identifier', async (c) => {
         const provider = providerOf(c.req.param('provider'))
         const refresh = c.req.query('refresh') === '1'
-        return c.json(await readDetail(provider, connectionFor(c, provider), c.req.param('identifier'), refresh))
+        return c.json(await readDetail(itemKey(c, provider), refresh))
       })
       app.post('/v1/sources/:provider/items/:identifier/comments', async (c) => {
         const provider = providerOf(c.req.param('provider'))
-        const connectionId = connectionFor(c, provider)
-        const identifier = c.req.param('identifier')
+        const key = itemKey(c, provider)
         const { body, parentId } = await bodyOf(c)
-        if (!provider.comment) throw badRequest('comments_unsupported', `Gouda can't comment on ${provider.label} items.`)
+        capability(provider, 'comment', 'comments_unsupported', `Gouda can't comment on ${provider.label} items.`)
         if (typeof body !== 'string' || !body.trim()) throw badRequest('missing_body', 'Write a comment first.')
         if (parentId !== undefined && typeof parentId !== 'string') throw badRequest('invalid_parent', 'Reply to a comment by its id.')
-        await comment(provider, connectionId, identifier, { body: body.trim(), parentId, idempotencyKey: randomUUID() })
-        return c.json(await readDetail(provider, connectionId, identifier, true), 201)
+        return c.json(await service.comment(key, { body: body.trim(), parentId, idempotencyKey: randomUUID() }), 201)
       })
       app.get('/v1/sources/:provider/items/:identifier/parts/:part', async (c) => {
         const provider = providerOf(c.req.param('provider'))
-        const connectionId = connectionFor(c, provider)
-        const part = provider.part?.bind(provider)
-        if (!part) throw badRequest('no_parts', `Gouda can't read parts of ${provider.label} items.`)
-        const item = await readDetail(provider, connectionId, c.req.param('identifier'), false)
-        const found = await use(connectionId, (conn) => part(conn, item, c.req.param('part')))
+        const key = itemKey(c, provider)
+        const part = capability(provider, 'part', 'no_parts', `Gouda can't read parts of ${provider.label} items.`)
+        const item = await readDetail(key, false)
+        const found = await use(key.connectionId, (conn) => part(conn, item, c.req.param('part')))
         if (found == null) throw notFound('That part')
         return c.json(found)
       })
-      app.get('/v1/sources/:provider/items/:identifier/seed', async (c) => {
+      app.get('/v1/projects/:id/sources/:provider/items/:identifier/seed', async (c) => {
+        const project = ctx.projects.get(c.req.param('id'))
         const provider = providerOf(c.req.param('provider'))
-        return c.json(seedOf(provider, await readDetail(provider, connectionFor(c, provider), c.req.param('identifier'), false)))
+        const key = itemKey(c, provider)
+        mappedFor(project.id, provider, key.connectionId)
+        const item = await readDetail(key, false)
+        inProject(project.id, provider, item)
+        return c.json(seedOf(provider, item))
       })
       /**
        * Starts a worktree for an item, as checking out a pull request does: named and branched for it,
@@ -370,13 +251,14 @@ export function sourcesPlugin(options: SourcesPluginOptions): SourcesPlugin {
       app.post('/v1/projects/:id/sources/:provider/items/:identifier/worktree', async (c) => {
         const project = ctx.projects.get(c.req.param('id'))
         const provider = providerOf(c.req.param('provider'))
-        const connectionId = connectionFor(c, provider)
-        const identifier = c.req.param('identifier')
-        mappedFor(project.id, provider, connectionId)
-        const holders = new Set(links.holders({ provider: provider.id, connectionId, identifier }))
+        const key = itemKey(c, provider)
+        const { identifier } = key
+        mappedFor(project.id, provider, key.connectionId)
+        const holders = new Set(links.holders(key))
         const held = ctx.worktrees.list().find((w) => w.archivedAt == null && holders.has(w.id))
         if (held) throw conflict('item_has_worktree', `${identifier} is already being worked on in ${held.name}.`, { worktreeId: held.id })
-        const item = await readDetail(provider, connectionId, identifier, false)
+        const item = await readDetail(key, false)
+        inProject(project.id, provider, item)
         const seed = seedOf(provider, item)
         const body = await bodyOf(c)
         const worktree = await ctx.worktreeOps.create(
@@ -398,7 +280,9 @@ export function sourcesPlugin(options: SourcesPluginOptions): SourcesPlugin {
         if (!connectionId || connections.get(connectionId).provider !== provider.id) throw notFound('Connection')
         if (!identifier) throw badRequest('missing_identifier', 'Say which item to link.')
         mappedFor(worktree.projectId, provider, connectionId)
-        links.link(worktree.id, await readDetail(provider, connectionId, identifier, false), now())
+        const item = await readDetail({ provider: provider.id, connectionId, identifier }, false)
+        inProject(worktree.projectId, provider, item)
+        links.link(worktree.id, item, now())
         announceLinks(worktree.id)
         return c.json(links.list(worktree.id), 201)
       })

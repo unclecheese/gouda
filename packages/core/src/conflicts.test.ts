@@ -31,8 +31,16 @@ test('a cherry-pick and a revert name the commit they bring in', () => {
   })
 })
 
-test('with no operation the sides are the changes and the stash', () => {
-  expect(conflictSides({ operation: null, branch: 'main', head })).toEqual({ ours: { label: 'Your changes' }, theirs: { label: 'Stash' } })
+test('with no operation, as a stash that conflicted leaves it, ours is the branch and theirs the stashed changes', () => {
+  expect(conflictSides({ operation: null, branch: 'main', head })).toEqual({ ours: { label: 'main', sha: head }, theirs: { label: 'Stashed changes' } })
+  expect(conflictSides({ operation: null, branch: null, head }).ours).toEqual({ label: '1111111', sha: head })
+})
+
+test('a rebase past its first commit names ours as what it replays onto plus the commits replayed so far', () => {
+  const facts = { operation: 'rebase' as const, branch: 'feature', head, onto: { sha: onto, name: 'origin/main' }, other: { sha: other, subject: 'feat' } }
+  expect(conflictSides({ ...facts, replayed: 0 }).ours).toEqual({ label: 'origin/main', sha: onto })
+  expect(conflictSides({ ...facts, replayed: 1 }).ours).toEqual({ label: 'origin/main + 1 replayed commit', sha: head })
+  expect(conflictSides({ ...facts, replayed: 3 }).ours).toEqual({ label: 'origin/main + 3 replayed commits', sha: head })
 })
 
 test('a commit no ref names reads as its short SHA, and a detached HEAD as its own', () => {

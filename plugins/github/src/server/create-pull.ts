@@ -64,12 +64,16 @@ export async function createWorktreePull(deps: WorktreePullDeps, worktreeId: str
   const token = await deps.token()
   const status = await ctx.gitStatus.status(worktree.id)
   if (!status.branch) throw conflict('detached_head', 'Check out a branch to open a pull request from it.')
+  const branch = status.branch
+  const from = (await pushRepos(ctx.git, project, [branch])).get(branch)
+  if (!from) {
+    const remote = await ctx.git.pushRemote(worktree.path, branch)
+    throw conflict('push_remote_not_github', `This branch pushes to ${remote}, which isn’t on GitHub, so a pull request can’t be opened from it. Push it to a GitHub remote first.`)
+  }
   if (needsPush(status)) {
     await pushWorktree(ctx, worktree)
     void ctx.gitStatus.refresh(worktree)
   }
-  const branch = status.branch
-  const from = (await pushRepos(ctx.git, project, [branch])).get(branch) ?? repo
   const head = sameRepo(from, repo) ? branch : `${from.split('/')[0]}:${branch}`
   const body = typeof input.body === 'string' ? input.body : ''
   const pr = await client.createPull(token, repo, { head, base, title, body, draft: input.draft === true }).catch(async (error: unknown) => {

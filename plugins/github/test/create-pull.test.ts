@@ -135,6 +135,22 @@ test('a rejected push stops before GitHub is asked', async () => {
   expect(created(gh)).toEqual([])
 })
 
+test('a branch whose push remote isn’t on GitHub is refused before anything is pushed or opened', async () => {
+  const { svc, gh, repo, worktree } = await setup()
+  const mirror = realpathSync(await mkdtemp(join(tmpdir(), 'gouda-mirror-')))
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', mirror])
+  git(repo, 'remote', 'add', 'mirror', mirror)
+  git(repo, 'config', `branch.${worktree.branch}.pushRemote`, 'mirror')
+  await commit(worktree, 'a.txt', 'Add a')
+
+  const res = await svc.post(`/v1/worktrees/${worktree.id}/pull-request`, { title: 'Add widgets', base: 'main' })
+
+  expect(res.status).toBe(409)
+  expect(res.body).toEqual({ error: 'push_remote_not_github', message: 'This branch pushes to mirror, which isn’t on GitHub, so a pull request can’t be opened from it. Push it to a GitHub remote first.' })
+  expect(created(gh)).toEqual([])
+  expect(execFileSync('git', ['-C', mirror, 'branch', '--list'], { encoding: 'utf8' })).toBe('')
+})
+
 test('a pull request needs a title', async () => {
   const { svc, gh, worktree } = await setup()
   const res = await svc.post(`/v1/worktrees/${worktree.id}/pull-request`, { title: '  ' })

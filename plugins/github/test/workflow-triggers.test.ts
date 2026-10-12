@@ -64,6 +64,13 @@ async function setup(text = review(onPrOpened())) {
   writeFileSync(file, text)
   const triggers = `/v1/worktrees/${worktree.id}/workflow-triggers`
   const listed = async () => (await env.svc.get(triggers)).body as WorkflowTriggers
+  /** How many times GitHub was asked about a pull request over `ms`, once reads already under way have landed. */
+  const polls = async (ms = 100) => {
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    const before = graphqlCalls(env.gh).length
+    await new Promise((resolve) => setTimeout(resolve, ms))
+    return graphqlCalls(env.gh).length - before
+  }
   return {
     worktree,
     file,
@@ -86,13 +93,11 @@ async function setup(text = review(onPrOpened())) {
     /** Sets pull `number`'s checks on head commit `sha`. */
     checks: (number: number, sha: string, checks: StubContext[]) =>
       env.gh.state.details.set(`acme/widgets#${number}`, stubDetail(number, { title: `Pull ${number}`, headRefName: worktree.branch, headRefOid: sha, checks })),
-    /** How many times GitHub was asked about a pull request over `ms`, once reads already under way have landed. */
-    polls: async (ms = 100) => {
-      await new Promise((resolve) => setTimeout(resolve, 60))
-      const before = graphqlCalls(env.gh).length
-      await new Promise((resolve) => setTimeout(resolve, ms))
-      return graphqlCalls(env.gh).length - before
-    },
+    polls,
+    /** Waits until GitHub is being asked about the pull request, however slowly the service runs. */
+    watching: () => waitFor(async () => (await polls()) > 0),
+    /** Waits until GitHub has stopped being asked about the pull request. */
+    stopped: () => waitFor(async () => (await polls()) === 0),
     runs: async () => (await env.svc.get(`/v1/worktrees/${worktree.id}/workflow-runs`)).body as WorkflowRun[],
   }
 }
@@ -274,13 +279,13 @@ test('a switched-on checks-failed trigger starts its run with the pull request a
   await env.svc.post(`/v1/workflow-runs/${run!.id}/gate`, { stepId: 'look', approved: true })
   await waitFor(async () => (await t.runs())[0]!.status === 'done')
   t.checks(7, 'sha7', [checkRun('test', 'SUCCESS')])
-  await t.polls()
+  await t.watching()
   t.checks(7, 'sha7', [checkRun('test', 'FAILURE')])
-  await t.polls()
+  await t.watching()
   expect(await t.runs()).toHaveLength(1)
 
   t.checks(7, 'sha7b', [checkRun('test', null, 'IN_PROGRESS')])
-  await t.polls()
+  await t.watching()
   expect(await t.runs()).toHaveLength(1)
   t.checks(7, 'sha7b', [checkRun('test', 'FAILURE')])
   const runs = await waitFor(async () => {
@@ -295,7 +300,7 @@ test('green checks start nothing', async () => {
   t.checks(7, 'sha7', [checkRun('test', 'SUCCESS')])
   await t.open(7)
   await t.switchOn()
-  expect(await t.polls()).toBeGreaterThan(0)
+  await t.watching()
   expect(await t.runs()).toEqual([])
 })
 
@@ -307,24 +312,24 @@ test('checks are watched only on a linked worktree whose catalogue has a switche
   expect(await t.polls()).toBe(0)
 
   await t.switchOn(0)
-  expect(await t.polls()).toBeGreaterThan(0)
+  await t.watching()
   await t.pause(true)
-  expect(await t.polls()).toBe(0)
+  await t.stopped()
   await t.pause(false)
-  expect(await t.polls()).toBeGreaterThan(0)
+  await t.watching()
 
   await t.close()
-  expect(await t.polls()).toBe(0)
+  await t.stopped()
   await t.open(7)
-  expect(await t.polls()).toBeGreaterThan(0)
+  await t.watching()
 
   unlinkSync(t.file)
-  await waitFor(async () => (await t.polls()) === 0)
+  await t.stopped()
   writeFileSync(t.file, review(onChecksFailed))
-  await waitFor(async () => (await t.polls()) > 0)
+  await t.watching()
 
   await t.switchOn(0, false)
-  expect(await t.polls()).toBe(0)
+  await t.stopped()
 })
 
 test('a personal workflow’s checks-failed trigger is watched, and stops being watched once its file drops it, with nothing else said', async () => {
@@ -336,9 +341,9 @@ test('a personal workflow’s checks-failed trigger is watched, and stops being 
   await t.open(7)
   const watch = (await t.triggers()).triggers.find((trigger) => trigger.workflowId === 'user:watch')!
   await env.svc.post(`/v1/worktrees/${t.worktree.id}/workflow-triggers`, { workflowId: 'user:watch', triggerId: watch.triggerId, enabled: true })
-  expect(await t.polls()).toBeGreaterThan(0)
+  await t.watching()
 
   writeFileSync(personal, review('').replace('name = "Review"', 'name = "Watch"'))
 
-  await waitFor(async () => (await t.polls()) === 0)
+  await t.stopped()
 })

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { agentTool, ToolError, type AgentTool } from '@gouda/plugin-agents/server/tools.ts'
 import { HttpError } from '@gouda/server/http.ts'
-import type { CachedSourceDetail } from '../contract.ts'
+import type { CachedSourceDetail, SourceItemKey } from '../contract.ts'
 import type { LinkedItem } from './context.ts'
 import type { SourceProvider } from './provider.ts'
 
@@ -11,12 +11,12 @@ export type SourceAccess = {
   providers: readonly SourceProvider[]
   /** The items linked to the worktree, from Gouda's copy. */
   linked(worktreeId: string): LinkedItem[]
-  /** The connections of `provider`'s that the worktree's project shows items from. */
-  mapped(worktreeId: string, provider: SourceProvider): string[]
+  /** The connections of `provider`'s that the worktree's project shows items from, with the teams or projects it maps of each. */
+  mapped(worktreeId: string, provider: SourceProvider): ReadonlyMap<string, string[]>
   /** The item from Gouda's copy while it's fresh, else read again, or with `refresh`, read again regardless. */
-  detail(provider: SourceProvider, connectionId: string, identifier: string, refresh: boolean): Promise<CachedSourceDetail>
+  detail(key: SourceItemKey, refresh: boolean): Promise<CachedSourceDetail>
   /** Posts a comment on the item. Retrying with the same `idempotencyKey` posts once. */
-  comment(provider: SourceProvider, connectionId: string, identifier: string, comment: { body: string; idempotencyKey: string }): Promise<void>
+  comment(key: SourceItemKey, comment: { body: string; idempotencyKey: string }): Promise<void>
 }
 
 const sameIdentifier = (a: string, b: string) => a.toUpperCase() === b.toUpperCase()
@@ -74,12 +74,13 @@ export function sourceTools(access: SourceAccess): AgentTool[] {
       handler: async ({ identifier, provider, refresh = false }, { worktreeId }) => {
         const wanted = (p: SourceProvider) => !provider || p.id === provider
         const linked = access.linked(worktreeId).find((l) => wanted(l.provider) && sameIdentifier(l.link.identifier, identifier))
-        if (linked) return shown(await access.detail(linked.provider, linked.link.connectionId, linked.link.identifier, refresh))
+        if (linked) return shown(await access.detail(linked.link, refresh))
         let failure: unknown = null
         for (const source of access.providers.filter(wanted)) {
-          for (const connectionId of access.mapped(worktreeId, source)) {
+          for (const [connectionId, scopes] of access.mapped(worktreeId, source)) {
             try {
-              return shown(await access.detail(source, connectionId, identifier, refresh))
+              const item = await access.detail({ provider: source.id, connectionId, identifier }, refresh)
+              if (source.inScopes(item, scopes)) return shown(item)
             } catch (error) {
               if (!(error instanceof HttpError && error.code === 'not_found')) failure ??= error
             }
@@ -102,8 +103,8 @@ export function sourceTools(access: SourceAccess): AgentTool[] {
       asked: ({ body }) => ({ body }),
       row: ({ identifier }) => ({ verb: 'commented', action: 'comment', subject: `on ${identifier}` }),
       handler: async ({ identifier, body }, { worktreeId, toolCallId }) => {
-        const { provider, link } = commentable(worktreeId, identifier)
-        await access.comment(provider, link.connectionId, link.identifier, { body, idempotencyKey: toolCallId ?? randomUUID() })
+        const { link } = commentable(worktreeId, identifier)
+        await access.comment(link, { body, idempotencyKey: toolCallId ?? randomUUID() })
         return `Commented on ${link.identifier}.`
       },
     }),

@@ -424,7 +424,7 @@ export class Scheduler {
    */
   async #base(project: Project): Promise<{ base: string; note: string | null }> {
     const { git } = this.#options.ctx
-    if (await git.remoteUrl(project.repoPath, project.baseRemote)) {
+    if (await git.remote(project.repoPath, project.baseRemote)) {
       try {
         await git.run(project.repoPath, [...NO_EXT_TRANSPORT, 'fetch', '--quiet', project.baseRemote, project.defaultBranch], { timeoutMs: FETCH_TIMEOUT_MS })
       } catch {

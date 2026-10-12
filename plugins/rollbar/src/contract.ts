@@ -28,6 +28,10 @@ export type RollbarFrame = {
   inProject: boolean | null
 }
 
+/** A frame as one line of a plain-text trace: `  at file:line in method`. */
+export const frameLine = (frame: RollbarFrame): string =>
+  `  at ${frame.filename}${frame.line == null ? '' : `:${frame.line}`}${frame.method ? ` in ${frame.method}` : ''}`
+
 export type RollbarOccurrenceKind = 'trace' | 'trace-chain' | 'message' | 'crash-report' | 'unknown'
 
 /**

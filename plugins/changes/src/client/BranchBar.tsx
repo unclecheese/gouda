@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack, type JSX } from 'solid-js'
-import { switchBlocked, type GitStatus, type ProjectRemotes, type WorktreeOrigin } from '@gouda/protocol/domain.ts'
+import { readOnlyReason, switchBlocked, type GitStatus, type ProjectRemotes, type WorktreeOrigin } from '@gouda/protocol/domain.ts'
 import { ApiError, messageOf } from '@gouda/ui/errors.ts'
 import { Button, ContextMenu, Icon, IconButton } from '@gouda/ui/kit.tsx'
 import type { Branch, BranchWorktree, SwitchRequest, Switched } from '../contract/changes.ts'
@@ -61,8 +61,9 @@ export function BranchBar(props: BranchSwitching & {
   const busy = createBusyHold()
   // Push to… swaps the menu for one of the remotes, at the same place.
   const [menu, setMenu] = createSignal<{ x: number; y: number; remotes?: string[] } | null>(null)
-  const actions = createMemo(() => remoteActions(props.git, props.defaultBranch, props.baseRemote))
-  const main = () => actions()[primaryRemote(props.git)]
+  const readOnly = () => readOnlyReason({ origin: props.origin, branch: props.git.branch ?? '' })
+  const actions = createMemo(() => remoteActions(props.git, props.defaultBranch, props.baseRemote, readOnly()))
+  const main = () => actions()[primaryRemote(props.git, readOnly() != null)]
   const [picking, setPicking] = createSignal(false)
   const [switching, setSwitching] = createSignal(false)
   // A fetch in the background doesn't hold up a switch, but any other git action does, and a switch holds them all.
@@ -240,7 +241,12 @@ export function BranchBar(props: BranchSwitching & {
           {(branch) => (
             <>
               {branchButton(branch())}
-              <span class="changes-sync" title={props.git.upstream ? `Against ${props.git.upstream}` : 'No upstream yet'}>{syncLabel(props.git)}</span>
+              <Show
+                when={readOnly()}
+                fallback={<span class="changes-sync" title={props.git.upstream ? `Against ${props.git.upstream}` : 'No upstream yet'}>{syncLabel(props.git)}</span>}
+              >
+                {(why) => <span class="changes-sync" title={why()}>Read-only</span>}
+              </Show>
               <Show when={fetchFailed()}>{(why) => <span class="changes-fetch-failed" title={why()}>Couldn't fetch</span>}</Show>
               <div class="changes-branch-actions">
                 {props.actions}

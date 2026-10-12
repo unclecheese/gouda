@@ -29,8 +29,8 @@ export type PullAccess = {
   createPull(worktreeId: string, input: CreatePullInput): Promise<PullRequest>
   /** The branch a pull request from the worktree goes into unless another is named. */
   defaultBase(worktreeId: string): string
-  /** The worktree's branch as last read, and whether origin is missing any of it, so it would be pushed first. */
-  head(worktreeId: string): { branch: string | null; needsPush: boolean }
+  /** The worktree's branch as last read, the remote it pushes to, and whether that remote is missing any of it, so it would be pushed first. */
+  head(worktreeId: string): { branch: string | null; remote: string; needsPush: boolean }
   /** Where a review thread sits, for its row, or null before Gouda has read it. */
   threadPlace(threadId: string): Place | null
 }
@@ -264,7 +264,7 @@ export const pullRequestTools = (github: PullAccess): AgentTool[] => [
   }),
   agentTool({
     name: 'github_pull_create',
-    description: "Opens a pull request from the current worktree's branch, pushing the branch first if origin doesn't have all of it, and links it to the worktree. Posts publicly as the user. The user is asked first.",
+    description: "Opens a pull request from the current worktree's branch, pushing the branch first if its push remote doesn't have all of it, and links it to the worktree. Posts publicly as the user. The user is asked first.",
     input: z.object({
       title: z.string().trim().min(1).describe("The pull request's title."),
       body: z.string().optional().describe('Its description, in GitHub Markdown.'),
@@ -275,7 +275,7 @@ export const pullRequestTools = (github: PullAccess): AgentTool[] => [
     approval: 'ask',
     asked: ({ title, base, draft, body }, { worktreeId }) => {
       const head = github.head(worktreeId)
-      const push = head.branch && head.needsPush ? { push: `${head.branch} to origin first` } : {}
+      const push = head.branch && head.needsPush ? { push: `${head.branch} to ${head.remote} first` } : {}
       return { title, head: head.branch ?? 'detached HEAD', base: base ?? github.defaultBase(worktreeId), draft: draft ?? false, ...push, body }
     },
     row: (_input, output) => {

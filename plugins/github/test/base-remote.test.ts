@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import type { Project } from '@gouda/protocol/domain.ts'
 import { addProject } from '@gouda/server/test/helpers.ts'
@@ -8,12 +9,13 @@ import { bootGitHub } from './support.ts'
 let env: Awaited<ReturnType<typeof bootGitHub>>
 afterEach(async () => env?.close())
 
-/** A project whose origin is me/widgets, a fork, and whose upstream is acme/widgets. */
+/** A project whose origin is me/widgets, a fork, and whose upstream is acme/widgets, which git can't reach. */
 async function forkProject() {
   env = await bootGitHub()
   env.gh.state.forks.set('me/widgets', 'acme/widgets')
   const repo = await initRepo({ origin: 'git@github.com:me/widgets.git' })
   git(repo, 'remote', 'add', 'upstream', 'https://github.com/acme/widgets.git')
+  git(repo, 'config', `url.${join(repo, 'unreachable')}/.insteadOf`, 'https://github.com/')
   return { repo, project: await addProject(env.svc, repo) }
 }
 

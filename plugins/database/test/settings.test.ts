@@ -89,10 +89,15 @@ test("a failing, silent or runaway command fails, saying it was the command, rat
   writeEnvFile(worktree, `DATABASE_URL=${pg.url}\n`)
   const connect = () => svc!.post(`/v1/worktrees/${worktree.id}/database/connect`)
 
-  await svc.patch(settingsPath(project.id), { urlCommand: `echo ${DEAD_URL}; exit 3` })
+  await svc.patch(settingsPath(project.id), { urlCommand: `echo ${DEAD_URL}; echo 'starting' >&2; echo 'vault: permission denied' >&2; exit 3` })
   const failed = await connect()
   expect(failed.status).toBe(422)
-  expect(failed.body).toMatchObject({ error: 'database_url_failed', source: 'command', detail: 'The command exited with code 3.' })
+  expect(failed.body).toMatchObject({ error: 'database_url_failed', source: 'command', detail: 'The command exited with code 3: starting\nvault: permission denied' })
+
+  await svc.patch(settingsPath(project.id), { urlCommand: `printf 'x%.0s' {1..3000} >&2; exit 4` })
+  const noisy = await connect()
+  expect(noisy.body.detail).toMatch(/^The command exited with code 4: …x+$/)
+  expect(Buffer.byteLength(noisy.body.detail)).toBeLessThan(600)
 
   await svc.patch(settingsPath(project.id), { urlCommand: 'printf "\\n\\n"' })
   expect((await connect()).body).toMatchObject({ error: 'database_url_failed', source: 'command', detail: 'The command printed nothing.' })

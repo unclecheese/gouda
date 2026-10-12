@@ -10,8 +10,11 @@ const ENV_LINE = /^\s*(?:export\s+)?DATABASE_URL\s*=\s*(.*?)\s*$/
 const COMMAND_TIMEOUT_MS = 15_000
 const COMMAND_MAX_OUTPUT = 1 << 20
 
-/** A worktree's connection URL, where it came from, and the parts of it the tool may show. */
-export type ConnectionTarget = { url: string; source: DatabaseUrlSource; host: string; port: number; user: string; database: string }
+/** The parts of a connection URL the tool may show. */
+export type UrlParts = { host: string; port: number; user: string; database: string }
+
+/** A worktree's connection URL, which is secret, where it came from, and the parts of it the tool may show. */
+export type ConnectionTarget = { url: string; source: DatabaseUrlSource; parts: UrlParts }
 
 const urlFailed = (source: DatabaseUrlSource, detail: string) =>
   new HttpError(422, 'database_url_failed', `Couldn't work out the connection URL from ${urlSourceLabel(source)}.`, { source, detail })
@@ -19,7 +22,7 @@ const urlFailed = (source: DatabaseUrlSource, detail: string) =>
 const commandFailure = (result: Exclude<CommandResult, { stdout: string }>): string => {
   switch (result.error) {
     case 'exit':
-      return `The command exited with code ${result.code}.`
+      return result.stderr ? `The command exited with code ${result.code}: ${result.stderr}` : `The command exited with code ${result.code}.`
     case 'timeout':
       return `The command took longer than ${COMMAND_TIMEOUT_MS / 1000} seconds.`
     case 'too_large':
@@ -62,7 +65,7 @@ const decoded = (text: string): string => {
 }
 
 /** A `postgres://` URL's host, port, user and database, with the driver's defaults for those it leaves out. Null for any other text. */
-export function urlParts(url: string): Pick<ConnectionTarget, 'host' | 'port' | 'user' | 'database'> | null {
+export function urlParts(url: string): UrlParts | null {
   let parsed: URL
   try {
     parsed = new URL(url)
@@ -88,7 +91,7 @@ export async function connectionUrl(worktree: Worktree, env: NodeJS.ProcessEnv, 
   if (!found) throw conflict('no_database', "No database found. Set a connection URL command in Project settings, or add DATABASE_URL to the worktree's .env.")
   const parts = urlParts(found.url)
   if (!parts) throw urlFailed(found.source, "It isn't a postgres:// URL.")
-  return { ...found, ...parts }
+  return { ...found, parts }
 }
 
 async function findUrl(worktree: Worktree, env: NodeJS.ProcessEnv, urlCommand: string): Promise<{ url: string; source: DatabaseUrlSource } | null> {

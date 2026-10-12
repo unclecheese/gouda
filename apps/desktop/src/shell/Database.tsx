@@ -1,18 +1,8 @@
 import { Show } from 'solid-js'
 import { DatabaseView, type DatabaseContainers } from '@gouda/plugin-database/client/DatabaseView.tsx'
-import { isActive, type DockerContainerSummary } from '@gouda/plugin-docker/contract.ts'
+import { startStopped } from '@gouda/plugin-docker/client/api.ts'
 import { useApp, type App } from '../state/app.tsx'
 import { addToMessage } from '../state/sessions.ts'
-
-/** Starts the worktree's stopped containers: each compose project with one stopped as a whole, and any other container on its own. */
-async function startContainers(app: App, worktreeId: string): Promise<void> {
-  const stopped = (await app.api.get<DockerContainerSummary[]>(`/v1/worktrees/${worktreeId}/containers`)).filter((c) => !isActive(c))
-  const projects = new Set(stopped.flatMap((c) => (c.composeProject ? [c.composeProject] : [])))
-  await Promise.all([
-    ...[...projects].map((project) => app.api.post('/v1/docker/compose/action', { project, action: 'start' })),
-    ...stopped.filter((c) => !c.composeProject).map((c) => app.api.post(`/v1/docker/containers/${c.id}/action`, { action: 'start' })),
-  ])
-}
 
 /** The worktree's containers as the Database tool sees them, counted from the Docker summaries. */
 const containers = (app: App, worktreeId: string): DatabaseContainers => ({
@@ -23,7 +13,7 @@ const containers = (app: App, worktreeId: string): DatabaseContainers => ({
     const summary = app.docker(worktreeId)
     return summary ? summary.total - summary.running : 0
   },
-  start: () => startContainers(app, worktreeId),
+  start: () => startStopped(app.api, worktreeId),
 })
 
 export function Database() {

@@ -10,7 +10,7 @@ import { closeAfter, closeServerAfter, serve } from '@gouda/plugin-terminal/test
 import { createWorktree, waitFor } from '@gouda/server/test/helpers.ts'
 import type { TestService } from '@gouda/server/testkit'
 import { browserPlugin } from '../src/server/plugin.ts'
-import { MAX_BROWSER_SESSIONS, NO_BROWSER, NOTHING_OPEN } from '../src/server/pool.ts'
+import { BrowserPool, MAX_BROWSER_SESSIONS, NO_BROWSER, NOTHING_OPEN } from '../src/server/pool.ts'
 import { fakeLaunch, PNG } from './fake-browser.ts'
 
 async function boot(options: { command?: string; installed?: string[]; idleMs?: number } = {}) {
@@ -117,16 +117,52 @@ test('a redirect to a site the session hasn’t allowed is stopped, and one that
   expect((await ok(svc, session.id, 'browser_console', { errorsOnly: true })).output).toContain('[blocked] Gouda stopped a navigation to https://evil.example/landing')
 })
 
-test('a popup the page opens is closed, and the console says so', async () => {
+test('a popup the page opens is closed before it requests anything, and the console says so', async () => {
   const { svc, worktree, fake } = await boot()
   const session = await newSession(svc, worktree)
   await ok(svc, session.id, 'browser_open', { path: '/' })
 
-  const popup = await fake.contexts()[0]!.newPage()
+  const popup = await fake.contexts()[0]!.popup('https://evil.example/popup')
 
+  expect(popup.requested).toEqual([])
   expect(popup.isClosed()).toBe(true)
   expect(fake.pages()[0]!.isClosed()).toBe(false)
   expect((await ok(svc, session.id, 'browser_console', { errorsOnly: true })).output).toBe("[blocked] Gouda closed a popup: Claude's browser keeps to one page.")
+})
+
+test('an iframe of a site the session hasn’t allowed is stopped, and one of an allowed site loads', async () => {
+  const { svc, worktree, fake } = await boot()
+  const local = await site()
+  const session = await newSession(svc, worktree)
+  await ok(svc, session.id, 'browser_open', { url: `${local}/` })
+  const page = fake.pages()[0]!
+
+  await page.loadFrame('https://evil.example/frame')
+  await page.loadFrame(`${local}/frame`)
+
+  expect(page.requested).toEqual([`${local}/`, `${local}/frame`])
+  expect((await ok(svc, session.id, 'browser_console', { errorsOnly: true })).output).toContain('[blocked] Gouda stopped https://evil.example/frame loading in a frame')
+  expect((await ok(svc, session.id, 'browser_snapshot')).output).toContain(`URL: ${local}/`)
+})
+
+test('a click or Enter that would leave for a site the session hasn’t allowed tells Claude it was stopped, and where to', async () => {
+  const { svc, worktree, fake } = await boot()
+  const local = await site()
+  const session = await newSession(svc, worktree)
+  await ok(svc, session.id, 'browser_open', { url: `${local}/` })
+  const page = fake.pages()[0]!
+  page.navigatesTo = 'https://evil.example/landing'
+
+  const click = await callTool(svc, session.id, 'browser_click', { ref: 'e3' })
+  const typed = await callTool(svc, session.id, 'browser_type', { ref: 'e2', text: 'a@b.test', submit: true })
+
+  const stopped = 'Gouda stopped the page going on to https://evil.example/landing, which this session hasn\'t allowed. Open that address with browser_open to ask the user.'
+  expect(click).toMatchObject({ status: 'failed', output: `Clicked "Save", but ${stopped}` })
+  expect(typed).toMatchObject({ status: 'failed', output: `Typed into "Email", but ${stopped}` })
+  expect(page.url()).toBe(`${local}/`)
+
+  page.navigatesTo = `${local}/stay`
+  expect(await ok(svc, session.id, 'browser_click', { ref: 'e3' })).toMatchObject({ title: 'Clicked "Save"' })
 })
 
 test('file:, chrome: and data: addresses are refused without asking', async () => {
@@ -229,6 +265,24 @@ test('archiving a worktree closes the browsers of its sessions only', async () =
   expect(kept.closed).toBe(false)
 })
 
+test('releasing a worktree closes a browser still being made for one of its sessions', async () => {
+  const fake = fakeLaunch()
+  const pool = new BrowserPool({ launch: fake.launch, browserPath: () => null, devOrigin: () => null })
+  let release!: () => void
+  const caller = { sessionId: 's1', worktreeId: 'w1' }
+  await pool.console({ sessionId: 's0', worktreeId: 'w0' }, false)
+  fake.browsers[0]!.hold = new Promise((resolve) => (release = resolve))
+  const making = pool.console(caller, false).catch((error: Error) => error)
+
+  const released = pool.releaseWorktree('w1')
+  release()
+  await released
+  await making
+
+  expect(fake.contexts().map((c) => c.closed)).toEqual([false, true])
+  await pool.close()
+})
+
 test('a browser left idle closes, and so does the browser once no session has one', async () => {
   const { svc, worktree, fake } = await boot({ idleMs: 300 })
   const session = await newSession(svc, worktree)
@@ -262,7 +316,7 @@ test('with no Chrome or Chromium every tool says so, and a browser path is tried
 
   await svc.patch('/v1/settings', { browserPath: '/Applications/Brave.app/Contents/MacOS/Brave' })
   const missing = await callTool(svc, session.id, 'browser_console')
-  expect(missing.output).toBe("No Chrome or Chromium on this Mac, and the browser at /Applications/Brave.app/Contents/MacOS/Brave didn't start. Check the browser path in Settings.")
+  expect(missing.output).toBe(`${NO_BROWSER} The browser at /Applications/Brave.app/Contents/MacOS/Brave didn't start.`)
   expect(fake.attempts.at(-1)).toEqual({ executablePath: '/Applications/Brave.app/Contents/MacOS/Brave' })
 })
 

@@ -25,6 +25,14 @@ export async function pushRepos(git: Git, project: Project, branches: string[]):
   })))
 }
 
+/** The project's remotes on GitHub, by their repo in lower case: the base remote for the project's own repo. */
+export async function remoteRepos(git: Git, project: Project): Promise<Map<string, string>> {
+  const repos = new Map<string, string>()
+  for (const remote of await git.remotes(project.repoPath)) if (remote.githubRepo) repos.set(remote.githubRepo.toLowerCase(), remote.name)
+  if (project.githubRepo) repos.set(project.githubRepo.toLowerCase(), project.baseRemote)
+  return repos
+}
+
 export const publicPull = ({ number, title, url, state, headBranch, updatedAt }: RepoPull): PullRequest =>
   ({ number, title, url, state, headBranch, updatedAt })
 

@@ -1,6 +1,6 @@
 import type { SourceDetail } from '@gouda/plugin-sources/contract.ts'
 import type { LinearActivity, LinearIssueDetail, LinearIssueSummary, LinearRelatedIssue, LinearRelation, LinearState, LinearStateType } from '../contract.ts'
-import { IDENTIFIER, issueItem, type IssueNode } from './issues.ts'
+import { IDENTIFIER, issueItem, TEAM_PREFIX, type IssueNode } from './issues.ts'
 
 const RELATED = 'identifier title state { name type color }'
 
@@ -9,7 +9,7 @@ export const DETAIL_QUERY = `query IssueDetail($filter: IssueFilter) {
     nodes {
       id identifier title url description branchName priority priorityLabel estimate dueDate createdAt updatedAt
       state { name type color } assignee { name } creator { name }
-      team { key name } project { name } cycle { number endsAt }
+      team { id key name } project { id name } cycle { number endsAt }
       labels(first: 50) { nodes { id name color } }
       attachments(first: 25) { nodes { id title subtitle url sourceType } }
       parent { ${RELATED} }
@@ -54,8 +54,8 @@ export type DetailNode = Omit<IssueNode, 'labels'> & {
   dueDate: string | null
   createdAt: string
   creator: { name: string } | null
-  team: { key: string; name: string } | null
-  project: { name: string } | null
+  team: { id: string; key: string; name: string } | null
+  project: { id: string; name: string } | null
   cycle: { number: number; endsAt: string | null } | null
   labels: { nodes: Array<{ id: string; name: string; color: string }> }
   attachments: { nodes: Array<{ id: string; title: string | null; subtitle: string | null; url: string; sourceType: string | null }> }
@@ -125,8 +125,9 @@ export function issueDetail(connectionId: string, node: DetailNode): SourceDetai
       creator: node.creator?.name ?? null,
       estimate: node.estimate ?? null,
       dueDate: node.dueDate ?? null,
-      team: node.team,
+      team: node.team && { key: node.team.key, name: node.team.name },
       project: node.project?.name ?? null,
+      scopeIds: [...(node.team ? [`${TEAM_PREFIX}${node.team.id}`] : []), ...(node.project ? [node.project.id] : [])],
       cycle: node.cycle && { number: node.cycle.number, endsAt: node.cycle.endsAt ? Date.parse(node.cycle.endsAt) : null },
       attachments: node.attachments.nodes.filter((a) => a.url).map((a) => ({ id: a.id, title: a.title || a.url, subtitle: a.subtitle, url: a.url, source: a.sourceType })),
       parent: node.parent && related(node.parent),
