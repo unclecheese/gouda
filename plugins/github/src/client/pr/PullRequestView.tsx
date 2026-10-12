@@ -1,4 +1,4 @@
-import { createSignal, Show } from 'solid-js'
+import { createSignal, Show, type JSX } from 'solid-js'
 import { Button, EmptyState, IconButton, Spinner } from '@gouda/ui/kit.tsx'
 import type { OpenInEditor } from '@gouda/plugin-changes/client/OpenInEditor.tsx'
 import type { GitHubApi } from '../api.ts'
@@ -35,6 +35,8 @@ export type PullRequestViewProps = {
   onArchive?(): void
   /** Rebases its worktree on the base or merges the base in, offered while it has conflicts. */
   onResolve?: ResolveInWorktreeHandler
+  /** The issues the pull request points at, under its description. `body` is the description in Markdown. */
+  linkedIssues?(body: () => string | null): JSX.Element
 }
 
 /** The Pull request tool: the overview and sections in a column beside the diff. */
@@ -82,7 +84,7 @@ export function PullRequestView(props: PullRequestViewProps) {
               onScroll={(e) => scrollMemory.set(memory, e.currentTarget.scrollTop)}
             >
               <Overview pull={pull} onReconnect={props.onReconnect} onArchive={props.onArchive} onResolve={props.onResolve} />
-              <Sections pull={pull} onOpen={props.onOpen} />
+              <Sections pull={pull} onOpen={props.onOpen} linkedIssues={props.linkedIssues} />
             </div>
           </Show>
         </aside>

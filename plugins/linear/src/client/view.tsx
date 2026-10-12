@@ -2,7 +2,7 @@ import { Show } from 'solid-js'
 import { relativeAge } from '@gouda/ui/age.ts'
 import { Icon } from '@gouda/ui/kit.tsx'
 import type { SourceItem } from '@gouda/plugin-sources/contract.ts'
-import type { SourceView } from '@gouda/plugin-sources/client/view.ts'
+import type { SourceRef, SourceView } from '@gouda/plugin-sources/client/view.ts'
 import type { LinearIssueSummary } from '../contract.ts'
 import { LinearDetail, LinearStatus } from './IssueDetail.tsx'
 import { stateIcon } from './states.ts'
@@ -30,6 +30,18 @@ export function LinearRow(props: { item: SourceItem; workspace: string | null })
   )
 }
 
+const ISSUE_URL = /(?:https?:\/\/)?linear\.app\/([\w-]+)\/issue\/([a-z][a-z0-9]*-\d+)/gi
+
+/** The Linear issues `text` links to, once each, as `linear.app/<workspace>/issue/ENG-42…`. */
+export function linearRefs(text: string): SourceRef[] {
+  const refs = new Map<string, SourceRef>()
+  for (const [, workspace, identifier] of text.matchAll(ISSUE_URL)) {
+    const url = `https://linear.app/${workspace}/issue/${identifier!.toUpperCase()}`
+    if (!refs.has(url.toLowerCase())) refs.set(url.toLowerCase(), { identifier: identifier!.toUpperCase(), url })
+  }
+  return [...refs.values()]
+}
+
 export const linearView: SourceView = {
   provider: 'linear',
   label: 'Linear',
@@ -39,4 +51,5 @@ export const linearView: SourceView = {
   Row: LinearRow,
   Status: LinearStatus,
   Detail: LinearDetail,
+  refsIn: linearRefs,
 }

@@ -9,6 +9,7 @@ import { useApp, type App } from '../state/app.tsx'
 import { openExternal } from '../state/dialogs.ts'
 import { openInEditor } from '../state/editor.ts'
 import { archiveWorktree, resolveInWorktree } from '../state/worktrees.ts'
+import { PullLinkedIssues } from './Issues.tsx'
 
 /** Takes you to a pull request's worktree, with its Pull request tool in front. */
 function goToWorktree(app: App, worktreeId: string): void {
@@ -31,6 +32,12 @@ function resolveFor(app: App, projectId: string, number: number): ResolveInWorkt
   return worktree && ((way, base, force) => resolveInWorktree(app, worktree, way, base, force))
 }
 
+/** The worktree pull request `number` is checked out in, a live one before an archived one. */
+function worktreeFor(app: App, projectId: string, number: number): string | null {
+  const held = app.data.worktrees.filter((w) => w.projectId === projectId && app.data.prs[w.id]?.number === number)
+  return (held.find((w) => w.archivedAt == null) ?? held[0])?.id ?? null
+}
+
 const githubProject = (app: App) => {
   const project = app.project()
   return project?.githubRepo ? { id: project.id, repo: project.githubRepo } : null
@@ -51,6 +58,7 @@ export function GitHub() {
           onGoToWorktree={(id) => goToWorktree(app, id)}
           archiveFor={(number) => archiveFor(app, project.id, number)}
           resolveFor={(number) => resolveFor(app, project.id, number)}
+          linkedIssues={(number, body) => <PullLinkedIssues projectId={project.id} worktreeId={worktreeFor(app, project.id, number)} body={body()} />}
           rowActions={(pull) => (
             <CheckoutAction
               api={app.api}
