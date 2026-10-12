@@ -1,3 +1,4 @@
+import { claudeUsageReader } from '@gouda/server/claude.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import { agentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
 import { browserPlugin } from '@gouda/plugin-browser/server/plugin.ts'
@@ -22,6 +23,7 @@ export const plugins = (): ServerPlugin[] => {
   const agents = agentsPlugin({
     sections: [github.contextSection, sources.contextSection, notes.contextSection],
     tools: [...notes.agentTools, ...github.agentTools, ...terminal.agentTools, ...browser.agentTools, ...sources.agentTools],
+    readUsage: (ctx) => claudeUsageReader(ctx.env, () => ctx.settings.get().claudePath),
   })
   const workflows = workflowsPlugin({ github, agents, notes })
   terminal.offerSteps(workflows)

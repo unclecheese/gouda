@@ -8,7 +8,7 @@ import type { ApiClient, EventHandler, RequestOptions } from '../src/api/client.
 export function fakeApi(given: Record<string, unknown>) {
   const routes: Record<string, unknown> = {
     '/v1/settings': { claudePath: null, createWorktreeCommand: null, removeWorktreeCommand: null, needsInputSound: null },
-    '/v1/usage/limits': [],
+    '/v1/usage/limits': { available: true, limits: [] },
     '/v1/docker/summaries': [],
     '/v1/database/available': {},
     '/v1/dev-server/configured': [],
