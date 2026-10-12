@@ -13,7 +13,7 @@ import { MCP_PATH, McpEndpoint } from './mcp.ts'
 import { AgentRuntime } from './runtime.ts'
 import { SessionStore } from './store.ts'
 import { AgentTools, type AgentTool } from './tools.ts'
-import { PlanUsage, type UsageTiming } from './usage.ts'
+import { LimitsTracker, type UsageTiming } from './usage.ts'
 
 export type AgentsPluginOptions = {
   /** Replaces the Claude launch, for tests. */
@@ -66,7 +66,7 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
     init(ctx) {
       const store = new SessionStore(ctx.dataDir)
       const attachments = new Attachments(store.db, ctx.dataDir)
-      const usage = new PlanUsage({ store, events: ctx.events, read: options.readUsage?.(ctx) ?? null, timing: options.usageTiming })
+      const limits = new LimitsTracker({ store, events: ctx.events, read: options.readUsage?.(ctx) ?? null, timing: options.usageTiming })
       contextOf = (worktreeId, include) => {
         const worktree = ctx.worktrees.get(worktreeId)
         const project = ctx.projects.get(worktree.projectId)
@@ -76,7 +76,7 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
       const runtime: AgentRuntime = new AgentRuntime({
         store,
         events: ctx.events,
-        usage,
+        limits,
         env: ctx.env,
         processes: ctx.processes,
         cwdFor: (worktreeId) => ctx.worktrees.get(worktreeId).path,
@@ -91,7 +91,7 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
         maxDrivers: options.maxDrivers,
       })
       started = runtime
-      usage.refresh()
+      limits.refresh()
       // A workflow step's session goes unlisted: its run is listed instead.
       ctx.onQuitConcerns(() => ({ sessions: runtime.list().filter((s) => (s.state === 'running' || s.state === 'needs_input') && startedByPerson(s)).map((s) => s.title) }))
       ctx.keepAwakeWhile(() => runtime.list().some((s) => s.state === 'running'), ['agents:session', 'agents:sessions-changed'])
@@ -102,7 +102,7 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
       })
       ctx.onClose(async () => {
         started = null
-        usage.stop()
+        limits.stop()
         await runtime.shutdown()
         store.close()
       })
@@ -144,7 +144,7 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
         })
       })
       app.get('/v1/sessions', (c) => c.json(runtime.list(c.req.query('worktreeId'))))
-      app.get('/v1/usage/limits', (c) => c.json(usage.limits()))
+      app.get('/v1/usage/limits', (c) => c.json(limits.current()))
       app.post('/v1/worktrees/:id/sessions', async (c) => {
         const worktree = ctx.worktrees.get(c.req.param('id'))
         if (worktree.archivedAt != null || worktree.provisioning) {

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import type { TestService } from '@gouda/server/testkit'
-import type { PlanUsage, UsageReader } from '@gouda/server/claude.ts'
+import type { UsageReader, UsageReading } from '@gouda/server/claude.ts'
 import type { PlanLimits } from '../src/contract/limits.ts'
 import { waitFor } from '@gouda/server/test/helpers.ts'
 import { bootWithAgents, newSession, primaryWorktree, transcript, turn } from './support.ts'
@@ -24,7 +24,7 @@ const limits = async (svc: TestService) => (await planLimits(svc)).limits
 
 /** Where the fake agent's in-turn readings say the five-hour window resets, as the API words it to the millisecond. */
 const FIVE_HOUR_RESET = 1_900_000_000_420
-const PLAN: PlanUsage = {
+const PLAN: UsageReading = {
   available: true,
   windows: [
     { window: 'five_hour', utilization: 42, resetsAt: FIVE_HOUR_RESET },
@@ -33,7 +33,7 @@ const PLAN: PlanUsage = {
 }
 
 /** A usage reader that answers each read from `replies` in turn, the last one again once they run out, counting its reads. */
-function reader(...replies: Array<PlanUsage | Error | 'hang'>) {
+function reader(...replies: Array<UsageReading | Error | 'hang'>) {
   const reads: AbortSignal[] = []
   const read: UsageReader = (signal) => {
     reads.push(signal)
@@ -98,7 +98,7 @@ test('a reading Claude sends during a turn wins over the last read, keeping its 
 })
 
 test('a turn’s near-limit status stays through later reads of the same window until one shows less used', async () => {
-  const eased: PlanUsage = { available: true, windows: [{ window: 'five_hour', utilization: 30, resetsAt: FIVE_HOUR_RESET }] }
+  const eased: UsageReading = { available: true, windows: [{ window: 'five_hour', utilization: 30, resetsAt: FIVE_HOUR_RESET }] }
   const { read, reads } = reader(PLAN, PLAN, eased)
   const svc = await boot(undefined, { readUsage: read, usageTiming: { gapMs: 0 } })
   await waitFor(async () => (await limits(svc)).length === 2)
@@ -116,7 +116,7 @@ test('a turn’s near-limit status stays through later reads of the same window 
 
 test('a turn’s limit-reached status goes once its window resets', async () => {
   const nextReset = FIVE_HOUR_RESET + 5 * 3_600_000
-  const next: PlanUsage = { available: true, windows: [{ window: 'five_hour', utilization: 42, resetsAt: nextReset }] }
+  const next: UsageReading = { available: true, windows: [{ window: 'five_hour', utilization: 42, resetsAt: nextReset }] }
   const { read, reads } = reader(PLAN, next)
   const svc = await boot(undefined, { readUsage: read, usageTiming: { gapMs: 0 } })
   await waitFor(async () => (await limits(svc)).length === 2)

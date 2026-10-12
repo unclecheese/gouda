@@ -24,14 +24,14 @@ export function formatResetsIn(ms: number): string {
 }
 
 /** Claude subscription usage: the plan usage Claude reports, hidden where plan limits don't apply. */
-export function UsageMeter(props: { usage: PlanLimits }) {
+export function UsageMeter(props: { limits: PlanLimits }) {
   const [now, setNow] = createSignal(Date.now())
   const timer = setInterval(() => setNow(Date.now()), 30_000)
   onCleanup(() => clearInterval(timer))
 
   const live = (l: PlanLimit) => l.resetsAt == null || l.resetsAt > now()
   const primary = () => {
-    const limits = props.usage.limits
+    const limits = props.limits.limits
     const limit = limits.find((l) => l.window === 'five_hour') ?? limits[0]
     return limit && live(limit) ? limit : null
   }
@@ -41,7 +41,7 @@ export function UsageMeter(props: { usage: PlanLimits }) {
     return at == null ? null : formatResetsIn(at - now())
   }
   const title = () => {
-    const lines = props.usage.limits.filter(live).map((l) => {
+    const lines = props.limits.limits.filter(live).map((l) => {
       const used = l.utilization == null ? STATUSES[l.status] : `${l.utilization}% used`
       return `${WINDOWS[l.window] ?? l.window}: ${used}${l.resetsAt == null ? '' : `, resets in ${formatResetsIn(l.resetsAt - now())}`}`
     })
@@ -49,7 +49,7 @@ export function UsageMeter(props: { usage: PlanLimits }) {
   }
 
   return (
-    <Show when={props.usage.available}>
+    <Show when={props.limits.available}>
       <div class="g-pill usage" title={title()} data-status={primary()?.status ?? 'allowed'}>
         <div class="g-pill-segment">
           <span class="muted">usage</span>

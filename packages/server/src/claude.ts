@@ -1,5 +1,5 @@
 import type { query as sdkQuery, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
-import { roundCost, type Usage } from '@gouda/protocol/domain.ts'
+import { roundCost, type PlanWindow, type Usage } from '@gouda/protocol/domain.ts'
 import { findOnPath, scrubbedEnv } from './child-env.ts'
 
 /** One question for Claude: the system prompt, the question, the folder to run in, and a signal that cancels it. */
@@ -80,23 +80,20 @@ export function claudeGenerator(env: NodeJS.ProcessEnv, claudePath: () => string
   }
 }
 
-/** A plan usage window: the percent of it used, 0–100, and when it resets. */
-export type UsageWindow = { window: string; utilization: number | null; resetsAt: number | null }
-
 /** Claude's plan usage windows, or unavailable where plan limits don't apply: an API key, Bedrock or Vertex. */
-export type PlanUsage = { available: false } | { available: true; windows: UsageWindow[] }
+export type UsageReading = { available: false } | { available: true; windows: PlanWindow[] }
 
 /** Reads Claude's plan usage, giving up when `signal` aborts. Tests inject one. */
-export type UsageReader = (signal: AbortSignal) => Promise<PlanUsage>
+export type UsageReader = (signal: AbortSignal) => Promise<UsageReading>
 
 const UNKNOWN_SHAPE = 'Claude reported usage in a shape Gouda doesn’t know.'
 
 /** Claude's `/usage` reply as plan usage. The API is experimental, so a reply in any other shape is an error. */
-function planUsage(reply: unknown): PlanUsage {
+function usageReading(reply: unknown): UsageReading {
   const { rate_limits_available: available, rate_limits: limits } = (reply ?? {}) as { rate_limits_available?: unknown; rate_limits?: unknown }
   if (available === false) return { available: false }
   if (available !== true || !limits || typeof limits !== 'object') throw new Error(UNKNOWN_SHAPE)
-  const windows: UsageWindow[] = []
+  const windows: PlanWindow[] = []
   for (const [window, value] of Object.entries(limits)) {
     if (!value || typeof value !== 'object' || !('resets_at' in value)) continue
     const { utilization = null, resets_at: resetsAt } = value as { utilization?: unknown; resets_at: unknown }
@@ -142,7 +139,7 @@ export function claudeUsageReader(env: NodeJS.ProcessEnv, claudePath: () => stri
     try {
       const gaveUp = new Promise<never>((_, reject) => abortController.signal.addEventListener('abort', () => reject(new Error('Gave up reading Claude’s usage.')), { once: true }))
       if (signal.aborted) stop()
-      return planUsage(await Promise.race([session.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET(), gaveUp]))
+      return usageReading(await Promise.race([session.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET(), gaveUp]))
     } finally {
       signal.removeEventListener('abort', stop)
       release()

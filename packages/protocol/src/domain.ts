@@ -90,6 +90,9 @@ export type Usage = { inputTokens: number; cacheReadTokens: number; outputTokens
 /** A cost to the millionth of a dollar, so that adding up what turns spent doesn't drift into float noise. */
 export const roundCost = (usd: number): number => Math.round(usd * 1e6) / 1e6
 
+/** A Claude subscription usage window, such as five_hour or seven_day: the percent of it used, 0–100, and when it resets. */
+export type PlanWindow = { window: string; utilization: number | null; resetsAt: number | null }
+
 /** A permission mode Claude offers a session, such as Default or Plan. */
 export type PermissionMode = { id: string; name: string; description?: string }
 

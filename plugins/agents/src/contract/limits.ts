@@ -1,11 +1,8 @@
-/** A Claude subscription usage window, as last read from Claude or reported during a turn. */
-export type PlanLimit = {
-  /** Claude's name for the window: five_hour, seven_day, seven_day_opus, … */
-  window: string
+import type { PlanWindow } from '@gouda/protocol/domain.ts'
+
+/** A Claude subscription usage window as last read from Claude or reported during a turn, with how near its limit it is. */
+export type PlanLimit = PlanWindow & {
   status: 'allowed' | 'allowed_warning' | 'rejected'
-  /** Percent of the window used, when Claude says. */
-  utilization: number | null
-  resetsAt: number | null
   at: number
 }
 

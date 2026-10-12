@@ -14,7 +14,7 @@ export type UsageTiming = {
 
 export const USAGE_TIMING: UsageTiming = { timeoutMs: 10_000, gapMs: 60_000, pollMs: 5 * 60_000 }
 
-export type PlanUsageDeps = {
+export type LimitsTrackerDeps = {
   store: SessionStore
   events: EventBus
   /** Reads Claude's plan usage. Without one, the limits are only the readings Claude sends during turns. */
@@ -27,8 +27,8 @@ export type PlanUsageDeps = {
  * after turns and while a window is in use, merged with the readings Claude sends during turns. A read that
  * fails or times out leaves the last limits.
  */
-export class PlanUsage {
-  readonly #deps: PlanUsageDeps
+export class LimitsTracker {
+  readonly #deps: LimitsTrackerDeps
   readonly #timing: UsageTiming
   #available = true
   #reading: AbortController | null = null
@@ -39,12 +39,12 @@ export class PlanUsage {
   #poll: NodeJS.Timeout | null = null
   #stopped = false
 
-  constructor(deps: PlanUsageDeps) {
+  constructor(deps: LimitsTrackerDeps) {
     this.#deps = deps
     this.#timing = { ...USAGE_TIMING, ...deps.timing }
   }
 
-  limits(): PlanLimits {
+  current(): PlanLimits {
     return this.#available ? { available: true, limits: this.#deps.store.limits() } : { available: false, limits: [] }
   }
 
@@ -105,7 +105,7 @@ export class PlanUsage {
     if (this.#poll) clearTimeout(this.#poll)
     this.#poll = null
     const now = Date.now()
-    const inUse = this.limits().limits.some((l) => (l.utilization ?? 0) > 0 && (l.resetsAt == null || l.resetsAt > now))
+    const inUse = this.current().limits.some((l) => (l.utilization ?? 0) > 0 && (l.resetsAt == null || l.resetsAt > now))
     if (inUse) this.#poll = setTimeout(() => {
       this.#poll = null
       this.refresh()
@@ -117,6 +117,6 @@ export class PlanUsage {
   }
 
   #publish(): void {
-    this.#deps.events.publish('agents:limits', this.limits())
+    this.#deps.events.publish('agents:limits', this.current())
   }
 }

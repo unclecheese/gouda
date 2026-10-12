@@ -13,7 +13,7 @@ import type { ToolAccess } from './mcp.ts'
 import { ASK_OPTIONS, type AgentToolAsk, type AgentToolCaller } from './tools.ts'
 import { continuationPrompt, MAX_CONTINUATIONS, parseStructuredResult, turnText, validResultSchema } from './result-contract.ts'
 import type { NewSession, SessionStore } from './store.ts'
-import type { PlanUsage } from './usage.ts'
+import type { LimitsTracker } from './usage.ts'
 
 type Live = {
   driver: DriverSession | null
@@ -56,7 +56,7 @@ export type RuntimeDeps = {
   store: SessionStore
   events: EventBus
   /** The plan limits, told the readings Claude sends during turns and when each turn ends. */
-  usage: PlanUsage
+  limits: LimitsTracker
   /** The working directory for a worktree's sessions. */
   cwdFor(worktreeId: string): string
   /** Text to append to Claude's system prompt for a worktree's sessions, or null for none. */
@@ -444,7 +444,7 @@ export class AgentRuntime {
       if (!live.error) this.#fail(sessionId, error)
     } finally {
       this.#withdraw(sessionId, live)
-      this.#deps.usage.refresh()
+      this.#deps.limits.refresh()
       live.turn = false
       if (live.error) this.#setQueue(sessionId, live, [])
       const [next, ...rest] = this.#live.get(sessionId) === live ? live.queue : []
@@ -687,7 +687,7 @@ export class AgentRuntime {
         this.#deps.events.publish('agents:commands', { sessionId, commands: event.commands })
         return
       case 'plan_limit':
-        this.#deps.usage.record(event.limit)
+        this.#deps.limits.record(event.limit)
         return
       case 'turn_completed':
         return
