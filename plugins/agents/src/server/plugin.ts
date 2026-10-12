@@ -4,6 +4,7 @@ import type { ServerPlugin } from '@gouda/server/service.ts'
 import { sentSections, type ContextSent } from '../contract/context.ts'
 import type { ExternalSession } from '../contract/external.ts'
 import type { ExecuteTurn } from '../contract/turns.ts'
+import { Attachments } from './attachments.ts'
 import { listClaudeSessions } from './claude-sessions.ts'
 import { CONTEXT_TRAILER, ContextSections, contextTool, type ContextOf, type ContextSection } from './context.ts'
 import { claudeLaunch, type AcpLaunch } from './harness.ts'
@@ -54,6 +55,7 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
     },
     init(ctx) {
       const store = new SessionStore(ctx.dataDir)
+      const attachments = new Attachments(store.db, ctx.dataDir)
       contextOf = (worktreeId, include) => {
         const worktree = ctx.worktrees.get(worktreeId)
         const project = ctx.projects.get(worktree.projectId)
@@ -70,13 +72,17 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
         grantTools: (caller) => mcp.grant(caller),
         labelTool: (call) => tools.label(call),
         askTool: (title, rawInput, caller) => tools.ask(title, rawInput, caller),
+        saveImage: (worktreeId, image) => attachments.save(worktreeId, image),
       })
       started = runtime
       // A workflow step's session goes unlisted: its run is listed instead.
       ctx.onQuitConcerns(() => ({ sessions: runtime.list().filter((s) => (s.state === 'running' || s.state === 'needs_input') && startedByPerson(s)).map((s) => s.title) }))
       ctx.keepAwakeWhile(() => runtime.list().some((s) => s.state === 'running'), ['agents:session', 'agents:sessions-changed'])
       ctx.onArchive((worktree) => runtime.stopWorktree(worktree.id))
-      ctx.onDelete((worktree) => runtime.deleteWorktree(worktree.id))
+      ctx.onDelete(async (worktree) => {
+        await runtime.deleteWorktree(worktree.id)
+        attachments.deleteForWorktree(worktree.id)
+      })
       ctx.onClose(async () => {
         started = null
         await runtime.shutdown()
@@ -109,6 +115,15 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
         }
         store.setSelection(worktree.id, sections.curate(store.selection(worktree.id), change as Record<string, boolean>))
         return c.json(await contextOf(worktree.id))
+      })
+      app.get('/v1/agents/images/:id', (c) => {
+        const image = attachments.read(c.req.param('id'))
+        if (!image) throw notFound('Image')
+        return c.body(new Uint8Array(image.bytes), 200, {
+          'content-type': image.mimeType,
+          'x-content-type-options': 'nosniff',
+          'cache-control': 'private, no-store',
+        })
       })
       app.get('/v1/sessions', (c) => c.json(runtime.list(c.req.query('worktreeId'))))
       app.get('/v1/usage/limits', (c) => c.json(runtime.limits()))

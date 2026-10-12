@@ -396,14 +396,16 @@ export async function stubGitHub() {
       return send(res, 200, list.map((p) => rawPull(repo, p)))
     }
     if (rest === '/pulls' && method === 'POST') {
-      const { head, base: into, title, draft } = json() as { head: string; base: string; title: string; draft?: boolean }
+      const { head: wanted, base: into, title, draft } = json() as { head: string; base: string; title: string; draft?: boolean }
+      const [owner, head] = wanted.includes(':') ? wanted.split(':') as [string, string] : [repo.split('/')[0]!, wanted]
+      const headRepo = owner === repo.split('/')[0] ? undefined : `${owner}/${repo.split('/')[1]}`
       const list = state.pulls.get(repo) ?? []
-      if (list.some((p) => p.state === 'open' && p.head === head && !p.headRepo)) {
-        const message = `A pull request already exists for ${repo.split('/')[0]}:${head}.`
+      if (list.some((p) => p.state === 'open' && p.head === head && p.headRepo === headRepo)) {
+        const message = `A pull request already exists for ${owner}:${head}.`
         return send(res, 422, { message: 'Validation Failed', errors: [{ resource: 'PullRequest', code: 'custom', message }] })
       }
       const number = Math.max(0, ...list.map((p) => p.number)) + 1
-      const pull: StubPull = { number, title, state: 'open', draft: draft ?? false, head, base: into, updated_at: '2026-10-09T00:00:00Z' }
+      const pull: StubPull = { number, title, state: 'open', draft: draft ?? false, head, ...(headRepo ? { headRepo } : {}), base: into, updated_at: '2026-10-09T00:00:00Z' }
       state.pulls.set(repo, [...list, pull])
       state.details.set(`${repo}#${number}`, stubDetail(number, { title, isDraft: pull.draft, headRefName: head, baseRefName: into }))
       return send(res, 201, rawPull(repo, pull))

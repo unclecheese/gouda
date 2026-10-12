@@ -126,20 +126,21 @@ test('an origin that has never been fetched leaves every commit unpushed', async
   expect((await log(worktree.id)).commits.map(({ subject, pushed }) => ({ subject, pushed }))).toEqual([{ subject: 'init', pushed: false }])
 })
 
-test('refs name local branches, origin branches and tags, and nothing else', async () => {
+test('refs name local branches, every remote’s branches and tags, and nothing else', async () => {
   const origin = await bareRepo()
   const { repo, worktree } = await setup(origin)
   git(repo, 'push', '-q', 'origin', 'main')
   git(repo, 'remote', 'set-head', 'origin', 'main')
   git(repo, 'tag', 'v1')
   git(repo, 'update-ref', 'refs/remotes/upstream/main', 'HEAD')
+  git(repo, 'symbolic-ref', 'refs/remotes/upstream/HEAD', 'refs/remotes/upstream/main')
   git(repo, 'update-ref', 'refs/notes/commits', 'HEAD')
   git(repo, 'checkout', '-q', '-b', 'feature')
   await commit(repo, 'a.txt')
 
   const [tip, root] = (await log(worktree.id)).commits
   expect(tip!.refs).toEqual(['refs/heads/feature'])
-  expect(root!.refs).toEqual(['refs/heads/main', 'refs/remotes/origin/main', 'refs/tags/v1'])
+  expect(root!.refs).toEqual(['refs/heads/main', 'refs/remotes/origin/main', 'refs/remotes/upstream/main', 'refs/tags/v1'])
 })
 
 test('a merge commit lists both parents', async () => {

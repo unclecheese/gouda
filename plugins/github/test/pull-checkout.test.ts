@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import type { PullRequest, Worktree } from '@gouda/protocol/domain.ts'
 import { waitFor } from '@gouda/server/test/helpers.ts'
 import { git } from '@gouda/server/test/repos.ts'
+import { changesPlugin } from '@gouda/plugin-changes/server/plugin.ts'
 import type { PullListPage } from '../src/contract.ts'
 import { bootGitHub, widgetsProject } from './support.ts'
 
@@ -17,11 +18,12 @@ afterEach(async () => {
 })
 
 /**
- * acme/widgets with a bare origin holding `feature`, which the project's checkout has never fetched,
- * and GitHub listing #7 from it, #8 from a fork and #9 from a branch origin doesn't have.
+ * acme/widgets with a bare origin holding `feature`, which the project's checkout has never fetched, and #8's head
+ * as GitHub keeps a fork's, under `refs/pull/8/head`. GitHub lists #7 from `feature`, #8 from a fork and #9 from a
+ * branch origin doesn't have.
  */
 async function setup() {
-  env = await bootGitHub()
+  env = await bootGitHub({ plugins: [changesPlugin()] })
   const { repo, project } = await widgetsProject(env.svc)
   const origin = mkdtempSync(join(tmpdir(), 'gouda-origin-'))
   origins.push(origin)
@@ -35,13 +37,18 @@ async function setup() {
   git(repo, 'switch', '-q', 'main')
   git(repo, 'branch', '-q', '-D', 'feature')
   git(repo, 'update-ref', '-d', 'refs/remotes/origin/feature')
+  git(repo, 'switch', '-q', '--detach', 'main')
+  git(repo, 'commit', '-q', '--allow-empty', '-m', 'Theirs')
+  const forkSha = git(repo, 'rev-parse', 'HEAD')
+  git(repo, 'push', '-q', 'origin', 'HEAD:refs/pull/8/head')
+  git(repo, 'switch', '-q', 'main')
   env.gh.state.pulls.set('acme/widgets', [
     { number: 7, title: 'Add widgets', state: 'open', head: 'feature', sha },
     { number: 8, title: 'From a fork', state: 'open', head: 'theirs', headRepo: 'stranger/widgets' },
     { number: 9, title: 'Gone', state: 'open', head: 'gone' },
   ])
   const worktrees = async () => (await env.svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[]
-  return { repo, project, sha, worktrees, checkout: (number: number) => env.svc.post(`/v1/projects/${project.id}/pulls/${number}/checkout`, {}) }
+  return { repo, origin, project, sha, forkSha, worktrees, checkout: (number: number) => env.svc.post(`/v1/projects/${project.id}/pulls/${number}/checkout`, {}) }
 }
 
 test('checking out a pull request fetches its branch into a new worktree, linked to it at once and marked as made from it', async () => {
@@ -101,12 +108,52 @@ test('a pull request already checked out is refused, naming its worktree', async
   expect(await t.worktrees()).toHaveLength(2)
 })
 
-test('a fork’s pull request is refused, and nothing is fetched or made', async () => {
+test('a fork’s pull request checks out read-only into pr/<n> at its head, from a private ref, and stays linked', async () => {
   const t = await setup()
   const res = await t.checkout(8)
-  expect([res.status, res.body.error]).toEqual([409, 'fork_pull'])
+  expect(res.status).toBe(201)
+  const made = res.body as Worktree
+  expect(made).toMatchObject({ branch: 'pr/8', origin: { kind: 'pull', number: 8, fork: true }, prNumber: 8 })
+
+  const worktree = await waitFor(async () => (await t.worktrees()).find((w) => w.id === made.id && !w.provisioning))
+  expect(git(worktree.path, 'rev-parse', 'HEAD')).toBe(t.forkSha)
+  expect(git(t.repo, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/gouda/pull')).toBe(`refs/gouda/pull/8 ${t.forkSha}`)
+  expect(git(t.repo, 'for-each-ref', '--format=%(upstream)', 'refs/heads/pr/8')).toBe('')
+  expect(existsSync(join(t.repo, '.git', 'FETCH_HEAD'))).toBe(false)
+
+  await env.svc.post('/v1/github/sync', {})
+  expect((await env.svc.get('/v1/github/prs')).body[made.id]).toMatchObject({ number: 8, headBranch: 'theirs' })
+})
+
+test('a fork’s pull request worktree refuses to push, and pushes nothing', async () => {
+  const t = await setup()
+  const made = (await t.checkout(8)).body as Worktree
+  await waitFor(async () => (await t.worktrees()).find((w) => w.id === made.id && !w.provisioning))
+
+  const push = await env.svc.post(`/v1/worktrees/${made.id}/changes/push`, {})
+  const pushTo = await env.svc.post(`/v1/worktrees/${made.id}/changes/push`, { remote: 'origin' })
+
+  expect(push.status).toBe(409)
+  expect(push.body).toEqual({ error: 'fork_push', message: '#8 comes from a fork, so this worktree is read-only: Gouda can’t push to the fork’s branch.' })
+  expect(pushTo.body.error).toBe('fork_push')
+  expect(git(t.origin, 'for-each-ref', '--format=%(refname)', 'refs/heads')).toBe('refs/heads/feature\nrefs/heads/main')
+})
+
+test('a fork’s pull request already checked out is refused, naming its worktree', async () => {
+  const t = await setup()
+  const made = (await t.checkout(8)).body as Worktree
+  const again = await t.checkout(8)
+  expect([again.status, again.body.error, again.body.worktreeId]).toEqual([409, 'pull_checked_out', made.id])
+  expect(await t.worktrees()).toHaveLength(2)
+})
+
+test('a fork’s pull request GitHub no longer has a head for fails before any worktree is made', async () => {
+  const t = await setup()
+  git(t.origin, 'update-ref', '-d', 'refs/pull/8/head')
+  const res = await t.checkout(8)
+  expect([res.status, res.body.error]).toEqual([409, 'fetch_failed'])
   expect(await t.worktrees()).toHaveLength(1)
-  expect(git(t.repo, 'for-each-ref', '--format=%(refname)', 'refs/remotes')).toBe('refs/remotes/origin/main')
+  expect(git(t.repo, 'for-each-ref', '--format=%(refname)', 'refs/heads/pr')).toBe('')
 })
 
 test('a branch origin doesn’t have fails the checkout before any worktree is made', async () => {

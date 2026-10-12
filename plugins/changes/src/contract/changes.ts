@@ -112,8 +112,8 @@ export type StashApplied = { status: GitStatus; conflicted: boolean }
 export type BranchWorktree = { path: string; id?: string; name?: string }
 
 /**
- * A branch the worktree can switch to: a local one, or one only origin has (`remote: 'origin'`). One checked out in
- * another worktree names it.
+ * A branch the worktree can switch to: a local one, or a remote's that has no local branch of its name, such as
+ * `remote: 'upstream'`. One checked out in another worktree names it.
  */
 export type Branch = {
   name: string
@@ -123,11 +123,14 @@ export type Branch = {
   worktree?: BranchWorktree
 }
 
-/** The worktree's branch, or null when HEAD is detached, and the branches it can switch to, local ones newest first, then origin's. */
-export type Branches = { current: string | null; branches: Branch[] }
+/**
+ * The worktree's branch, or null when HEAD is detached, and the branches it can switch to: local ones newest first,
+ * then each remote's in the order of `remotes`, which puts the base remote first.
+ */
+export type Branches = { current: string | null; remotes: string[]; branches: Branch[] }
 
 /**
- * Switches the worktree to `branch`: a local one, origin's when `remote` names it, or a new one from `create.base`
+ * Switches the worktree to `branch`: a local one, a remote's when `remote` names it, or a new one from `create.base`
  * or from here. `stash` stashes the changes first, and `force` goes ahead while something works in the worktree.
  */
 export type SwitchRequest = { branch: string; remote?: string; create?: { base?: string }; stash?: boolean; force?: boolean }

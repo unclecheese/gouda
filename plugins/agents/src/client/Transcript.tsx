@@ -3,11 +3,13 @@ import type { Session } from '@gouda/protocol/domain.ts'
 import { Icon } from '@gouda/ui/kit.tsx'
 import { UsageLine } from '@gouda/ui/usage.tsx'
 import type { AgentEventRecord, AgentToolCall, RequestResolution } from '../contract/events.ts'
+import type { AgentsApi } from './api.ts'
 import { Markdown } from './markdown.tsx'
 import { isAbsolute } from './paths.ts'
 import type { PeekTarget } from './peek.ts'
 import { currentActivity, formatDuration, lastPromptAt, pendingRequest, toBlocks, toolSubject, toolVerb, type AgentItem } from './model.ts'
 import { RequestCard, resolutionLabel } from './RequestCard.tsx'
+import { ToolImages } from './ToolImages.tsx'
 
 const clock = (at: number) => {
   const d = new Date(at)
@@ -15,6 +17,7 @@ const clock = (at: number) => {
 }
 
 export function Transcript(props: {
+  api: Pick<AgentsApi, 'blob'>
   session: Session
   root: string
   records: AgentEventRecord[]
@@ -83,7 +86,7 @@ export function Transcript(props: {
                     <>
                       <span class="speaker" data-agent>claude</span>
                       <For each={agent().items}>
-                        {(item) => <Item item={item} root={props.root} resolve={resolve} live={live()?.requestId} onAnswer={props.onAnswer} />}
+                        {(item) => <Item api={props.api} item={item} root={props.root} resolve={resolve} live={live()?.requestId} onAnswer={props.onAnswer} />}
                       </For>
                       <UsageLine class="turn-usage" usage={agent().usage} />
                     </>
@@ -121,6 +124,7 @@ export function Transcript(props: {
 }
 
 function Item(props: {
+  api: Pick<AgentsApi, 'blob'>
   item: AgentItem
   root: string
   resolve(relative: string): string | undefined
@@ -141,7 +145,7 @@ function Item(props: {
       <Match when={props.item.kind === 'tools' && props.item}>
         {(item) => (
           <div class="tool-list">
-            <For each={item().tools}>{(tool) => <ToolRow tool={tool} root={props.root} />}</For>
+            <For each={item().tools}>{(tool) => <ToolRow api={props.api} tool={tool} root={props.root} />}</For>
           </div>
         )}
       </Match>
@@ -193,7 +197,7 @@ function Item(props: {
   )
 }
 
-function ToolRow(props: { tool: AgentToolCall; root: string }) {
+function ToolRow(props: { api: Pick<AgentsApi, 'blob'>; tool: AgentToolCall; root: string }) {
   const [open, setOpen] = createSignal(false)
   const detail = () => props.tool.output ?? props.tool.input
   const file = () => {
@@ -230,6 +234,7 @@ function ToolRow(props: { tool: AgentToolCall; root: string }) {
         </span>
       </div>
       <Show when={open() && detail()}>{(text) => <pre class="tool-detail">{text()}</pre>}</Show>
+      <Show when={props.tool.images?.length ? props.tool.images : null}>{(images) => <ToolImages api={props.api} images={images()} title={props.tool.title} />}</Show>
     </>
   )
 }

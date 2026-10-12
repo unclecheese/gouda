@@ -96,6 +96,7 @@ export function AgentView(props: {
           <>
             <div class="agent-body">
               <Transcript
+                api={props.api}
                 session={session}
                 root={props.worktreePath}
                 files={props.worktreeFiles}

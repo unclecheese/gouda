@@ -7,7 +7,7 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
 import { HttpError } from '@gouda/server/http.ts'
-import { DECLINED, GOUDA_SERVER, ToolError, type AgentToolAsk, type AgentToolCaller, type AgentTools } from './tools.ts'
+import { DECLINED, GOUDA_SERVER, ToolError, WithImages, type AgentToolAsk, type AgentToolCaller, type AgentTools } from './tools.ts'
 
 export const MCP_PATH = '/mcp'
 
@@ -18,6 +18,18 @@ export type ToolAccess = { mcpServers: McpServer[]; allowedTools: string[]; revo
 export type Approve = (caller: AgentToolCaller, request: AgentToolAsk, signal: AbortSignal) => Promise<boolean>
 
 const failed = (text: string): CallToolResult => ({ isError: true, content: [{ type: 'text', text }] })
+
+const asText = (result: unknown): string => (typeof result === 'string' ? result : JSON.stringify(result, null, 2))
+
+const succeeded = (result: unknown): CallToolResult => {
+  if (!(result instanceof WithImages)) return { content: [{ type: 'text', text: asText(result) }] }
+  return {
+    content: [
+      { type: 'text', text: asText(result.result) },
+      ...result.images.map((image) => ({ type: 'image' as const, mimeType: image.mimeType, data: Buffer.from(image.data).toString('base64') })),
+    ],
+  }
+}
 
 const unauthorized = () => Response.json({ error: 'unauthorized' }, { status: 401 })
 
@@ -85,8 +97,7 @@ export class McpEndpoint {
         if (tool.approval === 'ask') await tool.beforeAsk?.(input.data, caller)
         const allowed = tool.approval === 'ask' ? tool.asked?.(input.data, caller) ?? input.data : undefined
         if (tool.approval === 'ask' && !(await this.#approve(caller, this.#tools.card(tool, input.data, allowed), extra.signal))) return failed(DECLINED)
-        const result = await tool.handler(input.data, { ...caller, signal: extra.signal, allowed })
-        return { content: [{ type: 'text', text: typeof result === 'string' ? result : JSON.stringify(result, null, 2) }] }
+        return succeeded(await tool.handler(input.data, { ...caller, signal: extra.signal, allowed }))
       } catch (error) {
         if (error instanceof ToolError || error instanceof HttpError) return failed(error.message)
         console.error(error)

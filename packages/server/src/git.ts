@@ -175,9 +175,19 @@ export class Git {
       .map((display) => ({ display, bare: display.slice(display.indexOf('/') + 1) }))
   }
 
-  /** Brings origin's copy of `branch` up to date, as its remote-tracking branch. */
-  async fetchBranch(cwd: string, branch: string): Promise<void> {
-    await this.run(cwd, [...NO_EXT_TRANSPORT, 'fetch', '--no-tags', '--quiet', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { timeoutMs: 120_000 })
+  /** Brings `remote`'s copy of `branch` up to date, as its remote-tracking branch. */
+  async fetchBranch(cwd: string, branch: string, remote = 'origin'): Promise<void> {
+    await this.run(cwd, [...NO_EXT_TRANSPORT, 'fetch', '--no-tags', '--quiet', remote, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`], { timeoutMs: 120_000 })
+  }
+
+  /**
+   * Fetches pull request `number`'s head as GitHub keeps it on `remote`, into a ref of Gouda's own, which it returns.
+   * FETCH_HEAD is left alone, since every worktree shares it.
+   */
+  async fetchPull(cwd: string, number: number, remote = 'origin'): Promise<string> {
+    const ref = `refs/gouda/pull/${number}`
+    await this.run(cwd, [...NO_EXT_TRANSPORT, 'fetch', '--no-tags', '--no-write-fetch-head', '--quiet', remote, `+refs/pull/${number}/head:${ref}`], { timeoutMs: 120_000 })
+    return ref
   }
 
   async worktrees(cwd: string): Promise<DiscoveredWorktree[]> {

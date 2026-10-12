@@ -37,8 +37,8 @@ const ZDIFF3 = ['-c', 'merge.conflictStyle=zdiff3']
 /** The operations whose stopped commit Skip can drop. */
 const SKIPPABLE: ReadonlySet<GitOperation> = new Set(['rebase', 'cherry-pick'])
 
-/** The refs history names: local branches, origin's branches and tags. */
-const DECORATED = ['--decorate=full', '--decorate-refs=refs/heads', '--decorate-refs=refs/remotes/origin', '--decorate-refs=refs/tags']
+/** The refs history names: local branches, every remote's branches and tags. */
+const DECORATED = ['--decorate=full', '--decorate-refs=refs/heads', '--decorate-refs=refs/remotes', '--decorate-refs=refs/tags']
 
 const CODES: Record<string, FileStatus> = { M: 'modified', T: 'modified', A: 'added', D: 'deleted', R: 'renamed', C: 'added' }
 
@@ -371,14 +371,14 @@ export class GitChanges {
   }
 
   /**
-   * What `git switch` takes to check out `request.branch`: the local branch, a new one tracking origin's copy when
-   * `remote` names origin, or a new one from `create.base` or HEAD. Refuses a name a shell could misread or git
-   * won't take, a branch or base that isn't there, and a new branch whose name is taken.
+   * What `git switch` takes to check out `request.branch`: the local branch, a new one tracking `remote`'s copy when
+   * it names a remote, or a new one from `create.base` or HEAD. Refuses a name a shell could misread or git won't
+   * take, a remote, branch or base that isn't there, and a new branch whose name is taken.
    */
   async switchArgs(root: string, request: Pick<SwitchRequest, 'branch' | 'remote' | 'create'>): Promise<string[]> {
     const { branch, remote, create } = request
     await this.#refuseBadName(root, branch)
-    if (remote != null && remote !== 'origin') throw badRequest('bad_branch', 'Only origin’s branches can be switched to.')
+    if (remote != null && !(await this.#remoteNames(root)).includes(remote)) throw badRequest('bad_branch', `There’s no remote named ${remote}.`)
     const local = await this.#exists(root, `refs/heads/${branch}`)
     if (create || remote != null) {
       if (local) throw new GitFailure('branch_exists')
@@ -386,8 +386,8 @@ export class GitChanges {
       throw badRequest('bad_branch', `There’s no ${branch} branch.`)
     }
     if (remote != null) {
-      if (!(await this.#exists(root, `refs/remotes/origin/${branch}`))) throw badRequest('bad_branch', `origin has no ${branch} branch.`)
-      return ['-c', branch, '--track', `origin/${branch}`]
+      if (!(await this.#exists(root, `refs/remotes/${remote}/${branch}`))) throw badRequest('bad_branch', `${remote} has no ${branch} branch.`)
+      return ['-c', branch, '--track', `${remote}/${branch}`]
     }
     if (!create) return [branch]
     if (create.base == null) return ['-c', branch]
@@ -410,6 +410,10 @@ export class GitChanges {
     if (/would be overwritten by checkout|untracked working tree files would be (overwritten|removed)/i.test(result.stderr)) throw new GitFailure('switch_dirty', result.stderr)
     if (/a branch named '[^']*' already exists/.test(result.stderr)) throw new GitFailure('branch_exists', result.stderr)
     throw new GitFailure(failureCode(result.stderr, false), result.stderr.trim() || 'git switch failed.')
+  }
+
+  async #remoteNames(root: string): Promise<string[]> {
+    return (await this.#git(root, ['remote'])).stdout.split('\n').filter(Boolean)
   }
 
   /** Refuses with `bad_branch` a name a shell could misread, git could read as an option, or git won't take as a branch's. */
@@ -837,9 +841,9 @@ function stashSubject(subject: string): { branch: string | null; message: string
   return { branch: match[1] === '(no branch)' ? null : match[1]!, message: match[2]! }
 }
 
-/** A `%D` decoration as full ref names, local branches first, then origin's, then tags. */
+/** A `%D` decoration as full ref names, local branches first, then remotes', then tags. No remote's HEAD is named. */
 function decorations(text: string): string[] {
-  const refs = text.split(', ').map((ref) => ref.replace(/^tag: /, '')).filter((ref) => ref.startsWith('refs/') && ref !== 'refs/remotes/origin/HEAD')
+  const refs = text.split(', ').map((ref) => ref.replace(/^tag: /, '')).filter((ref) => ref.startsWith('refs/') && !/^refs\/remotes\/[^/]+\/HEAD$/.test(ref))
   const rank = (ref: string) => (ref.startsWith('refs/heads/') ? 0 : ref.startsWith('refs/remotes/') ? 1 : 2)
   return refs.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
 }

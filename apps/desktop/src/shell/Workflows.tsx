@@ -96,6 +96,7 @@ export function WorkflowsTool(props: { transcripts: Transcripts }) {
     list: () => app.data.sessions,
     view: (session) => (
       <Transcript
+        api={app.api}
         session={session}
         root={worktreeOf(app, session.worktreeId)?.path ?? ''}
         records={props.transcripts.records(session.id)}

@@ -2,7 +2,8 @@
 // trimmed to what Gouda's transcript renders: no subagent roster, web activity or config options.
 import type { CreateElicitationRequest, CreateElicitationResponse, RequestPermissionRequest, SessionUpdate, ToolCallContent, ToolCallLocation } from '@agentclientprotocol/sdk'
 import type { PlanLimit } from '../contract/limits.ts'
-import type { AgentEvent, AgentPermissionOption, AgentToolCall } from '../contract/events.ts'
+import type { AgentEvent, AgentPermissionOption, AgentToolCall, AgentToolImage } from '../contract/events.ts'
+import type { ImageBlock } from './attachments.ts'
 import { formElicitationResponse, normalizeFormElicitation } from './formElicitation.ts'
 import { diffHunks, hunksText } from './patchText.ts'
 import { ASK_OPTIONS, type AgentToolAsk } from './tools.ts'
@@ -147,7 +148,10 @@ function planLimit(raw: unknown): Omit<PlanLimit, 'at'> | null {
   }
 }
 
-export function normalizeAcpUpdate(update: SessionUpdate): AgentEvent[] {
+/** Keeps a tool call's image out of the event, returning what the row refers to it by, or null to drop it. */
+export type SaveImage = (image: ImageBlock) => AgentToolImage | null
+
+export function normalizeAcpUpdate(update: SessionUpdate, saveImage?: SaveImage): AgentEvent[] {
   switch (update.sessionUpdate) {
     case 'user_message_chunk':
       return update.content.type === 'text'
@@ -167,6 +171,10 @@ export function normalizeAcpUpdate(update: SessionUpdate): AgentEvent[] {
       const text = blocks
         .flatMap((content) => (content.type === 'content' && content.content.type === 'text' ? [unfenced(content.content.text)] : []))
         .join('\n')
+      const images = blocks.flatMap((content) => {
+        const saved = content.type === 'content' && content.content.type === 'image' ? saveImage?.(content.content) : null
+        return saved ? [saved] : []
+      })
       const status = toolStatus(update.status) ?? (update.sessionUpdate === 'tool_call' ? 'pending' : undefined)
       const changes = acpFileChanges(blocks, update.locations ?? [], update.toolCallId)
       const additions = changes.reduce((n, c) => n + c.additions, 0)
@@ -185,6 +193,7 @@ export function normalizeAcpUpdate(update: SessionUpdate): AgentEvent[] {
             ...(path ? { path } : {}),
             ...toolFile(update),
             ...(changes.length ? { additions, deletions } : {}),
+            ...(images.length ? { images } : {}),
           },
         },
         ...changes.map((c): AgentEvent => ({ type: 'file_change', path: c.path, patch: c.patch, changeId: c.changeId, ...(c.snippet ? { snippet: true } : {}) })),
