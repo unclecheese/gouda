@@ -13,6 +13,7 @@ export async function bootGitHub(options: {
   plugins?: ServerPlugin[] | ((github: GitHubPlugin) => ServerPlugin[])
   github?: GitHubPluginOptions
   dataDir?: string
+  env?: NodeJS.ProcessEnv
   stub?: StubGitHub
 } = {}) {
   const gh = options.stub ?? await stubGitHub()
@@ -20,6 +21,7 @@ export async function bootGitHub(options: {
   const github = githubPlugin({ apiBase: gh.base, webBase: gh.base, clientId: 'client-xyz', syncIntervalMs: 0, now: () => clock.now, ...options.github })
   const svc: TestService = await bootService({
     dataDir: options.dataDir,
+    ...(options.env ? { env: options.env } : {}),
     plugins: [github, ...(typeof options.plugins === 'function' ? options.plugins(github) : options.plugins ?? [])],
   })
   await connectGitHub(svc, gh)
