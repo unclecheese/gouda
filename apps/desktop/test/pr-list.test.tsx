@@ -181,7 +181,7 @@ test('the sidebar Reviews segment lists pull requests waiting on my review and o
 
 const CHECKOUT = `${LIST}/8/checkout`
 
-test('a row with no worktree offers Check out in a new worktree, which takes you to the worktree it makes; a fork’s says why it is view only', async () => {
+test('a row with no worktree offers Check out in a new worktree, which takes you to the worktree it makes; a fork’s checks out read-only', async () => {
   const fake = mountShell({
     [`${LIST}?state=open&filter=all`]: page([listed(7, { worktreeId: 'feature' }), listed(8, { title: 'Review me' }), listed(9, { title: 'From a fork', fork: true })]),
   })
@@ -200,12 +200,31 @@ test('a row with no worktree offers Check out in a new worktree, which takes you
   const [linked, own, fork] = rows()
   expect(checkout(linked!)).toBeNull()
   expect(checkout(fork!)).toBeNull()
-  expect(within(fork!).getByText('Fork').title).toBe("This comes from a fork, so Gouda can only show it here: origin can't push to the fork's branch.")
+  expect(within(fork!).getByRole('button', { name: 'Check out read-only in a new worktree' })).toBeTruthy()
+  expect(within(fork!).getByText('Fork').title).toBe('This comes from a fork, so it checks out read-only: Gouda can’t push to the fork’s branch.')
 
   fireEvent.click(checkout(own!)!)
   await waitFor(() => expect(document.querySelector('.main-title')?.textContent).toContain('branch-8'))
   expect(fake.calls.filter((c) => c.method === 'POST').map((c) => c.path)).toEqual([CHECKOUT])
   expect(screen.queryByRole('list', { name: 'Pull requests' })).toBeNull()
+})
+
+test('a fork’s row checks out onto pr/<n>', async () => {
+  const fake = mountShell({ [`${LIST}?state=open&filter=all`]: page([listed(9, { title: 'From a fork', fork: true })]) })
+  const made: Worktree = {
+    id: 'pr-9', projectId: 'p1', name: 'pr/9', branch: 'pr/9', path: '/code/pr-9', isPrimary: false, archivedAt: null, prNumber: 9,
+    provisioning: { status: 'running', log: '' }, origin: { kind: 'pull', number: 9, fork: true }, order: 1, createdAt: 0,
+  }
+  fake.routes[`POST ${LIST}/9/checkout`] = () => {
+    fake.routes['/v1/worktrees'] = [...(fake.routes['/v1/worktrees'] as Worktree[]), made]
+    fake.emit('worktrees:changed', {})
+    return made
+  }
+  await openGitHub()
+  await waitFor(() => expect(rows()).toHaveLength(1))
+  fireEvent.click(within(rows()[0]!).getByRole('button', { name: 'Check out read-only in a new worktree' }))
+  await waitFor(() => expect(document.querySelector('.main-title')?.textContent).toContain('pr/9'))
+  expect(fake.calls.filter((c) => c.method === 'POST').map((c) => c.path)).toEqual([`${LIST}/9/checkout`])
 })
 
 test('a checkout that fails says why and leaves the list where it was', async () => {

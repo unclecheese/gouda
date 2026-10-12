@@ -5,9 +5,9 @@ import type { ListedPull } from '../../contract.ts'
 import type { GitHubApi } from '../api.ts'
 import { actionFailure, type ActionFailure } from '../pr/model.ts'
 
-const FORK_REASON = "This comes from a fork, so Gouda can only show it here: origin can't push to the fork's branch."
+const FORK_REASON = 'This comes from a fork, so it checks out read-only: Gouda can’t push to the fork’s branch.'
 
-/** A row's Check out in a new worktree, for an open pull request from the repo itself with no worktree yet. A fork's says why it can only be read. */
+/** A row's Check out in a new worktree, for an open pull request with no worktree yet. A fork's checks out read-only, and says why. */
 export function CheckoutAction(props: {
   api: GitHubApi
   projectId: string
@@ -27,10 +27,19 @@ export function CheckoutAction(props: {
     }
   }
   return (
-    <Show when={!props.pull.fork} fallback={<Badge tone="muted" title={FORK_REASON}>Fork</Badge>}>
-      <Show when={props.pull.state === 'open' && !props.pull.worktreeId}>
-        <IconButton icon="folder-plus" title="Check out in a new worktree" size={13} disabled={busy()} onClick={() => void checkout()} />
+    <>
+      <Show when={props.pull.fork}>
+        <Badge tone="muted" title={FORK_REASON}>Fork</Badge>
       </Show>
-    </Show>
+      <Show when={props.pull.state === 'open' && !props.pull.worktreeId}>
+        <IconButton
+          icon="folder-plus"
+          title={props.pull.fork ? 'Check out read-only in a new worktree' : 'Check out in a new worktree'}
+          size={13}
+          disabled={busy()}
+          onClick={() => void checkout()}
+        />
+      </Show>
+    </>
   )
 }

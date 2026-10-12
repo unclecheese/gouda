@@ -50,15 +50,21 @@ export type Worktree = {
 /**
  * What made a worktree other than a person: a workflow step that runs in a worktree of its own, `key`
  * naming the For-each item, a workflow's schedule, for the slot it ran, on the `branch` it cut from `base`,
- * or checking out pull request `number`.
+ * or checking out pull request `number`, read-only onto `pr/<number>` when it comes from a `fork`.
  */
 export type WorktreeOrigin =
   | { kind: 'workflow'; runId: string; stepId: string; key?: string }
   | { kind: 'schedule'; workflowId: string; triggerId: string; slot: string; base: string; branch: string }
-  | { kind: 'pull'; number: number }
+  | { kind: 'pull'; number: number; fork?: true }
 
 /** Whether a worktree's branch follows what is checked out in it. One a workflow or a schedule made keeps the branch it was made on. */
 export const followsCheckout = (worktree: Pick<Worktree, 'origin'>): boolean => worktree.origin?.kind !== 'workflow' && worktree.origin?.kind !== 'schedule'
+
+/** The fork's pull request a worktree checked out, while it's still on that pull request's read-only branch, or null. */
+export function forkPullOn(worktree: Pick<Worktree, 'origin' | 'branch'>): number | null {
+  const origin = worktree.origin
+  return origin?.kind === 'pull' && origin.fork && worktree.branch === `pr/${origin.number}` ? origin.number : null
+}
 
 /** Whether a worktree can be worked in: neither archived nor still being created. */
 export const isLive = (worktree: Pick<Worktree, 'archivedAt' | 'provisioning'>): boolean => worktree.archivedAt == null && !worktree.provisioning
