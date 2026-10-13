@@ -99,7 +99,7 @@ test('new and loaded sessions get Gouda’s MCP server with a token of their own
   const starts = sessionStarts(agentState)
   expect(starts.map((start) => start.method)).toEqual(['new', 'load'])
   for (const start of starts) {
-    expect(start.meta?.claudeCode?.options?.allowedTools).toEqual(['mcp__gouda__worktree_context', 'mcp__gouda__lookup', 'mcp__gouda__broken', 'mcp__gouda__post', 'mcp__gouda__shout'])
+    expect(start.meta?.claudeCode?.options?.allowedTools).toEqual(['mcp__gouda__worktree_context', 'mcp__gouda__worktree_create', 'mcp__gouda__lookup', 'mcp__gouda__broken', 'mcp__gouda__post', 'mcp__gouda__shout'])
     expect(start.mcpServers).toEqual([{ type: 'http', name: 'gouda', url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/), headers: [{ name: 'Authorization', value: expect.stringMatching(/^Bearer \w+$/) }] }])
   }
   expect(starts[1]!.mcpServers[0]).toMatchObject({ url: `${second.svc.url}/mcp` })

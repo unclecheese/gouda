@@ -15,6 +15,7 @@ import { AgentRuntime } from './runtime.ts'
 import { SessionStore } from './store.ts'
 import { AgentTools, type AgentTool } from './tools.ts'
 import { LimitsTracker, type UsageTiming } from './usage.ts'
+import { worktreeTool, type WorktreeToolDeps } from './worktree-tool.ts'
 
 export type AgentsPluginOptions = {
   /** Replaces the Claude launch, for tests. */
@@ -51,7 +52,12 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
   let contextOf: ContextOf = async () => {
     throw new Error('The agents plugin has not started.')
   }
-  const tools = new AgentTools([contextTool(options.sections ?? [], (worktreeId, include) => contextOf(worktreeId, include)), ...(options.tools ?? [])])
+  let worktreeDeps: WorktreeToolDeps | null = null
+  const tools = new AgentTools([
+    contextTool(options.sections ?? [], (worktreeId, include) => contextOf(worktreeId, include)),
+    worktreeTool(() => worktreeDeps),
+    ...(options.tools ?? []),
+  ])
   let started: AgentRuntime | null = null
   const ready = (): AgentRuntime => {
     if (!started) throw new Error('The agents plugin has not started.')
@@ -94,6 +100,16 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
         maxDrivers: options.maxDrivers,
       })
       started = runtime
+      worktreeDeps = {
+        worktrees: ctx.worktrees,
+        projects: ctx.projects,
+        worktreeOps: ctx.worktreeOps,
+        startSession: (worktreeId, prompt) => {
+          const session = runtime.create(worktreeId)
+          runtime.send(session.id, prompt)
+          return session.id
+        },
+      }
       limits.refresh()
       // A workflow step's session goes unlisted: its run is listed instead.
       ctx.onQuitConcerns(() => ({ sessions: runtime.list().filter((s) => (s.state === 'running' || s.state === 'needs_input') && startedByPerson(s)).map((s) => s.title) }))
@@ -108,6 +124,7 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
       })
       ctx.onClose(async () => {
         started = null
+        worktreeDeps = null
         limits.stop()
         await runtime.shutdown()
         store.close()
