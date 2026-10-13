@@ -51,6 +51,7 @@ const MIGRATIONS = [
   ALTER TABLE sessions ADD COLUMN models TEXT;
   ALTER TABLE sessions ADD COLUMN effort TEXT;
   ALTER TABLE sessions ADD COLUMN efforts TEXT;`,
+  `ALTER TABLE sessions ADD COLUMN title_generated INTEGER NOT NULL DEFAULT 0;`,
 ]
 
 /**
@@ -210,8 +211,31 @@ export class SessionStore {
     this.db.run('UPDATE sessions SET cost_seen = ? WHERE id = ?', cost, id)
   }
 
-  titleLocked(id: string): boolean {
-    return this.db.get<{ title_locked: number }>('SELECT title_locked FROM sessions WHERE id = ?', id)?.title_locked === 1
+  /** A title Claude's adapter reports, which neither the user's title nor a written one gives way to. */
+  claudeTitle(id: string, title: string): Session | null {
+    return this.#retitle(id, title, 'UPDATE sessions SET title = ? WHERE id = ? AND title_locked = 0 AND title_generated = 0')
+  }
+
+  /** A title written from the session's first prompt, which the user's title still wins over. */
+  writtenTitle(id: string, title: string): Session | null {
+    return this.#retitle(id, title, 'UPDATE sessions SET title = ?, title_generated = 1 WHERE id = ? AND title_locked = 0')
+  }
+
+  #retitle(id: string, title: string, sql: string): Session | null {
+    const before = this.get(id)
+    if (!before) return null
+    this.db.run(sql, title, id)
+    const after = this.get(id)!
+    return after.title === before.title ? null : after
+  }
+
+  /** A person's session nobody has titled, which hasn't been prompted yet. */
+  untitled(id: string): boolean {
+    return this.db.get(
+      `SELECT 1 FROM sessions s WHERE s.id = ? AND s.title_locked = 0 AND s.title_generated = 0 AND s.origin IS NULL
+        AND NOT EXISTS (SELECT 1 FROM events e WHERE e.session_id = s.id AND json_extract(e.payload, '$.type') = 'user_message')`,
+      id,
+    ) != null
   }
 
   /** Nothing is live after a restart, so whatever a session was doing, it's idle now. */

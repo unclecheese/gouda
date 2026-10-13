@@ -1,6 +1,6 @@
 import { startedByPerson } from '@gouda/protocol/domain.ts'
 import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
-import type { UsageReader } from '@gouda/server/claude.ts'
+import { claudeGenerator, type ClaudeGenerator, type UsageReader } from '@gouda/server/claude.ts'
 import type { ServerPlugin, ServiceContext } from '@gouda/server/service.ts'
 import { sentSections, type ContextSent } from '../contract/context.ts'
 import type { ExternalSession } from '../contract/external.ts'
@@ -35,6 +35,8 @@ export type AgentsPluginOptions = {
   usageTiming?: Partial<UsageTiming>
   /** Replaces the caps on tool images, for tests. */
   images?: Partial<ImageLimits>
+  /** Asks Claude for a session's title from its first prompt. */
+  claude?: ClaudeGenerator
 }
 
 export type AgentsPlugin = ServerPlugin & {
@@ -92,6 +94,7 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
         saveImage: (worktreeId, image) => attachments.save(worktreeId, image),
         idleMs: options.idleMs,
         maxDrivers: options.maxDrivers,
+        generate: options.claude ?? claudeGenerator(ctx.env, () => ctx.settings.get().claudePath),
       })
       started = runtime
       limits.refresh()

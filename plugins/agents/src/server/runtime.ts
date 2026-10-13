@@ -4,6 +4,7 @@ import { roundCost, STEP_SETTINGS_FIXED, type Session, type SessionState, type U
 import type { EventBus } from '@gouda/server/events.ts'
 import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
 import type { ProcessRegistry } from '@gouda/server/processes.ts'
+import type { ClaudeGenerator } from '@gouda/server/claude.ts'
 import type { AgentCommand, AgentEvent, AgentEventRecord, AgentToolCall, AgentToolImage, QueueChanged, QueuedPrompt } from '../contract/events.ts'
 import { addUsage, NO_USAGE, type TurnRequest, type TurnResult, type TurnStatus } from '../contract/turns.ts'
 import { startAcpSession, type DriverSession } from './acp-session.ts'
@@ -16,6 +17,7 @@ import { ASK_OPTIONS, type AgentToolAsk, type AgentToolCaller } from './tools.ts
 import { continuationPrompt, MAX_CONTINUATIONS, parseStructuredResult, turnText, validResultSchema } from './result-contract.ts'
 import { Eviction } from './eviction.ts'
 import type { NewSession, SessionStore } from './store.ts'
+import { SessionTitles } from './titles.ts'
 import type { LimitsTracker } from './usage.ts'
 
 /** A queued prompt with the files sent with it, which only the turn it starts reads. */
@@ -88,6 +90,8 @@ export type RuntimeDeps = {
   idleMs?: number
   /** How many drivers run at once before the least recently used idle one stops. */
   maxDrivers?: number
+  /** Asks Claude for a session's title from its first prompt. Without it, sessions keep the titles Claude's adapter gives them. */
+  generate?: ClaudeGenerator
 }
 
 const REFUSED = "Claude declined this request. Rephrase the step's prompt."
@@ -115,10 +119,20 @@ export class AgentRuntime {
   /** Sessions republished for what they spent within the last interval, and whether they've spent more since. */
   readonly #usageShown = new Map<string, { changed: boolean; timer: NodeJS.Timeout }>()
   readonly #eviction: Eviction
+  readonly #titles: SessionTitles | null
 
   constructor(deps: RuntimeDeps) {
     this.#deps = deps
     deps.store.resetStates()
+    this.#titles = deps.generate
+      ? new SessionTitles({
+          generate: deps.generate,
+          apply: (sessionId, title) => {
+            const session = deps.store.writtenTitle(sessionId, title)
+            if (session) this.#publishSession(session)
+          },
+        })
+      : null
     this.#eviction = new Eviction({
       idleMs: deps.idleMs,
       maxDrivers: deps.maxDrivers,
@@ -197,9 +211,11 @@ export class AgentRuntime {
     return this.#session(sessionId)
   }
 
-  /** Starts a turn and returns once it's under way; the reply streams over events. */
+  /** Starts a turn and returns once it's under way; the reply streams over events. A session's first prompt titles it. */
   prompt(sessionId: string, text: string, files?: PromptFiles): void {
+    const untitled = this.#titles != null && this.#deps.store.untitled(sessionId)
     void this.#start(sessionId, text, undefined, files)
+    if (untitled) this.#titles!.start(sessionId, text, this.#deps.cwdFor(this.#session(sessionId).worktreeId))
   }
 
   /**
@@ -407,6 +423,7 @@ export class AgentRuntime {
 
   async deleteWorktree(worktreeId: string): Promise<void> {
     await this.stopWorktree(worktreeId)
+    await Promise.all(this.#deps.store.list(worktreeId).map((s) => this.#titles?.cancel(s.id)))
     this.#deps.store.deleteForWorktree(worktreeId)
     this.#deps.events.publish('agents:sessions-changed', { worktreeId })
   }
@@ -432,7 +449,7 @@ export class AgentRuntime {
   async shutdown(): Promise<void> {
     for (const { timer } of this.#usageShown.values()) clearTimeout(timer)
     this.#usageShown.clear()
-    await Promise.all([...this.#live.keys()].map((id) => this.#stop(id)))
+    await Promise.all([this.#titles?.stop(), ...[...this.#live.keys()].map((id) => this.#stop(id))])
   }
 
   /** A session to take another turn: it must be the worktree's, and closing it doesn't end it for good. */
@@ -677,7 +694,8 @@ export class AgentRuntime {
     const live = this.#liveFor(sessionId)
     switch (event.type) {
       case 'session_title': {
-        if (!this.#deps.store.titleLocked(sessionId)) this.#publishSession(this.#deps.store.update(sessionId, { title: event.title }))
+        const session = this.#deps.store.claudeTitle(sessionId, event.title)
+        if (session) this.#publishSession(session)
         return
       }
       case 'permission_mode':
