@@ -71,8 +71,11 @@ export type RuntimeDeps = {
   env: NodeJS.ProcessEnv
   /** Tracks each agent's process group, so the service stops it when it closes. */
   processes?: ProcessRegistry
-  /** The permission mode a session Gouda starts for a person runs in. A picked-up session keeps the one Claude reports. */
-  defaultMode?(): string
+  /**
+   * The permission mode a session Gouda starts for a person runs in, or none for Claude's own default. A picked-up
+   * session keeps the one Claude reports.
+   */
+  defaultMode?(): string | undefined
   /** Opens Gouda's tools to a session's Claude while its driver runs. */
   grantTools?(caller: AgentToolCaller): ToolAccess
   /** How a tool call reads in the transcript, for calls to Gouda's own tools. */

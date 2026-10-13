@@ -86,17 +86,21 @@ test('a mode the agent moves to itself updates the session', async () => {
   expect(events.some((e) => e.type === 'permission_mode')).toBe(false)
 })
 
-test('a new session starts in the mode chosen in Settings, which is Default until one is chosen', async () => {
+test('a new session starts in the mode chosen in Settings, or in Claude’s own default while none is', async () => {
   const { svc, agentState } = await boot({ agentEnv: { FAKE_AGENT_MODE: 'acceptEdits' } })
   const worktree = await primaryWorktree(svc)
   const before = await withModes(svc, (await newSession(svc, worktree)).id)
-  expect(before.mode).toBe('default')
+  expect(before.mode).toBe('acceptEdits')
 
   expect((await svc.patch('/v1/settings', { claudePermissionMode: 'plan' })).status).toBe(200)
+  const chosen = await withModes(svc, (await newSession(svc, worktree)).id)
+  expect(chosen.mode).toBe('plan')
+  expect(await turn(svc, chosen.id, 'mode')).toContainEqual(expect.objectContaining({ type: 'assistant_message', text: 'mode plan' }))
+
+  await svc.patch('/v1/settings', { claudePermissionMode: null })
   const after = await withModes(svc, (await newSession(svc, worktree)).id)
-  expect(after.mode).toBe('plan')
-  expect(await turn(svc, after.id, 'mode')).toContainEqual(expect.objectContaining({ type: 'assistant_message', text: 'mode plan' }))
-  expect(modesSet(agentState).map((m) => m.modeId)).toEqual(['default', 'plan'])
+  expect(after.mode).toBe('acceptEdits')
+  expect(modesSet(agentState).map((m) => m.modeId)).toEqual(['plan'])
 })
 
 test('a Claude Code session picked up in Gouda keeps the mode Claude reports, whatever Settings chose', async () => {
@@ -133,6 +137,9 @@ test('a default the model doesn’t offer leaves the session in the mode Claude 
 test('the Settings default is one of Claude’s modes', async () => {
   const { svc } = await boot()
   expect((await svc.patch('/v1/settings', { claudePermissionMode: 'yolo' })).status).toBe(400)
+  expect((await svc.patch('/v1/settings', { claudePermissionMode: 'plan' })).body.claudePermissionMode).toBe('plan')
+  expect((await svc.patch('/v1/settings', { claudePermissionMode: '' })).body.claudePermissionMode).toBeNull()
+  await svc.patch('/v1/settings', { claudePermissionMode: 'plan' })
   expect((await svc.patch('/v1/settings', { claudePermissionMode: null })).body.claudePermissionMode).toBeNull()
 })
 

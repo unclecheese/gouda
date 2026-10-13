@@ -28,18 +28,22 @@ async function openSettings(claudePermissionMode: string | null) {
   return { fake, select: (await screen.findByLabelText(/^Permission mode for new sessions/)) as HTMLSelectElement }
 }
 
-test('new sessions start in Default until another mode is chosen, which saves', async () => {
+test('new sessions start in Claude’s own default until another mode is chosen, which saves', async () => {
   const { fake, select } = await openSettings(null)
-  expect(select.value).toBe('default')
-  expect([...select.options].map((o) => o.textContent)).toEqual(['Default', 'Accept edits', 'Plan', 'Don’t ask', 'Bypass permissions (dangerous)', 'Auto'])
+  expect(select.value).toBe('')
+  expect([...select.options].map((o) => o.textContent)).toEqual(['Claude’s default', 'Default', 'Accept edits', 'Plan', 'Don’t ask', 'Bypass permissions (dangerous)', 'Auto'])
 
   fireEvent.change(select, { target: { value: 'plan' } })
 
   await waitFor(() => expect(fake.calls).toContainEqual({ method: 'PATCH', path: '/v1/settings', body: { claudePermissionMode: 'plan' } }))
 })
 
-test('a saved default shows, and choosing bypass warns', async () => {
-  const { select } = await openSettings('bypassPermissions')
+test('a saved default shows, bypass warns, and choosing Claude’s default clears it', async () => {
+  const { fake, select } = await openSettings('bypassPermissions')
   expect(select.value).toBe('bypassPermissions')
   expect(screen.getByText('Claude runs commands and edits files without asking, in every new session.')).toBeTruthy()
+
+  fireEvent.change(select, { target: { value: '' } })
+
+  await waitFor(() => expect(fake.calls).toContainEqual({ method: 'PATCH', path: '/v1/settings', body: { claudePermissionMode: '' } }))
 })

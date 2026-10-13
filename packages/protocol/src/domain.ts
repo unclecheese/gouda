@@ -115,9 +115,6 @@ export const PERMISSION_MODES: PermissionMode[] = [
   { id: 'auto', name: 'Auto' },
 ]
 
-/** The mode a session Gouda starts runs in until another is chosen in Settings. */
-export const DEFAULT_PERMISSION_MODE = 'default'
-
 /** The mode in which Claude runs every tool without asking. */
 export const BYPASS_PERMISSIONS = 'bypassPermissions'
 

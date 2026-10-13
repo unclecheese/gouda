@@ -27,7 +27,7 @@ export class SettingsStore {
       if (!(KEYS as readonly string[]).includes(key)) throw badRequest('unknown_setting', `Unknown setting: ${key}`)
       if (BOOLEANS.has(key) && input[key] != null && typeof input[key] !== 'boolean') throw badRequest('invalid_setting', `${key} must be true or false.`)
       const choices = CHOICES[key as keyof Settings]
-      if (choices && input[key] != null && !choices.includes(input[key] as string)) throw badRequest('invalid_setting', `${key} must be one of ${choices.join(', ')}.`)
+      if (choices && input[key] != null && input[key] !== '' && !choices.includes(input[key] as string)) throw badRequest('invalid_setting', `${key} must be one of ${choices.join(', ')}.`)
     }
     this.#db.transaction(() => {
       for (const [key, raw] of Object.entries(input)) {
