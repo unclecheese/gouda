@@ -72,9 +72,11 @@ export function WorktreePicker(props: {
         <Show when={all().length} fallback={<span class="g-field-hint">Every branch already has a worktree.</span>}>
           <div class="picker">
             <input
-              ref={input}
+              ref={(el) => {
+                input = el
+                requestAnimationFrame(() => el.focus())
+              }}
               class="g-input"
-              autofocus
               placeholder="Search worktrees and branches"
               value={query()}
               onInput={(e) => { setQuery(e.currentTarget.value); setActive(0) }}

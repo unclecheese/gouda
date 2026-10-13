@@ -50,10 +50,11 @@ const create = () => screen.getByText('create').closest('button')!
 const search = () => screen.getByPlaceholderText('Search worktrees and branches')
 const rows = () => [...document.querySelectorAll('.pick-row .pick-name')].map((e) => e.textContent)
 
-test('existing lists free worktrees, then branches with no worktree', async () => {
+test('existing lists free worktrees, then branches with no worktree, its search focused', async () => {
   mount({ folderAvailable: true })
   fireEvent.click(screen.getByText('existing'))
   await waitFor(() => expect(rows()).toEqual(['spike', 'feature/search', 'colleague/fix']))
+  await waitFor(() => expect(document.activeElement).toBe(search()))
   expect(document.querySelectorAll('.pick-row .pick-meta')[2]!.textContent).toBe('origin · 2d')
   fireEvent.input(search(), { target: { value: 'fix col' } })
   expect(rows()).toEqual(['colleague/fix'])
