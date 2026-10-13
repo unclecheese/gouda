@@ -1,3 +1,4 @@
+import type { ContentBlock } from '@agentclientprotocol/sdk'
 import { randomUUID } from 'node:crypto'
 import { roundCost, STEP_SETTINGS_FIXED, type Session, type SessionState, type Usage } from '@gouda/protocol/domain.ts'
 import type { EventBus } from '@gouda/server/events.ts'
@@ -9,12 +10,18 @@ import { startAcpSession, type DriverSession } from './acp-session.ts'
 import type { ImageBlock } from './attachments.ts'
 import type { AcpLaunch } from './harness.ts'
 import { HarnessUnavailable } from './harness.ts'
+import type { PromptFiles } from './prompt-files.ts'
 import type { ToolAccess } from './mcp.ts'
 import { ASK_OPTIONS, type AgentToolAsk, type AgentToolCaller } from './tools.ts'
 import { continuationPrompt, MAX_CONTINUATIONS, parseStructuredResult, turnText, validResultSchema } from './result-contract.ts'
 import { Eviction } from './eviction.ts'
 import type { NewSession, SessionStore } from './store.ts'
 import type { LimitsTracker } from './usage.ts'
+
+/** A queued prompt with the files sent with it, which only the turn it starts reads. */
+type Queued = Omit<QueuedPrompt, 'files'> & { attached?: PromptFiles }
+
+const shownQueued = ({ attached, ...prompt }: Queued): QueuedPrompt => (attached?.shown.length ? { ...prompt, files: attached.shown } : prompt)
 
 type Live = {
   driver: DriverSession | null
@@ -42,7 +49,7 @@ type Live = {
   /** The cards Gouda raised for calls to its tools that ask, each told the user's answer. */
   asks: Map<string, (resolution: unknown) => void>
   /** Prompts waiting for the turn to end, delivered in order unless the turn is interrupted or fails. */
-  queue: QueuedPrompt[]
+  queue: Queued[]
   error: boolean
   message: { type: string; messageId: string; seq: number } | null
   /** Each tool call's transcript row, with what the agent gave it, so updates that leave some of it out are labelled too. */
@@ -188,8 +195,8 @@ export class AgentRuntime {
   }
 
   /** Starts a turn and returns once it's under way; the reply streams over events. */
-  prompt(sessionId: string, text: string): void {
-    void this.#start(sessionId, text)
+  prompt(sessionId: string, text: string, files?: PromptFiles): void {
+    void this.#start(sessionId, text, undefined, files)
   }
 
   /**
@@ -277,10 +284,10 @@ export class AgentRuntime {
    * Validates and starts a turn, returning the turn itself to whoever wants to wait on it. `late` hears what
    * the turn spends after it has ended, until the session's next turn starts.
    */
-  #start(sessionId: string, text: string, late?: (usage: Partial<Usage>) => void): Promise<Usage> {
+  #start(sessionId: string, text: string, late?: (usage: Partial<Usage>) => void, files?: PromptFiles): Promise<Usage> {
     const session = this.#session(sessionId)
     if (session.closedAt != null) throw conflict('session_closed', 'That session is closed.')
-    if (!text.trim()) throw badRequest('empty_prompt', 'Say something first.')
+    if (!text.trim() && !files?.blocks.length) throw badRequest('empty_prompt', 'Say something first.')
     const live = this.#liveFor(sessionId)
     if (live.turn) throw conflict('turn_active', 'Claude is still working. Wait, or interrupt it first.')
     live.turn = true
@@ -292,29 +299,29 @@ export class AgentRuntime {
     live.late = late ?? null
     live.completed = null
     this.#eviction.touch(sessionId)
-    this.#write(sessionId, { type: 'user_message', text })
+    this.#write(sessionId, { type: 'user_message', text, ...(files?.shown.length ? { files: files.shown } : {}) })
     this.#recompute(sessionId)
-    live.ending = this.#runTurn(sessionId, text)
+    live.ending = this.#runTurn(sessionId, text, files?.blocks)
     return live.ending
   }
 
   /** Prompts the session now, or after the current turn when Claude is busy. */
-  send(sessionId: string, text: string): { queued: boolean } {
+  send(sessionId: string, text: string, files?: PromptFiles): { queued: boolean } {
     const session = this.#session(sessionId)
     if (session.closedAt != null) throw conflict('session_closed', 'That session is closed.')
-    if (!text.trim()) throw badRequest('empty_prompt', 'Say something first.')
+    if (!text.trim() && !files?.blocks.length) throw badRequest('empty_prompt', 'Say something first.')
     const live = this.#liveFor(sessionId)
     if (!live.turn) {
-      this.prompt(sessionId, text)
+      this.prompt(sessionId, text, files)
       return { queued: false }
     }
-    this.#setQueue(sessionId, live, [...live.queue, { id: randomUUID(), text }])
+    this.#setQueue(sessionId, live, [...live.queue, { id: randomUUID(), text, ...(files ? { attached: files } : {}) }])
     return { queued: true }
   }
 
   queued(sessionId: string): QueuedPrompt[] {
     this.#session(sessionId)
-    return this.#live.get(sessionId)?.queue ?? []
+    return (this.#live.get(sessionId)?.queue ?? []).map(shownQueued)
   }
 
   /** Takes a queued prompt back before its turn starts. */
@@ -325,10 +332,10 @@ export class AgentRuntime {
     this.#setQueue(sessionId, live, live.queue.filter((q) => q.id !== promptId))
   }
 
-  #setQueue(sessionId: string, live: Live, queue: QueuedPrompt[]): void {
+  #setQueue(sessionId: string, live: Live, queue: Queued[]): void {
     if (!queue.length && !live.queue.length) return
     live.queue = queue
-    this.#deps.events.publish('agents:queue', { sessionId, queue } satisfies QueueChanged)
+    this.#deps.events.publish('agents:queue', { sessionId, queue: queue.map(shownQueued) } satisfies QueueChanged)
   }
 
   async cancel(sessionId: string): Promise<void> {
@@ -450,7 +457,7 @@ export class AgentRuntime {
     return live
   }
 
-  async #runTurn(sessionId: string, text: string): Promise<Usage> {
+  async #runTurn(sessionId: string, text: string, blocks?: ContentBlock[]): Promise<Usage> {
     const live = this.#liveFor(sessionId)
     try {
       const driver = await this.#ensureDriver(sessionId)
@@ -459,7 +466,7 @@ export class AgentRuntime {
         return live.spent
       }
       this.#spend(sessionId, live, { turns: 1 })
-      const { stopReason, tokens } = await driver.sendTurn(text)
+      const { stopReason, tokens } = await driver.sendTurn(text, blocks)
       if (tokens) this.#spend(sessionId, live, tokens)
       live.completed = this.#write(sessionId, { type: 'turn_completed', stopReason, usage: live.spent }).seq
     } catch (error) {
@@ -471,7 +478,7 @@ export class AgentRuntime {
       if (live.error) this.#setQueue(sessionId, live, [])
       const [next, ...rest] = this.#live.get(sessionId) === live ? live.queue : []
       if (next) {
-        this.#deliver(sessionId, next.text)
+        this.#deliver(sessionId, next.text, next.attached)
         this.#setQueue(sessionId, live, rest)
       } else {
         this.#recompute(sessionId)
@@ -532,9 +539,9 @@ export class AgentRuntime {
     this.#spend(sessionId, live, { costUsd: roundCost(total >= seen ? total - seen : total) })
   }
 
-  #deliver(sessionId: string, text: string): void {
+  #deliver(sessionId: string, text: string, files?: PromptFiles): void {
     try {
-      this.prompt(sessionId, text)
+      this.prompt(sessionId, text, files)
     } catch (error) {
       this.#fail(sessionId, error)
     }

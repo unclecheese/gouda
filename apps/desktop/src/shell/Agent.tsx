@@ -4,6 +4,7 @@ import type { PeekControls } from '@gouda/plugin-agents/client/peek.ts'
 import { createTranscripts } from '@gouda/plugin-agents/client/transcripts.ts'
 import type { LocalFile } from '@gouda/plugin-editor/contract/editor.ts'
 import { useApp } from '../state/app.tsx'
+import { attachSource } from '../state/attach.ts'
 import { openExternal, revealFile } from '../state/dialogs.ts'
 import { openInEditor } from '../state/editor.ts'
 import { closeSession, newSession } from '../state/sessions.ts'
@@ -24,6 +25,7 @@ export function Agent(props: { transcripts: ReturnType<typeof createTranscripts>
     return id && app.sessionsFor(id).length ? id : undefined
   })
   const worktreeId = () => app.worktree()?.id ?? ''
+  const attach = attachSource()
   const peek: PeekControls = {
     ...app.peeks.of(worktreeId),
     read: (path) => app.api.get<LocalFile>(`/v1/worktrees/${worktreeId()}/editor/local-file?path=${encodeURIComponent(path)}`),
@@ -50,6 +52,7 @@ export function Agent(props: { transcripts: ReturnType<typeof createTranscripts>
           onError={app.fail}
           peek={peek}
           onOpenUrl={(url) => void openExternal(url).catch(app.fail)}
+          files={attach}
         />
       )}
     </Show>

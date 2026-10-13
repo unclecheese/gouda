@@ -1,12 +1,13 @@
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js'
 import type { Session } from '@gouda/protocol/domain.ts'
-import { Button, EmptyState } from '@gouda/ui/kit.tsx'
+import { Button, EmptyState, Icon } from '@gouda/ui/kit.tsx'
 import type { AgentCommand, AgentEventRecord, RequestResolution } from '../contract/events.ts'
 import { answerRequest, type AgentsApi } from './api.ts'
 import { Composer } from './Composer.tsx'
 import type { Drafts } from './drafts.ts'
 import { FilePeek } from './FilePeek.tsx'
 import type { PeekControls } from './peek.ts'
+import { fromBlob, fromPath, toInput, type DraftFile, type FileSource } from './promptFiles.ts'
 import type { SettingKey } from './SessionSettings.tsx'
 import { SessionTabs } from './SessionTabs.tsx'
 import { Transcript } from './Transcript.tsx'
@@ -32,6 +33,8 @@ export function AgentView(props: {
   /** The worktree's File peek. */
   peek: PeekControls
   onOpenUrl(url: string): void
+  /** Picks files and hears files dropped on the window, by their paths. Absent uses the browser's picker and drops. */
+  files?: FileSource
 }) {
   const active = createMemo(() => props.sessions.find((s) => s.id === props.activeId) ?? props.sessions[0] ?? null)
 
@@ -52,11 +55,11 @@ export function AgentView(props: {
     if (event.type === 'tool' && event.tool.kind === 'edit' && event.tool.status === 'completed' && event.tool.filePath) setWritten({ path: event.tool.filePath })
   }))
 
-  const send = async (text: string) => {
+  const send = async (text: string, files: DraftFile[]) => {
     const session = active()
     if (!session) return false
     try {
-      await props.api.post(`/v1/sessions/${session.id}/prompt`, { text })
+      await props.api.post(`/v1/sessions/${session.id}/prompt`, files.length ? { text, files: files.map(toInput) } : { text })
       return true
     } catch (error) {
       props.onError(error)
@@ -82,6 +85,40 @@ export function AgentView(props: {
       return false
     })
 
+  let view: HTMLDivElement | undefined
+  const [dropping, setDropping] = createSignal(false)
+  const dropTo = () => {
+    const session = active()
+    return session && session.closedAt == null ? session.id : null
+  }
+  const within = (x: number, y: number) => {
+    const box = view?.getBoundingClientRect()
+    return !!box && x >= box.left && x <= box.right && y >= box.top && y <= box.bottom
+  }
+  if (props.files) {
+    onCleanup(props.files.onDrag((drag) => {
+      if (drag.type === 'leave') return setDropping(false)
+      const inside = within(drag.x, drag.y) && dropTo() != null
+      setDropping(drag.type === 'over' && inside)
+      if (drag.type === 'drop' && inside) props.drafts.attach(dropTo()!, drag.paths.map(fromPath))
+    }))
+  }
+  const browserDrag = (event: DragEvent) => {
+    if (props.files || !event.dataTransfer?.types.includes('Files') || !dropTo()) return false
+    event.preventDefault()
+    return true
+  }
+  const browserDrop = async (event: DragEvent) => {
+    if (!browserDrag(event)) return
+    setDropping(false)
+    const id = dropTo()!
+    const added = await Promise.all([...(event.dataTransfer?.files ?? [])].map(fromBlob)).catch((error) => {
+      props.onError(error)
+      return []
+    })
+    props.drafts.attach(id, added)
+  }
+
   const rename = (id: string, title: string) => {
     props.api.patch(`/v1/sessions/${id}`, { title }).catch(props.onError)
   }
@@ -96,7 +133,16 @@ export function AgentView(props: {
   onCleanup(() => window.removeEventListener('keydown', onKey))
 
   return (
-    <div class="agent">
+    <div
+      class="agent"
+      ref={view}
+      onDragOver={(e) => browserDrag(e) && setDropping(true)}
+      onDragLeave={(e) => !view?.contains(e.relatedTarget as Node | null) && setDropping(false)}
+      onDrop={(e) => void browserDrop(e)}
+    >
+      <Show when={dropping()}>
+        <div class="drop-target"><Icon name="paperclip" size={14} stroke={2.2} />Drop to attach</div>
+      </Show>
       <SessionTabs sessions={props.sessions} activeId={active()?.id ?? null} onSelect={props.onSelect} onNew={props.onNew} onClose={props.onClose} onRename={rename} onOpenOrigin={props.onOpenOrigin} />
       <Show
         when={active()}
@@ -128,6 +174,12 @@ export function AgentView(props: {
               commands={commands()[session.id]}
               draft={props.drafts.get(session.id)}
               onDraft={(text) => props.drafts.set(session.id, text)}
+              files={props.drafts.files(session.id)}
+              onFiles={(list) => props.drafts.setFiles(session.id, list)}
+              pickFiles={props.files && (() => props.files!.pick().catch((error) => {
+                props.onError(error)
+                return null
+              }))}
               closed={session.closedAt != null}
               mode={session.mode}
               modes={session.modes}

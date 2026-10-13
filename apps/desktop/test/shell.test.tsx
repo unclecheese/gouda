@@ -19,7 +19,7 @@ const session = (id: string, worktreeId: string, state: Session['state']): Sessi
   id, worktreeId, title: id, harness: 'claude', acpSessionId: null, state, order: 0, createdAt: Date.now(), closedAt: null,
 })
 
-function mount(sessions: Session[]) {
+function mount(sessions: Session[], routes: Record<string, unknown> = {}) {
   const fake = fakeApi({
     '/v1/projects': [project('p1', 'Alpha'), project('p2', 'Beta')],
     '/v1/worktrees': [
@@ -33,6 +33,7 @@ function mount(sessions: Session[]) {
     '/v1/git/status': {},
     '/v1/github/prs': {},
     '/v1/sessions': sessions,
+    ...routes,
   })
   render(() => (
     <StaticServiceProvider client={fake.api}>
@@ -64,7 +65,7 @@ test('the project tile and bell flag needs-input anywhere, and update live', asy
 })
 
 test('another project’s tile circles while one of its agents works, and stops when it’s the open project or done', async () => {
-  const fake = mount([session('s1', 'busy', 'running'), session('s2', 'busy', 'idle')])
+  const fake = mount([session('s1', 'busy', 'running'), session('s2', 'busy', 'idle')], { '/v1/sessions/s8/events': [], '/v1/sessions/s8/commands': [], '/v1/sessions/s8/queue': [] })
   await waitFor(() => expect(screen.getByTitle('Beta')).toBeTruthy())
   expect(screen.getByTitle('Alpha').querySelector('.orbit')).toBeNull()
   expect(screen.getByTitle('Beta').querySelector('.orbit')).toBeNull()

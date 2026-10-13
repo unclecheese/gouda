@@ -51,7 +51,8 @@
 // history, the way Claude Code replays a resumed session.
 //
 // Each new or loaded session's `_meta` and `mcpServers` are appended to starts.jsonl in FAKE_AGENT_STATE,
-// its id and the agent's pid to processes.jsonl, and each prompt's text to prompts.jsonl.
+// its id and the agent's pid to processes.jsonl, and each prompt's text to prompts.jsonl, with its other blocks
+// summed up: an image's type and size in bytes, a link's uri, an embedded resource's uri and text.
 //
 // FAKE_AGENT_USAGE, as JSON `{input, output, cachedRead?, cachedWrite?, cost}`, is what each turn that ends
 // spends. The tokens come back with the turn, and the cost as a usage update holding the session's running
@@ -79,8 +80,16 @@ const recordStart = (method: 'new' | 'load', params: acp.NewSessionRequest | acp
   stateDir && appendFileSync(join(stateDir, 'starts.jsonl'), `${JSON.stringify({ method, meta: params._meta ?? null, mcpServers: params.mcpServers })}\n`)
 const recordProcess = (sessionId: string) =>
   stateDir && appendFileSync(join(stateDir, 'processes.jsonl'), `${JSON.stringify({ sessionId, pid: process.pid })}\n`)
-const recordPrompt = (sessionId: string, text: string) =>
-  stateDir && appendFileSync(join(stateDir, 'prompts.jsonl'), `${JSON.stringify({ sessionId, text })}\n`)
+const blockSummary = (block: acp.ContentBlock) => {
+  if (block.type === 'image') return { type: 'image', mimeType: block.mimeType, bytes: Buffer.from(block.data, 'base64').length }
+  if (block.type === 'resource_link') return { type: 'resource_link', uri: block.uri, name: block.name }
+  if (block.type === 'resource') return { type: 'resource', uri: block.resource.uri, text: 'text' in block.resource ? block.resource.text : null }
+  return { type: block.type }
+}
+const recordPrompt = (sessionId: string, text: string, blocks: acp.ContentBlock[]) => {
+  const others = blocks.filter((b) => b.type !== 'text').map(blockSummary)
+  if (stateDir) appendFileSync(join(stateDir, 'prompts.jsonl'), `${JSON.stringify({ sessionId, text, ...(others.length ? { blocks: others } : {}) })}\n`)
+}
 const recordMode = (sessionId: string, modeId: string) =>
   stateDir && appendFileSync(join(stateDir, 'modes.jsonl'), `${JSON.stringify({ sessionId, modeId })}\n`)
 
@@ -264,7 +273,7 @@ class FakeAgent implements acp.Agent {
   async #turn(params: acp.PromptRequest): Promise<acp.PromptResponse> {
     const { sessionId } = params
     const text = params.prompt.map((b) => (b.type === 'text' ? b.text : '')).join('').trim()
-    recordPrompt(sessionId, text)
+    recordPrompt(sessionId, text, params.prompt)
     this.#sessions[sessionId] = (this.#sessions[sessionId] ?? 0) + 1
     save(this.#sessions)
     const turn = new AbortController()

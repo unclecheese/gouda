@@ -1,6 +1,6 @@
 // Adapted from acorn's startAcpSession (plugins/agents/src/server/drivers/acpSession.ts @ 4311a678e):
 // one ACP child per Gouda session, with parked permission and form requests answered from the UI.
-import type { Agent, Client, CreateElicitationRequest, CreateElicitationResponse, McpServer, RequestPermissionResponse, SessionConfigOption, SessionModeState } from '@agentclientprotocol/sdk'
+import type { Agent, Client, ContentBlock, CreateElicitationRequest, CreateElicitationResponse, McpServer, RequestPermissionResponse, SessionConfigOption, SessionModeState } from '@agentclientprotocol/sdk'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { Readable, Writable } from 'node:stream'
@@ -58,7 +58,8 @@ export type TurnTokens = { inputTokens: number; cacheReadTokens: number; outputT
 export type DriverSession = {
   readonly acpSessionId: string
   readonly busy: boolean
-  sendTurn(text: string): Promise<{ stopReason?: string; tokens?: TurnTokens }>
+  /** Sends a turn's text, after any blocks the files sent with it make. */
+  sendTurn(text: string, blocks?: ContentBlock[]): Promise<{ stopReason?: string; tokens?: TurnTokens }>
   cancel(): Promise<void>
   resolveRequest(requestId: string, resolution: unknown): void
   setMode(modeId: string): Promise<void>
@@ -268,11 +269,11 @@ export async function startAcpSession(launch: AcpLaunch, options: DriverOptions)
     get busy() {
       return active
     },
-    async sendTurn(text) {
+    async sendTurn(text, blocks = []) {
       if (active) throw new Error('Claude is already working on a turn.')
       active = true
       try {
-        const response = await agent.prompt({ sessionId: acpSessionId!, prompt: [{ type: 'text', text }] })
+        const response = await agent.prompt({ sessionId: acpSessionId!, prompt: [...blocks, ...(text ? [{ type: 'text' as const, text }] : [])] })
         const { usage } = response
         if (!usage) return { stopReason: response.stopReason }
         const tokens = { inputTokens: usage.inputTokens + (usage.cachedWriteTokens ?? 0), cacheReadTokens: usage.cachedReadTokens ?? 0, outputTokens: usage.outputTokens }

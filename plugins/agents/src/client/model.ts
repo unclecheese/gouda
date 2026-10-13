@@ -1,5 +1,5 @@
 import type { Usage } from '@gouda/protocol/domain.ts'
-import type { AgentEvent, AgentEventRecord, AgentPlanEntry, AgentToolCall } from '../contract/events.ts'
+import type { AgentEvent, AgentEventRecord, AgentPlanEntry, AgentToolCall, PromptFile } from '../contract/events.ts'
 
 export type RequestEvent = Extract<AgentEvent, { type: 'request' }>
 
@@ -13,7 +13,7 @@ export type AgentItem =
   | { kind: 'notice'; key: number; message: string }
 
 export type Block =
-  | { kind: 'user'; key: number; at: number; text: string }
+  | { kind: 'user'; key: number; at: number; text: string; files?: PromptFile[] }
   | { kind: 'agent'; key: number; at: number; items: AgentItem[]; endedAt: number | null; usage?: Usage }
 
 /** Folds transcript rows into the YOU / CLAUDE blocks the transcript draws. */
@@ -33,7 +33,7 @@ export function toBlocks(records: readonly AgentEventRecord[]): Block[] {
     switch (event.type) {
       case 'user_message':
         agent = null
-        blocks.push({ kind: 'user', key: record.seq, at: record.at, text: event.text })
+        blocks.push({ kind: 'user', key: record.seq, at: record.at, text: event.text, ...(event.files?.length ? { files: event.files } : {}) })
         break
       case 'assistant_message':
         if (event.text.trim()) agentBlock(record).items.push({ kind: 'text', key: record.seq, text: event.text })

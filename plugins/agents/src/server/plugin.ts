@@ -10,6 +10,7 @@ import { listClaudeSessions } from './claude-sessions.ts'
 import { CONTEXT_TRAILER, ContextSections, contextTool, type ContextOf, type ContextSection } from './context.ts'
 import { claudeLaunch, type AcpLaunch } from './harness.ts'
 import { MCP_PATH, McpEndpoint } from './mcp.ts'
+import { promptFiles } from './prompt-files.ts'
 import { AgentRuntime } from './runtime.ts'
 import { SessionStore } from './store.ts'
 import { AgentTools, type AgentTool } from './tools.ts'
@@ -166,8 +167,11 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
       app.get('/v1/sessions/:id/commands', (c) => c.json(runtime.commands(c.req.param('id'))))
       app.get('/v1/sessions/:id/events', (c) => c.json(runtime.transcript(c.req.param('id'))))
       app.post('/v1/sessions/:id/prompt', async (c) => {
-        const { text } = await c.req.json()
-        return c.json(runtime.send(c.req.param('id'), typeof text === 'string' ? text : ''), 202)
+        const { text, files } = await c.req.json()
+        const session = store.get(c.req.param('id'))
+        if (!session) throw notFound('Session')
+        const attached = files == null ? undefined : await promptFiles(files, (image) => attachments.save(session.worktreeId, image))
+        return c.json(runtime.send(session.id, typeof text === 'string' ? text : '', attached), 202)
       })
       app.get('/v1/sessions/:id/queue', (c) => c.json(runtime.queued(c.req.param('id'))))
       app.delete('/v1/sessions/:id/queue/:promptId', (c) => {

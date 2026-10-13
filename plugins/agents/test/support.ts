@@ -67,11 +67,13 @@ export const sessionStarts = (agentState: string): SessionStart[] => {
   return readFileSync(file, 'utf8').split('\n').slice(0, -1).map((line) => JSON.parse(line) as SessionStart)
 }
 
-/** Every prompt the fake agent was sent, in order, with the agent's own id for the session it went to. */
-export const promptsReceived = (agentState: string): { sessionId: string; text: string }[] => {
+export type PromptReceived = { sessionId: string; text: string; blocks?: Array<Record<string, unknown> & { type: string }> }
+
+/** Every prompt the fake agent was sent, in order, with the agent's own id for the session it went to and any blocks besides text. */
+export const promptsReceived = (agentState: string): PromptReceived[] => {
   const file = join(agentState, 'prompts.jsonl')
   if (!existsSync(file)) return []
-  return readFileSync(file, 'utf8').split('\n').slice(0, -1).map((line) => JSON.parse(line) as { sessionId: string; text: string })
+  return readFileSync(file, 'utf8').split('\n').slice(0, -1).map((line) => JSON.parse(line) as PromptReceived)
 }
 
 /** The fake agent's own id for each session it started or loaded, with the pid of the process it ran in. */

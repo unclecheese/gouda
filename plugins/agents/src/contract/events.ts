@@ -20,6 +20,12 @@ export type AgentQuestion = {
 /** An image a tool call showed, whose bytes the service serves at `/v1/agents/images/:id`. */
 export type AgentToolImage = { id: string; mimeType: string }
 
+/** A file sent with a prompt, as the transcript and queue show it. An image Claude saw as one carries the id it's drawn by. */
+export type PromptFile = { name: string; size?: number; mimeType?: string; path?: string; folder?: true; image?: AgentToolImage }
+
+/** A file to send with a prompt: one on disk by its path, or one pasted, its bytes in base64. */
+export type PromptFileInput = { path: string } | { name: string; mimeType: string; data: string }
+
 export type AgentToolCall = {
   id: string
   title: string
@@ -53,7 +59,7 @@ export type AgentCommand = { name: string; description: string; hint?: string }
 export type AgentRequestKind = 'permission' | 'question' | 'elicitation'
 
 export type AgentEvent =
-  | { type: 'user_message'; text: string; messageId?: string; append?: boolean }
+  | { type: 'user_message'; text: string; messageId?: string; append?: boolean; files?: PromptFile[] }
   | { type: 'assistant_message'; text: string; messageId?: string; append?: boolean }
   | { type: 'reasoning'; text: string; messageId?: string; append?: boolean }
   | { type: 'tool'; tool: AgentToolCall }
@@ -85,7 +91,7 @@ export type AgentEventRecord = { sessionId: string; seq: number; event: AgentEve
 export type RequestResolution = { optionId: string } | { answers: Record<string, string | string[]> } | { cancelled: true }
 
 /** A prompt sent while Claude was busy, waiting for the session's next turn. */
-export type QueuedPrompt = { id: string; text: string }
+export type QueuedPrompt = { id: string; text: string; files?: PromptFile[] }
 
 /** What `agents:queue` carries whenever a session's queued prompts change. */
 export type QueueChanged = { sessionId: string; queue: QueuedPrompt[] }

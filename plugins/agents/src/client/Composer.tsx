@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { BYPASS_PERMISSIONS, BYPASS_WARNING, permissionModeName, STEP_SETTINGS_FIXED, type PermissionMode, type SessionChoice } from '@gouda/protocol/domain.ts'
 import { Icon } from '@gouda/ui/kit.tsx'
 import type { AgentCommand } from '../contract/events.ts'
+import { fromBlob, fromPath, isImage, withFiles, type DraftFile } from './promptFiles.ts'
 import { createSetting, CyclePill, MenuPill, type SettingKey } from './SessionSettings.tsx'
 
 export type ComposerHandle = { focus(): void }
@@ -14,6 +15,11 @@ export function Composer(props: {
   /** The text being written, when the caller keeps it, e.g. so it outlives the composer. */
   draft?: string
   onDraft?(text: string): void
+  /** The files to send with the text, when the caller keeps them. */
+  files?: DraftFile[]
+  onFiles?(files: DraftFile[]): void
+  /** Picks files to attach by their paths. Absent picks them in the browser's own picker, which sends their bytes. */
+  pickFiles?(): Promise<string[] | null>
   /** The permission mode Claude runs the session in, and the ones it offers. */
   mode?: string
   modes?: PermissionMode[]
@@ -25,13 +31,18 @@ export function Composer(props: {
   efforts?: SessionChoice[]
   /** Absent shows the settings without letting them change; false when one didn't change, which puts it back. */
   onSetting?(key: SettingKey, value: string): Promise<boolean> | boolean
-  onSend(text: string): Promise<boolean> | boolean
+  onSend(text: string, files: DraftFile[]): Promise<boolean> | boolean
   onInterrupt(): void
   ref?: (handle: ComposerHandle) => void
 }) {
   const [local, setLocal] = createSignal('')
   const draft = () => props.draft ?? local()
   const setDraft = (text: string) => (props.onDraft ? props.onDraft(text) : setLocal(text))
+  const [localFiles, setLocalFiles] = createSignal<DraftFile[]>([])
+  const files = () => props.files ?? localFiles()
+  const setFiles = (list: DraftFile[]) => (props.onFiles ? props.onFiles(list) : setLocalFiles(list))
+  const attach = (added: DraftFile[]) => added.length && setFiles(withFiles(files(), added))
+  let picker: HTMLInputElement | undefined
   const [active, setActive] = createSignal(0)
   const [dismissed, setDismissed] = createSignal(false)
   let textarea: HTMLTextAreaElement | undefined
@@ -73,7 +84,23 @@ export function Composer(props: {
     setDismissed(false)
   }
 
-  const blocked = () => (props.closed ? 'This session is closed' : !draft().trim() ? 'Type a message' : null)
+  const blocked = () => (props.closed ? 'This session is closed' : !draft().trim() && !files().length ? 'Type a message' : null)
+
+  const pick = async () => {
+    if (!props.pickFiles) return picker?.click()
+    const paths = await props.pickFiles()
+    if (paths) attach(paths.map(fromPath))
+    textarea?.focus()
+  }
+  const attachBlobs = async (list: File[]) => attach(await Promise.all(list.map(fromBlob)))
+
+  // A copy that carries text as well as files, such as cells from a spreadsheet, pastes as its text.
+  const onPaste = (event: ClipboardEvent) => {
+    const pasted = [...(event.clipboardData?.files ?? [])]
+    if (!pasted.length || event.clipboardData?.getData('text/plain')) return
+    event.preventDefault()
+    void attachBlobs(pasted)
+  }
 
   const setting = (key: SettingKey, current: () => string | undefined) =>
     createSetting(current, (value) => props.onSetting?.(key, value) ?? false)
@@ -85,9 +112,13 @@ export function Composer(props: {
   const send = async () => {
     if (blocked()) return
     const text = draft().trim()
+    const sending = files()
     const settling = [model, effort, mode].filter((s) => s.pending())
     if (settling.length) await Promise.all(settling.map((s) => s.flush()))
-    if (await props.onSend(text)) setDraft('')
+    if (!(await props.onSend(text, sending))) return
+    setDraft('')
+    const sent = new Set(sending.map((f) => f.key))
+    setFiles(files().filter((f) => !sent.has(f.key)))
   }
 
   const onKey = (event: KeyboardEvent) => {
@@ -138,6 +169,23 @@ export function Composer(props: {
         <Show when={mode.shown() === BYPASS_PERMISSIONS}>
           <div class="mode-warning" role="alert">Bypass permissions: {BYPASS_WARNING}.</div>
         </Show>
+        <Show when={files().length}>
+          <div class="composer-files">
+            <For each={files()}>
+              {(file) => (
+                <span class="file-chip" title={file.path ?? file.name}>
+                  <Show when={file.data && isImage(file)} fallback={<Icon name={isImage(file) ? 'image' : 'file'} size={12} />}>
+                    <img src={`data:${file.mimeType};base64,${file.data}`} alt="" />
+                  </Show>
+                  <span class="file-name">{file.name}</span>
+                  <button type="button" class="file-remove" aria-label={`Remove ${file.name}`} title="Remove" onClick={() => setFiles(files().filter((f) => f.key !== file.key))}>
+                    <Icon name="x" size={10} stroke={2.4} />
+                  </button>
+                </span>
+              )}
+            </For>
+          </div>
+        </Show>
         <div class="composer-input">
           <span class="glyph">›</span>
           <textarea
@@ -150,10 +198,24 @@ export function Composer(props: {
             aria-label="Prompt"
             onInput={(e) => edit(e.currentTarget.value)}
             onKeyDown={onKey}
+            onPaste={onPaste}
           />
         </div>
         <div class="composer-bar">
-          <button type="button" class="attach-pill" title="Attach files (coming soon)"><Icon name="paperclip" size={12} stroke={2.2} />attach</button>
+          <button type="button" class="attach-pill" title="Attach files. Paste or drop them here too" disabled={props.closed} onClick={() => void pick()}>
+            <Icon name="paperclip" size={12} stroke={2.2} />attach
+          </button>
+          <input
+            ref={picker}
+            type="file"
+            multiple
+            hidden
+            onChange={(e) => {
+              const list = [...(e.currentTarget.files ?? [])]
+              e.currentTarget.value = ''
+              void attachBlobs(list)
+            }}
+          />
           <Show when={props.closed}><span class="composer-hint">This session is closed</span></Show>
           <div class="composer-settings">
             <Show when={props.model && props.models?.length}>

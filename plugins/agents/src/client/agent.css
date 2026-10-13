@@ -1,4 +1,9 @@
-.agent { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.agent { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
+.drop-target {
+  position: absolute; inset: 8px; z-index: 5; display: flex; align-items: center; justify-content: center; gap: 8px; pointer-events: none;
+  border: 1px dashed var(--accent); border-radius: 10px; background: color-mix(in srgb, var(--surface-lowest) 85%, transparent);
+  color: var(--ink); font-size: 13px;
+}
 .session-usage {
   margin-left: auto; align-self: center; min-width: 0; padding: 0 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums;
@@ -117,7 +122,21 @@
   height: 26px; display: flex; align-items: center; gap: 6px; padding: 0 9px; border-radius: 10px; border: 1px solid var(--stroke);
   color: var(--muted); font-size: 11px; transition: all var(--ease);
 }
-.attach-pill:hover { color: var(--ink); border-color: var(--faint); }
+.attach-pill:not(:disabled):hover { color: var(--ink); border-color: var(--faint); }
+.attach-pill:disabled { opacity: 0.5; cursor: default; }
+.composer-files { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 12px 0; }
+.file-chip {
+  height: 26px; max-width: 240px; display: flex; align-items: center; gap: 6px; padding: 0 4px 0 8px; border-radius: 6px;
+  border: 1px solid var(--stroke-soft); background: var(--surface-lowest); color: var(--muted); font-size: 11.5px;
+}
+.file-chip img { width: 18px; height: 18px; border-radius: 3px; object-fit: cover; }
+.file-chip .file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-remove { flex: none; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 4px; color: var(--faint); }
+.file-remove:hover { color: var(--ink); background: var(--surface-high); }
+.sent-files { display: flex; flex-direction: column; gap: 6px; }
+.sent-files .tool-images { margin: 0; }
+.sent-files .file-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.sent-files .file-chip { padding-right: 8px; }
 .composer-settings { margin-left: auto; display: flex; align-items: center; gap: 2px; min-width: 0; }
 .setting-anchor { position: relative; }
 .setting-pill {

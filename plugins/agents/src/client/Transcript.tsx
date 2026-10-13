@@ -2,14 +2,17 @@ import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show
 import type { Session } from '@gouda/protocol/domain.ts'
 import { Icon } from '@gouda/ui/kit.tsx'
 import { UsageLine } from '@gouda/ui/usage.tsx'
-import type { AgentEventRecord, AgentToolCall, QueuedPrompt, RequestResolution } from '../contract/events.ts'
+import type { AgentEventRecord, AgentToolCall, PromptFile, QueuedPrompt, RequestResolution } from '../contract/events.ts'
 import type { AgentsApi } from './api.ts'
 import { Markdown } from './markdown.tsx'
 import { isAbsolute } from './paths.ts'
 import type { PeekTarget } from './peek.ts'
-import { currentActivity, formatDuration, lastPromptAt, pendingRequest, toBlocks, toolSubject, toolVerb, type AgentItem } from './model.ts'
+import { isImage } from './promptFiles.ts'
+import { currentActivity, formatDuration, lastPromptAt, pendingRequest, toBlocks, toolSubject, toolVerb, type AgentItem, type Block } from './model.ts'
 import { RequestCard, resolutionLabel } from './RequestCard.tsx'
 import { ToolImages } from './ToolImages.tsx'
+
+type UserBlock = Extract<Block, { kind: 'user' }>
 
 const clock = (at: number) => {
   const d = new Date(at)
@@ -81,7 +84,8 @@ export function Transcript(props: {
                   fallback={
                     <>
                       <span class="speaker">you</span>
-                      <div class="prompt-card"><span class="glyph">›</span><span class="text">{(block as { text: string }).text}</span></div>
+                      <Show when={(block as UserBlock).text}><div class="prompt-card"><span class="glyph">›</span><span class="text">{(block as UserBlock).text}</span></div></Show>
+                      <Show when={(block as UserBlock).files}>{(files) => <SentFiles api={props.api} files={files()} />}</Show>
                     </>
                   }
                 >
@@ -134,11 +138,35 @@ export function Transcript(props: {
                     <Icon name="x" size={10} stroke={2.4} />
                   </button>
                 </div>
+                <Show when={queued.files}>{(files) => <SentFiles api={props.api} files={files()} />}</Show>
               </div>
             </div>
           )}
         </For>
       </div>
+    </div>
+  )
+}
+
+/** The files a prompt went with: images Claude saw as thumbnails, anything else by name. */
+function SentFiles(props: { api: Pick<AgentsApi, 'blob'>; files: PromptFile[] }) {
+  const images = () => props.files.flatMap((f) => (f.image ? [f.image] : []))
+  const others = () => props.files.filter((f) => !f.image)
+  return (
+    <div class="sent-files">
+      <Show when={images().length}><ToolImages api={props.api} images={images()} title="Attached image" /></Show>
+      <Show when={others().length}>
+        <div class="file-chips">
+          <For each={others()}>
+            {(file) => (
+              <span class="file-chip" title={file.path ?? file.name}>
+                <Icon name={file.folder ? 'folder' : isImage(file) ? 'image' : 'file'} size={12} />
+                <span class="file-name">{file.name}</span>
+              </span>
+            )}
+          </For>
+        </div>
+      </Show>
     </div>
   )
 }
