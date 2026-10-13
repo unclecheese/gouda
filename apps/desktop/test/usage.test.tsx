@@ -6,6 +6,7 @@ import { StaticServiceProvider } from '../src/api/service.tsx'
 import { AppProvider } from '../src/state/app.tsx'
 import { Shell } from '../src/shell/Shell.tsx'
 import { fakeApi } from './fake-api.ts'
+import './memory-storage.ts'
 
 beforeEach(() => globalThis.localStorage?.clear?.())
 afterEach(cleanup)
