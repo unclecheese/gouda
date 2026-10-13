@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js'
 import type { Session } from '@gouda/protocol/domain.ts'
-import { Button, EmptyState, Icon } from '@gouda/ui/kit.tsx'
+import { EmptyState, Icon } from '@gouda/ui/kit.tsx'
 import type { AgentCommand, AgentEventRecord, RequestResolution } from '../contract/events.ts'
 import { answerRequest, type AgentsApi } from './api.ts'
 import { Composer } from './Composer.tsx'
@@ -27,6 +27,8 @@ export function AgentView(props: {
   activeId: string | null
   onSelect(id: string): void
   onNew(): void
+  /** Starts a session for the first message written while none is open, and resolves with its id. */
+  onStart?(): Promise<string>
   onClose(id: string): void
   onOpenOrigin?(session: Session): void
   onError(error: unknown): void
@@ -66,6 +68,24 @@ export function AgentView(props: {
       return false
     }
   }
+  // With no session open, the first message starts one. Its draft is the worktree's until then.
+  const firstDraft = () => `new:${props.worktreeId}`
+  const sendFirst = async (text: string, files: DraftFile[]) => {
+    let id: string | null = null
+    try {
+      id = await props.onStart!()
+      await props.api.post(`/v1/sessions/${id}/prompt`, files.length ? { text, files: files.map(toInput) } : { text })
+      return true
+    } catch (error) {
+      if (id) {
+        props.drafts.set(id, text)
+        props.drafts.setFiles(id, files)
+      }
+      props.onError(error)
+      return false
+    }
+  }
+
   const unqueue = (promptId: string) => {
     const session = active()
     if (session) props.api.del(`/v1/sessions/${session.id}/queue/${promptId}`).catch(props.onError)
@@ -85,11 +105,17 @@ export function AgentView(props: {
       return false
     })
 
+  const pickFiles = () => props.files && (() => props.files!.pick().catch((error) => {
+    props.onError(error)
+    return null
+  }))
+
   let view: HTMLDivElement | undefined
   const [dropping, setDropping] = createSignal(false)
   const dropTo = () => {
     const session = active()
-    return session && session.closedAt == null ? session.id : null
+    if (!session) return props.onStart ? firstDraft() : null
+    return session.closedAt == null ? session.id : null
   }
   const within = (x: number, y: number) => {
     const box = view?.getBoundingClientRect()
@@ -147,7 +173,25 @@ export function AgentView(props: {
       <Show
         when={active()}
         keyed
-        fallback={<EmptyState icon="agent" title="No sessions" body={`Start a Claude session in ${props.worktreeName}.`} action={<Button variant="filled" icon="plus" onClick={() => props.onNew()}>new</Button>} />}
+        fallback={
+          <Show when={props.onStart} fallback={<EmptyState icon="agent" title="No sessions" body={`Start a Claude session in ${props.worktreeName}.`} />}>
+            <div class="agent-body agent-first">
+              <span class="agent-first-hint">Claude starts when you send.</span>
+            </div>
+            <Composer
+              autofocus
+              placeholder={`Tell Claude what to do in ${props.worktreeName}`}
+              running={false}
+              draft={props.drafts.get(firstDraft())}
+              onDraft={(text) => props.drafts.set(firstDraft(), text)}
+              files={props.drafts.files(firstDraft())}
+              onFiles={(list) => props.drafts.setFiles(firstDraft(), list)}
+              pickFiles={pickFiles()}
+              onSend={sendFirst}
+              onInterrupt={() => {}}
+            />
+          </Show>
+        }
       >
         {(session) => (
           <>
@@ -169,6 +213,7 @@ export function AgentView(props: {
               </Show>
             </div>
             <Composer
+              autofocus
               placeholder={`Tell Claude what to do in ${props.worktreeName}`}
               running={session.state === 'running'}
               commands={commands()[session.id]}
@@ -176,10 +221,7 @@ export function AgentView(props: {
               onDraft={(text) => props.drafts.set(session.id, text)}
               files={props.drafts.files(session.id)}
               onFiles={(list) => props.drafts.setFiles(session.id, list)}
-              pickFiles={props.files && (() => props.files!.pick().catch((error) => {
-                props.onError(error)
-                return null
-              }))}
+              pickFiles={pickFiles()}
               closed={session.closedAt != null}
               mode={session.mode}
               modes={session.modes}

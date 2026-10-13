@@ -181,6 +181,8 @@
 .command-description { color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 
 .agent-body { flex: 1; min-height: 0; display: flex; }
+.agent-first { align-items: flex-end; justify-content: center; padding-bottom: 14px; }
+.agent-first-hint { font-size: 11.5px; color: var(--faint); }
 .agent-body > .transcript { min-width: 0; }
 .g-markdown a.file-link, .tool-row a.file-link { text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
 .tool-row a.file-link { color: inherit; }

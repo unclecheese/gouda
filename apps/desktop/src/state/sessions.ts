@@ -15,6 +15,13 @@ export async function startSession(app: App, worktree: Worktree): Promise<void> 
   show(app, worktree, await app.api.post<Session>(`/v1/worktrees/${worktree.id}/sessions`))
 }
 
+/** Starts a session for the first message written in a worktree with none open, and returns its id. Throws, so the caller can say why it failed. */
+export async function startFirstSession(app: App, worktree: Worktree): Promise<string> {
+  const session = await app.api.post<Session>(`/v1/worktrees/${worktree.id}/sessions`)
+  keep(app, worktree, session)
+  return session.id
+}
+
 /** Picks up a Claude Code session started outside Gouda. Throws, so the caller can say why it failed. */
 export async function resumeSession(app: App, worktree: Worktree, claudeSessionId: string): Promise<void> {
   show(app, worktree, await app.api.post<Session>(`/v1/worktrees/${worktree.id}/sessions`, { resume: claudeSessionId }))

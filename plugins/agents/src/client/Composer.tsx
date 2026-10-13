@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onMount, Show } from 'solid-js'
 import { BYPASS_PERMISSIONS, BYPASS_WARNING, permissionModeName, STEP_SETTINGS_FIXED, type PermissionMode, type SessionChoice } from '@gouda/protocol/domain.ts'
 import { Icon } from '@gouda/ui/kit.tsx'
 import type { AgentCommand } from '../contract/events.ts'
@@ -34,6 +34,8 @@ export function Composer(props: {
   onSend(text: string, files: DraftFile[]): Promise<boolean> | boolean
   onInterrupt(): void
   ref?: (handle: ComposerHandle) => void
+  /** Takes focus when it appears, unless a dialog is open. */
+  autofocus?: boolean
 }) {
   const [local, setLocal] = createSignal('')
   const draft = () => props.draft ?? local()
@@ -47,6 +49,14 @@ export function Composer(props: {
   const [dismissed, setDismissed] = createSignal(false)
   let textarea: HTMLTextAreaElement | undefined
   props.ref?.({ focus: () => textarea?.focus() })
+  onMount(() => {
+    if (!props.autofocus) return
+    requestAnimationFrame(() => {
+      if (!textarea || document.querySelector('.g-overlay')) return
+      textarea.focus()
+      textarea.setSelectionRange(textarea.value.length, textarea.value.length)
+    })
+  })
 
   const resize = () => {
     if (!textarea) return
