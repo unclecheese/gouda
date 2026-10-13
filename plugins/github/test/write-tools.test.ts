@@ -5,7 +5,7 @@ import { afterEach, expect, test } from 'vitest'
 import type { Session, Worktree } from '@gouda/protocol/domain.ts'
 import { agentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
 import { DECLINED } from '@gouda/plugin-agents/server/tools.ts'
-import { bootWithAgents, callAskedTool, callTool, FAKE_AGENT, newSession, sessionStarts, sessionState, transcript } from '@gouda/plugin-agents/test/support.ts'
+import { bootWithAgents, callAskedTool, callTool, FAKE_AGENT, newSession, noClaude, sessionStarts, sessionState, transcript } from '@gouda/plugin-agents/test/support.ts'
 import type { WorkflowRunDetail } from '@gouda/plugin-workflows/contract.ts'
 import { workflowsPlugin } from '@gouda/plugin-workflows/server/plugin.ts'
 import { waitFor } from '@gouda/server/test/helpers.ts'
@@ -147,6 +147,7 @@ test('a workflow step whose Claude asks to write to GitHub needs you, and nothin
       const agents = agentsPlugin({
         launch: () => ({ file: process.execPath, args: [FAKE_AGENT], env: { FAKE_AGENT_STATE: agentState } }),
         listClaudeSessions: async () => [],
+        claude: noClaude,
         tools: github.agentTools,
       })
       return [agents, workflowsPlugin({ home, github, agents })]

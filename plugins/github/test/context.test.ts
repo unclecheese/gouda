@@ -3,6 +3,7 @@ import type { Worktree } from '@gouda/protocol/domain.ts'
 import type { ContextSectionState, WorktreeContext } from '@gouda/plugin-agents/contract/context.ts'
 import { agentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
 import { createWorktree } from '@gouda/server/test/helpers.ts'
+import { noClaude } from '@gouda/plugin-agents/test/support.ts'
 import { bootGitHub, PR, widgetsProject } from './support.ts'
 import { stubDetail, type StubFile, type StubPull } from './stub-github.ts'
 
@@ -13,7 +14,7 @@ const file = (n: number): StubFile => ({ filename: `src/f${n}.ts`, status: 'modi
 
 /** A connected service with the github plugin's section registered, and acme/widgets' primary worktree on `main`. */
 async function setup(pulls: StubPull[] = []) {
-  env = await bootGitHub({ plugins: (github) => [agentsPlugin({ sections: [github.contextSection], listClaudeSessions: async () => [] })] })
+  env = await bootGitHub({ plugins: (github) => [agentsPlugin({ sections: [github.contextSection], listClaudeSessions: async () => [], claude: noClaude })] })
   env.gh.state.pulls.set('acme/widgets', pulls)
   const { project } = await widgetsProject(env.svc)
   const worktree = ((await env.svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[])[0]!

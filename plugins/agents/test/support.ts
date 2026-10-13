@@ -53,7 +53,8 @@ export async function bootWithAgents(options: {
   return { svc, agentState, agents }
 }
 
-const noClaude: ClaudeGenerator = async () => {
+/** Stands in for Claude in a test's agents plugin, so a prompt never asks the real one for a title. */
+export const noClaude: ClaudeGenerator = async () => {
   throw new Error('There is no Claude in tests.')
 }
 

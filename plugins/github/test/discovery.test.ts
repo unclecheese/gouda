@@ -7,7 +7,7 @@ import { addProject, createWorktree, waitFor } from '@gouda/server/test/helpers.
 import { git, initRepo } from '@gouda/server/test/repos.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
 import { agentsPlugin } from '../../agents/src/server/plugin.ts'
-import { FAKE_AGENT, turn } from '../../agents/test/support.ts'
+import { FAKE_AGENT, noClaude, turn } from '../../agents/test/support.ts'
 import { githubPlugin } from '../src/server/plugin.ts'
 import { stubGitHub } from './stub-github.ts'
 
@@ -24,7 +24,7 @@ async function boot() {
   svc = await bootService({
     plugins: [
       githubPlugin({ apiBase: gh.base, webBase: gh.base, clientId: 'client-xyz', syncIntervalMs: 0 }),
-      agentsPlugin({ launch: () => ({ file: process.execPath, args: [FAKE_AGENT], env: { FAKE_AGENT_STATE: agentState } }), listClaudeSessions: async () => [] }),
+      agentsPlugin({ launch: () => ({ file: process.execPath, args: [FAKE_AGENT], env: { FAKE_AGENT_STATE: agentState } }), listClaudeSessions: async () => [], claude: noClaude }),
     ],
   })
   const start = await svc.post('/v1/github/device/start', {})

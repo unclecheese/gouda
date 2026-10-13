@@ -7,7 +7,7 @@ import { afterEach, expect, test } from 'vitest'
 import type { PullRequest, Worktree } from '@gouda/protocol/domain.ts'
 import { agentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
 import { DECLINED } from '@gouda/plugin-agents/server/tools.ts'
-import { callAskedTool, FAKE_AGENT, newSession, sessionStarts, prompt } from '@gouda/plugin-agents/test/support.ts'
+import { callAskedTool, FAKE_AGENT, newSession, noClaude, sessionStarts, prompt } from '@gouda/plugin-agents/test/support.ts'
 import { createWorktree, waitFor } from '@gouda/server/test/helpers.ts'
 import { git } from '@gouda/server/test/repos.ts'
 import { bootGitHub, widgetsProject } from './support.ts'
@@ -28,6 +28,7 @@ async function setup() {
     plugins: (github) => [agentsPlugin({
       launch: () => ({ file: process.execPath, args: [FAKE_AGENT], env: { FAKE_AGENT_STATE: agentState } }),
       listClaudeSessions: async () => [],
+      claude: noClaude,
       tools: github.agentTools,
     })],
   })
