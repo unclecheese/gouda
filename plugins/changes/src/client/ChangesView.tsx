@@ -31,6 +31,8 @@ const SCOPES: Array<{ value: Scope; label: string }> = [
   { value: 'all', label: 'All' },
   { value: 'unstaged', label: 'Unstaged' },
 ]
+// Kept while the app runs, so coming back to Changes from the Editor finds it as it was left.
+const [scope, setScope] = createSignal<Scope>('all')
 const TABS: Array<{ id: Tab; label: string }> = [
   { id: 'changes', label: 'Changes' },
   { id: 'history', label: 'History' },
@@ -67,7 +69,6 @@ export function ChangesView(props: BranchSwitching & {
   const [notice, setNotice] = createSignal<string | null>(null)
   const [busy, setBusy] = createSignal(false)
   const [tab, setTab] = createSignal<Tab>('changes')
-  const [scope, setScope] = createSignal<Scope>('all')
   // An apply from the Stashes tab meant to keep the stash, so its conflicts don't say to drop it.
   const [applied, setApplied] = createSignal(false)
   const stashKept = () => conflicts()?.stash != null && !applied()
@@ -302,7 +303,7 @@ export function ChangesView(props: BranchSwitching & {
         </Show>
       </div>
       <div class="changes-body" hidden={tab() !== 'changes' || scope() !== 'unstaged'}>
-        <Show when={files()} fallback={<div class="changes-loading"><Spinner /></div>}>
+        <Show when={files()} fallback={<div class="changes-list">{scopeSwitch()}<div class="changes-loading"><Spinner /></div></div>}>
           {(list) => (
             <>
               <div class="changes-list" classList={{ 'changes-clean': !list().length }}>

@@ -6,6 +6,7 @@ import { codeEditor } from '@gouda/ui/code-editor/testing.ts'
 import { StaticServiceProvider } from '../src/api/service.tsx'
 import { AppProvider } from '../src/state/app.tsx'
 import { Shell } from '../src/shell/Shell.tsx'
+import { unchangedBranch } from './changes-support.ts'
 import { fakeApi } from './fake-api.ts'
 import { filesRoute, mountShell, PR_PATH, prFile, pullDetail } from './pr-support.tsx'
 import './memory-storage.ts'
@@ -41,11 +42,12 @@ const worktree: Worktree = {
 }
 const CHANGES = '/v1/worktrees/w1/changes'
 
-function mountChanges() {
+async function mountChanges() {
   localStorage.setItem('gouda.ui', JSON.stringify({ tool: 'changes' }))
   const fake = fakeApi({
     '/v1/projects': [project], '/v1/worktrees': [worktree], '/v1/git/status': {}, '/v1/github/prs': {},
     '/v1/sessions': [],
+    ...unchangedBranch(CHANGES),
     [CHANGES]: {
       files: [
         { path: 'src/a.ts', staged: null, unstaged: 'modified', additions: 1, deletions: 1 },
@@ -62,11 +64,12 @@ function mountChanges() {
     ...editorRoutes('w1', 'src/b.ts'),
   })
   render(() => <StaticServiceProvider client={fake.api}><AppProvider api={fake.api}><Shell /></AppProvider></StaticServiceProvider>)
+  fireEvent.click(await screen.findByRole('tab', { name: 'Unstaged' }))
   return fake
 }
 
 test('Changes opens the selected file in the Editor at its first changed line', async () => {
-  mountChanges()
+  await mountChanges()
   fireEvent.click(await screen.findByText('a.ts'))
   await screen.findByText('+three')
   fireEvent.click(screen.getByRole('button', { name: 'Open in editor' }))
@@ -74,7 +77,7 @@ test('Changes opens the selected file in the Editor at its first changed line', 
 })
 
 test('Changes opens the file at a line whose number is clicked', async () => {
-  mountChanges()
+  await mountChanges()
   fireEvent.click(await screen.findByText('a.ts'))
   fireEvent.click(await screen.findByRole('button', { name: 'Open line 4 in editor' }))
   await expectEditorAt('src/a.ts', 4)
@@ -87,7 +90,7 @@ const stagedSection = () => waitFor(() => {
 })
 
 test('a staged line opens where the working tree has it now', async () => {
-  mountChanges()
+  await mountChanges()
   fireEvent.click(within(await stagedSection()).getByText('b.ts'))
   await screen.findByText('+three')
   fireEvent.click(screen.getByRole('button', { name: 'Open in editor' }))
@@ -99,7 +102,7 @@ test('a staged line opens where the working tree has it now', async () => {
 })
 
 test("Changes can't open a deleted file", async () => {
-  mountChanges()
+  await mountChanges()
   fireEvent.click(await screen.findByText('gone.ts'))
   await screen.findByText('-gone')
   expect((screen.getByRole('button', { name: 'Open in editor' }) as HTMLButtonElement).disabled).toBe(true)
