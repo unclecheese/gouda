@@ -253,6 +253,60 @@ test('a repo that fails to sync keeps its last links', async () => {
   expect(rows.find((w) => w.id === feature.id)!.prNumber).toBe(7)
 })
 
+test('a repo whose pull list GitHub can’t answer links each worktree by its own branch instead', async () => {
+  await boot()
+  await connect()
+  const project = await projectWithRemote()
+  const feature = await createWorktree(svc, project, { name: 'feature' })
+  const twice = await createWorktree(svc, project, { name: 'twice' })
+  const lonely = await createWorktree(svc, project, { name: 'lonely' })
+  gh!.state.failingLists.add('acme/widgets')
+  gh!.state.pulls.set('acme/widgets', [
+    { number: 7, title: 'Feature', state: 'open', head: feature.branch },
+    { number: 21, title: 'One', state: 'open', head: twice.branch },
+    { number: 22, title: 'Two', state: 'open', head: twice.branch },
+  ])
+  await svc.post('/v1/github/sync', {})
+  const linked = await prs()
+  expect(linked[feature.id]).toMatchObject({ number: 7, title: 'Feature', state: 'open' })
+  expect(linked[twice.id]).toBeUndefined()
+  expect(linked[lonely.id]).toBeUndefined()
+  const rows = (await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[]
+  expect(rows.find((w) => w.id === feature.id)!.prNumber).toBe(7)
+})
+
+/** A worktree linked to pull request 7 by a sync that read the list, before the service stops. */
+async function linkedThenStopped(dataDir: string) {
+  await boot(dataDir)
+  await connect()
+  const project = await projectWithRemote()
+  const feature = await createWorktree(svc, project, { name: 'feature' })
+  gh!.state.pulls.set('acme/widgets', [{ number: 7, title: 'Feature', state: 'open', head: feature.branch }])
+  await svc.post('/v1/github/sync', {})
+  expect((await prs())[feature.id]?.number).toBe(7)
+  await svc.close()
+  return { project, feature }
+}
+
+test('after a restart, a worktree keeps its pull request, merged since, when the list can’t be read', async () => {
+  const { feature } = await linkedThenStopped(await mkdtemp(join(tmpdir(), 'gouda-github-')))
+  gh!.state.pulls.set('acme/widgets', [{ number: 7, title: 'Feature', state: 'closed', merged_at: '2026-10-12T00:00:00Z', head: feature.branch }])
+  gh!.state.failingLists.add('acme/widgets')
+  await boot(svc.dataDir)
+  await svc.post('/v1/github/sync', {})
+  expect((await prs())[feature.id]).toMatchObject({ number: 7, state: 'merged' })
+})
+
+test('after a restart, a worktree whose pull request can’t be looked up at all keeps its number for next time', async () => {
+  const { project, feature } = await linkedThenStopped(await mkdtemp(join(tmpdir(), 'gouda-github-')))
+  gh!.state.failingRepos.add('acme/widgets')
+  gh!.state.failures.push({ path: '/repos/acme/widgets/pulls/7', status: 502 })
+  await boot(svc.dataDir)
+  await svc.post('/v1/github/sync', {})
+  const rows = (await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[]
+  expect(rows.find((w) => w.id === feature.id)!.prNumber).toBe(7)
+})
+
 test('fork heads and branches with two open pull requests are never linked', async () => {
   await boot()
   await connect()

@@ -25,7 +25,7 @@ import { listQuery, PullLists } from './pull-list.ts'
 import { PendingComments } from './pending.ts'
 import { filesResource, PullService, type WorktreePull } from './pulls.ts'
 import { actionsRoutes, bodyOf, pullRoutes, repoRoutes } from './routes.ts'
-import { discoveredPull, linkPulls, PrLinks, pullRequestRef, pushRepos, remoteRepos } from './pr-sync.ts'
+import { discoveredPull, linkPulls, lookUpPulls, PrLinks, pullRequestRef, pushRepos, remoteRepos } from './pr-sync.ts'
 import { pullRequestTools } from './tools.ts'
 import { PullWrites } from './writes.ts'
 
@@ -219,20 +219,36 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
           const projects = ctx.projects.list().filter((p) => p.githubRepo)
           const next: Record<string, RepoPull> = {}
           const looked = new Map<string, string>()
+          const unknown = new Set<string>()
           for (const project of projects) {
+            const repo = project.githubRepo!
             const worktrees = ctx.worktrees.list(project.id)
+            const branches = worktrees.filter((w) => w.archivedAt == null).map((w) => w.branch)
+            let heads: Map<string, string | null> | null = null
             try {
-              const heads = await pushRepos(ctx.git, project, worktrees.filter((w) => w.archivedAt == null).map((w) => w.branch))
-              Object.assign(next, linkPulls(worktrees, await lists.refresh(project.githubRepo!), project.githubRepo!, heads))
+              heads = await pushRepos(ctx.git, project, branches)
+              Object.assign(next, linkPulls(worktrees, await lists.refresh(repo), repo, heads))
               for (const worktree of worktrees) looked.set(worktree.id, worktree.branch)
             } catch (error) {
               if (error instanceof GitHubUnauthorized) throw error
               if (error instanceof HttpError && error.code === 'reauth') throw new GitHubUnauthorized(error.message)
+              // A busy repo's list can take GitHub longer than it allows, so each worktree is looked up on its own.
+              heads ??= await pushRepos(ctx.git, project, branches).catch(() => null)
+              const found = heads
+                ? await lookUpPulls(worktrees, repo, heads, { pull: (number) => client.pull(token, repo, number), openFor: (branch, head) => client.openPullsFor(token, repo, branch, head) })
+                : { linked: {}, looked: new Set<string>() }
+              Object.assign(next, found.linked)
               const previous = links.pulls()
-              for (const worktree of worktrees) if (previous[worktree.id]) next[worktree.id] = previous[worktree.id]!
+              for (const worktree of worktrees) {
+                if (found.looked.has(worktree.id)) looked.set(worktree.id, worktree.branch)
+                else {
+                  unknown.add(worktree.id)
+                  if (previous[worktree.id]) next[worktree.id] = previous[worktree.id]!
+                }
+              }
             }
           }
-          links.replace(next, { looked })
+          links.replace(next, { looked, unknown })
         } catch (error) {
           if (error instanceof GitHubUnauthorized) disconnect()
         } finally {

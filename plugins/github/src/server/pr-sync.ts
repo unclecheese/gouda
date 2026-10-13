@@ -76,6 +76,47 @@ export function discoveredPull(pulls: RepoPull[], repo: string, branch: string, 
   return isOpen(pr) && pr.headBranch === branch && pullFrom(pr, repo, head) ? pr : null
 }
 
+/** How a repo's pull requests are looked up one at a time, when its list can't be read. */
+export type PullLookups = {
+  pull(number: number): Promise<RepoPull>
+  /** The open pull requests into the repo from `branch` of `head`, at most two. */
+  openFor(branch: string, head: string): Promise<RepoPull[]>
+}
+
+/**
+ * Each worktree's pull request into `repo`, looked up on its own, for a repo whose list GitHub couldn't answer:
+ * a fork's by its number, one already linked by its number unless an open one has taken over its branch, and any
+ * other by its branch, with `linkPulls`' rules. `looked` holds the worktrees settled either way, and leaves out
+ * any whose lookup failed.
+ */
+export async function lookUpPulls(worktrees: Worktree[], repo: string, heads: ReadonlyMap<string, string | null>, lookups: PullLookups): Promise<{ linked: Record<string, RepoPull>; looked: Set<string> }> {
+  const linked: Record<string, RepoPull> = {}
+  const looked = new Set<string>()
+  await Promise.all(worktrees.map(async (worktree) => {
+    try {
+      const pr = worktree.archivedAt == null ? await lookUpPull(worktree, repo, heads.get(worktree.branch) ?? null, lookups) : null
+      if (pr) linked[worktree.id] = pr
+      looked.add(worktree.id)
+    } catch {
+      // Left unsettled, so the worktree keeps the link it had.
+    }
+  }))
+  return { linked, looked }
+}
+
+async function lookUpPull(worktree: Worktree, repo: string, head: string | null, lookups: PullLookups): Promise<RepoPull | null> {
+  const fork = forkPullOn(worktree)
+  if (fork != null) {
+    const pr = await lookups.pull(fork)
+    return sameRepo(pr.baseRepo, repo) ? pr : null
+  }
+  if (!head) return null
+  const stored = worktree.prNumber != null ? await lookups.pull(worktree.prNumber) : null
+  const kept = stored && stored.headBranch === worktree.branch && pullFrom(stored, repo, head) ? stored : null
+  if (kept && isOpen(kept)) return kept
+  return discoveredPull(await lookups.openFor(worktree.branch, head), repo, worktree.branch, head) ?? kept
+}
+
 /**
  * Holds the latest links, writes prNumber back to worktree rows, and announces changes. A worktree
  * whose row had no pull request and now has an open one is announced on its own, as `github:pr-linked`,
@@ -125,10 +166,14 @@ export class PrLinks {
 
   /**
    * `looked` names the branch each worktree's link was looked up for. A lookup for a branch the worktree
-   * has since left keeps the link it has; one for the branch it switched to settles the switch. `via` says how
-   * a new link arose, by worktree.
+   * has since left keeps the link it has; one for the branch it switched to settles the switch. `unknown` names
+   * worktrees whose link couldn't be checked: one `found` has nothing for keeps the pull request number on its row.
+   * `via` says how a new link arose, by worktree.
    */
-  replace(found: Record<string, RepoPull>, { looked = new Map(), via = {} }: { looked?: ReadonlyMap<string, string>; via?: Record<string, PrLinkVia> } = {}): void {
+  replace(
+    found: Record<string, RepoPull>,
+    { looked = new Map(), unknown = new Set(), via = {} }: { looked?: ReadonlyMap<string, string>; unknown?: ReadonlySet<string>; via?: Record<string, PrLinkVia> } = {},
+  ): void {
     const pulls = { ...found }
     const opened: PrLinked[] = []
     for (const project of this.#ctx.projects.list()) {
@@ -141,6 +186,7 @@ export class PrLinks {
         const pr = pulls[worktree.id]
         const followed = this.#followed.get(worktree.id)
         if (followed != null && branch === followed && followed === worktree.branch) this.#followed.delete(worktree.id)
+        if (!pr && unknown.has(worktree.id)) continue
         const number = pr?.number ?? null
         if (worktree.prNumber === number) continue
         this.#ctx.worktrees.update(worktree.id, { prNumber: number })

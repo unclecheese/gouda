@@ -184,6 +184,8 @@ export async function stubGitHub() {
     /** Branch names by repo, for the base picker. */
     branches: new Map<string, string[]>(),
     failingRepos: new Set<string>(),
+    /** Repos whose pull list query fails, as GitHub's does when a busy repo's takes too long, while the rest of their API answers. */
+    failingLists: new Set<string>(),
     /** Pull detail by `owner/repo#number`. */
     details: new Map<string, StubDetail>(),
     files: new Map<string, StubFile[]>(),
@@ -294,7 +296,7 @@ export async function stubGitHub() {
     }
     if (query.startsWith('query PullList')) {
       const repo = `${variables.owner}/${variables.repo}`
-      if (state.failingRepos.has(repo)) return send(res, 502, { message: 'Bad gateway' })
+      if (state.failingRepos.has(repo) || state.failingLists.has(repo)) return send(res, 502, { message: 'Bad gateway' })
       const pulls = state.pulls.get(repo) ?? []
       const connection = (wanted: string[], first: number) => {
         const { pageInfo, nodes } = slice(pulls.filter((p) => wanted.includes(stateOf(p))), first, null)
