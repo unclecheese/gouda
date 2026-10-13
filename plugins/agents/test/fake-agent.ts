@@ -47,6 +47,10 @@
 // Only the first line of an echo or json argument counts, so material sent after the prompt doesn't come back.
 // A prompt starting "Your turn ended" is a caller telling Claude to carry on.
 //
+// `session/fork` branches a session this agent or an earlier one started, carrying over how many prompts it has seen,
+// and says nothing, as Claude's adapter does. FAKE_AGENT_NO_FORK leaves forking out of the agent's capabilities, and
+// FAKE_AGENT_LAZY_FORK keeps a fork only in its own process until it is prompted, so another process can't load it.
+//
 // Session ids starting `ext-` stand for sessions started outside Gouda: loading one replays a short
 // history, the way Claude Code replays a resumed session.
 //
@@ -75,8 +79,9 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 const stateDir = process.env.FAKE_AGENT_STATE
 const statePath = stateDir ? join(stateDir, 'fake-agent.json') : null
 const load = (): Record<string, number> => (statePath && existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) : {})
-const save = (sessions: Record<string, number>) => statePath && writeFileSync(statePath, JSON.stringify(sessions))
-const recordStart = (method: 'new' | 'load', params: acp.NewSessionRequest | acp.LoadSessionRequest) =>
+// Other processes' sessions are kept, so one started elsewhere can still be loaded or forked.
+const save = (sessions: Record<string, number>) => statePath && writeFileSync(statePath, JSON.stringify({ ...load(), ...sessions }))
+const recordStart = (method: 'new' | 'load' | 'fork', params: acp.NewSessionRequest | acp.LoadSessionRequest | acp.ForkSessionRequest) =>
   stateDir && appendFileSync(join(stateDir, 'starts.jsonl'), `${JSON.stringify({ method, meta: params._meta ?? null, mcpServers: params.mcpServers })}\n`)
 const recordProcess = (sessionId: string) =>
   stateDir && appendFileSync(join(stateDir, 'processes.jsonl'), `${JSON.stringify({ sessionId, pid: process.pid })}\n`)
@@ -144,7 +149,10 @@ class FakeAgent implements acp.Agent {
   }
 
   async initialize(): Promise<acp.InitializeResponse> {
-    return { protocolVersion: acp.PROTOCOL_VERSION, agentCapabilities: { loadSession: process.env.FAKE_AGENT_NO_LOAD !== '1' } }
+    return {
+      protocolVersion: acp.PROTOCOL_VERSION,
+      agentCapabilities: { loadSession: process.env.FAKE_AGENT_NO_LOAD !== '1', sessionCapabilities: process.env.FAKE_AGENT_NO_FORK === '1' ? {} : { fork: {} } },
+    }
   }
 
   async authenticate(): Promise<acp.AuthenticateResponse> {
@@ -184,6 +192,20 @@ class FakeAgent implements acp.Agent {
     const carried = loadCosts()[sessionId]
     if (carried != null) this.#costs.set(sessionId, carried)
     return this.#startSettings(sessionId)
+  }
+
+  async unstable_forkSession(params: acp.ForkSessionRequest): Promise<acp.ForkSessionResponse> {
+    recordStart('fork', params)
+    const seen = { ...load(), ...this.#sessions }[params.sessionId]
+    if (seen == null) throw acp.RequestError.resourceNotFound(params.sessionId)
+    const sessionId = `fake-${Math.random().toString(16).slice(2)}`
+    recordProcess(sessionId)
+    this.#mcpServers.set(sessionId, params.mcpServers ?? [])
+    this.#allow(sessionId, params)
+    this.#sessions[sessionId] = seen
+    if (process.env.FAKE_AGENT_LAZY_FORK !== '1') save(this.#sessions)
+    this.#announceCommands(sessionId)
+    return { sessionId, ...this.#startSettings(sessionId) }
   }
 
   async setSessionMode(params: acp.SetSessionModeRequest): Promise<acp.SetSessionModeResponse> {
@@ -461,7 +483,7 @@ class FakeAgent implements acp.Agent {
     }
   }
 
-  #allow(sessionId: string, params: acp.NewSessionRequest | acp.LoadSessionRequest): void {
+  #allow(sessionId: string, params: acp.NewSessionRequest | acp.LoadSessionRequest | acp.ForkSessionRequest): void {
     const meta = params._meta as { claudeCode?: { options?: { allowedTools?: string[] } } } | undefined
     this.#allowed.set(sessionId, meta?.claudeCode?.options?.allowedTools ?? [])
   }

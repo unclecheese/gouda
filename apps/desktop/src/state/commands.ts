@@ -1,5 +1,6 @@
 import { isLive, switchBlocked, type Project, type Worktree } from '@gouda/protocol/domain.ts'
 import { agentCommands } from '@gouda/plugin-agents/client/commands.ts'
+import { canFork } from '@gouda/plugin-agents/client/SessionTabs.tsx'
 import { editorCommands } from '@gouda/plugin-editor/client/commands.ts'
 import { githubCommands } from '@gouda/plugin-github/client/commands.ts'
 import { notesCommands } from '@gouda/plugin-notes/client/commands.ts'
@@ -8,7 +9,7 @@ import { SECTIONS } from '../shell/SectionsRail.tsx'
 import { shownTool, TOOLS } from '../shell/ToolsRail.tsx'
 import type { App, ShellContext } from './app.tsx'
 import { createInEditor, deleteInEditor, findInFiles, openInEditor, renameInEditor } from './editor.ts'
-import { canStartSession, endSession, startSession } from './sessions.ts'
+import { canStartSession, endSession, forkSession, startSession } from './sessions.ts'
 import { archiveWorktree } from './worktrees.ts'
 import type { ToolId } from './ui.ts'
 
@@ -33,6 +34,14 @@ export function coreCommands(): Command<ShellContext>[] {
       keywords: ['claude', 'agent'],
       when: (ctx) => canStartSession(ctx.worktree),
       run: (ctx) => ctx.app.setUi('resumeWorktreeId', ctx.worktree!.id),
+    },
+    {
+      kind: 'action',
+      id: 'fork-session',
+      title: 'Fork session',
+      keywords: ['claude', 'agent', 'branch', 'copy'],
+      when: (ctx) => ctx.session != null && canFork(ctx.session) && canStartSession(ctx.worktree),
+      run: (ctx) => forkSession(ctx.app, ctx.session!.id),
     },
     {
       kind: 'action',

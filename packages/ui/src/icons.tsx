@@ -32,6 +32,7 @@ const ICONS = {
   paperclip: ['m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48'],
   'git-branch': [{ tag: 'line', x1: 6, x2: 6, y1: 3, y2: 15 }, { tag: 'circle', cx: 18, cy: 6, r: 3 }, { tag: 'circle', cx: 6, cy: 18, r: 3 }, 'M18 9a9 9 0 0 1-9 9'],
   'git-merge': [{ tag: 'circle', cx: 18, cy: 18, r: 3 }, { tag: 'circle', cx: 6, cy: 6, r: 3 }, 'M6 21V9a9 9 0 0 0 9 9'],
+  'git-fork': [{ tag: 'circle', cx: 12, cy: 18, r: 3 }, { tag: 'circle', cx: 6, cy: 6, r: 3 }, { tag: 'circle', cx: 18, cy: 6, r: 3 }, 'M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9', 'M12 12v3'],
   x: ['M18 6 6 18', 'm6 6 12 12'],
   check: ['M20 6 9 17l-5-5'],
   'file-plus': ['M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z', 'M14 2v4a2 2 0 0 0 2 2h4', 'M9 15h6', 'M12 18v-6'],

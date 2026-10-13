@@ -20,6 +20,16 @@ export async function resumeSession(app: App, worktree: Worktree, claudeSessionI
   show(app, worktree, await app.api.post<Session>(`/v1/worktrees/${worktree.id}/sessions`, { resume: claudeSessionId }))
 }
 
+/**
+ * Starts a session in the same worktree carrying on from this one's conversation, and shows it. Throws, so the caller
+ * can say why it failed.
+ */
+export async function forkSession(app: App, sessionId: string): Promise<void> {
+  const session = await app.api.post<Session>(`/v1/sessions/${sessionId}/fork`)
+  const worktree = app.data.worktrees.find((w) => w.id === session.worktreeId)
+  if (worktree) show(app, worktree, session)
+}
+
 /** How long Ask Claude to start waits for a worktree to show up at all. */
 export const START_TIMEOUT_MS = 60_000
 

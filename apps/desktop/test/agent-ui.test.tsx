@@ -438,6 +438,32 @@ test('double-clicking a tab renames the session; Escape leaves it alone', async 
   expect(onRename).toHaveBeenCalledWith('s1', 'Checkout')
 })
 
+test("a tab's menu renames, forks or closes its session, and Fork waits while Claude works", () => {
+  const onFork = vi.fn()
+  const onClose = vi.fn()
+  const base = { worktreeId: 'w', harness: 'claude' as const, order: 0, createdAt: 0, closedAt: null }
+  const sessions: Session[] = [
+    { ...base, id: 's1', title: 'Fix the checkout flow', acpSessionId: 'acp-1', state: 'idle' },
+    { ...base, id: 's2', title: 'Tidy the tests', acpSessionId: 'acp-2', state: 'running' },
+  ]
+  render(() => <SessionTabs sessions={sessions} activeId="s1" onSelect={() => {}} onNew={() => {}} onClose={onClose} onRename={() => {}} onFork={onFork} />)
+  const [first, second] = screen.getAllByRole('tab')
+
+  fireEvent.contextMenu(first!)
+  expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Rename', 'Fork', 'Close'])
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Fork' }))
+  expect(onFork).toHaveBeenCalledWith('s1')
+
+  fireEvent.contextMenu(second!)
+  expect((screen.getByRole('menuitem', { name: 'Fork' }) as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Close' }))
+  expect(onClose).toHaveBeenCalledWith('s2')
+
+  fireEvent.contextMenu(first!)
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }))
+  expect(screen.getByLabelText('Session title')).toBeTruthy()
+})
+
 const COMMANDS = [
   { name: 'review', description: 'Review the current branch', hint: '[base]' },
   { name: 'tdd', description: 'Test-driven development' },

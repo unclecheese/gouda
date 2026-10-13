@@ -163,6 +163,21 @@ export class AgentRuntime {
     return session
   }
 
+  /**
+   * Starts a session in the same worktree that carries on from this one's conversation, showing its transcript so
+   * far. Claude branches its own session, so neither one's later turns reach the other.
+   */
+  fork(sessionId: string): Session {
+    const source = this.#session(sessionId)
+    if (this.#live.get(sessionId)?.turn) throw conflict('turn_active', 'Claude is still working. Wait, or interrupt it, before forking.')
+    if (!source.acpSessionId || !this.#deps.store.prompted(sessionId)) throw conflict('nothing_to_fork', 'There’s no conversation to fork yet.')
+    const session = this.#deps.store.fork(source)
+    this.#write(session.id, { type: 'diagnostic', level: 'info', message: `Forked from ${source.title}.` })
+    this.#publishSession(session)
+    void this.#ensureDriver(session.id).catch(() => undefined)
+    return session
+  }
+
   #insert(worktreeId: string, from?: NewSession): Session {
     const session = this.#deps.store.insert(worktreeId, from)
     this.#publishSession(session)
@@ -487,6 +502,7 @@ export class AgentRuntime {
       }
       this.#spend(sessionId, live, { turns: 1 })
       const { stopReason, tokens } = await driver.sendTurn(text, blocks)
+      this.#deps.store.forked(sessionId)
       if (tokens) this.#spend(sessionId, live, tokens)
       live.completed = this.#write(sessionId, { type: 'turn_completed', stopReason, usage: live.spent }).seq
     } catch (error) {
@@ -588,6 +604,7 @@ export class AgentRuntime {
           cwd: this.#deps.cwdFor(session.worktreeId),
           env: this.#deps.env,
           acpSessionId: session.acpSessionId,
+          forkFrom: this.#deps.store.forkOf(sessionId),
           systemPrompt,
           tools: live.toolset,
           mcpServers: access?.mcpServers,

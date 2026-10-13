@@ -52,6 +52,7 @@ const MIGRATIONS = [
   ALTER TABLE sessions ADD COLUMN effort TEXT;
   ALTER TABLE sessions ADD COLUMN efforts TEXT;`,
   `ALTER TABLE sessions ADD COLUMN title_generated INTEGER NOT NULL DEFAULT 0;`,
+  `ALTER TABLE sessions ADD COLUMN fork_of TEXT;`,
 ]
 
 /**
@@ -162,6 +163,41 @@ export class SessionStore {
     return this.get(id)!
   }
 
+  /**
+   * A person's session in the source's worktree, after the source's tabs, carrying on from its Claude session with a
+   * copy of its transcript, settings and context window. Its title is Gouda's, so Claude's own doesn't replace it.
+   */
+  fork(source: Session): Session {
+    const id = randomUUID()
+    this.db.transaction(() => {
+      const order = this.db.get<{ n: number }>('SELECT COALESCE(MAX(sort), -1) + 1 AS n FROM sessions WHERE worktree_id = ?', source.worktreeId)?.n ?? 0
+      this.db.run(
+        `INSERT INTO sessions (id, worktree_id, title, harness, acp_session_id, state, sort, created_at, closed_at, title_locked, title_generated, fork_of,
+          commands, context_used, context_size, mode, modes, model, models, effort, efforts)
+        SELECT ?, worktree_id, ?, harness, NULL, 'idle', ?, ?, NULL, 0, 1, acp_session_id,
+          commands, context_used, context_size, mode, modes, model, models, effort, efforts FROM sessions WHERE id = ?`,
+        id, `${source.title} (fork)`, order, Date.now(), source.id,
+      )
+      this.db.run('INSERT INTO events (session_id, seq, payload, at) SELECT ?, seq, payload, at FROM events WHERE session_id = ?', id, source.id)
+    })
+    return this.get(id)!
+  }
+
+  /** The Claude session a fork branches from, until it has a turn of its own. */
+  forkOf(id: string): string | null {
+    return this.db.get<{ fork_of: string | null }>('SELECT fork_of FROM sessions WHERE id = ?', id)?.fork_of ?? null
+  }
+
+  /** The fork's own Claude session has a turn in it, so it no longer needs the one it branched from. */
+  forked(id: string): void {
+    this.db.run('UPDATE sessions SET fork_of = NULL WHERE id = ?', id)
+  }
+
+  /** Whether the session has been sent a prompt. */
+  prompted(id: string): boolean {
+    return this.db.get("SELECT 1 FROM events WHERE session_id = ? AND json_extract(payload, '$.type') = 'user_message'", id) != null
+  }
+
   update(id: string, patch: Partial<Pick<Session, 'title' | 'acpSessionId' | 'state' | 'closedAt'>>): Session {
     const next = { ...this.get(id)!, ...patch }
     this.db.run('UPDATE sessions SET title = ?, acp_session_id = ?, state = ?, closed_at = ? WHERE id = ?', next.title, next.acpSessionId, next.state, next.closedAt, id)
@@ -231,11 +267,8 @@ export class SessionStore {
 
   /** A person's session nobody has titled, which hasn't been prompted yet. */
   untitled(id: string): boolean {
-    return this.db.get(
-      `SELECT 1 FROM sessions s WHERE s.id = ? AND s.title_locked = 0 AND s.title_generated = 0 AND s.origin IS NULL
-        AND NOT EXISTS (SELECT 1 FROM events e WHERE e.session_id = s.id AND json_extract(e.payload, '$.type') = 'user_message')`,
-      id,
-    ) != null
+    const row = this.db.get('SELECT 1 FROM sessions WHERE id = ? AND title_locked = 0 AND title_generated = 0 AND origin IS NULL', id)
+    return row != null && !this.prompted(id)
   }
 
   /** Nothing is live after a restart, so whatever a session was doing, it's idle now. */
