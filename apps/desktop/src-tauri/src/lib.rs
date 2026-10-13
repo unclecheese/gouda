@@ -1,6 +1,7 @@
 mod keychain;
 mod menu;
 mod node;
+mod notifications;
 mod service;
 mod tray;
 
@@ -86,7 +87,7 @@ fn hide_window(window: &Window) {
 }
 
 /// Brings the window back, and Gouda back to the Dock.
-fn show_main_window(app: &AppHandle) {
+pub(crate) fn show_main_window(app: &AppHandle) {
     #[cfg(target_os = "macos")]
     let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
     if let Some(window) = app.get_webview_window("main") {
@@ -104,6 +105,17 @@ fn show_window(app: AppHandle) {
 #[tauri::command]
 fn set_tray_status(app: AppHandle, status: tray::TrayStatus) {
     tray::update(&app, &status);
+}
+
+/// Shows a banner for a session. A click on it brings Gouda forward and says which session.
+#[tauri::command]
+fn show_notification(app: AppHandle, title: String, body: String, tag: String) -> bool {
+    notifications::show(app, title, body, tag)
+}
+
+#[tauri::command]
+fn set_badge(app: AppHandle, count: Option<i64>) {
+    notifications::set_badge(&app, count);
 }
 
 #[tauri::command]
@@ -150,6 +162,7 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::Builder::new().args([HIDDEN_ARG]).build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
         .menu(|app| menu::build(app))
         .on_menu_event(|app, event| match event.id().as_ref() {
             "quit" | tray::QUIT => quit(app),
@@ -157,7 +170,7 @@ pub fn run() {
             tray::PAUSE => tray::toggle_pause(app),
             id => menu::forward(app, id),
         })
-        .invoke_handler(tauri::generate_handler![service_endpoint, retry_service, confirm_quit, show_window, set_tray_status])
+        .invoke_handler(tauri::generate_handler![service_endpoint, retry_service, confirm_quit, show_window, set_tray_status, show_notification, set_badge])
         .setup(|app| {
             let dir = data_dir();
             std::fs::create_dir_all(&dir)?;

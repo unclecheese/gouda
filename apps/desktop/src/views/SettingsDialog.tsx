@@ -4,6 +4,7 @@ import { BYPASS_PERMISSIONS, BYPASS_WARNING, PERMISSION_MODES, permissionModeLab
 import { Button, Dialog, Field, Label, TextInput } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
 import { inTauri } from '../state/dialogs.ts'
+import { NotificationSettings } from './NotificationSettings.tsx'
 
 export function SettingsDialog(props: { github: () => JSX.Element; services: () => JSX.Element; docker: () => JSX.Element }) {
   const app = useApp()
@@ -66,10 +67,6 @@ export function SettingsDialog(props: { github: () => JSX.Element; services: () 
             <Field label="Remove worktree command" hint={<>Blank uses <code>git worktree remove {'{path}'}</code>.</>}>
               <TextInput placeholder="git worktree remove {path}" value={s().removeWorktreeCommand ?? ''} onChange={(e) => save('removeWorktreeCommand', e.currentTarget.value)} />
             </Field>
-            <label class="g-check">
-              <input type="checkbox" checked={s().needsInputSound !== false} onChange={(e) => save('needsInputSound', e.currentTarget.checked)} />
-              Chime when a session needs you
-            </label>
             <Show when={inTauri()}>
               <OpenAtLogin onError={setError} />
             </Show>
@@ -77,6 +74,10 @@ export function SettingsDialog(props: { github: () => JSX.Element; services: () 
               <input type="checkbox" checked={s().keepAwake !== false} onChange={(e) => save('keepAwake', e.currentTarget.checked)} />
               Keep the Mac awake while Claude or a run is working
             </label>
+            <section style={{ display: 'flex', 'flex-direction': 'column', gap: '10px' }}>
+              <Label>Notifications</Label>
+              <NotificationSettings settings={s()} save={save} onError={setError} />
+            </section>
             <section style={{ display: 'flex', 'flex-direction': 'column', gap: '10px' }}>
               <Label>Docker</Label>
               {props.docker()}

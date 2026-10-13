@@ -3,8 +3,8 @@ import type { Database } from './db.ts'
 import type { EventBus } from './events.ts'
 import { badRequest } from './http.ts'
 
-const KEYS = ['claudePath', 'createWorktreeCommand', 'removeWorktreeCommand', 'needsInputSound', 'dockerConfirmDestructive', 'dockerShowStopped', 'keepAwake', 'browserPath', 'claudePermissionMode'] as const satisfies Array<keyof Settings>
-const BOOLEANS: ReadonlySet<string> = new Set(['needsInputSound', 'dockerConfirmDestructive', 'dockerShowStopped', 'keepAwake'])
+const KEYS = ['claudePath', 'createWorktreeCommand', 'removeWorktreeCommand', 'needsInputSound', 'dockerConfirmDestructive', 'dockerShowStopped', 'keepAwake', 'browserPath', 'claudePermissionMode', 'notifyNeedsInput', 'notifyFinished', 'notifyError', 'dockBadge'] as const satisfies Array<keyof Settings>
+const BOOLEANS: ReadonlySet<string> = new Set(['needsInputSound', 'dockerConfirmDestructive', 'dockerShowStopped', 'keepAwake', 'notifyNeedsInput', 'notifyFinished', 'notifyError', 'dockBadge'])
 const CHOICES: Partial<Record<keyof Settings, readonly string[]>> = { claudePermissionMode: PERMISSION_MODES.map((m) => m.id) }
 
 export class SettingsStore {

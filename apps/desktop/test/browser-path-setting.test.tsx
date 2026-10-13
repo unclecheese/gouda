@@ -14,7 +14,7 @@ const project: Project = {
 const worktree: Worktree = {
   id: 'w1', projectId: 'p1', name: 'main', branch: 'main', path: '/code/alpha', isPrimary: true, archivedAt: null, prNumber: null, provisioning: null, order: 0, createdAt: 0,
 }
-const SETTINGS: Settings = { claudePath: null, createWorktreeCommand: null, removeWorktreeCommand: null, needsInputSound: null, dockerConfirmDestructive: null, dockerShowStopped: null, keepAwake: null, browserPath: null, claudePermissionMode: null }
+const SETTINGS: Settings = { claudePath: null, createWorktreeCommand: null, removeWorktreeCommand: null, needsInputSound: null, dockerConfirmDestructive: null, dockerShowStopped: null, keepAwake: null, browserPath: null, claudePermissionMode: null, notifyNeedsInput: null, notifyFinished: null, notifyError: null, dockBadge: null }
 
 async function openSettings(browserPath: string | null) {
   const fake = fakeApi({

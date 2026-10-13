@@ -234,4 +234,12 @@ export type Settings = {
   browserPath: string | null
   /** The permission mode a new session starts in. Null means the default, Default. */
   claudePermissionMode: string | null
+  /** A macOS notification when a session you aren't looking at starts waiting on you. Null means the default, on. */
+  notifyNeedsInput: boolean | null
+  /** A macOS notification when a session you aren't looking at finishes a turn. Null means the default, on. */
+  notifyFinished: boolean | null
+  /** A macOS notification when a session you aren't looking at fails. Null means the default, on. */
+  notifyError: boolean | null
+  /** The number of worktrees waiting on you on Gouda's Dock icon. Null means the default, on. */
+  dockBadge: boolean | null
 }
