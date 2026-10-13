@@ -214,6 +214,31 @@ test('interrupting the turn withdraws Gouda’s card, and the tool doesn’t run
   expect((await svc.post(`/v1/sessions/${session.id}/requests/${request.requestId}`, { optionId: 'allow' })).status).toBe(409)
 })
 
+test('a call Claude stops waiting on withdraws Gouda’s card while the turn carries on, and the tool doesn’t run', async () => {
+  const { svc, agentState, worktree } = await boot()
+  const session = await newSession(svc, worktree)
+  await prompt(svc, session.id, 'wait')
+  await waitFor(async () => sessionStarts(agentState).length > 0 && (await sessionState(svc, session.id)) === 'running')
+  const { url, authorization } = goudaServer(agentState)
+  const dropped = new AbortController()
+
+  const call = fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'post', arguments: { text: 'late' } } }),
+    signal: dropped.signal,
+  }).catch(() => null)
+  const request = await waitFor(async () => (await transcript(svc, session.id)).find((e): e is PermissionRequest => e.type === 'request'))
+  dropped.abort()
+  await call
+
+  await waitFor(async () => (await transcript(svc, session.id)).some((e) => e.type === 'request' && e.requestId === request.requestId && e.resolution != null))
+  expect(await sessionState(svc, session.id)).toBe('running')
+  expect((await svc.post(`/v1/sessions/${session.id}/requests/${request.requestId}`, { optionId: 'allow' })).status).toBe(409)
+  expect(posted).toEqual([])
+  await svc.post(`/v1/sessions/${session.id}/cancel`)
+})
+
 test('a workflow session can’t call a tool that asks without a person: its card waits for someone to answer, as any session’s does', async () => {
   const { agents, svc, worktree } = await boot()
   const raised: AgentEventRecord[] = []
