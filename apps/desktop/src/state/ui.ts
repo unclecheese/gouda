@@ -3,7 +3,7 @@ import type { SourceItemKey } from '@gouda/plugin-sources/contract.ts'
 
 export type ToolId = 'agent' | 'pr' | 'changes' | 'notes' | 'context' | 'editor' | 'database' | 'api' | 'terminal' | 'docker' | 'workflows' | 'dev-server'
 export type SectionId = 'github' | 'issues' | 'docker' | 'workflows' | 'archive'
-export type SidebarMode = 'mine' | 'reviews' | 'issues'
+export type SidebarMode = 'mine' | 'reviews'
 
 export type UiState = {
   projectId: string | null
@@ -64,7 +64,7 @@ const DEFAULTS: UiState = {
 function load(): UiState {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<UiState>
-    return { ...DEFAULTS, ...saved, settingsOpen: false, palette: null, projectSettingsId: null, projectSettingsSection: null, newWorktreeProjectId: null, resumeWorktreeId: null, createPullWorktreeId: null, branchPickerWorktreeId: null }
+    return { ...DEFAULTS, ...saved, mode: saved.mode === 'reviews' ? 'reviews' : 'mine', settingsOpen: false, palette: null, projectSettingsId: null, projectSettingsSection: null, newWorktreeProjectId: null, resumeWorktreeId: null, createPullWorktreeId: null, branchPickerWorktreeId: null }
   } catch {
     return { ...DEFAULTS }
   }
