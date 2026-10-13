@@ -95,6 +95,13 @@ export type CommitDetail = {
   files: CommitFileChange[]
 }
 
+/**
+ * What the branch changes against the project's default branch, as its pull request would: the working tree, uncommitted
+ * and untracked files included, against where the branch left the default branch. `base` is null when the repo has no
+ * default branch to compare against.
+ */
+export type BranchChanges = { base: string | null; mergeBase: string | null; files: CommitFileChange[] }
+
 /** A stash in the repo's one list, which every worktree of the repo shares. */
 export type Stash = {
   sha: string

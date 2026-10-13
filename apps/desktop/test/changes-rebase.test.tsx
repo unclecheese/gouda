@@ -6,6 +6,7 @@ import { ApiError } from '@gouda/ui/errors.ts'
 import { StaticServiceProvider } from '../src/api/service.tsx'
 import { AppProvider } from '../src/state/app.tsx'
 import { Shell } from '../src/shell/Shell.tsx'
+import { showUnstaged, unchangedBranch } from './changes-support.ts'
 import { fakeApi } from './fake-api.ts'
 import './memory-storage.ts'
 
@@ -19,6 +20,7 @@ const conflictedFile = { path: 'src/a.txt', staged: null, unstaged: 'conflicted'
 
 function setup(files: unknown[], git: Partial<GitStatus>, routes: Record<string, unknown> = {}) {
   const fake = fakeApi({
+    ...unchangedBranch(base),
     [base]: { files },
     [`${base}/conflicts`]: { operation: 'rebase', sides: { ours: { label: 'origin/main' }, theirs: { label: 'Your commit' } }, files: [{ path: 'src/a.txt', kind: 'both-modified', binary: false, markers: 1, line: 3 }] },
     [`POST ${base}/fetch`]: { status: clean },
@@ -28,6 +30,7 @@ function setup(files: unknown[], git: Partial<GitStatus>, routes: Record<string,
   render(() => (
     <ChangesView api={fake.api} worktreeId="w1" projectId="p1" git={{ ...clean, ...git }} defaultBranch="main" onError={(e) => { throw e }} {...handlers} />
   ))
+  showUnstaged()
   return { ...fake, ...handlers }
 }
 
@@ -211,6 +214,7 @@ test('the footer and sidebar show a worktree is mid-rebase', async () => {
   }
   localStorage.setItem('gouda.ui', JSON.stringify({ tool: 'changes' }))
   const fake = fakeApi({
+    ...unchangedBranch(base),
     '/v1/projects': [project], '/v1/worktrees': [worktree], '/v1/git/status': { w1: clean }, '/v1/github/prs': {},
     '/v1/sessions': [],
     [base]: { files: [] },

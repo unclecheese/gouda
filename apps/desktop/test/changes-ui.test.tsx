@@ -6,6 +6,7 @@ import { ApiError } from '@gouda/ui/errors.ts'
 import { StaticServiceProvider } from '../src/api/service.tsx'
 import { AppProvider } from '../src/state/app.tsx'
 import { Shell } from '../src/shell/Shell.tsx'
+import { showUnstaged, unchangedBranch } from './changes-support.ts'
 import { fakeApi } from './fake-api.ts'
 import './memory-storage.ts'
 
@@ -17,6 +18,7 @@ const clean: GitStatus = { branch: 'feature', head: 'c0ffee1', dirty: false, mod
 
 function setup(files: unknown[], git?: Partial<GitStatus>, routes: Record<string, unknown> = {}) {
   const fake = fakeApi({
+    ...unchangedBranch(base),
     [base]: { files },
     [`${base}/diff?path=a.txt`]: { diff: '@@ -1 +1 @@\n-old\n+new\n' },
     [`POST ${base}/commit`]: { sha: 'abc' },
@@ -26,19 +28,22 @@ function setup(files: unknown[], git?: Partial<GitStatus>, routes: Record<string
   const onCommitted = vi.fn()
   const onPushed = vi.fn()
   const onPulled = vi.fn()
-  const mount = () => render(() => (
-    <ChangesView
-      api={fake.api}
-      worktreeId="w1"
-      projectId="p1"
-      git={git && { ...clean, ...git }}
-      defaultBranch="main"
-      onError={(e) => { throw e }}
-      onCommitted={onCommitted}
-      onPushed={onPushed}
-      onPulled={onPulled}
-    />
-  ))
+  const mount = () => {
+    render(() => (
+      <ChangesView
+        api={fake.api}
+        worktreeId="w1"
+        projectId="p1"
+        git={git && { ...clean, ...git }}
+        defaultBranch="main"
+        onError={(e) => { throw e }}
+        onCommitted={onCommitted}
+        onPushed={onPushed}
+        onPulled={onPulled}
+      />
+    ))
+    showUnstaged()
+  }
   mount()
   return { ...fake, onCommitted, onPushed, onPulled, mount }
 }
@@ -236,6 +241,7 @@ test("the Changes tool follows the worktree's git status and confirms a push", a
   }
   localStorage.setItem('gouda.ui', JSON.stringify({ tool: 'changes' }))
   const fake = fakeApi({
+    ...unchangedBranch(base),
     '/v1/projects': [project], '/v1/worktrees': [worktree], '/v1/git/status': { w1: { ...clean, upstream: null } }, '/v1/github/prs': {},
     '/v1/sessions': [],
     [base]: { files: [] },

@@ -6,6 +6,7 @@ import { ChangesView } from '@gouda/plugin-changes/client/ChangesView.tsx'
 import { editorSession } from '@gouda/plugin-editor/client/session.ts'
 import { ApiError } from '@gouda/ui/errors.ts'
 import { mountShell } from './editor-support.tsx'
+import { showUnstaged, unchangedBranch } from './changes-support.ts'
 import { fakeApi } from './fake-api.ts'
 import './memory-storage.ts'
 
@@ -29,7 +30,7 @@ const listed: Branches = {
 }
 
 function setup(routes: Record<string, unknown> = {}, git: GitStatus = clean, origin?: WorktreeOrigin) {
-  const fake = fakeApi({ [base]: { files: [] }, [`${base}/branches`]: listed, [`POST ${base}/switch`]: { status: clean, stashed: null }, ...routes })
+  const fake = fakeApi({ ...unchangedBranch(base), [base]: { files: [] }, [`${base}/branches`]: listed, [`POST ${base}/switch`]: { status: clean, stashed: null }, ...routes })
   const switched: Array<[string, string | null]> = []
   const shown: string[] = []
   render(() => (
@@ -45,6 +46,7 @@ function setup(routes: Record<string, unknown> = {}, git: GitStatus = clean, ori
       onGoToWorktree={(id) => shown.push(id)}
     />
   ))
+  showUnstaged()
   return { ...fake, switched, shown }
 }
 

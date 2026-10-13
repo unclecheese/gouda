@@ -107,11 +107,11 @@ function CommitFileRow(props: { file: CommitFileChange; selected: boolean; onSel
 
 /**
  * A file's diff in a commit. A file the worktree no longer has can't be opened, nor can a stash's untracked file,
- * which the commit's own tree doesn't have to number its lines.
+ * which the commit's own tree doesn't have to number its lines. `gone` says otherwise where the diff is of the worktree.
  */
-function CommitDiff(props: { file: CommitFileChange; diff: string | null; onOpen?(line?: number): void }) {
+export function CommitDiff(props: { file: CommitFileChange; diff: string | null; gone?: boolean; onOpen?(line?: number): void }) {
   const lines = createMemo(() => diffLines(props.diff ?? ''))
-  const gone = () => !props.file.onDisk || props.file.status === 'untracked'
+  const gone = () => props.gone ?? (!props.file.onDisk || props.file.status === 'untracked')
   const head = (
     <>
       <span class="diff-path">{props.file.path}</span>

@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-li
 import { afterEach, expect, test } from 'vitest'
 import { ChangesView } from '@gouda/plugin-changes/client/ChangesView.tsx'
 import { ApiError } from '@gouda/ui/errors.ts'
+import { showUnstaged, unchangedBranch } from './changes-support.ts'
 import { fakeApi } from './fake-api.ts'
 import './memory-storage.ts'
 
@@ -13,8 +14,9 @@ const base = '/v1/worktrees/w1/changes'
 const diff = '@@ -1,2 +1,2 @@\n one\n-two\n+2\n@@ -8,2 +8,3 @@\n eight\n-nine\n+9\n+9½\n'
 
 function setup(files: unknown[], routes: Record<string, unknown> = {}) {
-  const fake = fakeApi({ [base]: { files }, ...routes })
+  const fake = fakeApi({ ...unchangedBranch(base), [base]: { files }, ...routes })
   render(() => <ChangesView api={fake.api} worktreeId="w1" projectId="p1" defaultBranch="main" onError={(e) => { throw e }} />)
+  showUnstaged()
   return fake
 }
 

@@ -5,7 +5,7 @@ import { badRequest, conflict, HttpError } from '@gouda/server/http.ts'
 import { pushWorktree } from '@gouda/server/push.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
-import type { CommitLog, CommitMessage, LinesRequest, RestartRequest, StashApplied, Switched, TakeRequest } from '../contract/changes.ts'
+import type { BranchChanges, CommitLog, CommitMessage, LinesRequest, RestartRequest, StashApplied, Switched, TakeRequest } from '../contract/changes.ts'
 import { branchesOf, branchInUse, switchRequest } from './branches.ts'
 import { cleanCommitMessage, COMMIT_MESSAGE_SYSTEM, commitFiles, commitPrompt, commitScope, readable, splitByBudget } from './commit-message.ts'
 import { failing } from './failures.ts'
@@ -75,6 +75,23 @@ export function changesPlugin(options: ChangesPluginOptions = {}): ServerPlugin 
       app.get('/v1/worktrees/:id/changes/commits/:sha', async (c) => c.json(await failing(git.commitDetail(rootOf(c.req.param('id')), c.req.param('sha')))))
       app.get('/v1/worktrees/:id/changes/commits/:sha/diff', async (c) => {
         const diff = await failing(git.commitDiff(rootOf(c.req.param('id')), c.req.param('sha'), c.req.query('path') ?? '', c.req.query('from')))
+        return c.json({ diff })
+      })
+      const branchBase = async (worktree: Worktree) => {
+        const { defaultBranch, baseRemote } = ctx.projects.get(worktree.projectId)
+        return ctx.git.baseRef(worktree.path, defaultBranch, baseRemote)
+      }
+      app.get('/v1/worktrees/:id/changes/branch', async (c) => {
+        const worktree = ctx.worktrees.get(c.req.param('id'))
+        const baseRef = await branchBase(worktree)
+        const found = baseRef ? await failing(git.branchChanges(worktree.path, baseRef)) : null
+        const base = baseRef?.replace(/^refs\/(remotes|heads)\//, '') ?? null
+        return c.json({ base, mergeBase: found?.mergeBase ?? null, files: found?.files ?? [] } satisfies BranchChanges)
+      })
+      app.get('/v1/worktrees/:id/changes/branch/diff', async (c) => {
+        const worktree = ctx.worktrees.get(c.req.param('id'))
+        const baseRef = await branchBase(worktree)
+        const diff = baseRef ? await failing(git.branchDiff(worktree.path, baseRef, c.req.query('path') ?? '', c.req.query('from'))) : ''
         return c.json({ diff })
       })
       app.post('/v1/worktrees/:id/changes/stage', async (c) => {

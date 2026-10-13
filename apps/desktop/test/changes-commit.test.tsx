@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import type { ChangesApi } from '@gouda/plugin-changes/client/api.ts'
 import { ChangesView } from '@gouda/plugin-changes/client/ChangesView.tsx'
 import { ApiError } from '@gouda/ui/errors.ts'
+import { showUnstaged, unchangedBranch } from './changes-support.ts'
 import { fakeApi } from './fake-api.ts'
 import './memory-storage.ts'
 
@@ -17,15 +18,19 @@ const head = { sha: 'abc', message: 'Last commit\n\nWith a body.' }
 
 function setup(files: unknown[], routes: Record<string, unknown> = {}, wrap: (api: ChangesApi) => ChangesApi = (api) => api) {
   const fake = fakeApi({
+    ...unchangedBranch(base),
     [base]: { files },
     [`${base}/head`]: head,
     [`POST ${base}/commit`]: { sha: 'def' },
     ...routes,
   })
   const onCommitted = vi.fn()
-  const mount = () => render(() => (
-    <ChangesView api={wrap(fake.api)} worktreeId="w1" projectId="p1" defaultBranch="main" onError={(e) => { throw e }} onCommitted={onCommitted} />
-  ))
+  const mount = () => {
+    render(() => (
+      <ChangesView api={wrap(fake.api)} worktreeId="w1" projectId="p1" defaultBranch="main" onError={(e) => { throw e }} onCommitted={onCommitted} />
+    ))
+    showUnstaged()
+  }
   mount()
   return { ...fake, onCommitted, mount }
 }
