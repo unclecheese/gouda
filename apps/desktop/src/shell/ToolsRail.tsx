@@ -29,8 +29,13 @@ export const TOOLS: Tool[] = [
 /** The tool on screen: a hidden tool gives way to the agent without forgetting the choice. */
 export const shownTool = (app: App): Tool => {
   const tool = TOOLS.find((t) => t.id === app.ui.tool)!
-  return tool.hidden?.(app) ? TOOLS[0]! : tool
+  return tool.hidden?.(app) || tool.id === 'terminal' ? TOOLS[0]! : tool
 }
+
+/** Shows a tool: the terminal opens in its panel under the tool on screen, and any other takes the main panel. */
+export const openTool = (app: App, id: ToolId) => app.setUi(id === 'terminal' ? { terminalOpen: true, section: null } : { tool: id, section: null })
+
+const pressed = (app: App, tool: Tool) => (tool.id === 'terminal' ? app.ui.terminalOpen : shownTool(app).id === tool.id)
 
 export function ToolsRail() {
   const app = useApp()
@@ -42,10 +47,10 @@ export function ToolsRail() {
             type="button"
             class="tool"
             title={tool.unavailable?.(app, app.worktree()?.id) ?? (tool.ready ? tool.label : `${tool.label} (coming soon)`)}
-            aria-pressed={shownTool(app).id === tool.id}
-            data-active={shownTool(app).id === tool.id ? '' : undefined}
+            aria-pressed={pressed(app, tool)}
+            data-active={pressed(app, tool) ? '' : undefined}
             disabled={!app.worktree() || tool.unavailable?.(app, app.worktree()?.id) != null}
-            onClick={() => app.setUi({ tool: tool.id, section: null })}
+            onClick={() => (tool.id === 'terminal' && app.ui.terminalOpen ? app.setUi('terminalOpen', false) : openTool(app, tool.id))}
           >
             <Icon name={tool.icon} size={16} />
           </button>

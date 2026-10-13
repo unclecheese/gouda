@@ -108,12 +108,12 @@ export function MainPanel(props: MainSlots) {
                 <Match when={tool().id === 'changes'}>{props.changes()}</Match>
                 <Match when={tool().id === 'context'}>{props.context()}</Match>
                 <Match when={tool().id === 'editor'}>{props.editor()}</Match>
-                <Match when={tool().id === 'terminal'}>{props.terminal()}</Match>
                 <Match when={tool().id === 'docker'}>{props.dockerTool()}</Match>
                 <Match when={tool().id === 'database'}>{props.database()}</Match>
                 <Match when={tool().id === 'dev-server'}>{props.devServer()}</Match>
                 <Match when={tool().id === 'workflows'}>{props.workflowsTool()}</Match>
               </Switch>
+              <Show when={app.ui.terminalOpen && isLive(worktree())}>{props.terminal()}</Show>
             </>
           )}
         </Match>

@@ -36,6 +36,10 @@ export type UiState = {
   branchPickerWorktreeId: string | null
   /** The plan usage window the usage meter shows. Null means the 5-hour one. */
   usageWindow: string | null
+  /** Whether the terminal panel shows under the tool. */
+  terminalOpen: boolean
+  /** The terminal panel's height in pixels, once dragged. */
+  terminalHeight: number | null
 }
 
 const KEY = 'gouda.ui'
@@ -59,12 +63,16 @@ const DEFAULTS: UiState = {
   createPullWorktreeId: null,
   branchPickerWorktreeId: null,
   usageWindow: null,
+  terminalOpen: false,
+  terminalHeight: null,
 }
 
 function load(): UiState {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<UiState>
-    return { ...DEFAULTS, ...saved, mode: saved.mode === 'reviews' ? 'reviews' : 'mine', settingsOpen: false, palette: null, projectSettingsId: null, projectSettingsSection: null, newWorktreeProjectId: null, resumeWorktreeId: null, createPullWorktreeId: null, branchPickerWorktreeId: null }
+    // The terminal was a tool before it was a panel.
+    const terminal = saved.tool === 'terminal'
+    return { ...DEFAULTS, ...saved, ...(terminal ? { tool: 'agent', terminalOpen: true } : {}), mode: saved.mode === 'reviews' ? 'reviews' : 'mine', settingsOpen: false, palette: null, projectSettingsId: null, projectSettingsSection: null, newWorktreeProjectId: null, resumeWorktreeId: null, createPullWorktreeId: null, branchPickerWorktreeId: null }
   } catch {
     return { ...DEFAULTS }
   }
