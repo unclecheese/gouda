@@ -4,16 +4,18 @@ import { claudeGenerator, type ClaudeGenerator, type UsageReader } from '@gouda/
 import type { ServerPlugin, ServiceContext } from '@gouda/server/service.ts'
 import { sentSections, type ContextSent } from '../contract/context.ts'
 import type { ExternalSession } from '../contract/external.ts'
+import type { McpServers } from '../contract/mcp.ts'
 import type { ExecuteTurn } from '../contract/turns.ts'
 import { Attachments, type ImageLimits } from './attachments.ts'
 import { listClaudeSessions } from './claude-sessions.ts'
 import { CONTEXT_TRAILER, ContextSections, contextTool, type ContextOf, type ContextSection } from './context.ts'
 import { claudeLaunch, type AcpLaunch } from './harness.ts'
 import { MCP_PATH, McpEndpoint } from './mcp.ts'
+import { mcpConfigScopes } from './mcp-config.ts'
 import { promptFiles } from './prompt-files.ts'
 import { AgentRuntime } from './runtime.ts'
 import { SessionStore } from './store.ts'
-import { AgentTools, type AgentTool } from './tools.ts'
+import { AgentTools, GOUDA_SERVER, type AgentTool } from './tools.ts'
 import { LimitsTracker, type UsageTiming } from './usage.ts'
 
 export type AgentsPluginOptions = {
@@ -132,6 +134,11 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
           if (acpSessionId && usage) spent.set(acpSessionId, (spent.get(acpSessionId) ?? 0) + usage.costUsd)
         }
         return c.json(sessions.filter((s) => !open.has(s.id)).map((s) => (spent.has(s.id) ? { ...s, costUsd: spent.get(s.id) } : s)))
+      })
+      app.get('/v1/worktrees/:id/mcp-servers', async (c) => {
+        const worktree = ctx.worktrees.get(c.req.param('id'))
+        const gouda = { name: GOUDA_SERVER, tools: tools.list().map((tool) => tool.name) }
+        return c.json({ gouda, scopes: await mcpConfigScopes(worktree.path, ctx.env) } satisfies McpServers)
       })
       app.get('/v1/worktrees/:id/context', async (c) => c.json(await contextOf(c.req.param('id'), c.req.query('include'))))
       app.put('/v1/worktrees/:id/context/selection', async (c) => {

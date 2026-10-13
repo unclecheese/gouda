@@ -101,6 +101,13 @@ export function coreCommands(): Command<ShellContext>[] {
     },
     {
       kind: 'action',
+      id: 'keyboard-shortcuts',
+      title: 'Keyboard shortcuts',
+      keywords: ['keys', 'hotkeys'],
+      run: (ctx) => ctx.app.setUi({ settingsOpen: true, settingsPage: 'shortcuts' }),
+    },
+    {
+      kind: 'action',
       id: 'project-settings',
       title: 'Project settings…',
       when: (ctx) => ctx.project != null,

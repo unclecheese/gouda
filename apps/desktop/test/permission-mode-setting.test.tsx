@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import type { Project, Settings, Worktree } from '@gouda/protocol/domain.ts'
 import { StaticServiceProvider } from '../src/api/service.tsx'
@@ -25,6 +25,7 @@ async function openSettings(claudePermissionMode: string | null) {
   render(() => <StaticServiceProvider client={fake.api}><App /></StaticServiceProvider>)
   await screen.findByText('main', { selector: '.wt-name' })
   fireEvent.keyDown(window, { key: ',', metaKey: true })
+  fireEvent.click(within(await screen.findByRole('navigation', { name: 'Settings pages' })).getByRole('button', { name: 'Claude' }))
   return { fake, select: (await screen.findByLabelText(/^Permission mode for new sessions/)) as HTMLSelectElement }
 }
 

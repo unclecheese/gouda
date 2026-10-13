@@ -25,7 +25,6 @@ export function NotificationSettings(props: { settings: Settings; save(key: keyo
   )
   return (
     <>
-      <span class="g-field-hint">A notification shows when you aren’t looking at the session, and clicking it takes you there.</span>
       <For each={BANNERS}>{(banner) => check(banner.key, banner.label)}</For>
       {check('dockBadge', 'Count worktrees waiting on you on the Dock icon')}
       {check('needsInputSound', 'Chime when a session needs you')}
