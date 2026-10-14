@@ -1,19 +1,21 @@
 import { startedByPerson } from '@gouda/protocol/domain.ts'
 import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
-import type { UsageReader } from '@gouda/server/claude.ts'
+import { claudeGenerator, type ClaudeGenerator, type UsageReader } from '@gouda/server/claude.ts'
 import type { ServerPlugin, ServiceContext } from '@gouda/server/service.ts'
 import { sentSections, type ContextSent } from '../contract/context.ts'
 import type { ExternalSession } from '../contract/external.ts'
+import type { McpServers } from '../contract/mcp.ts'
 import type { ExecuteTurn } from '../contract/turns.ts'
 import { Attachments, type ImageLimits } from './attachments.ts'
 import { listClaudeSessions } from './claude-sessions.ts'
 import { CONTEXT_TRAILER, ContextSections, contextTool, type ContextOf, type ContextSection } from './context.ts'
 import { claudeLaunch, type AcpLaunch } from './harness.ts'
 import { MCP_PATH, McpEndpoint } from './mcp.ts'
+import { mcpConfigScopes } from './mcp-config.ts'
 import { promptFiles } from './prompt-files.ts'
 import { AgentRuntime } from './runtime.ts'
 import { SessionStore } from './store.ts'
-import { AgentTools, type AgentTool } from './tools.ts'
+import { AgentTools, GOUDA_SERVER, type AgentTool } from './tools.ts'
 import { LimitsTracker, type UsageTiming } from './usage.ts'
 import { worktreeTool, type WorktreeToolDeps } from './worktree-tool.ts'
 
@@ -36,6 +38,8 @@ export type AgentsPluginOptions = {
   usageTiming?: Partial<UsageTiming>
   /** Replaces the caps on tool images, for tests. */
   images?: Partial<ImageLimits>
+  /** Asks Claude for a session's title from its first prompt. */
+  claude?: ClaudeGenerator
 }
 
 export type AgentsPlugin = ServerPlugin & {
@@ -98,6 +102,7 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
         saveImage: (worktreeId, image) => attachments.save(worktreeId, image),
         idleMs: options.idleMs,
         maxDrivers: options.maxDrivers,
+        generate: options.claude ?? claudeGenerator(ctx.env, () => ctx.settings.get().claudePath),
       })
       started = runtime
       worktreeDeps = {
@@ -146,6 +151,11 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
           if (acpSessionId && usage) spent.set(acpSessionId, (spent.get(acpSessionId) ?? 0) + usage.costUsd)
         }
         return c.json(sessions.filter((s) => !open.has(s.id)).map((s) => (spent.has(s.id) ? { ...s, costUsd: spent.get(s.id) } : s)))
+      })
+      app.get('/v1/worktrees/:id/mcp-servers', async (c) => {
+        const worktree = ctx.worktrees.get(c.req.param('id'))
+        const gouda = { name: GOUDA_SERVER, tools: tools.list().map((tool) => tool.name) }
+        return c.json({ gouda, scopes: await mcpConfigScopes(worktree.path, ctx.env) } satisfies McpServers)
       })
       app.get('/v1/worktrees/:id/context', async (c) => c.json(await contextOf(c.req.param('id'), c.req.query('include'))))
       app.put('/v1/worktrees/:id/context/selection', async (c) => {
@@ -225,6 +235,13 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
       })
       app.patch('/v1/sessions/:id', async (c) => c.json(runtime.rename(c.req.param('id'), String((await c.req.json()).title ?? ''))))
       app.post('/v1/sessions/:id/close', async (c) => c.json(await runtime.close(c.req.param('id'))))
+      app.post('/v1/sessions/:id/fork', (c) => {
+        const session = store.get(c.req.param('id'))
+        if (!session) throw notFound('Session')
+        const worktree = ctx.worktrees.get(session.worktreeId)
+        if (worktree.archivedAt != null) throw conflict('worktree_unavailable', 'That worktree is archived.')
+        return c.json(runtime.fork(session.id), 201)
+      })
     },
   }
 }

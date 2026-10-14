@@ -51,6 +51,8 @@ const MIGRATIONS = [
   ALTER TABLE sessions ADD COLUMN models TEXT;
   ALTER TABLE sessions ADD COLUMN effort TEXT;
   ALTER TABLE sessions ADD COLUMN efforts TEXT;`,
+  `ALTER TABLE sessions ADD COLUMN title_generated INTEGER NOT NULL DEFAULT 0;`,
+  `ALTER TABLE sessions ADD COLUMN fork_of TEXT;`,
 ]
 
 /**
@@ -161,6 +163,41 @@ export class SessionStore {
     return this.get(id)!
   }
 
+  /**
+   * A person's session in the source's worktree, after the source's tabs, carrying on from its Claude session with a
+   * copy of its transcript, settings and context window. Its title is Gouda's, so Claude's own doesn't replace it.
+   */
+  fork(source: Session): Session {
+    const id = randomUUID()
+    this.db.transaction(() => {
+      const order = this.db.get<{ n: number }>('SELECT COALESCE(MAX(sort), -1) + 1 AS n FROM sessions WHERE worktree_id = ?', source.worktreeId)?.n ?? 0
+      this.db.run(
+        `INSERT INTO sessions (id, worktree_id, title, harness, acp_session_id, state, sort, created_at, closed_at, title_locked, title_generated, fork_of,
+          commands, context_used, context_size, mode, modes, model, models, effort, efforts)
+        SELECT ?, worktree_id, ?, harness, NULL, 'idle', ?, ?, NULL, 0, 1, acp_session_id,
+          commands, context_used, context_size, mode, modes, model, models, effort, efforts FROM sessions WHERE id = ?`,
+        id, `${source.title} (fork)`, order, Date.now(), source.id,
+      )
+      this.db.run('INSERT INTO events (session_id, seq, payload, at) SELECT ?, seq, payload, at FROM events WHERE session_id = ?', id, source.id)
+    })
+    return this.get(id)!
+  }
+
+  /** The Claude session a fork branches from, until it has a turn of its own. */
+  forkOf(id: string): string | null {
+    return this.db.get<{ fork_of: string | null }>('SELECT fork_of FROM sessions WHERE id = ?', id)?.fork_of ?? null
+  }
+
+  /** The fork's own Claude session has a turn in it, so it no longer needs the one it branched from. */
+  forked(id: string): void {
+    this.db.run('UPDATE sessions SET fork_of = NULL WHERE id = ?', id)
+  }
+
+  /** Whether the session has been sent a prompt. */
+  prompted(id: string): boolean {
+    return this.db.get("SELECT 1 FROM events WHERE session_id = ? AND json_extract(payload, '$.type') = 'user_message'", id) != null
+  }
+
   update(id: string, patch: Partial<Pick<Session, 'title' | 'acpSessionId' | 'state' | 'closedAt'>>): Session {
     const next = { ...this.get(id)!, ...patch }
     this.db.run('UPDATE sessions SET title = ?, acp_session_id = ?, state = ?, closed_at = ? WHERE id = ?', next.title, next.acpSessionId, next.state, next.closedAt, id)
@@ -210,8 +247,28 @@ export class SessionStore {
     this.db.run('UPDATE sessions SET cost_seen = ? WHERE id = ?', cost, id)
   }
 
-  titleLocked(id: string): boolean {
-    return this.db.get<{ title_locked: number }>('SELECT title_locked FROM sessions WHERE id = ?', id)?.title_locked === 1
+  /** A title Claude's adapter reports, which neither the user's title nor a written one gives way to. */
+  claudeTitle(id: string, title: string): Session | null {
+    return this.#retitle(id, title, 'UPDATE sessions SET title = ? WHERE id = ? AND title_locked = 0 AND title_generated = 0')
+  }
+
+  /** A title written from the session's first prompt, which the user's title still wins over. */
+  writtenTitle(id: string, title: string): Session | null {
+    return this.#retitle(id, title, 'UPDATE sessions SET title = ?, title_generated = 1 WHERE id = ? AND title_locked = 0')
+  }
+
+  #retitle(id: string, title: string, sql: string): Session | null {
+    const before = this.get(id)
+    if (!before) return null
+    this.db.run(sql, title, id)
+    const after = this.get(id)!
+    return after.title === before.title ? null : after
+  }
+
+  /** A person's session nobody has titled, which hasn't been prompted yet. */
+  untitled(id: string): boolean {
+    const row = this.db.get('SELECT 1 FROM sessions WHERE id = ? AND title_locked = 0 AND title_generated = 0 AND origin IS NULL', id)
+    return row != null && !this.prompted(id)
   }
 
   /** Nothing is live after a restart, so whatever a session was doing, it's idle now. */

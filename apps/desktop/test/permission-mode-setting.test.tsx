@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import type { Project, Settings, Worktree } from '@gouda/protocol/domain.ts'
 import { StaticServiceProvider } from '../src/api/service.tsx'
@@ -14,7 +14,7 @@ const project: Project = {
 const worktree: Worktree = {
   id: 'w1', projectId: 'p1', name: 'main', branch: 'main', path: '/code/alpha', isPrimary: true, archivedAt: null, prNumber: null, provisioning: null, order: 0, createdAt: 0,
 }
-const SETTINGS: Settings = { claudePath: null, createWorktreeCommand: null, removeWorktreeCommand: null, needsInputSound: null, dockerConfirmDestructive: null, dockerShowStopped: null, keepAwake: null, browserPath: null, claudePermissionMode: null }
+const SETTINGS: Settings = { claudePath: null, createWorktreeCommand: null, removeWorktreeCommand: null, needsInputSound: null, dockerConfirmDestructive: null, dockerShowStopped: null, keepAwake: null, browserPath: null, claudePermissionMode: null, notifyNeedsInput: null, notifyFinished: null, notifyError: null, dockBadge: null }
 
 async function openSettings(claudePermissionMode: string | null) {
   const fake = fakeApi({
@@ -25,6 +25,7 @@ async function openSettings(claudePermissionMode: string | null) {
   render(() => <StaticServiceProvider client={fake.api}><App /></StaticServiceProvider>)
   await screen.findByText('main', { selector: '.wt-name' })
   fireEvent.keyDown(window, { key: ',', metaKey: true })
+  fireEvent.click(within(await screen.findByRole('navigation', { name: 'Settings pages' })).getByRole('button', { name: 'Claude' }))
   return { fake, select: (await screen.findByLabelText(/^Permission mode for new sessions/)) as HTMLSelectElement }
 }
 

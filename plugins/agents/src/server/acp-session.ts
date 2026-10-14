@@ -26,6 +26,8 @@ export type DriverOptions = {
   env: NodeJS.ProcessEnv
   /** The agent's own session id from a previous run, to reload instead of starting fresh. */
   acpSessionId: string | null
+  /** The agent's own id for a session to branch from, when there's no `acpSessionId` yet or Claude no longer has it. */
+  forkFrom?: string | null
   /** Pass the reloaded session's history through as events, for a session new to Gouda. */
   replay?: boolean
   /** Appended to Claude's system prompt for the new or reloaded session. */
@@ -178,6 +180,7 @@ export async function startAcpSession(launch: AcpLaunch, options: DriverOptions)
       }),
     ])
     const supportsLoad = initialized.agentCapabilities?.loadSession === true
+    const supportsFork = initialized.agentCapabilities?.sessionCapabilities?.fork != null && agent.unstable_forkSession != null
     // Claude's ACP adapter reads `systemPrompt.append`, and the SDK options under `claudeCode.options`, from the session metadata.
     const claudeOptions = {
       ...(options.tools ? { tools: options.tools } : {}),
@@ -202,7 +205,22 @@ export async function startAcpSession(launch: AcpLaunch, options: DriverOptions)
       await createSession()
       await options.onEvent({ type: 'diagnostic', level: 'warning', message: `${reason}, so it starts fresh and can't see the conversation above.` })
     }
-    if (acpSessionId && !supportsLoad) {
+    const fork = async (from: string) => {
+      if (!supportsFork) return startFresh("This Claude can't fork sessions")
+      try {
+        const forked = await agent.unstable_forkSession!({ sessionId: from, cwd: options.cwd, mcpServers, ...meta })
+        acpSessionId = forked.sessionId
+        modes = forked.modes
+        config = forked.configOptions
+      } catch (error) {
+        const code = error instanceof RequestError ? error.code : null
+        if (code !== ACP_RESOURCE_NOT_FOUND && code !== ACP_INVALID_PARAMS) throw error
+        await startFresh('Claude no longer has the session this one forked from')
+      }
+    }
+    if (!acpSessionId && options.forkFrom) {
+      await fork(options.forkFrom)
+    } else if (acpSessionId && !supportsLoad) {
       await startFresh("This Claude can't resume earlier sessions")
     } else if (acpSessionId) {
       try {
@@ -212,7 +230,8 @@ export async function startAcpSession(launch: AcpLaunch, options: DriverOptions)
       } catch (error) {
         const code = error instanceof RequestError ? error.code : null
         if (code !== ACP_RESOURCE_NOT_FOUND && code !== ACP_INVALID_PARAMS) throw error
-        await startFresh('Claude no longer has the earlier session')
+        if (options.forkFrom) await fork(options.forkFrom)
+        else await startFresh('Claude no longer has the earlier session')
       }
     } else {
       await createSession()

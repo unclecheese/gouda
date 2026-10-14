@@ -167,7 +167,7 @@ export function MenuSeparator() {
   return <div class="g-menu-separator" />
 }
 
-export function Dialog(props: ParentProps<{ title: string; onClose(): void; footer?: JSX.Element; width?: number }>) {
+export function Dialog(props: ParentProps<{ title: string; onClose(): void; footer?: JSX.Element; width?: number; class?: string }>) {
   const onKey = (event: KeyboardEvent) => {
     if (event.key === 'Escape') {
       event.stopPropagation()
@@ -177,7 +177,7 @@ export function Dialog(props: ParentProps<{ title: string; onClose(): void; foot
   return (
     <Portal>
       <div class="g-overlay" onMouseDown={(e) => e.target === e.currentTarget && props.onClose()} onKeyDown={onKey}>
-        <div class="g-dialog" role="dialog" aria-label={props.title} style={props.width ? { width: `${props.width}px` } : undefined}>
+        <div class={props.class ? `g-dialog ${props.class}` : 'g-dialog'} role="dialog" aria-label={props.title} style={props.width ? { width: `${props.width}px` } : undefined}>
           <div class="g-dialog-header">
             {props.title}
             <span style={{ 'margin-left': 'auto' }}><IconButton icon="x" title="Close" onClick={() => props.onClose()} /></span>

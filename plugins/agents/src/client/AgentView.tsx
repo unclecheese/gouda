@@ -28,6 +28,8 @@ export function AgentView(props: {
   onSelect(id: string): void
   onNew(): void
   onClose(id: string): void
+  /** Starts a session carrying on from this one's conversation. */
+  onFork?(id: string): void
   onOpenOrigin?(session: Session): void
   onError(error: unknown): void
   /** The worktree's File peek. */
@@ -143,7 +145,7 @@ export function AgentView(props: {
       <Show when={dropping()}>
         <div class="drop-target"><Icon name="paperclip" size={14} stroke={2.2} />Drop to attach</div>
       </Show>
-      <SessionTabs sessions={props.sessions} activeId={active()?.id ?? null} onSelect={props.onSelect} onNew={props.onNew} onClose={props.onClose} onRename={rename} onOpenOrigin={props.onOpenOrigin} />
+      <SessionTabs sessions={props.sessions} activeId={active()?.id ?? null} onSelect={props.onSelect} onNew={props.onNew} onClose={props.onClose} onRename={rename} onFork={props.onFork} onOpenOrigin={props.onOpenOrigin} />
       <Show
         when={active()}
         keyed

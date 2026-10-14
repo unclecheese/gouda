@@ -8,24 +8,32 @@ export type Shortcut = 'palette' | 'settings' | 'new-session' | 'close-session' 
 
 /**
  * Each shortcut's key after ⌘, `⇧` first when it takes Shift, and the palette command it runs, so a
- * shortcut and its palette entry are one command and the entry shows its keys.
+ * shortcut and its palette entry are one command and the entry shows its keys. `label` names it where
+ * there's no command to take a title from.
  */
-const SHORTCUTS: Record<Shortcut, { keys: string; command?: string }> = {
-  palette: { keys: 'k' },
-  settings: { keys: ',', command: 'settings' },
-  'new-session': { keys: 't', command: 'new-session' },
-  'close-session': { keys: 'w', command: 'close-session' },
-  notes: { keys: '⇧d', command: OPEN_NOTES },
-  'pull-request': { keys: '⇧r', command: OPEN_PULL_REQUEST },
-  context: { keys: '⇧x', command: OPEN_CONTEXT },
-  editor: { keys: '⇧e', command: 'tool.editor' },
-  database: { keys: '⇧j', command: 'tool.database' },
-  'go-to-file': { keys: 'p', command: GO_TO_FILE },
-  'find-in-files': { keys: '⇧f', command: FIND_IN_FILES },
+const SHORTCUTS: Record<Shortcut, { keys: string; command?: string; label: string }> = {
+  palette: { keys: 'k', label: 'Jump to…' },
+  settings: { keys: ',', command: 'settings', label: 'Open settings' },
+  'new-session': { keys: 't', command: 'new-session', label: 'New session' },
+  'close-session': { keys: 'w', command: 'close-session', label: 'Close session, or the Editor’s tab' },
+  notes: { keys: '⇧d', command: OPEN_NOTES, label: 'Open Notes' },
+  'pull-request': { keys: '⇧r', command: OPEN_PULL_REQUEST, label: 'Open Pull request' },
+  context: { keys: '⇧x', command: OPEN_CONTEXT, label: 'Open Context' },
+  editor: { keys: '⇧e', command: 'tool.editor', label: 'Open Editor' },
+  database: { keys: '⇧j', command: 'tool.database', label: 'Open Database' },
+  'go-to-file': { keys: 'p', command: GO_TO_FILE, label: 'Go to file…' },
+  'find-in-files': { keys: '⇧f', command: FIND_IN_FILES, label: 'Find in files…' },
 }
 
+/** How a shortcut's keys read, e.g. `⌘⇧D`. */
+const keyCaps = (keys: string): string => `⌘${keys.toUpperCase()}`
+
+/** Every ⌘ shortcut, in the order the menus list them, with its keys as they read and the command it runs. */
+export const shortcutList = (): Array<{ shortcut: Shortcut; keys: string; command?: string; label: string }> =>
+  Object.entries(SHORTCUTS).map(([shortcut, entry]) => ({ shortcut: shortcut as Shortcut, ...entry, keys: keyCaps(entry.keys) }))
+
 const BY_KEYS = new Map(Object.entries(SHORTCUTS).map(([shortcut, { keys }]) => [keys, shortcut as Shortcut]))
-const HINTS = new Map(Object.values(SHORTCUTS).flatMap(({ keys, command }) => (command ? [[command, `⌘${keys.toUpperCase()}`]] : [])))
+const HINTS = new Map(Object.values(SHORTCUTS).flatMap(({ keys, command }) => (command ? [[command, keyCaps(keys)]] : [])))
 
 /** The shortcut a key press is, if it's one. */
 export const shortcutOf = (event: KeyboardEvent): Shortcut | undefined =>

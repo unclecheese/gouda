@@ -2,8 +2,11 @@ import type { query as sdkQuery, SDKUserMessage } from '@anthropic-ai/claude-age
 import { roundCost, type PlanWindow, type Usage } from '@gouda/protocol/domain.ts'
 import { findOnPath, scrubbedEnv } from './child-env.ts'
 
-/** One question for Claude: the system prompt, the question, the folder to run in, and a signal that cancels it. */
-export type ClaudeRequest = { system: string; prompt: string; cwd: string; signal?: AbortSignal }
+/**
+ * One question for Claude: the system prompt, the question, the folder to run in, the model to ask when not Claude's
+ * default, and a signal that cancels it.
+ */
+export type ClaudeRequest = { system: string; prompt: string; cwd: string; model?: string; signal?: AbortSignal }
 
 /** Claude's answer as text, and what it spent. */
 export type ClaudeReply = { text: string; usage: Usage }
@@ -27,7 +30,7 @@ function claudeExecutable(env: NodeJS.ProcessEnv, claudePath: () => string | nul
  * uses the user's Claude login.
  */
 export function claudeGenerator(env: NodeJS.ProcessEnv, claudePath: () => string | null): ClaudeGenerator {
-  return async ({ system, prompt, cwd, signal }) => {
+  return async ({ system, prompt, cwd, model, signal }) => {
     if (signal?.aborted) throw new Error('Cancelled.')
     const executable = claudeExecutable(env, claudePath)
     const { query } = await import('@anthropic-ai/claude-agent-sdk')
@@ -47,6 +50,7 @@ export function claudeGenerator(env: NodeJS.ProcessEnv, claudePath: () => string
           cwd,
           env: scrubbedEnv(env),
           abortController,
+          ...(model ? { model } : {}),
           ...(executable ? { pathToClaudeCodeExecutable: executable } : {}),
         },
       })

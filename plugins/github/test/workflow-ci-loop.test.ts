@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import type { Session, Worktree } from '@gouda/protocol/domain.ts'
 import { agentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
-import { FAKE_AGENT, promptsReceived, sessionStarts, sessionState } from '@gouda/plugin-agents/test/support.ts'
+import { FAKE_AGENT, noClaude, promptsReceived, sessionStarts, sessionState } from '@gouda/plugin-agents/test/support.ts'
 import type { WorkflowRunDetail } from '@gouda/plugin-workflows/contract.ts'
 import { workflowsPlugin } from '@gouda/plugin-workflows/server/plugin.ts'
 import { waitFor } from '@gouda/server/test/helpers.ts'
@@ -47,6 +47,7 @@ async function setup(pulls: StubPull[] = [OPEN], agentEnv: Record<string, string
       const agents = agentsPlugin({
         launch: () => ({ file: process.execPath, args: [FAKE_AGENT], env: { FAKE_AGENT_STATE: agentState, ...agentEnv } }),
         listClaudeSessions: async () => [],
+        claude: noClaude,
       })
       const workflows = workflowsPlugin({ home, github, agents, checksPollMs: 10, checksGraceMs: graceMs })
       workflows.register('test:halt', {

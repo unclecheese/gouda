@@ -1,6 +1,7 @@
 import { For } from 'solid-js'
 import { Icon, type IconName } from '@gouda/ui/kit.tsx'
 import { useApp, type App } from '../state/app.tsx'
+import { inTauri } from '../state/dialogs.ts'
 import type { ToolId } from '../state/ui.ts'
 
 type Tool = { id: ToolId; icon: IconName; label: string; ready: boolean; unavailable?(app: App, worktreeId: string | undefined): string | null; hidden?(app: App): boolean }
@@ -22,6 +23,7 @@ export const TOOLS: Tool[] = [
     hidden: (app) => !app.workflowRuns(app.worktree()?.id) && !app.workflowEditors.shown(app.worktree()?.id ?? ''),
   },
   { id: 'dev-server', icon: 'server', label: 'Dev server', ready: true, hidden: (app) => !app.devServer(app.worktree()?.projectId) },
+  { id: 'preview', icon: 'globe', label: 'Preview', ready: true, hidden: () => !inTauri() },
   { id: 'api', icon: 'api', label: 'API', ready: false },
   { id: 'terminal', icon: 'terminal', label: 'Terminal', ready: true },
 ]

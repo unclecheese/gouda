@@ -7,7 +7,7 @@ import type { Session, Worktree } from '@gouda/protocol/domain.ts'
 import { addProject, waitFor } from '@gouda/server/test/helpers.ts'
 import { initRepo } from '@gouda/server/test/repos.ts'
 import type { KeepAwakeSpawn } from '@gouda/server/keep-awake.ts'
-import type { UsageReader } from '@gouda/server/claude.ts'
+import type { ClaudeGenerator, UsageReader } from '@gouda/server/claude.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
 import type { McpServer } from '@agentclientprotocol/sdk'
 import type { AgentEvent, AgentEventRecord, AgentToolCall } from '../src/contract/events.ts'
@@ -42,17 +42,24 @@ export async function bootWithAgents(options: {
   usageTiming?: Partial<UsageTiming>
   /** How long a stopping child's process group gets after SIGTERM before SIGKILL. */
   killGraceMs?: number
+  /** Stands in for asking Claude for a session's title. By default, asking fails and sessions keep their titles. */
+  claude?: ClaudeGenerator
 } = {}) {
   const agentState = options.agentState ?? (await mkdtemp(join(tmpdir(), 'gouda-fake-agent-')))
   const fake = { launch: () => ({ file: process.execPath, args: [FAKE_AGENT], env: { FAKE_AGENT_STATE: agentState, ...options.agentEnv } }) }
-  const agents = agentsPlugin({ ...(options.launch ?? fake), listClaudeSessions: async () => options.claudeSessions ?? [], sections: options.sections, tools: options.tools, idleMs: options.idleMs, maxDrivers: options.maxDrivers, readUsage: options.readUsage && (() => options.readUsage!), usageTiming: options.usageTiming, images: options.images })
+  const agents = agentsPlugin({ ...(options.launch ?? fake), listClaudeSessions: async () => options.claudeSessions ?? [], sections: options.sections, tools: options.tools, idleMs: options.idleMs, maxDrivers: options.maxDrivers, readUsage: options.readUsage && (() => options.readUsage!), usageTiming: options.usageTiming, images: options.images, claude: options.claude ?? noClaude })
   const others = typeof options.plugins === 'function' ? options.plugins(agents) : (options.plugins ?? [])
   const svc = await bootService({ dataDir: options.dataDir, keepAwake: options.keepAwake, killGraceMs: options.killGraceMs, plugins: [agents, ...others] })
   return { svc, agentState, agents }
 }
 
+/** Stands in for Claude in a test's agents plugin, so a prompt never asks the real one for a title. */
+export const noClaude: ClaudeGenerator = async () => {
+  throw new Error('There is no Claude in tests.')
+}
+
 export type SessionStart = {
-  method: 'new' | 'load'
+  method: 'new' | 'load' | 'fork'
   meta: { systemPrompt?: { append?: string }; claudeCode?: { options?: { tools?: string[]; allowedTools?: string[] } } } | null
   mcpServers: McpServer[]
 }
