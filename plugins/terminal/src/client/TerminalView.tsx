@@ -1,5 +1,5 @@
-import { createEffect, createSignal, For, on, onCleanup, Show, type JSX } from 'solid-js'
-import { Button, EmptyState, Icon } from '@gouda/ui/kit.tsx'
+import { createEffect, createSignal, For, Match, on, onCleanup, Show, Switch, type JSX } from 'solid-js'
+import { Button, EmptyState, Icon, Spinner } from '@gouda/ui/kit.tsx'
 import type { Terminal } from '../contract.ts'
 import type { TerminalApi } from './api.ts'
 import { XtermPane } from './XtermPane.tsx'
@@ -20,6 +20,7 @@ export function TerminalView(props: {
 }) {
   const [terminals, setTerminals] = createSignal<Terminal[] | null>(null)
   const [activeId, setActiveId] = createSignal<string | null>(null)
+  const [starting, setStarting] = createSignal(false)
   const active = () => terminals()?.find((t) => t.id === activeId()) ?? terminals()?.[0] ?? null
   // Only a worktree's first read starts a terminal, so one closed while others load isn't put back.
   let firstRead = true
@@ -29,8 +30,8 @@ export function TerminalView(props: {
     try {
       const list = await props.api.get<Terminal[]>(`/v1/terminals?worktreeId=${worktreeId}`)
       if (worktreeId !== props.worktreeId) return
-      setTerminals(list)
       if (firstRead && !list.length && props.autoStart) void create()
+      setTerminals(list)
       firstRead = false
     } catch (error) {
       props.onError(error)
@@ -52,12 +53,15 @@ export function TerminalView(props: {
   }))
 
   const create = async () => {
+    setStarting(true)
     try {
       const terminal = await props.api.post<Terminal>(`/v1/worktrees/${props.worktreeId}/terminals`, {})
       setTerminals((list) => [...(list ?? []).filter((t) => t.id !== terminal.id), terminal])
       setActiveId(terminal.id)
     } catch (error) {
       props.onError(error)
+    } finally {
+      setStarting(false)
     }
   }
   const close = async (id: string) => {
@@ -105,14 +109,17 @@ export function TerminalView(props: {
         when={active()}
         keyed
         fallback={
-          <Show when={terminals()}>
-            <EmptyState
-              icon="terminal"
-              title="No terminals"
-              body="Open a login shell in this worktree."
-              action={<Button variant="filled" icon="plus" onClick={() => void create()}>new terminal</Button>}
-            />
-          </Show>
+          <Switch>
+            <Match when={starting()}><div class="terminal-starting"><Spinner /></div></Match>
+            <Match when={terminals()}>
+              <EmptyState
+                icon="terminal"
+                title="No terminals"
+                body="Open a login shell in this worktree."
+                action={<Button variant="filled" icon="plus" onClick={() => void create()}>new terminal</Button>}
+              />
+            </Match>
+          </Switch>
         }
       >
         {(terminal) => <XtermPane url={props.api.socketUrl(`/v1/terminals/${terminal.id}/stream`)} />}
