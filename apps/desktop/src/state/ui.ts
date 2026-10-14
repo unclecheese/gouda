@@ -1,7 +1,7 @@
 import { createStore } from 'solid-js/store'
 import type { SourceItemKey } from '@gouda/plugin-sources/contract.ts'
 
-export type ToolId = 'agent' | 'pr' | 'changes' | 'notes' | 'context' | 'editor' | 'database' | 'api' | 'terminal' | 'docker' | 'workflows' | 'dev-server'
+export type ToolId = 'agent' | 'pr' | 'changes' | 'notes' | 'context' | 'editor' | 'database' | 'api' | 'terminal' | 'docker' | 'workflows' | 'dev-server' | 'preview'
 export type SectionId = 'github' | 'issues' | 'docker' | 'workflows' | 'archive'
 export type SidebarMode = 'mine' | 'reviews' | 'issues'
 export type SettingsPageId = 'general' | 'notifications' | 'shortcuts' | 'claude' | 'mcp' | 'github' | 'services' | 'worktrees' | 'docker'

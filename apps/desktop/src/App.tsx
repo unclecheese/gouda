@@ -10,6 +10,7 @@ import { findInFiles } from './state/editor.ts'
 import { runCommand } from './state/commands.ts'
 import { shortcutCommand, shortcutOf, type Shortcut } from './state/shortcuts.ts'
 import { NotificationSync } from './state/notifications.ts'
+import { PreviewSync } from './state/preview.ts'
 import { TraySync } from './state/tray.ts'
 
 export function App() {
@@ -35,7 +36,7 @@ export function App() {
       {(api) => (
         <AppProvider api={api}>
           <Shortcuts />
-          <Show when={inTauri()}><TraySync /><NotificationSync /></Show>
+          <Show when={inTauri()}><TraySync /><NotificationSync /><PreviewSync /></Show>
           <Shell />
         </AppProvider>
       )}

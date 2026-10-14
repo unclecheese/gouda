@@ -21,6 +21,7 @@ import { Editor } from './Editor.tsx'
 import { GitHub } from './GitHub.tsx'
 import { Issues } from './Issues.tsx'
 import { Notes } from './Notes.tsx'
+import { Preview } from './Preview.tsx'
 import { PullRequest } from './PullRequest.tsx'
 import { Terminal } from './Terminal.tsx'
 import { Workflows, WorkflowsCommands, WorkflowsTool } from './Workflows.tsx'
@@ -86,6 +87,7 @@ export function Shell() {
           database={() => <Database />}
           devServer={() => <DevServer />}
           devServerPill={() => <DevServerHeaderPill />}
+          preview={() => <Preview />}
           workflows={() => <Workflows />}
           workflowsTool={() => <WorkflowsTool transcripts={transcripts} />}
           usage={() => <UsageMeter limits={app.limits()} window={app.ui.usageWindow} onWindow={(usageWindow) => app.setUi({ usageWindow })} />}

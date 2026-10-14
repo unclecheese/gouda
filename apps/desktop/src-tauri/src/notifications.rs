@@ -32,7 +32,7 @@ pub fn show(app: AppHandle, title: String, body: String, tag: String) -> bool {
             let activated = app.clone();
             let _ = app.run_on_main_thread(move || {
                 crate::show_main_window(&activated);
-                let _ = activated.emit(ACTIVATED, tag);
+                let _ = activated.emit_to("main", ACTIVATED, tag);
             });
         })
         .is_ok()
@@ -52,7 +52,7 @@ fn clicked(tag: String, response: mac_notification_sys::NotificationResponse) ->
 
 /// The number on the Dock icon, or none.
 pub fn set_badge(app: &AppHandle, count: Option<i64>) {
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = app.get_window("main") {
         let _ = window.set_badge_count(count);
     }
 }
