@@ -8,6 +8,12 @@
 .terminal-tool .tab {
   gap: 7px;
 }
+.terminal-starting {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  color: var(--faint);
+}
 .xterm-host {
   flex: 1;
   min-height: 0;

@@ -31,6 +31,26 @@ test('a terminal view that starts one opens it when the worktree has none, and s
   expect(fake.calls.filter((c) => c.method === 'POST')).toHaveLength(1)
 })
 
+test('while its first terminal starts, a terminal view shows it starting rather than offering a new one', async () => {
+  let started!: (terminal: unknown) => void
+  const fake = fakeApi({ '/v1/terminals?worktreeId=w1': [], 'POST /v1/worktrees/w1/terminals': () => new Promise((resolve) => (started = resolve)) })
+  render(() => <TerminalView api={fake.api} worktreeId="w1" autoStart onError={(e) => { throw e }} />)
+  await waitFor(() => expect(document.querySelector('.terminal-starting')).toBeTruthy())
+  expect(screen.queryByText('new terminal')).toBeNull()
+
+  started(terminal('t1'))
+  expect((await screen.findByTestId('xterm')).textContent).toBe('ws://fake/v1/terminals/t1/stream')
+  expect(document.querySelector('.terminal-starting')).toBeNull()
+})
+
+test('a terminal that fails to start offers to open one', async () => {
+  const fake = fakeApi({ '/v1/terminals?worktreeId=w1': [], 'POST /v1/worktrees/w1/terminals': new Error('no shell') })
+  const onError = vi.fn()
+  render(() => <TerminalView api={fake.api} worktreeId="w1" autoStart onError={onError} />)
+  expect(await screen.findByText('new terminal')).toBeTruthy()
+  expect(onError).toHaveBeenCalledOnce()
+})
+
 test('a terminal view switches to the terminal it is asked to show', async () => {
   const fake = fakeApi({ '/v1/terminals?worktreeId=w1': [terminal('t1'), terminal('t2')] })
   const [show, setShow] = createSignal<string | null>(null)
