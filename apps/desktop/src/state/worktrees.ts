@@ -68,7 +68,9 @@ export async function deleteWorktree(app: App, worktree: Worktree, options: { co
   if (ok) await app.api.del(`/v1/worktrees/${worktree.id}`).then(() => forgetWorktree(worktree.id), app.fail)
 }
 
+/** What a worktree's context menu offers. Main, the project folder, stays, so it has nothing. */
 export function worktreeMenu(app: App, worktree: Worktree): ContextMenuItem[] {
+  if (worktree.isPrimary) return []
   if (worktree.provisioning?.status === 'failed') return [{ label: 'Dismiss', icon: 'trash', danger: true, onSelect: () => void app.api.del(`/v1/worktrees/${worktree.id}`).catch(app.fail) }]
   if (worktree.provisioning) return [{ label: 'Creating…', disabled: true, onSelect: () => {} }]
   if (worktree.archivedAt != null) {

@@ -110,16 +110,18 @@ test('Close session that fails keeps the palette open with the reason', async ()
   expect((await screen.findByRole('alert')).textContent).toBe('The session is busy.')
 })
 
-test('Archive worktree archives the selected worktree, and is hidden once it is archived', async () => {
-  const fake = mountShell({ '/v1/worktrees/w1/containers': [] }, { app: true })
+test('Archive worktree archives the selected worktree, and isn’t offered once it is archived, or ever for Main', async () => {
+  const spike: Worktree = { ...worktree, id: 'w3', name: 'spike', branch: 'feature/spike', path: '/code/alpha-spike', isPrimary: false, order: 1 }
+  localStorage.setItem('gouda.ui', JSON.stringify({ worktreeByProject: { p1: 'w3' } }))
+  const fake = mountShell({ '/v1/worktrees': [worktree, spike], '/v1/worktrees/w3/containers': [] }, { app: true })
   await palette()
   type('archive worktree')
   expect(titles()[0]).toBe('Archive worktree')
   key('Enter')
   await waitFor(closed)
-  await waitFor(() => expect(fake.calls).toContainEqual({ method: 'POST', path: '/v1/worktrees/w1/archive', body: {} }))
+  await waitFor(() => expect(fake.calls).toContainEqual({ method: 'POST', path: '/v1/worktrees/w3/archive', body: {} }))
   cleanup()
-  mountShell({ '/v1/worktrees': [{ ...worktree, archivedAt: 1 }] }, { app: true })
+  mountShell({ '/v1/worktrees': [worktree, { ...spike, archivedAt: 1 }] }, { app: true })
   await palette()
   expect(titles()).not.toContain('Archive worktree')
 })

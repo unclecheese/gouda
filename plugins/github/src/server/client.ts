@@ -1,4 +1,4 @@
-import type { PullRequest } from '@gouda/protocol/domain.ts'
+import type { PullRequest, ReviewStatus } from '@gouda/protocol/domain.ts'
 import { HttpError } from '@gouda/server/http.ts'
 import type { DevicePoll, DeviceStart } from '../contract.ts'
 import { failure, ghError } from './errors.ts'
@@ -27,10 +27,28 @@ type RawPull = {
   updated_at: string
   head: { ref: string; sha: string | null; repo: { full_name: string } | null }
   base: { ref: string; repo: { full_name: string } }
+  user?: { login: string } | null
+  requested_reviewers?: Array<{ login: string }>
 }
 
-/** A pull request with the repos it goes between, which linking needs to turn down forks. */
-export type RepoPull = PullRequest & { headRepo: string | null; baseRepo: string; baseBranch: string; headSha: string | null }
+/**
+ * A pull request with the repos it goes between, which linking needs to turn down forks, and the users asked to
+ * review it. `review` is where the user's own review of it stands, once it has been read.
+ */
+export type RepoPull = Omit<PullRequest, 'mine' | 'review'> & {
+  headRepo: string | null
+  baseRepo: string
+  baseBranch: string
+  headSha: string | null
+  requested: string[]
+  review?: ReviewStatus
+}
+
+/** A review as GitHub lists it: who left it, and APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED or PENDING. */
+export type PullReview = { author: string | null; state: string }
+
+const REVIEWS_PER_PAGE = 100
+const MAX_REVIEW_PAGES = 5
 
 const toPull = (p: RawPull): RepoPull => ({
   number: p.number,
@@ -43,6 +61,8 @@ const toPull = (p: RawPull): RepoPull => ({
   baseRepo: p.base.repo.full_name,
   baseBranch: p.base.ref,
   headSha: p.head.sha ?? null,
+  author: p.user?.login ?? null,
+  requested: (p.requested_reviewers ?? []).map((r) => r.login),
 })
 
 /** A pull request to open, from `head` into `base`, both branches of the repo itself. */
@@ -109,6 +129,18 @@ export class GitHubClient {
     const error = ghError(res)
     if (error) throw error
     return toPull((await res.json()) as RawPull)
+  }
+
+  /** The pull request's reviews, oldest first. */
+  async reviews(token: string, repo: string, number: number): Promise<PullReview[]> {
+    const reviews: PullReview[] = []
+    for (let page = 1; page <= MAX_REVIEW_PAGES; page++) {
+      const res = await this.restOk(token, `/repos/${repo}/pulls/${number}/reviews?per_page=${REVIEWS_PER_PAGE}&page=${page}`)
+      const batch = (await res.json()) as Array<{ user: { login: string } | null; state: string }>
+      reviews.push(...batch.map((r) => ({ author: r.user?.login ?? null, state: r.state })))
+      if (batch.length < REVIEWS_PER_PAGE) break
+    }
+    return reviews
   }
 
   /** Opens a pull request. A refusal, such as one already open from `head`, carries GitHub's words. */

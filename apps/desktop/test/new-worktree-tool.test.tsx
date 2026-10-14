@@ -24,7 +24,7 @@ const made: Worktree = {
   id: 'w-new', projectId: 'p1', name: 'ENG-9 Tidy footer', branch: 'ada/eng-9', path: '/code/eng-9', isPrimary: false, archivedAt: null, prNumber: null,
   provisioning: { status: 'running', log: '' }, origin: { kind: 'issue', provider: 'linear', identifier: 'ENG-9' }, order: 1, createdAt: 1,
 }
-const linked: PullRequest = { number: 7, title: 'Add widgets', url: 'https://github.com/acme/widgets/pull/7', state: 'open', headBranch: 'feature', updatedAt: 0 }
+const linked: PullRequest = { number: 7, title: 'Add widgets', url: 'https://github.com/acme/widgets/pull/7', state: 'open', headBranch: 'feature', updatedAt: 0, author: 'octocat', mine: true, review: null }
 const session: Session = { id: 's-new', worktreeId: 'w-new', title: 'session 1', harness: 'claude', acpSessionId: null, state: 'idle', order: 0, createdAt: 0, closedAt: null }
 
 const acme: SourceConnection = { id: 'c1', provider: 'linear', label: 'Linear · Acme', account: 'Ada Lovelace', status: 'connected', createdAt: 1 }

@@ -18,7 +18,7 @@ const folder: Worktree = {
 
 type FreeBranch = { branch: string; remote: string | null; updatedAt: number }
 
-function mount(options: { folderAvailable: boolean; worktrees?: Worktree[]; freeWorktrees?: Array<{ path: string; branch: string }>; freeBranches?: FreeBranch[] }) {
+function mount(options: { worktrees?: Worktree[]; freeWorktrees?: Array<{ path: string; branch: string }>; freeBranches?: FreeBranch[] }) {
   const fake = fakeApi({
     '/v1/projects': [project],
     '/v1/worktrees': options.worktrees ?? [],
@@ -33,7 +33,6 @@ function mount(options: { folderAvailable: boolean; worktrees?: Worktree[]; free
         { branch: 'feature/search', remote: null, updatedAt: Date.now() - 3_600_000 },
         { branch: 'colleague/fix', remote: 'origin', updatedAt: Date.now() - 2 * 86_400_000 },
       ],
-      projectFolder: { available: options.folderAvailable, branch: 'main' },
     },
     'POST /v1/projects/p1/worktrees': { ...folder, id: 'new' },
   })
@@ -51,7 +50,7 @@ const search = () => screen.getByPlaceholderText('Search worktrees and branches'
 const rows = () => [...document.querySelectorAll('.pick-row .pick-name')].map((e) => e.textContent)
 
 test('existing lists free worktrees, then branches with no worktree, its search focused', async () => {
-  mount({ folderAvailable: true })
+  mount({})
   fireEvent.click(screen.getByText('existing'))
   await waitFor(() => expect(rows()).toEqual(['spike', 'feature/search', 'colleague/fix']))
   await waitFor(() => expect(document.activeElement).toBe(search()))
@@ -63,7 +62,7 @@ test('existing lists free worktrees, then branches with no worktree, its search 
 })
 
 test('an existing worktree is adopted by path', async () => {
-  const fake = mount({ folderAvailable: true })
+  const fake = mount({})
   fireEvent.click(screen.getByText('existing'))
   fireEvent.input(await screen.findByPlaceholderText('Search worktrees and branches'), { target: { value: 'spi' } })
   fireEvent.click(screen.getByText('spike'))
@@ -74,7 +73,7 @@ test('an existing worktree is adopted by path', async () => {
 })
 
 test('a branch with no worktree gets one, picked from the keyboard', async () => {
-  const fake = mount({ folderAvailable: true })
+  const fake = mount({})
   fireEvent.click(screen.getByText('existing'))
   const input = await screen.findByPlaceholderText('Search worktrees and branches')
   fireEvent.input(input, { target: { value: 'col' } })
@@ -85,7 +84,7 @@ test('a branch with no worktree gets one, picked from the keyboard', async () =>
 })
 
 test('arrow keys move through the matches', async () => {
-  mount({ folderAvailable: true })
+  mount({})
   fireEvent.click(screen.getByText('existing'))
   const input = await screen.findByPlaceholderText('Search worktrees and branches')
   await waitFor(() => expect(rows()).toHaveLength(3))
@@ -96,19 +95,11 @@ test('arrow keys move through the matches', async () => {
   expect(document.querySelector('.pick-picked .pick-name')!.textContent).toBe('feature/search')
 })
 
-test('the project folder can be used when free', async () => {
-  const fake = mount({ folderAvailable: true })
-  fireEvent.click(screen.getByText('project folder'))
-  expect(await screen.findByText(/No new branch or folder/)).toBeTruthy()
-  fireEvent.click(create())
-  await waitFor(() => expect(fake.calls).toContainEqual({ method: 'POST', path: '/v1/projects/p1/worktrees', body: { kind: 'folder', name: '' } }))
-})
-
-test('the project folder option says who is using it', async () => {
-  mount({ folderAvailable: false, worktrees: [folder] })
-  fireEvent.click(screen.getByText('project folder'))
-  expect(await screen.findByText(/main is using the project folder/)).toBeTruthy()
-  expect(create().disabled).toBe(true)
+test('the dialog makes new worktrees and takes existing ones, and never the project folder, which is always Main', () => {
+  mount({})
+  expect(screen.getByText('new')).toBeTruthy()
+  expect(screen.getByText('existing')).toBeTruthy()
+  expect(screen.queryByText('project folder')).toBeNull()
 })
 
 test('a failed load is reported and the tabs keep working', async () => {

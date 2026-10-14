@@ -5,6 +5,7 @@ import { useApp } from '../state/app.tsx'
 import { addProject as pickProject, removeProject, reorderProjects } from '../state/projects.ts'
 import { SettingsDialog } from '../views/SettingsDialog.tsx'
 import { NewWorktreeDialog } from '../views/NewWorktreeDialog.tsx'
+import { ReviewWorktreeDialog } from '../views/ReviewWorktreeDialog.tsx'
 import { ProjectSettingsDialog } from '../views/ProjectSettingsDialog.tsx'
 import { ResumeSessionDialog } from '../views/ResumeSessionDialog.tsx'
 import { ArchiveView } from '../views/ArchiveView.tsx'
@@ -38,7 +39,7 @@ import { MainPanel } from './MainPanel.tsx'
 import { Palette } from './Palette.tsx'
 import { CollapsedProject, ProjectsRail } from './ProjectsRail.tsx'
 import { SectionsRail } from './SectionsRail.tsx'
-import { Sidebar } from './Sidebar.tsx'
+import { Sidebar, sidebarMode } from './Sidebar.tsx'
 import { TitleBar } from './TitleBar.tsx'
 import { ToolsRail } from './ToolsRail.tsx'
 import { UsageMeter } from './UsageMeter.tsx'
@@ -70,7 +71,7 @@ export function Shell() {
           />
         </Show>
         <SectionsRail top={app.ui.railCollapsed ? <CollapsedProject onAdd={addProject} /> : undefined} />
-        <Sidebar onNewWorktree={(project) => app.setUi('newWorktreeProjectId', project.id)} onProjectSettings={(project) => app.setUi('projectSettingsId', project.id)} onAddProject={addProject} onWorktreeContextMenu={(worktree, e) => setMenu({ x: e.clientX, y: e.clientY, items: worktreeMenu(app, worktree) })} />
+        <Sidebar onNewWorktree={(project) => app.setUi('newWorktreeProjectId', project.id)} onProjectSettings={(project) => app.setUi('projectSettingsId', project.id)} onAddProject={addProject} onWorktreeContextMenu={(worktree, e) => { const items = worktreeMenu(app, worktree); if (items.length) setMenu({ x: e.clientX, y: e.clientY, items }) }} />
         <PanelResize id="sidebar" label="Resize the sidebar" min={220} />
         <MainPanel
           agent={() => <Agent transcripts={transcripts} />}
@@ -102,7 +103,11 @@ export function Shell() {
       <Palette />
       <WorkflowsCommands />
       <Show when={app.data.projects.find((p) => p.id === app.ui.newWorktreeProjectId)}>
-        {(project) => <NewWorktreeDialog project={project()} onClose={() => app.setUi('newWorktreeProjectId', null)} />}
+        {(project) => (
+          <Show when={sidebarMode(app, project()) === 'reviews'} fallback={<NewWorktreeDialog project={project()} onClose={() => app.setUi('newWorktreeProjectId', null)} />}>
+            <ReviewWorktreeDialog project={project()} onClose={() => app.setUi('newWorktreeProjectId', null)} />
+          </Show>
+        )}
       </Show>
       <Show when={app.data.projects.find((p) => p.id === app.ui.projectSettingsId)}>
         {(project) => (

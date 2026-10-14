@@ -154,7 +154,7 @@ test('a branch checked out in another worktree is refused, naming that worktree'
   expect(res.status).toBe(409)
   expect(res.body).toMatchObject({ error: 'branch_in_use', worktree: { path: feature.path, id: feature.id, name: 'Feature work' }, message: 'feature is checked out in another worktree, “Feature work”. Go there to work on it.' })
   expect(head(repo)).toBe('main')
-  expect((await switchTo(feature.id, { branch: 'main' })).body).toMatchObject({ message: 'main is checked out in another worktree, “main”. Go there to work on it.' })
+  expect((await switchTo(feature.id, { branch: 'main' })).body).toMatchObject({ message: 'main is checked out in another worktree, “Main”. Go there to work on it.' })
 })
 
 test('changes a switch would overwrite are refused, then stashed and left stashed by Stash and switch', async () => {

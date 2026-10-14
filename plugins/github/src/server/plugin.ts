@@ -22,6 +22,7 @@ import { MergeSettingsCache } from './merge-settings.ts'
 import { parentRemote } from './parent-remote.ts'
 import { PrMirror } from './mirror.ts'
 import { listQuery, PullLists } from './pull-list.ts'
+import { MyReviews } from './reviews.ts'
 import { PendingComments } from './pending.ts'
 import { filesResource, PullService, type WorktreePull } from './pulls.ts'
 import { actionsRoutes, bodyOf, pullRoutes, repoRoutes } from './routes.ts'
@@ -137,7 +138,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       const accounts = new AccountStore(db, ctx.dataKey)
       const mirror = new PrMirror(db)
       const pulls = new PullService({ client, accounts, mirror, blobs: new BlobStore(join(ctx.dataDir, 'github-blobs')), events: ctx.events, now })
-      const links = new PrLinks(ctx)
+      const links = new PrLinks(ctx, () => accounts.login())
       const lists = new PullLists({
         client,
         db,
@@ -210,6 +211,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         announce()
       }
 
+      const reviews = new MyReviews()
       let syncing: Promise<void> | null = null
       const sync = () => (syncing ??= (async () => {
         try {
@@ -248,7 +250,8 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
               }
             }
           }
-          links.replace(next, { looked, unknown })
+          const login = accounts.login()
+          links.replace(login ? await reviews.annotate(next, login, (repo, number) => client.reviews(token, repo, number)) : next, { looked, unknown })
         } catch (error) {
           if (error instanceof GitHubUnauthorized) disconnect()
         } finally {

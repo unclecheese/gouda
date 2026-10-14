@@ -59,6 +59,9 @@ export type WorktreeOrigin =
   | { kind: 'pull'; number: number; fork?: true }
   | { kind: 'issue'; provider: string; identifier: string }
 
+/** The project folder's name. It's always there, first in My Work, and isn't one of the project's worktrees as such. */
+export const MAIN = 'Main'
+
 /** Whether a worktree's branch follows what is checked out in it. One a workflow or a schedule made keeps the branch it was made on. */
 export const followsCheckout = (worktree: Pick<Worktree, 'origin'>): boolean => worktree.origin?.kind !== 'workflow' && worktree.origin?.kind !== 'schedule'
 
@@ -207,6 +210,12 @@ export const needsPush = (status: GitStatus): boolean => status.upstream == null
 
 export type PullRequestState = 'open' | 'draft' | 'merged' | 'closed'
 
+/**
+ * Where the user's review of someone else's pull request stands: waiting on them, back with its author after their
+ * feedback, or approved. A request to review it again puts it back to waiting on them.
+ */
+export type ReviewStatus = 'reviewing' | 'in_revision' | 'approved'
+
 export type PullRequest = {
   number: number
   title: string
@@ -214,9 +223,18 @@ export type PullRequest = {
   state: PullRequestState
   headBranch: string
   updatedAt: number
+  /** Its author's login, or null for a deleted account. */
+  author: string | null
+  /** Whether the connected GitHub account opened it. */
+  mine: boolean
+  /** Where the user's review of it stands, for someone else's. Null for one of theirs. */
+  review: ReviewStatus | null
 }
 
 export type SidebarGroup = 'in_progress' | 'awaiting_feedback' | 'merged' | 'archived'
+
+/** Reviews' groups: someone else's pull requests by where the user's review stands, then merged or closed. */
+export type ReviewGroup = ReviewStatus | 'merged'
 
 export type Settings = {
   claudePath: string | null

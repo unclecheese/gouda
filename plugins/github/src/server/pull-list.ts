@@ -57,7 +57,7 @@ const SEARCH_QUERY = `query PullSearch($q: String!, $first: Int!, $after: String
 ${PULL_FIELDS}`
 
 const STATE_TERMS: Record<PullListState, string> = { open: 'is:open', closed: 'is:closed is:unmerged', merged: 'is:merged' }
-const FILTER_TERMS: Record<Exclude<PullListFilter, 'all'>, string> = { mine: 'author:@me', review: 'review-requested:@me', mentioned: 'mentions:@me' }
+const FILTER_TERMS: Record<Exclude<PullListFilter, 'all'>, string> = { mine: 'author:@me', others: '-author:@me sort:updated-desc', review: 'review-requested:@me', mentioned: 'mentions:@me' }
 
 const stateOf = (node: PullNode): PullListState => (node.state === 'MERGED' ? 'merged' : node.state === 'CLOSED' ? 'closed' : 'open')
 
@@ -73,6 +73,8 @@ const repoPull = (node: PullNode): RepoPull => ({
   baseRepo: node.baseRepository?.nameWithOwner ?? '',
   baseBranch: node.baseRefName,
   headSha: node.headRefOid,
+  author: node.author?.login ?? null,
+  requested: node.reviewRequests.nodes.flatMap((r) => (r?.requestedReviewer?.login ? [r.requestedReviewer.login] : [])),
 })
 
 const listed = (repo: string, node: PullNode): MirroredPull => {
@@ -107,7 +109,7 @@ export function listQuery(query: (name: string) => string | undefined): ListQuer
   const filter = query('filter') || 'all'
   const page = Number(query('page') || 1)
   if (state !== 'open' && state !== 'closed' && state !== 'merged') throw badRequest('bad_state', 'State is open, closed or merged.')
-  if (filter !== 'all' && !Object.hasOwn(FILTER_TERMS, filter)) throw badRequest('bad_filter', 'Filter is all, mine, review or mentioned.')
+  if (filter !== 'all' && !Object.hasOwn(FILTER_TERMS, filter)) throw badRequest('bad_filter', 'Filter is all, mine, others, review or mentioned.')
   if (!Number.isInteger(page) || page < 1) throw badRequest('bad_page', 'Page is a whole number from 1.')
   return { state, filter: filter as PullListFilter, page }
 }
@@ -183,6 +185,7 @@ export class PullLists {
    * is searched for page by page.
    */
   async #open(repo: string, filter: PullListFilter, page: number): Promise<{ pulls: MirroredPull[]; more: boolean }> {
+    if (filter === 'others') return page === 1 ? { pulls: (await this.#search(repo, 'open', filter, null, OPEN_LIMIT)).pulls, more: false } : { pulls: [], more: false }
     const key = repo.toLowerCase()
     const fetchedAt = this.#deps.db.get<{ fetched_at: number }>('SELECT fetched_at FROM sync_state WHERE resource = ?', resource(key))?.fetched_at
     let held = fetchedAt != null ? this.#held(key) : null

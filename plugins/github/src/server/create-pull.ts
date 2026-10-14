@@ -7,7 +7,7 @@ import type { ServiceContext } from '@gouda/server/service.ts'
 import type { CandidateCommit, CreatePullInput, PullCandidate } from '../contract.ts'
 import type { GitHubClient } from './client.ts'
 import { noGitHubRepo } from './errors.ts'
-import { discoveredPull, publicPull, pushRepos, sameRepo, type PrLinks } from './pr-sync.ts'
+import { discoveredPull, pushRepos, sameRepo, type PrLinks } from './pr-sync.ts'
 
 const MAX_COMMITS = 100
 
@@ -84,5 +84,5 @@ export async function createWorktreePull(deps: WorktreePullDeps, worktreeId: str
     throw error
   })
   links.link(worktree.id, pr, 'opened')
-  return publicPull(pr)
+  return links.public(pr)
 }

@@ -106,7 +106,8 @@ export type RunJob = { id: number; name: string; status: string | null; conclusi
 
 export type PullListState = 'open' | 'closed' | 'merged'
 /** Mine is authored by the connected account; review asks it, or one of its teams, to review; mentioned names it. */
-export type PullListFilter = 'all' | 'mine' | 'review' | 'mentioned'
+/** `others` is everyone's open pull requests but the user's, most recently updated first, from GitHub's search. */
+export type PullListFilter = 'all' | 'mine' | 'others' | 'review' | 'mentioned'
 /** A pull request as the PR list shows it. */
 export type ListedPull = {
   number: number

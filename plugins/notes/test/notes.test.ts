@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import type { Worktree } from '@gouda/protocol/domain.ts'
-import { addProject } from '@gouda/server/test/helpers.ts'
+import { addProject, createWorktree } from '@gouda/server/test/helpers.ts'
 import { initRepo } from '@gouda/server/test/repos.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
 import type { Note, NoteSummary } from '../src/contract/notes.ts'
@@ -177,7 +177,9 @@ test('project and global notes live beside worktree notes', async () => {
 })
 
 test('archiving keeps a worktree\'s notes and deleting it drops them', async () => {
-  const { worktree, base } = await setup()
+  const { project } = await setup()
+  const worktree = await createWorktree(svc, project, { name: 'spike' })
+  const base = `/v1/worktrees/${worktree.id}/notes`
   await create(base, 'Keep me')
   expect((await svc.post(`/v1/worktrees/${worktree.id}/archive`)).status).toBe(200)
   expect((await list(base)).map((n) => n.slug)).toEqual(['keep-me'])

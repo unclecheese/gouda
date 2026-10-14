@@ -159,26 +159,6 @@ test('a list GitHub refused says why and offers to reconnect', async () => {
   await waitFor(() => expect(screen.getByRole('dialog')).toBeTruthy())
 })
 
-test('the sidebar Reviews segment lists pull requests waiting on my review and opens one in the GitHub section', async () => {
-  const fake = mountShell({
-    [`${LIST}?state=open&filter=review`]: page([listed(9, { title: 'Review me', author: 'ana', worktreeId: 'lonely' }), listed(7, { title: 'Add widgets' })]),
-    [`${LIST}?state=open&filter=all`]: page([listed(7, { title: 'Add widgets' })]),
-  })
-  fireEvent.click(await screen.findByRole('tab', { name: 'Reviews' }))
-  const queue = await screen.findByRole('list', { name: 'Waiting on your review' })
-  await waitFor(() => expect(within(queue).getAllByRole('listitem')).toHaveLength(2))
-  expect(within(queue).getByText('Review me')).toBeTruthy()
-  expect(within(queue).getByText(/ana/)).toBeTruthy()
-
-  fireEvent.click(within(queue).getByText('Add widgets'))
-  await waitFor(() => expect(document.querySelector('.pr-title')?.textContent).toContain('Add widgets'))
-  expect(rows()[0]!.hasAttribute('data-selected')).toBe(true)
-
-  fireEvent.click(within(queue).getAllByRole('listitem')[0]!.querySelector('button[aria-label="Go to worktree"]')!)
-  await waitFor(() => expect(document.querySelector('.main-title')?.textContent).toContain('lonely'))
-  expect(fake.calls.filter((c) => c.path === `${LIST}?state=open&filter=review`)).toHaveLength(1)
-})
-
 const CHECKOUT = `${LIST}/8/checkout`
 
 test('a row with no worktree offers Check out in a new worktree, which takes you to the worktree it makes; a fork’s checks out read-only', async () => {

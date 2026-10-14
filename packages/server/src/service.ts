@@ -254,6 +254,7 @@ export function createService(options: ServiceOptions) {
   // A crashed service's children go before plugins start, so a step recovery re-queues never runs alongside its last attempt.
   const ready = (async () => {
     await processes.sweep()
+    await worktreeOps.keepProjectFolders()
     for (const plugin of options.plugins ?? []) await plugin.init(ctx)
     keepAwake.update()
   })()

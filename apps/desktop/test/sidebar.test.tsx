@@ -1,0 +1,99 @@
+import { cleanup, fireEvent, screen, waitFor, within } from '@solidjs/testing-library'
+import { afterEach, beforeEach, expect, test } from 'vitest'
+import type { Project, PullRequest, ReviewStatus, Worktree } from '@gouda/protocol/domain.ts'
+import type { ListedPull } from '@gouda/plugin-github/contract.ts'
+import { mountShell } from './pr-support.tsx'
+
+beforeEach(() => globalThis.localStorage?.clear?.())
+afterEach(cleanup)
+
+const worktree = (id: string, extra: Partial<Worktree> = {}): Worktree => ({
+  id, projectId: 'p1', name: id, branch: id, path: `/code/${id}`, isPrimary: false, archivedAt: null, prNumber: null, provisioning: null, order: 0, createdAt: 0, ...extra,
+})
+const pull = (number: number, extra: Partial<PullRequest> = {}): PullRequest => ({
+  number, title: `Pull ${number}`, url: `https://github.com/acme/widgets/pull/${number}`, state: 'open', headBranch: `branch-${number}`, updatedAt: 0,
+  author: 'octocat', mine: true, review: null, ...extra,
+})
+const theirs = (number: number, review: ReviewStatus, extra: Partial<PullRequest> = {}) => pull(number, { author: 'ana', mine: false, review, ...extra })
+const listed = (number: number, extra: Partial<ListedPull> = {}): ListedPull => ({
+  number, title: `Pull ${number}`, url: `https://github.com/acme/widgets/pull/${number}`, state: 'open', draft: false, author: 'ana',
+  headRef: `branch-${number}`, baseRef: 'main', fork: false, updatedAt: Date.now() - 3_600_000, reviewDecision: null, mergeStateStatus: 'CLEAN',
+  checks: null, reviewRequests: [], teamReviewRequests: [], stackedOn: null, worktreeId: null, ...extra,
+})
+
+const WORKTREES = [
+  worktree('main', { name: 'Main', isPrimary: true, path: '/code/widgets' }),
+  worktree('wip'), worktree('mine'), worktree('fresh'), worktree('feedback'), worktree('approved'), worktree('shipped'),
+]
+const PRS: Record<string, PullRequest> = {
+  mine: pull(1),
+  fresh: theirs(2, 'reviewing'),
+  feedback: theirs(3, 'in_revision'),
+  approved: theirs(4, 'approved'),
+  shipped: theirs(5, 'approved', { state: 'merged' }),
+}
+const offGitHub: Project = {
+  id: 'p1', name: 'Widgets', slug: 'widgets', repoPath: '/code/widgets', colour: '#ff9357', label: null, iconPath: null, iconBackground: false,
+  githubRepo: null, baseRemote: 'origin', defaultBranch: 'main', postCreateCommand: null, order: 0, createdAt: 0,
+}
+
+/** The sidebar list top to bottom: each group's title as `# Title`, and each row's name. */
+const outline = () =>
+  [...document.querySelectorAll('.sidebar-list .group-title > span:first-child, .sidebar-list .wt-name')]
+    .map((el) => (el.classList.contains('wt-name') ? el.textContent : `# ${el.textContent}`))
+const row = (name: string) => [...document.querySelectorAll('.sidebar-list .wt-row')].find((el) => el.querySelector('.wt-name')?.textContent === name) as HTMLElement
+
+test('My Work starts with Main, above the groups, and leaves out someone else’s pull requests', async () => {
+  mountShell({ '/v1/worktrees': WORKTREES, '/v1/github/prs': PRS })
+  await waitFor(() => expect(outline()).toEqual(['Main', '# In progress', 'wip', '# Awaiting feedback', 'mine']))
+})
+
+test('Reviews groups someone else’s pull requests by where your review of each stands, saying whose each is', async () => {
+  mountShell({ '/v1/worktrees': WORKTREES, '/v1/github/prs': PRS })
+  fireEvent.click(await screen.findByRole('tab', { name: 'Reviews' }))
+  await waitFor(() => expect(outline()).toEqual(['# Reviewing', 'fresh', '# In revision', 'feedback', '# Approved', 'approved', '# Merged', 'shipped']))
+  expect(row('fresh').textContent).toContain('#2 · ana')
+})
+
+test('a project that isn’t on GitHub has no Reviews: it’s all your own work, Main first', async () => {
+  localStorage.setItem('gouda.ui', JSON.stringify({ mode: 'reviews' }))
+  mountShell({ '/v1/projects': [offGitHub], '/v1/worktrees': WORKTREES, '/v1/github/prs': {} })
+  await waitFor(() => expect(outline()).toEqual(['Main', '# In progress', 'wip', 'mine', 'fresh', 'feedback', 'approved', 'shipped']))
+  expect(screen.queryByRole('tab', { name: 'Reviews' })).toBeNull()
+  expect(screen.getByTitle('New worktree')).toBeTruthy()
+})
+
+test('Main has no context menu, since it stays', async () => {
+  mountShell({ '/v1/worktrees': WORKTREES, '/v1/github/prs': PRS })
+  await waitFor(() => expect(row('Main')).toBeTruthy())
+  fireEvent.contextMenu(row('Main'))
+  expect(screen.queryByRole('menu')).toBeNull()
+  fireEvent.contextMenu(row('wip'))
+  expect(within(screen.getByRole('menu')).getByText('Archive')).toBeTruthy()
+})
+
+test('in Reviews, the pencil checks out someone else’s open pull request that has no worktree yet, and nothing else', async () => {
+  const made = worktree('pr-8', { prNumber: 8, origin: { kind: 'pull', number: 8 } })
+  const fake = mountShell({
+    '/v1/worktrees': WORKTREES,
+    '/v1/github/prs': PRS,
+    '/v1/projects/p1/pulls?state=open&filter=others': { pulls: [listed(2, { worktreeId: 'fresh' }), listed(8, { title: 'Tidy the widget list', author: 'bo' })], more: false },
+  })
+  fake.routes['POST /v1/projects/p1/pulls/8/checkout'] = () => {
+    fake.routes['/v1/worktrees'] = [...WORKTREES, made]
+    fake.emit('worktrees:changed', {})
+    return made
+  }
+  fireEvent.click(await screen.findByRole('tab', { name: 'Reviews' }))
+  fireEvent.click(screen.getByTitle('Review a pull request'))
+  const dialog = await screen.findByRole('dialog', { name: 'Review a pull request' })
+
+  expect(within(dialog).queryByRole('tab')).toBeNull()
+  await waitFor(() => expect([...dialog.querySelectorAll('.pick-name')].map((e) => e.textContent)).toEqual(['#8 Tidy the widget list']))
+  expect(dialog.querySelector('.pick-meta')!.textContent).toContain('bo')
+  fireEvent.click(dialog.querySelector('.pick-row')!)
+  fireEvent.click(within(dialog).getByText('create'))
+
+  await waitFor(() => expect(fake.calls).toContainEqual({ method: 'POST', path: '/v1/projects/p1/pulls/8/checkout', body: {} }))
+  await waitFor(() => expect(document.querySelector('.main-title')?.textContent).toContain('pr-8'))
+})

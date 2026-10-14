@@ -6,20 +6,18 @@ import { useApp } from '../state/app.tsx'
 import { openNewWorktree } from '../state/worktrees.ts'
 import { WorktreePicker, type FreeBranch, type Pick } from './WorktreePicker.tsx'
 
-type Kind = 'new' | 'existing' | 'folder'
+type Kind = 'new' | 'existing'
 
 type Choices = {
   defaultBranch: string
   branches: string[]
   freeWorktrees: Array<{ path: string; branch: string }>
   freeBranches: FreeBranch[]
-  projectFolder: { available: boolean; branch: string | null }
 }
 
 const KINDS: Array<{ value: Kind; label: string }> = [
   { value: 'new', label: 'new' },
   { value: 'existing', label: 'existing' },
-  { value: 'folder', label: 'project folder' },
 ]
 
 export function NewWorktreeDialog(props: { project: Project; onClose(): void }) {
@@ -36,12 +34,10 @@ export function NewWorktreeDialog(props: { project: Project; onClose(): void }) 
   const loadError = () => (loaded.error ? `Couldn't load branches and worktrees: ${loaded.error instanceof Error ? loaded.error.message : loaded.error}` : null)
 
   const derived = () => branch() ?? branchFromName(name())
-  const folderUser = () => app.projectWorktrees().find((w) => w.isPrimary && w.archivedAt == null)
   const canSubmit = () => {
     if (busy() || !choices()) return false
     if (kind() === 'new') return !!name().trim() && !!derived()
-    if (kind() === 'existing') return picked() != null
-    return choices()!.projectFolder.available
+    return picked() != null
   }
 
   const body = () => {
@@ -49,7 +45,6 @@ export function NewWorktreeDialog(props: { project: Project; onClose(): void }) 
       const pick = picked()!
       return pick.kind === 'existing' ? { kind: 'existing', path: pick.path, name: name() } : { kind: 'branch', branch: pick.branch, name: name() }
     }
-    if (kind() === 'folder') return { kind: 'folder', name: name() }
     return { kind: 'new', name: name(), branch: derived(), base: base() ?? choices()?.defaultBranch }
   }
 
@@ -116,15 +111,6 @@ export function NewWorktreeDialog(props: { project: Project; onClose(): void }) 
                   </Show>
                 </>
               )}
-            </Show>
-          </Match>
-          <Match when={kind() === 'folder'}>
-            <Show
-              when={choices()?.projectFolder.available}
-              fallback={<span class="g-field-hint">{folderUser()?.name ?? 'Another worktree'} is using the project folder. Archive it to use the folder for something else.</span>}
-            >
-              {nameField(choices()?.projectFolder.branch ?? undefined, 'Defaults to the branch name.')}
-              <span class="g-field-hint">Works in <code>{props.project.repoPath}</code> on whatever is checked out there{choices()?.projectFolder.branch ? ` (${choices()!.projectFolder.branch})` : ''}. No new branch or folder.</span>
             </Show>
           </Match>
         </Switch>

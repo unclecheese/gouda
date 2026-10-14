@@ -25,6 +25,8 @@ export type StubPull = {
   checks?: string | null
   /** Logins mentioned on it, for search. */
   mentions?: string[]
+  /** Its reviews, oldest first, as its REST reviews list returns them. */
+  reviews?: Array<{ login: string; state: string }>
 }
 
 type Actor = { login: string } | null
@@ -144,6 +146,8 @@ const rawPull = (repo: string, p: StubPull) => ({
   updated_at: p.updated_at ?? new Date().toISOString(),
   head: { ref: p.head, sha: p.sha ?? 'abc123', repo: { full_name: p.headRepo ?? repo } },
   base: { ref: p.base ?? 'main', repo: { full_name: repo } },
+  user: { login: p.author ?? 'octocat' },
+  requested_reviewers: (p.reviewRequests ?? []).flatMap((r) => ('login' in r ? [{ login: r.login }] : [])),
 })
 
 /** A pull as the GraphQL list and search queries return it. */
@@ -240,6 +244,8 @@ export async function stubGitHub() {
     if (term === 'is:merged') return !!p.merged_at
     if (term === 'is:unmerged') return !p.merged_at
     if (term === 'author:@me') return (p.author ?? 'octocat') === 'octocat'
+    if (term === '-author:@me') return (p.author ?? 'octocat') !== 'octocat'
+    if (term === 'sort:updated-desc') return true
     if (term === 'review-requested:@me') return (p.reviewRequests ?? []).some((r) => ('login' in r ? r.login === 'octocat' : state.myTeams.has(r.team)))
     if (term === 'mentions:@me') return (p.mentions ?? []).includes('octocat')
     return false
@@ -500,6 +506,12 @@ export async function stubGitHub() {
         requested_reviewers: requested.filter((r) => r?.login).map((r) => ({ login: r!.login })),
         requested_teams: requested.filter((r) => r?.slug).map((r) => ({ slug: r!.slug, name: r!.name })),
       })
+    }
+    if ((m = /^\/pulls\/(\d+)\/reviews$/.exec(rest)) && method === 'GET') {
+      const reviews = state.pulls.get(repo)?.find((p) => p.number === Number(m![1]))?.reviews ?? []
+      const per = Number(url.searchParams.get('per_page') ?? 30)
+      const start = (Number(url.searchParams.get('page') ?? 1) - 1) * per
+      return send(res, 200, reviews.slice(start, start + per).map((r) => ({ user: { login: r.login }, state: r.state })))
     }
     if ((m = /^\/pulls\/(\d+)\/reviews$/.exec(rest)) && method === 'POST') {
       const detail = detailOf(m[1]!)

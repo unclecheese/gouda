@@ -1,10 +1,24 @@
 import { createMemo, For, Show } from 'solid-js'
-import { GIT_OPERATION_LABELS, type Project, type SidebarGroup, type Worktree } from '@gouda/protocol/domain.ts'
-import { GROUP_ORDER, GROUP_TITLE, groupOf } from '@gouda/core/grouping.ts'
+import { GIT_OPERATION_LABELS, type Project, type ReviewGroup, type SidebarGroup, type Worktree } from '@gouda/protocol/domain.ts'
+import { GROUP_ORDER, GROUP_TITLE, groupOf, isReview, REVIEW_GROUP_ORDER, REVIEW_GROUP_TITLE, reviewGroupOf } from '@gouda/core/grouping.ts'
 import { EmptyState, IconButton, Button, SegmentedControl, StateDot, StateTag, Icon } from '@gouda/ui/kit.tsx'
-import { useApp } from '../state/app.tsx'
+import { useApp, type App } from '../state/app.tsx'
+import type { SidebarMode } from '../state/ui.ts'
 import { relativeTime } from '../views/time.ts'
-import { Reviews } from './GitHub.tsx'
+
+/** My Work or Reviews. A project that isn't on GitHub has no reviews, so all of it is the user's own work. */
+export const sidebarMode = (app: App, project: Project): SidebarMode => (project.githubRepo ? app.ui.mode : 'mine')
+
+type Group = { id: SidebarGroup | ReviewGroup; title: string; items: Worktree[] }
+
+function grouped<G extends SidebarGroup | ReviewGroup>(worktrees: Worktree[], order: G[], titles: Record<G, string>, groupOf: (worktree: Worktree) => G): Group[] {
+  const buckets = new Map<G, Worktree[]>()
+  for (const worktree of worktrees) {
+    const group = groupOf(worktree)
+    buckets.set(group, [...(buckets.get(group) ?? []), worktree])
+  }
+  return order.filter((g) => buckets.get(g)?.length).map((g) => ({ id: g, title: titles[g], items: buckets.get(g)!.sort((a, b) => a.order - b.order) }))
+}
 
 export function Sidebar(props: {
   onNewWorktree(project: Project): void
@@ -14,19 +28,27 @@ export function Sidebar(props: {
 }) {
   const app = useApp()
 
-  const groups = createMemo(() => {
-    const buckets = new Map<SidebarGroup, Worktree[]>()
-    for (const worktree of app.projectWorktrees()) {
-      if (worktree.archivedAt != null) continue
-      const group = groupOf(worktree, app.data.prs[worktree.id])
-      buckets.set(group, [...(buckets.get(group) ?? []), worktree])
-    }
-    return GROUP_ORDER.filter((g) => buckets.get(g)?.length).map((g) => ({
-      id: g,
-      title: GROUP_TITLE[g],
-      items: buckets.get(g)!.sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary) || a.order - b.order),
-    }))
-  })
+  const live = () => app.projectWorktrees().filter((w) => w.archivedAt == null)
+  const main = () => live().find((w) => w.isPrimary)
+  const mine = createMemo(() =>
+    grouped(live().filter((w) => !w.isPrimary && !isReview(w, app.data.prs[w.id])), GROUP_ORDER, GROUP_TITLE, (w) => groupOf(w, app.data.prs[w.id])))
+  const reviews = createMemo(() =>
+    grouped(live().filter((w) => isReview(w, app.data.prs[w.id])), REVIEW_GROUP_ORDER, REVIEW_GROUP_TITLE, (w) => reviewGroupOf(app.data.prs[w.id]!)))
+
+  const groups = (list: Group[]) => (
+    <For each={list}>
+      {(group) => (
+        <div class="group">
+          <div class="group-title"><span>{group.title}</span><span class="rule" /><span>{group.items.length}</span></div>
+          <div class="group-rows">
+            <For each={group.items}>
+              {(worktree) => <WorktreeRow worktree={worktree} group={group.id} onContextMenu={(e) => props.onWorktreeContextMenu(worktree, e)} />}
+            </For>
+          </div>
+        </div>
+      )}
+    </For>
+  )
 
   return (
     <aside class="sidebar">
@@ -42,40 +64,44 @@ export function Sidebar(props: {
                 <span class="path" title={project().repoPath}>{tildify(project().repoPath)}</span>
               </div>
               <IconButton icon="settings" title="Project settings" onClick={() => props.onProjectSettings(project())} />
-              <IconButton icon="square-pen" title="New worktree" accent onClick={() => props.onNewWorktree(project())} />
-            </div>
-            <div class="sidebar-segments">
-              <SegmentedControl
-                value={app.ui.mode}
-                onChange={(mode) => app.setUi('mode', mode)}
-                options={[
-                  { value: 'mine', label: 'My Work' },
-                  { value: 'reviews', label: 'Reviews' },
-                ]}
+              <IconButton
+                icon="square-pen"
+                title={sidebarMode(app, project()) === 'reviews' ? 'Review a pull request' : 'New worktree'}
+                accent
+                onClick={() => props.onNewWorktree(project())}
               />
             </div>
-            <Show when={app.ui.mode === 'mine'} fallback={<Reviews />}>
-              <div class="sidebar-list">
-                <For each={groups()}>
-                  {(group) => (
-                    <div class="group">
-                      <div class="group-title"><span>{group.title}</span><span class="rule" /><span>{group.items.length}</span></div>
-                      <div class="group-rows">
-                        <For each={group.items}>
-                          {(worktree) => (
-                            <WorktreeRow
-                              worktree={worktree}
-                              group={group.id}
-                              onContextMenu={(e) => props.onWorktreeContextMenu(worktree, e)}
-                            />
-                          )}
-                        </For>
-                      </div>
-                    </div>
-                  )}
-                </For>
+            <Show when={project().githubRepo}>
+              <div class="sidebar-segments">
+                <SegmentedControl
+                  value={app.ui.mode}
+                  onChange={(mode) => app.setUi('mode', mode)}
+                  options={[
+                    { value: 'mine', label: 'My Work' },
+                    { value: 'reviews', label: 'Reviews' },
+                  ]}
+                />
               </div>
             </Show>
+            <div class="sidebar-list">
+              <Show
+                when={sidebarMode(app, project()) === 'mine'}
+                fallback={
+                  <Show when={reviews().length} fallback={<EmptyState icon="pr" title="Nothing to review" body="Check out someone else’s pull request with the pencil." />}>
+                    {groups(reviews())}
+                  </Show>
+                }
+              >
+                <Show when={main()}>
+                  {(worktree) => (
+                    <div class="group-rows sidebar-main">
+                      <WorktreeRow worktree={worktree()} group={null} onContextMenu={(e) => props.onWorktreeContextMenu(worktree(), e)} />
+                    </div>
+                  )}
+                </Show>
+                {groups(mine())}
+              </Show>
+            </div>
           </>
         )}
       </Show>
@@ -85,7 +111,8 @@ export function Sidebar(props: {
 
 export const tildify = (path: string) => path.replace(/^\/Users\/[^/]+/, '~')
 
-function WorktreeRow(props: { worktree: Worktree; group: SidebarGroup; onContextMenu(e: MouseEvent): void }) {
+/** `group` is null for Main, which sits above the groups. */
+function WorktreeRow(props: { worktree: Worktree; group: SidebarGroup | ReviewGroup | null; onContextMenu(e: MouseEvent): void }) {
   const app = useApp()
   const state = () => app.stateOf(props.worktree.id)
   const pr = () => app.data.prs[props.worktree.id]
@@ -97,9 +124,10 @@ function WorktreeRow(props: { worktree: Worktree; group: SidebarGroup; onContext
     if (p?.status === 'running') return 'creating…'
     if (p?.status === 'failed') return p.error ?? 'creation failed'
     const prText = pr() ? `#${pr()!.number}` : props.worktree.isPrimary ? 'project folder' : 'no PR'
+    const author = pr() && !pr()!.mine ? pr()!.author : null
     const lastSession = app.sessionsFor(props.worktree.id).map((s) => s.createdAt).sort().at(-1)
     const activity = pr()?.updatedAt ?? lastSession ?? props.worktree.createdAt
-    return `${prText} · ${relativeTime(activity)}`
+    return [prText, author, relativeTime(activity)].filter(Boolean).join(' · ')
   }
 
   return (
@@ -115,7 +143,7 @@ function WorktreeRow(props: { worktree: Worktree; group: SidebarGroup; onContext
       }}
       onContextMenu={(e) => { e.preventDefault(); props.onContextMenu(e) }}
     >
-      <span class="wt-bar" data-state={state()} data-group={state() === 'idle' ? props.group : undefined}>
+      <span class="wt-bar" data-state={state()} data-group={state() === 'idle' ? props.group ?? undefined : undefined}>
         <Show when={state() === 'running'}><span class="throb" /></Show>
       </span>
       <span class="wt-main">
