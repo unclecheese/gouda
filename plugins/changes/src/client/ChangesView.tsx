@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Sh
 import { diffLines, isChange } from '@gouda/core/diff-lines.ts'
 import type { GitStatus } from '@gouda/protocol/domain.ts'
 import { ApiError } from '@gouda/ui/errors.ts'
-import { Button, ConfirmButton, EmptyState, IconButton, Label, SegmentedControl, Spinner, Tabs } from '@gouda/ui/kit.tsx'
+import { Button, ConfirmButton, EmptyState, IconButton, Label, PanelResize, SegmentedControl, Spinner, Tabs } from '@gouda/ui/kit.tsx'
 import type { ConflictSides } from '@gouda/core/conflicts.ts'
 import type { ChangedFile, Conflicts, FileDiff, FileStatus, LinesRequest } from '../contract/changes.ts'
 import type { ChangesApi } from './api.ts'
@@ -355,6 +355,7 @@ export function ChangesView(props: BranchSwitching & {
                 <Show when={scope() === 'unstaged'}>{commitBox()}</Show>
               </div>
               <Show when={list().length}>
+                <PanelResize id="changes-list" label="Resize the file list" min={220} />
                 <div class="changes-diff">
                   <Show when={selected()} fallback={<EmptyState icon="changes" title="Select a file" body="Pick a file to see its diff." />}>
                     {(sel) => (

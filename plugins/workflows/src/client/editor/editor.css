@@ -37,7 +37,7 @@
 .workflow-panes-frame { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .workflow-panes { flex: 1; min-height: 0; display: flex; margin: 0; padding: 0; border: 0; min-width: 0; }
 .workflow-panes:disabled { opacity: 0.55; }
-.workflow-outline-list { flex: none; width: 220px; overflow-y: auto; padding: 8px 6px; border-right: 1px solid var(--stroke-soft); }
+.workflow-outline-list { flex: none; width: var(--panel-workflow-outline, 220px); overflow-y: auto; padding: 8px 6px; border-right: 1px solid var(--stroke-soft); }
 .workflow-outline-row { display: flex; align-items: baseline; gap: 6px; width: 100%; min-width: 0; padding: 5px 8px; border: 0; border-radius: 6px; background: none; color: var(--ink-2); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
 .workflow-outline-row:hover { background: var(--surface-high); color: var(--ink); }
 .workflow-outline-row[aria-selected='true'] { background: var(--surface-high); box-shadow: inset 0 0 0 1px var(--stroke); color: var(--ink-strong); }
@@ -68,7 +68,7 @@
 .workflow-inspector-card-head { display: flex; align-items: center; gap: 2px; }
 .workflow-inspector-card-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--ink); }
 
-.workflow-panes-graph .workflow-inspector { flex: none; width: 380px; border-left: 1px solid var(--stroke-soft); }
+.workflow-panes-graph .workflow-inspector { flex: none; width: var(--panel-workflow-inspector, 380px); border-left: 1px solid var(--stroke-soft); }
 .workflow-graph { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .workflow-graph-bar { flex: none; display: flex; align-items: center; gap: 4px; padding: 6px 12px; }
 .workflow-graph-bar .g-button { height: 22px; padding: 0 8px; font-size: 11px; }

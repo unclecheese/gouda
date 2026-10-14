@@ -74,6 +74,7 @@ Same token roles, swapped values: **Fjord** (slate, accent `#4fc3f7`), **Paper**
 ├ Footer 26px ────────────────────────────────────────────────────────┤
 ```
 - Window: 12px radius, 1px `stroke`, flat panes split by `stroke-soft` hairlines. No inset/rounded content panel.
+- **Resizing:** every panel beside another drags wider or narrower; only the rails are fixed. Width figures here are defaults. The kit's `PanelResize` handle sits on the hairline between them: 6px of `col-resize` over the line, `stroke` on hover or focus, arrow keys step 16px, a double-click goes back to the default. A panel never goes under its minimum and always leaves the rest of its row 320px. Widths are remembered per panel, not per worktree.
 - **Title bar:** traffic lights · sidebar toggle · centered breadcrumb `gouda / project / worktree` · `⌘K jump to…` pill · notifications bell with `accent` count badge.
 - **Projects rail (outer):** 54×50 tiles, initials, 4px left color bar per project, `warn` dot when any worktree needs input. Active: `surface-low` + inset 1px `ink-2`. Another project with an agent running: a 2px `accent` @35% ring round the tile with a glow orbiting it (2.2s).
 - **Sections rail (inner):** GitHub, Issues, Docker, Workflows, Archive. 54px items, 18px icons, 2px stroke, optional 9px uppercase labels.

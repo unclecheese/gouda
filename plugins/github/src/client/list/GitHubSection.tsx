@@ -1,5 +1,5 @@
 import { Show, type JSX } from 'solid-js'
-import { EmptyState } from '@gouda/ui/kit.tsx'
+import { EmptyState, PanelResize } from '@gouda/ui/kit.tsx'
 import { PullRequestView, type PullRequestViewProps } from '../pr/PullRequestView.tsx'
 import { PullList, type PullListProps } from './PullList.tsx'
 
@@ -16,6 +16,7 @@ export function GitHubSection(props: PullListProps & Pick<PullRequestViewProps, 
   return (
     <div class="gh-section">
       <PullList {...props} />
+      <PanelResize id="github-list" label="Resize the pull request list" min={260} />
       <div class="gh-section-pull">
         <Show when={props.selected} keyed fallback={<EmptyState icon="pr" title="No pull request open" body="Pick a pull request to read it here." />}>
           {(number) => (

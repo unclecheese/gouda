@@ -3,7 +3,7 @@ import { keymap } from '@codemirror/view'
 import { batch, createEffect, createSignal, on, onCleanup, onMount, Show } from 'solid-js'
 import { CodeEditor } from '@gouda/ui/code-editor/CodeEditor.tsx'
 import { CodeDocument } from '@gouda/ui/code-editor/document.ts'
-import { Alert, Button, EmptyState } from '@gouda/ui/kit.tsx'
+import { Alert, Button, EmptyState, PanelResize } from '@gouda/ui/kit.tsx'
 import { messageOf } from '@gouda/ui/errors.ts'
 import {
   MAX_ROWS,
@@ -431,6 +431,7 @@ export function DatabaseView(props: {
               <TableList tables={tables()} selected={selected()} onOpen={(table) => void openTable(table)} />
             </Show>
           </div>
+          <PanelResize id="database-list" label="Resize the table list" min={180} />
           <div class="database-detail">
             <Show when={error()}>{(message) => <div class="database-alert"><Alert>{message()}</Alert></div>}</Show>
             <Show when={result()} fallback={<Show when={!error()}><EmptyState icon="database" title="Choose a table, or run a query" /></Show>}>

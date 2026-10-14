@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from 'solid-js'
 import { ApiError } from '@gouda/ui/errors.ts'
-import { Alert, Button, ConfirmButton, EmptyState, StatusDot } from '@gouda/ui/kit.tsx'
+import { Alert, Button, ConfirmButton, EmptyState, PanelResize, StatusDot } from '@gouda/ui/kit.tsx'
 import { UsageLine } from '@gouda/ui/usage.tsx'
 import type {
   LoadedWorkflow,
@@ -356,6 +356,7 @@ function RunsView(props: WorkflowsToolProps) {
           )}
         </Show>
       </div>
+      <PanelResize id="workflows-list" label="Resize the run list" min={220} />
       <div class="workflows-tool-detail">
         <Show when={detail()} fallback={<EmptyState icon="workflows" title="No run selected" body="Start one from the Workflows section." />}>
           {(current) => (

@@ -1,5 +1,5 @@
 import { createMemo, createSignal, For, Match, Show, Switch } from 'solid-js'
-import { Alert, Badge, Button, ConfirmButton, EmptyState, Icon, IconButton, Label, StatusDot, Tabs } from '@gouda/ui/kit.tsx'
+import { Alert, Badge, Button, ConfirmButton, EmptyState, Icon, IconButton, Label, PanelResize, StatusDot, Tabs } from '@gouda/ui/kit.tsx'
 import { isActive, type DockerComposeAction, type DockerContainerSummary } from '../contract.ts'
 import { errorText, type DockerApi } from './api.ts'
 import { containerTone, filterContainers, groupContainers, shortStatus, type Group } from './model.ts'
@@ -192,6 +192,7 @@ export function DockerSection(props: { api: DockerApi; prefs: DockerPrefs; onNot
               <Match when={tab() === 'networks'}><NetworksTab api={props.api} skipConfirm={skipConfirm()} onError={setActionError} /></Match>
             </Switch>
           </div>
+          <PanelResize id="docker-list" label="Resize the list" min={260} />
           <div class="docker-detail">
             <Show when={tab() === 'containers'}>
               <Show when={selected()} keyed fallback={<EmptyState icon="docker" title="Choose a container" />}>

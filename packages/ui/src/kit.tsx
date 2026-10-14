@@ -582,3 +582,101 @@ export function Picker<T>(props: {
     </div>
   )
 }
+
+const PANEL_WIDTHS_KEY = 'gouda.panels'
+const PANEL_MIN = 160
+/** How much of its row a panel always leaves to the rest, however wide it's dragged. */
+const PANEL_ROOM = 320
+const PANEL_KEY_STEP = 16
+
+const storedPanelWidths = (): Record<string, number> => {
+  try {
+    return JSON.parse(localStorage.getItem(PANEL_WIDTHS_KEY) ?? '{}') as Record<string, number>
+  } catch {
+    return {}
+  }
+}
+
+const showPanelWidth = (id: string, width: number | null) => {
+  if (width == null) document.documentElement.style.removeProperty(`--panel-${id}`)
+  else document.documentElement.style.setProperty(`--panel-${id}`, `${width}px`)
+}
+
+/**
+ * A handle between a panel and its neighbour that drags the panel wider or narrower, steps it with the arrow keys,
+ * and puts it back to its stylesheet width on a double-click. The panel sits before the handle, or after it with
+ * `panel="after"`, and its stylesheet takes its width from `var(--panel-<id>, <default>)`. Widths are remembered.
+ */
+export function PanelResize(props: { id: string; label: string; panel?: 'before' | 'after'; min?: number }) {
+  let handle!: HTMLDivElement
+  const [width, setWidth] = createSignal<number | null>(storedPanelWidths()[props.id] ?? null)
+  showPanelWidth(props.id, width())
+
+  const after = () => props.panel === 'after'
+  const panel = () => (after() ? handle.nextElementSibling : handle.previousElementSibling) as HTMLElement | null
+  const clamp = (value: number) => {
+    const min = props.min ?? PANEL_MIN
+    const room = (handle.parentElement?.getBoundingClientRect().width ?? 0) - PANEL_ROOM
+    return Math.round(Math.max(min, room > min ? Math.min(value, room) : value))
+  }
+  const keep = (next: number | null) => {
+    const widths = storedPanelWidths()
+    if (next == null) delete widths[props.id]
+    else widths[props.id] = next
+    try {
+      localStorage.setItem(PANEL_WIDTHS_KEY, JSON.stringify(widths))
+    } catch {}
+    setWidth(next)
+    showPanelWidth(props.id, next)
+  }
+
+  let stopDrag: (() => void) | undefined
+  onCleanup(() => stopDrag?.())
+  const startDrag = (event: MouseEvent) => {
+    const shown = panel()
+    if (!shown || event.button !== 0) return
+    event.preventDefault()
+    const from = event.clientX
+    const start = shown.getBoundingClientRect().width
+    const widthAt = (x: number) => clamp(start + (after() ? from - x : x - from))
+    const move = (moved: MouseEvent) => showPanelWidth(props.id, widthAt(moved.clientX))
+    const up = (released: MouseEvent) => {
+      stopDrag?.()
+      keep(widthAt(released.clientX))
+    }
+    stopDrag = () => {
+      window.removeEventListener('mousemove', move)
+      window.removeEventListener('mouseup', up)
+      document.documentElement.removeAttribute('data-panel-resizing')
+      stopDrag = undefined
+    }
+    document.documentElement.setAttribute('data-panel-resizing', '')
+    window.addEventListener('mousemove', move)
+    window.addEventListener('mouseup', up)
+  }
+  const onKeyDown = (event: KeyboardEvent) => {
+    const grow = after() ? 'ArrowLeft' : 'ArrowRight'
+    const shrink = after() ? 'ArrowRight' : 'ArrowLeft'
+    const by = event.key === grow ? PANEL_KEY_STEP : event.key === shrink ? -PANEL_KEY_STEP : 0
+    const shown = panel()
+    if (!by || !shown) return
+    event.preventDefault()
+    keep(clamp((width() ?? shown.getBoundingClientRect().width) + by))
+  }
+
+  return (
+    <div
+      ref={handle}
+      class="g-panel-resize"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={props.label}
+      aria-valuenow={width() ?? undefined}
+      title="Drag to resize, double-click to reset"
+      tabIndex={0}
+      onMouseDown={startDrag}
+      onKeyDown={onKeyDown}
+      onDblClick={() => keep(null)}
+    />
+  )
+}

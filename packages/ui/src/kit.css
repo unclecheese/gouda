@@ -222,3 +222,8 @@ button.g-chip:disabled { cursor: default; }
 .g-inline-input .g-input { height: 22px; padding: 0 6px; border-radius: 5px; font-size: 12px; }
 .g-inline-input .g-input[aria-invalid='true'] { border-color: var(--bad); }
 .g-inline-input-error { font-size: 11px; color: var(--bad); line-height: 1.4; white-space: normal; }
+
+.g-panel-resize { flex: none; align-self: stretch; width: 6px; margin: 0 -3px; position: relative; z-index: 2; cursor: col-resize; }
+.g-panel-resize:hover, .g-panel-resize:focus-visible { outline: none; background: var(--stroke); }
+[data-panel-resizing], [data-panel-resizing] * { cursor: col-resize !important; user-select: none; }
+[data-panel-resizing] iframe { pointer-events: none; }

@@ -1,5 +1,5 @@
 import { createSignal, For, Show } from 'solid-js'
-import { Button, ConfirmButton, Field, IconButton } from '@gouda/ui/kit.tsx'
+import { Button, ConfirmButton, Field, IconButton, PanelResize } from '@gouda/ui/kit.tsx'
 import type { DatabaseCell, DatabaseColumn, DatabaseTable } from '../contract.ts'
 
 type Draft = Record<string, { value: string; isNull: boolean }>
@@ -42,52 +42,55 @@ export function RowDetail(props: {
   const hint = (name: string) => [metaOf(name)?.dataType, metaOf(name)?.primaryKey ? 'Primary key' : ''].filter(Boolean).join(' · ')
 
   return (
-    <aside class="database-row" aria-label={heading()}>
-      <div class="database-row-header">
-        <span class="database-heading">{heading()}</span>
-        <span class="spacer" />
-        <IconButton icon="x" title="Close row" size={13} onClick={() => props.onClose()} />
-      </div>
-      <div class="database-row-fields">
-        <For each={props.columns}>
-          {(name) => (
-            <div class="database-row-field">
-              <Field label={name} hint={hint(name)}>
-                <textarea
-                  class="g-input database-row-value"
-                  rows={1}
-                  spellcheck={false}
-                  disabled={!editable() || draft()[name]!.isNull}
-                  value={draft()[name]!.isNull ? '' : draft()[name]!.value}
-                  placeholder={draft()[name]!.isNull ? 'NULL' : ''}
-                  onInput={(e) => set(name, { value: e.currentTarget.value })}
-                />
-              </Field>
-              <Show when={editable() && (props.insert || (metaOf(name)?.nullable ?? true))}>
-                <label class="g-check">
-                  <input type="checkbox" checked={draft()[name]!.isNull} onChange={(e) => set(name, { isNull: e.currentTarget.checked })} />
-                  Set to NULL
-                </label>
-              </Show>
-            </div>
-          )}
-        </For>
-      </div>
-      <div class="database-row-actions">
-        <Show
-          when={editable()}
-          fallback={
-            <p class="database-row-note">
-              {props.table ? "This table has no primary key, so its rows can't be edited here." : 'To edit a row, open its table from the list.'}
-            </p>
-          }
-        >
-          <Button variant="filled" disabled={props.busy} onClick={save}>Save</Button>
-          <Show when={!props.insert}>
-            <ConfirmButton variant="quiet" disabled={props.busy} confirmLabel="Delete row?" onConfirm={() => props.onDelete?.()}>Delete</ConfirmButton>
+    <>
+      <PanelResize id="database-row" label="Resize the row" panel="after" min={240} />
+      <aside class="database-row" aria-label={heading()}>
+        <div class="database-row-header">
+          <span class="database-heading">{heading()}</span>
+          <span class="spacer" />
+          <IconButton icon="x" title="Close row" size={13} onClick={() => props.onClose()} />
+        </div>
+        <div class="database-row-fields">
+          <For each={props.columns}>
+            {(name) => (
+              <div class="database-row-field">
+                <Field label={name} hint={hint(name)}>
+                  <textarea
+                    class="g-input database-row-value"
+                    rows={1}
+                    spellcheck={false}
+                    disabled={!editable() || draft()[name]!.isNull}
+                    value={draft()[name]!.isNull ? '' : draft()[name]!.value}
+                    placeholder={draft()[name]!.isNull ? 'NULL' : ''}
+                    onInput={(e) => set(name, { value: e.currentTarget.value })}
+                  />
+                </Field>
+                <Show when={editable() && (props.insert || (metaOf(name)?.nullable ?? true))}>
+                  <label class="g-check">
+                    <input type="checkbox" checked={draft()[name]!.isNull} onChange={(e) => set(name, { isNull: e.currentTarget.checked })} />
+                    Set to NULL
+                  </label>
+                </Show>
+              </div>
+            )}
+          </For>
+        </div>
+        <div class="database-row-actions">
+          <Show
+            when={editable()}
+            fallback={
+              <p class="database-row-note">
+                {props.table ? "This table has no primary key, so its rows can't be edited here." : 'To edit a row, open its table from the list.'}
+              </p>
+            }
+          >
+            <Button variant="filled" disabled={props.busy} onClick={save}>Save</Button>
+            <Show when={!props.insert}>
+              <ConfirmButton variant="quiet" disabled={props.busy} confirmLabel="Delete row?" onConfirm={() => props.onDelete?.()}>Delete</ConfirmButton>
+            </Show>
           </Show>
-        </Show>
-      </div>
-    </aside>
+        </div>
+      </aside>
+    </>
   )
 }

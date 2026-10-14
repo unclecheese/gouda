@@ -1,6 +1,6 @@
 import { createSignal, For, Match, onCleanup, onMount, Show, Switch } from 'solid-js'
 import { Portal } from 'solid-js/web'
-import { Alert, Button, EmptyState, Label, Menu, MenuItem, MenuSeparator, type IconName } from '@gouda/ui/kit.tsx'
+import { Alert, Button, EmptyState, Label, Menu, MenuItem, MenuSeparator, PanelResize, type IconName } from '@gouda/ui/kit.tsx'
 import { refId, type LoadedWorkflow, type StepKindDescription, type WorkflowCatalog, type WorkflowDef } from '../../contract.ts'
 import { BUILTIN_STEP_DESCRIPTIONS } from '../../step-fields.ts'
 import { addStep } from './edits.ts'
@@ -154,6 +154,9 @@ export function WorkflowPanes(props: {
                   onSelect={(id) => editor.select(id ? { kind: 'step', id } : { kind: 'settings' })}
                   onAdd={openMenu}
                 />
+              </Show>
+              <Show when={props.view === 'graph'} fallback={<PanelResize id="workflow-outline" label="Resize the outline" min={160} />}>
+                <PanelResize id="workflow-inspector" label="Resize the inspector" panel="after" min={260} />
               </Show>
               <div class="workflow-inspector" aria-label="Inspector" role="region">
                 <Switch>
