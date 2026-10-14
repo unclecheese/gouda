@@ -80,7 +80,7 @@
 
 /* Sidebar */
 .sidebar {
-  width: 290px; flex: none; background: var(--surface-container); border-right: 1px solid var(--stroke-soft);
+  width: var(--panel-sidebar, 290px); flex: none; background: var(--surface-container); border-right: 1px solid var(--stroke-soft);
   display: flex; flex-direction: column; min-height: 0;
 }
 .sidebar-header {

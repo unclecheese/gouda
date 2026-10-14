@@ -1,5 +1,5 @@
 import { createEffect, For, Show } from 'solid-js'
-import { ConfirmButton, EmptyState, IconButton, Label, SegmentedControl } from '@gouda/ui/kit.tsx'
+import { ConfirmButton, EmptyState, IconButton, Label, PanelResize, SegmentedControl } from '@gouda/ui/kit.tsx'
 import { Markdown } from '@gouda/plugin-agents/client/markdown.tsx'
 import { NOTE_SCOPE_LABEL, SCRATCHPAD_SLUG, type NoteAuthor, type NoteScope, type NoteSummary } from '../contract/notes.ts'
 import type { NotesApi } from './api.ts'
@@ -45,6 +45,7 @@ export function NotesView(props: { api: NotesApi; worktreeId: string; projectId:
           <For each={SCOPES}>{(scope) => <Group model={model} scope={scope} rows={rowsOf(scope)} />}</For>
         </div>
       </div>
+      <PanelResize id="notes-list" label="Resize the note list" min={200} />
       <div class="notes-detail">
         <Show when={model.error()}>{(message) => <div class="notes-error" role="alert">{message()}</div>}</Show>
         <Show when={model.selected()} fallback={<EmptyState icon="notes" title="No note open" body="Pick one from the list, or press + to start one." />}>

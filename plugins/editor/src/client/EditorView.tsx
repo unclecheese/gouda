@@ -3,7 +3,7 @@ import { EditorView as CodeMirrorView } from '@codemirror/view'
 import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from 'solid-js'
 import { conflictResolver, conflictsOf, type ConflictBlock } from '@gouda/ui/code-editor/conflicts.ts'
 import type { CodeDocument } from '@gouda/ui/code-editor/document.ts'
-import { Alert, Button, Dialog, EmptyState, IconButton, Tabs } from '@gouda/ui/kit.tsx'
+import { Alert, Button, Dialog, EmptyState, IconButton, PanelResize, Tabs } from '@gouda/ui/kit.tsx'
 import { ApiError, messageOf } from '@gouda/ui/errors.ts'
 import type { EditorCreated, EditorEntryKind, EditorFile, EditorListing, EditorRename, EditorSaved } from '../contract/editor.ts'
 import { imageType } from '../contract/image.ts'
@@ -415,6 +415,9 @@ export function EditorView(props: {
             <SearchPanel ref={(handle) => (search = handle)} api={props.api} worktreeId={props.worktreeId} active={!collapsed() && sidebar() === 'search'} onOpen={openAt} />
           </div>
         </div>
+        <Show when={!collapsed()}>
+          <PanelResize id="editor-sidebar" label="Resize the sidebar" min={180} />
+        </Show>
         <div class="editor-main">
           <Show when={tabs().files.length}>
             <EditorTabs

@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from 'solid-js'
 import type { Worktree } from '@gouda/protocol/domain.ts'
-import { Alert, Button, EmptyState, IconButton, SegmentedControl, Spinner, TextInput } from '@gouda/ui/kit.tsx'
+import { Alert, Button, EmptyState, IconButton, PanelResize, SegmentedControl, Spinner, TextInput } from '@gouda/ui/kit.tsx'
 import { sameItem, type ProjectSource, type SourceConnection, type SourceFailure, type SourceItem, type SourceItemKey } from '../contract.ts'
 import type { SourcesApi } from './api.ts'
 import { ItemDetail } from './ItemDetail.tsx'
@@ -99,6 +99,7 @@ export function IssuesSection(props: IssuesSectionProps) {
                   </Show>
                 }
               />
+              <PanelResize id="issues-list" label="Resize the issue list" min={260} />
               <div class="src-detail">
                 <Show
                   when={props.selected?.provider === shown.provider ? props.selected : null}

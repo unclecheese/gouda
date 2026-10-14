@@ -13,7 +13,7 @@
   margin: auto;
 }
 .gh-list {
-  width: 340px;
+  width: var(--panel-github-list, 340px);
   flex-shrink: 0;
   display: flex;
   flex-direction: column;

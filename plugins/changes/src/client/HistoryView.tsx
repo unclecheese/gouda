@@ -1,7 +1,7 @@
 import { createEffect, createSignal, For, on, onCleanup, Show } from 'solid-js'
 import type { GitStatus } from '@gouda/protocol/domain.ts'
 import { relativeAge } from '@gouda/ui/age.ts'
-import { Badge, Button, EmptyState, Spinner } from '@gouda/ui/kit.tsx'
+import { Badge, Button, EmptyState, PanelResize, Spinner } from '@gouda/ui/kit.tsx'
 import type { CommitLog, LogCommit } from '../contract/changes.ts'
 import type { ChangesApi } from './api.ts'
 import { CommitDetail } from './CommitDetail.tsx'
@@ -93,14 +93,17 @@ export function HistoryView(props: {
       </Show>
       <Show when={selected()}>
         {(sha) => (
-          <CommitDetail
-            api={props.api}
-            route={`/v1/worktrees/${props.worktreeId}/changes/commits/${sha()}`}
-            githubRepo={props.githubRepo}
-            onOpenUrl={props.onOpenUrl}
-            onOpenInEditor={props.onOpenInEditor}
-            onError={props.onError}
-          />
+          <>
+            <PanelResize id="history-list" label="Resize the commit list" min={240} />
+            <CommitDetail
+              api={props.api}
+              route={`/v1/worktrees/${props.worktreeId}/changes/commits/${sha()}`}
+              githubRepo={props.githubRepo}
+              onOpenUrl={props.onOpenUrl}
+              onOpenInEditor={props.onOpenInEditor}
+              onError={props.onError}
+            />
+          </>
         )}
       </Show>
     </div>

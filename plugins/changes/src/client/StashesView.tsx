@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from 'solid-js'
 import type { GitStatus } from '@gouda/protocol/domain.ts'
 import { relativeAge } from '@gouda/ui/age.ts'
-import { Alert, Button, ConfirmButton, EmptyState, Spinner } from '@gouda/ui/kit.tsx'
+import { Alert, Button, ConfirmButton, EmptyState, PanelResize, Spinner } from '@gouda/ui/kit.tsx'
 import type { Stash, StashApplied } from '../contract/changes.ts'
 import type { ChangesApi } from './api.ts'
 import { BusyConfirm, createBusyHold } from './busy.tsx'
@@ -120,21 +120,24 @@ export function StashesView(props: {
         </Show>
         <Show when={selected()}>
           {(sha) => (
-            <CommitDetail
-              api={props.api}
-              route={`${base()}/${sha()}`}
-              onOpenInEditor={props.onOpenInEditor}
-              onError={props.onError}
-              actions={
-                <>
-                  <Button variant="quiet" disabled={busy()} onClick={() => act(sha(), 'apply')}>Apply</Button>
-                  <Button variant="quiet" disabled={busy()} onClick={() => act(sha(), 'pop')}>Pop</Button>
-                  <ConfirmButton variant="quiet" icon="trash" confirmLabel="Drop stash?" disabled={busy()} onConfirm={() => act(sha(), 'drop')}>
-                    Drop
-                  </ConfirmButton>
-                </>
-              }
-            />
+            <>
+              <PanelResize id="history-list" label="Resize the stash list" min={240} />
+              <CommitDetail
+                api={props.api}
+                route={`${base()}/${sha()}`}
+                onOpenInEditor={props.onOpenInEditor}
+                onError={props.onError}
+                actions={
+                  <>
+                    <Button variant="quiet" disabled={busy()} onClick={() => act(sha(), 'apply')}>Apply</Button>
+                    <Button variant="quiet" disabled={busy()} onClick={() => act(sha(), 'pop')}>Pop</Button>
+                    <ConfirmButton variant="quiet" icon="trash" confirmLabel="Drop stash?" disabled={busy()} onConfirm={() => act(sha(), 'drop')}>
+                      Drop
+                    </ConfirmButton>
+                  </>
+                }
+              />
+            </>
           )}
         </Show>
       </div>

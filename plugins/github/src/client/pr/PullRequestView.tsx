@@ -1,5 +1,5 @@
 import { createSignal, Show, type JSX } from 'solid-js'
-import { Button, EmptyState, IconButton, Spinner } from '@gouda/ui/kit.tsx'
+import { Button, EmptyState, IconButton, PanelResize, Spinner } from '@gouda/ui/kit.tsx'
 import type { OpenInEditor } from '@gouda/plugin-changes/client/OpenInEditor.tsx'
 import type { GitHubApi } from '../api.ts'
 import { Overview } from './Overview.tsx'
@@ -88,6 +88,9 @@ export function PullRequestView(props: PullRequestViewProps) {
             </div>
           </Show>
         </aside>
+        <Show when={!collapsed()}>
+          <PanelResize id="pr-nav" label="Resize the pull request details" min={280} />
+        </Show>
         <div class="pr-main">
           <PrDiff pull={pull} extras={extras} onOpenInEditor={props.onOpenInEditor} />
         </div>

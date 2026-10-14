@@ -1,5 +1,5 @@
 import { createEffect, createSignal, For, on, onCleanup, Show, type JSX } from 'solid-js'
-import { EmptyState, Label, Spinner } from '@gouda/ui/kit.tsx'
+import { EmptyState, Label, PanelResize, Spinner } from '@gouda/ui/kit.tsx'
 import type { BranchChanges } from '../contract/changes.ts'
 import type { ChangesApi } from './api.ts'
 import { CommitDiff } from './CommitDetail.tsx'
@@ -97,14 +97,17 @@ export function BranchChangesView(props: {
       </div>
       <Show when={file()}>
         {(current) => (
-          <div class="changes-diff">
-            <CommitDiff
-              file={current()}
-              diff={diff()}
-              gone={!current().onDisk}
-              onOpen={props.onOpenInEditor && ((line) => props.onOpenInEditor?.(current().path, line))}
-            />
-          </div>
+          <>
+            <PanelResize id="changes-list" label="Resize the file list" min={220} />
+            <div class="changes-diff">
+              <CommitDiff
+                file={current()}
+                diff={diff()}
+                gone={!current().onDisk}
+                onOpen={props.onOpenInEditor && ((line) => props.onOpenInEditor?.(current().path, line))}
+              />
+            </div>
+          </>
         )}
       </Show>
     </>

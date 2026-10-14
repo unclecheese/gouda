@@ -1,6 +1,6 @@
 .editor { flex: 1; min-height: 0; display: flex; }
 .editor-sidebar {
-  width: 260px; flex-shrink: 0; display: flex; flex-direction: column; min-height: 0;
+  width: var(--panel-editor-sidebar, 260px); flex-shrink: 0; display: flex; flex-direction: column; min-height: 0;
   border-right: 1px solid var(--stroke-soft);
 }
 .editor-sidebar[data-collapsed] { width: 40px; }
