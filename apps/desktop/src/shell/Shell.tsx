@@ -23,7 +23,7 @@ import { Issues } from './Issues.tsx'
 import { Notes } from './Notes.tsx'
 import { Preview } from './Preview.tsx'
 import { PullRequest } from './PullRequest.tsx'
-import { Terminal } from './Terminal.tsx'
+import { TerminalPanel } from './Terminal.tsx'
 import { Workflows, WorkflowsCommands, WorkflowsTool } from './Workflows.tsx'
 import { CreatePullDialog } from '@gouda/plugin-github/client/CreatePullDialog.tsx'
 import { GitHubSettings } from '@gouda/plugin-github/client/GitHubSettings.tsx'
@@ -80,7 +80,7 @@ export function Shell() {
           issues={() => <Issues />}
           notes={() => <Notes />}
           pullRequest={() => <PullRequest />}
-          terminal={() => <Terminal />}
+          terminal={() => <TerminalPanel />}
           archive={() => <ArchiveView />}
           docker={() => <Docker />}
           dockerTool={() => <DockerTool />}

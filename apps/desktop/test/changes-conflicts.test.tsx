@@ -5,6 +5,7 @@ import type { GitStatus } from '@gouda/protocol/domain.ts'
 import type { ChangedFile, CommitDetail, ConflictFile, Conflicts, Stash } from '@gouda/plugin-changes/contract/changes.ts'
 import { ChangesView } from '@gouda/plugin-changes/client/ChangesView.tsx'
 import { ApiError } from '@gouda/ui/errors.ts'
+import { showUnstaged, unchangedBranch } from './changes-support.ts'
 import { fakeApi } from './fake-api.ts'
 
 afterEach(cleanup)
@@ -25,7 +26,7 @@ const stashConflicts: Conflicts = {
 }
 
 function setup(git: GitStatus, files: ChangedFile[] = [], routes: Record<string, unknown> = {}) {
-  const fake = fakeApi({ [base]: { files }, [`${base}/conflicts`]: stashConflicts, [`${base}/stashes`]: [stash], [`${base}/stashes/${sha}`]: detail, ...routes })
+  const fake = fakeApi({ ...unchangedBranch(base), [base]: { files }, [`${base}/conflicts`]: stashConflicts, [`${base}/stashes`]: [stash], [`${base}/stashes/${sha}`]: detail, ...routes })
   const [status, setStatus] = createSignal(git)
   const edits: string[] = []
   const lines: Array<number | undefined> = []
@@ -43,6 +44,7 @@ function setup(git: GitStatus, files: ChangedFile[] = [], routes: Record<string,
       }}
     />
   ))
+  showUnstaged()
   return { ...fake, setStatus, edits, lines }
 }
 

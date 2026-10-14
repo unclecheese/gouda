@@ -1,27 +1,52 @@
-import { createEffect, createSignal, For, on, onCleanup, Show } from 'solid-js'
+import { createEffect, createSignal, For, on, onCleanup, Show, type JSX } from 'solid-js'
 import { Button, EmptyState, Icon } from '@gouda/ui/kit.tsx'
 import type { Terminal } from '../contract.ts'
 import type { TerminalApi } from './api.ts'
 import { XtermPane } from './XtermPane.tsx'
 import './terminal.css'
 
-export function TerminalView(props: { api: TerminalApi; worktreeId: string; onError(error: unknown): void; initialId?: string | null }) {
+export function TerminalView(props: {
+  api: TerminalApi
+  worktreeId: string
+  onError(error: unknown): void
+  /** The terminal to show, such as one just opened elsewhere. */
+  showId?: string | null
+  /** Opens a terminal when the worktree has none. */
+  autoStart?: boolean
+  /** Hears that the last terminal was closed. */
+  onEmpty?(): void
+  /** Controls at the end of the tab strip. */
+  actions?: JSX.Element
+}) {
   const [terminals, setTerminals] = createSignal<Terminal[] | null>(null)
   const [activeId, setActiveId] = createSignal<string | null>(null)
   const active = () => terminals()?.find((t) => t.id === activeId()) ?? terminals()?.[0] ?? null
+  // Only a worktree's first read starts a terminal, so one closed while others load isn't put back.
+  let firstRead = true
 
   const load = async () => {
+    const worktreeId = props.worktreeId
     try {
-      setTerminals(await props.api.get<Terminal[]>(`/v1/terminals?worktreeId=${props.worktreeId}`))
+      const list = await props.api.get<Terminal[]>(`/v1/terminals?worktreeId=${worktreeId}`)
+      if (worktreeId !== props.worktreeId) return
+      setTerminals(list)
+      if (firstRead && !list.length && props.autoStart) void create()
+      firstRead = false
     } catch (error) {
       props.onError(error)
     }
   }
   createEffect(on(() => props.worktreeId, () => {
     setTerminals(null)
-    setActiveId(props.initialId ?? null)
+    setActiveId(props.showId ?? null)
+    firstRead = true
     void load()
   }))
+  createEffect(on(() => props.showId, (id) => {
+    if (!id) return
+    setActiveId(id)
+    void load()
+  }, { defer: true }))
   onCleanup(props.api.on('terminals:changed', (payload: { worktreeId: string }) => {
     if (payload.worktreeId === props.worktreeId) void load()
   }))
@@ -40,6 +65,7 @@ export function TerminalView(props: { api: TerminalApi; worktreeId: string; onEr
     const index = list.findIndex((t) => t.id === id)
     if (activeId() === id || (!activeId() && index === 0)) setActiveId(list[index + 1]?.id ?? list[index - 1]?.id ?? null)
     setTerminals(list.filter((t) => t.id !== id))
+    if (list.length === 1) props.onEmpty?.()
     try {
       await props.api.del(`/v1/terminals/${id}`)
     } catch (error) {
@@ -72,6 +98,7 @@ export function TerminalView(props: { api: TerminalApi; worktreeId: string; onEr
           <button type="button" class="tab-add" title="New terminal" onClick={() => void create()}>
             <Icon name="plus" size={14} stroke={2.2} />
           </button>
+          <Show when={props.actions}><div class="tabstrip-actions">{props.actions}</div></Show>
         </div>
       </Show>
       <Show

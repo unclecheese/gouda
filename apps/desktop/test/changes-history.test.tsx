@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import type { GitStatus } from '@gouda/protocol/domain.ts'
 import type { CommitDetail, CommitLog, LogCommit } from '@gouda/plugin-changes/contract/changes.ts'
 import { ChangesView } from '@gouda/plugin-changes/client/ChangesView.tsx'
+import { showUnstaged, unchangedBranch } from './changes-support.ts'
 import { fakeApi } from './fake-api.ts'
 
 afterEach(() => {
@@ -29,8 +30,9 @@ const commit = (n: number, fields: Partial<LogCommit> = {}): LogCommit => ({
 const page = (commits: LogCommit[], more = false, at = head, pushRemote: string | null = 'fork'): CommitLog => ({ head: at, base: 'main', pushRemote, commits, more })
 
 function setup(routes: Record<string, unknown>) {
-  const fake = fakeApi({ [base]: { files: [] }, ...routes })
+  const fake = fakeApi({ ...unchangedBranch(base), [base]: { files: [] }, ...routes })
   render(() => <ChangesView api={fake.api} worktreeId="w1" projectId="p1" git={clean} defaultBranch="main" onError={(e) => { throw e }} />)
+  showUnstaged()
   return fake
 }
 
@@ -169,7 +171,7 @@ const commitRoutes = {
 }
 
 function setupDetail(props: { githubRepo?: string | null } = {}) {
-  const fake = fakeApi({ [base]: { files: [] }, ...commitRoutes })
+  const fake = fakeApi({ ...unchangedBranch(base), [base]: { files: [] }, ...commitRoutes })
   const opened: string[] = []
   const edits: Array<[string, number | undefined, string | undefined]> = []
   render(() => (
@@ -185,6 +187,7 @@ function setupDetail(props: { githubRepo?: string | null } = {}) {
       onOpenInEditor={(path, line, from) => edits.push([path, line, from])}
     />
   ))
+  showUnstaged()
   return { fake, opened, edits }
 }
 

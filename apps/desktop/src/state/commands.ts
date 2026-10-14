@@ -6,7 +6,7 @@ import { githubCommands } from '@gouda/plugin-github/client/commands.ts'
 import { notesCommands } from '@gouda/plugin-notes/client/commands.ts'
 import type { Command } from '@gouda/ui/palette/commands.ts'
 import { SECTIONS } from '../shell/SectionsRail.tsx'
-import { shownTool, TOOLS } from '../shell/ToolsRail.tsx'
+import { openTool, shownTool, TOOLS } from '../shell/ToolsRail.tsx'
 import type { App, ShellContext } from './app.tsx'
 import { createInEditor, deleteInEditor, findInFiles, openInEditor, renameInEditor } from './editor.ts'
 import { canStartSession, endSession, forkSession, startSession } from './sessions.ts'
@@ -57,7 +57,7 @@ export function coreCommands(): Command<ShellContext>[] {
       title: `Open ${tool.label}`,
       keywords: ['tool'],
       when: (ctx) => ctx.worktree != null && !tool.hidden?.(ctx.app) && tool.unavailable?.(ctx.app, ctx.worktree.id) == null,
-      run: (ctx) => ctx.app.setUi({ tool: tool.id, section: null }),
+      run: (ctx) => openTool(ctx.app, tool.id),
     })),
     ...SECTIONS.map((section): Command<ShellContext> => ({
       kind: 'action',

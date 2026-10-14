@@ -3,7 +3,6 @@ import { EmptyState } from '@gouda/ui/kit.tsx'
 import type { SourceItemKey } from '@gouda/plugin-sources/contract.ts'
 import { IssuesSection } from '@gouda/plugin-sources/client/IssuesSection.tsx'
 import { LinkedIssues } from '@gouda/plugin-sources/client/LinkedIssues.tsx'
-import { MyIssues } from '@gouda/plugin-sources/client/MyIssues.tsx'
 import { linearView } from '@gouda/plugin-linear/client/view.tsx'
 import { rollbarView } from '@gouda/plugin-rollbar/client/view.tsx'
 import { useApp, type App } from '../state/app.tsx'
@@ -78,24 +77,5 @@ export function PullLinkedIssues(props: { projectId: string; worktreeId: string 
       onOpen={opener(app)}
       onConnect={settingsLinks(app, props.projectId).onReconnect}
     />
-  )
-}
-
-/** The sidebar's Issues segment. Picking an issue opens it in the Issues section. */
-export function MyIssuesSegment() {
-  const app = useApp()
-  return (
-    <Show when={app.project()} keyed>
-      {(project) => (
-        <MyIssues
-          api={app.api}
-          projectId={project.id}
-          view={linearView}
-          selected={app.ui.section === 'issues' ? app.ui.issueByProject[project.id] ?? null : null}
-          onSelect={(item) => openIssue(app, project.id, item)}
-          {...settingsLinks(app, project.id)}
-        />
-      )}
-    </Show>
   )
 }

@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-li
 import { afterEach, expect, test, vi } from 'vitest'
 import type { GitStatus, ProjectRemotes, WorktreeOrigin } from '@gouda/protocol/domain.ts'
 import { ChangesView } from '@gouda/plugin-changes/client/ChangesView.tsx'
+import { showUnstaged, unchangedBranch } from './changes-support.ts'
 import { fakeApi } from './fake-api.ts'
 import './memory-storage.ts'
 
@@ -22,6 +23,7 @@ const remotes: ProjectRemotes = {
 
 function setup(git: Partial<GitStatus> = {}, origin?: WorktreeOrigin) {
   const fake = fakeApi({
+    ...unchangedBranch(base),
     [base]: { files: [] },
     '/v1/projects/p1/remotes': remotes,
     [`POST ${base}/push`]: { status: clean },
@@ -41,6 +43,7 @@ function setup(git: Partial<GitStatus> = {}, origin?: WorktreeOrigin) {
       onPushed={onPushed}
     />
   ))
+  showUnstaged()
   return { ...fake, onPushed }
 }
 

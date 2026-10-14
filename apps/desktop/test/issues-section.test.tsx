@@ -3,7 +3,6 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { Session, Worktree } from '@gouda/protocol/domain.ts'
 import type { ProjectSource, SourceConnection, SourceItem, SourceItemList, SourceItemKey, SourceSeed } from '@gouda/plugin-sources/contract.ts'
 import { IssuesSection } from '@gouda/plugin-sources/client/IssuesSection.tsx'
-import { MyIssues } from '@gouda/plugin-sources/client/MyIssues.tsx'
 import { SourcesSettings } from '@gouda/plugin-sources/client/SourcesSettings.tsx'
 import { linearView } from '@gouda/plugin-linear/client/view.tsx'
 import type { LinearIssueSummary } from '@gouda/plugin-linear/contract.ts'
@@ -255,83 +254,12 @@ test('starting a worktree from an issue jumps to it, and once it is created star
   expect(fake.calls.filter((c) => c.path === '/v1/worktrees/w-new/sessions')).toHaveLength(1)
 })
 
-const mountMine = (routes: Record<string, unknown> = {}, selected: SourceItemKey | null = null) => {
-  const fake = fakeApi({ '/v1/sources/connections': [acme], '/v1/projects/p1/sources': MAPPED, [MINE]: list([]), ...routes })
-  const spies = { reconnect: vi.fn(), map: vi.fn(), select: vi.fn() }
-  render(() => (
-    <MyIssues api={fake.api} projectId="p1" view={linearView} selected={selected} onSelect={spies.select} onReconnect={spies.reconnect} onMapSources={spies.map} />
-  ))
-  return { fake, ...spies }
-}
-
-test('my issues list what Linear assigns me, marking the selected one, and picking one selects it', async () => {
-  const { fake, select } = mountMine({
-    [MINE]: list([issue('ENG-4', { title: 'Fix login', priority: 1, priorityLabel: 'Urgent' }), issue('ENG-9', { title: 'Tidy footer' })]),
-  }, { provider: 'linear', connectionId: 'c1', identifier: 'ENG-9' })
-  const assigned = await screen.findByRole('list', { name: 'Assigned to you' })
-  const rows = within(assigned).getAllByRole('listitem')
-  expect(rows.map((row) => row.textContent)).toEqual([expect.stringContaining('Fix login'), expect.stringContaining('Tidy footer')])
-  expect(within(rows[0]!).getByText('Urgent')).toBeTruthy()
-  expect(rows.map((row) => row.hasAttribute('data-selected'))).toEqual([false, true])
-
-  fireEvent.click(within(rows[0]!).getByText('Fix login'))
-  expect(select).toHaveBeenCalledWith({ provider: 'linear', connectionId: 'c1', identifier: 'ENG-4' })
-  expect(fake.calls.filter((c) => c.path.startsWith(ITEMS))).toEqual([])
-})
-
-test('with nothing assigned, my issues say so', async () => {
-  mountMine()
-  expect(await screen.findByText('Nothing open is assigned to you in Linear.')).toBeTruthy()
-})
-
-test('my issues offer Project settings when the project maps no Linear scope', async () => {
-  const { fake, map } = mountMine({ '/v1/projects/p1/sources': [] })
-  fireEvent.click(await screen.findByText('Project settings'))
-  expect(map).toHaveBeenCalled()
-  expect(fake.calls.filter((c) => c.path.startsWith(MINE))).toEqual([])
-})
-
-test('my issues show Reconnect for a turned-down key, Try again for other failures, and flag a workspace that failed', async () => {
-  const { reconnect } = mountMine({ [MINE]: new ApiError(401, 'needs_auth', 'Linear turned down this key.') })
-  expect(await screen.findByText('Linear turned down this key.')).toBeTruthy()
-  fireEvent.click(screen.getByText('Reconnect'))
-  expect(reconnect).toHaveBeenCalled()
-  cleanup()
-
-  const { fake } = mountMine({ '/v1/sources/connections': [acme, globex], [MINE]: new ApiError(502, 'linear_unavailable', "Linear didn't answer. Try again soon.") })
-  const retry = await screen.findByText('Try again')
-  fake.routes[MINE] = list([issue('ENG-1')], [{ connectionId: 'c2', error: 'linear_unavailable', message: "Linear didn't answer. Try again soon." }])
-  fireEvent.click(retry)
-  expect(await screen.findByText('Issue ENG-1')).toBeTruthy()
-  expect(screen.getByText("Couldn't load Linear · Globex.")).toBeTruthy()
-})
-
-test('mapping changed in Project settings reloads my issues', async () => {
-  const { fake } = mountMine({ [MINE]: list([issue('ENG-1')]) })
-  await screen.findByText('Issue ENG-1')
-  fake.routes[MINE] = list([issue('ENG-5')])
-  fake.emit('sources:projects', { projectId: 'p1', sources: [...MAPPED, { connectionId: 'c1', scopeId: 'p-web' }] })
-  expect(await screen.findByText('Issue ENG-5')).toBeTruthy()
-})
-
-test('the sidebar Issues segment lists my assigned issues and opens the Issues section on the picked one', async () => {
-  const fake = mountShell({
-    '/v1/sources/connections': [acme],
-    '/v1/projects/p1/sources': MAPPED,
-    [MINE]: list([issue('ENG-4', { title: 'Fix login' }), issue('ENG-9', { title: 'Tidy footer' })]),
-    [ITEMS]: list([issue('ENG-1', { title: 'Someone else' }), issue('ENG-9', { title: 'Tidy footer' })]),
-  })
-  expect((await screen.findAllByRole('tab')).map((tab) => tab.textContent)).toEqual(['My Work', 'Reviews', 'Issues'])
-  fireEvent.click(screen.getByRole('tab', { name: 'Issues' }))
-  const assigned = await screen.findByRole('list', { name: 'Assigned to you' })
-  await waitFor(() => expect(within(assigned).getAllByRole('listitem')).toHaveLength(2))
-
-  fireEvent.click(within(assigned).getByText('Tidy footer'))
-  const section = await screen.findByRole('list', { name: 'Linear issues' })
-  await waitFor(() => expect(within(section).getAllByRole('listitem')).toHaveLength(2))
-  expect(within(section).getAllByRole('listitem').map((row) => row.hasAttribute('data-selected'))).toEqual([false, true])
-  expect(within(assigned).getAllByRole('listitem').map((row) => row.hasAttribute('data-selected'))).toEqual([false, true])
-  expect(fake.calls.filter((c) => c.path === MINE)).toHaveLength(1)
+test('the sidebar offers My Work and Reviews, and a remembered Issues segment opens on My Work', async () => {
+  localStorage.setItem('gouda.ui', JSON.stringify({ mode: 'issues' }))
+  mountShell({ '/v1/sources/connections': [acme], '/v1/projects/p1/sources': MAPPED })
+  const tabs = await screen.findAllByRole('tab', { name: /^(My Work|Reviews|Issues)$/ })
+  expect(tabs.map((tab) => tab.textContent)).toEqual(['My Work', 'Reviews'])
+  expect(tabs[0]!.getAttribute('aria-selected')).toBe('true')
 })
 
 const mountSettings = (routes: Record<string, unknown> = {}) => {

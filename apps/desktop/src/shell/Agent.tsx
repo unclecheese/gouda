@@ -7,7 +7,7 @@ import { useApp } from '../state/app.tsx'
 import { attachSource } from '../state/attach.ts'
 import { openExternal, revealFile } from '../state/dialogs.ts'
 import { openInEditor } from '../state/editor.ts'
-import { closeSession, forkSession, newSession } from '../state/sessions.ts'
+import { canStartSession, closeSession, forkSession, newSession, startFirstSession } from '../state/sessions.ts'
 import { createWorktreeFiles } from '../state/worktree-files.ts'
 import { openWorkflowRun } from './Workflows.tsx'
 
@@ -47,6 +47,7 @@ export function Agent(props: { transcripts: ReturnType<typeof createTranscripts>
           activeId={app.session()?.id ?? null}
           onSelect={(id) => app.setUi('sessionByWorktree', worktree().id, id)}
           onNew={() => void newSession(app)}
+          onStart={canStartSession(worktree()) ? () => startFirstSession(app, worktree()) : undefined}
           onClose={(id) => void closeSession(app, id)}
           onFork={(id) => void forkSession(app, id).catch(app.fail)}
           onOpenOrigin={(session) => session.origin && openWorkflowRun(app, session.worktreeId, session.origin.runId)}

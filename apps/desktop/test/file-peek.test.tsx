@@ -271,7 +271,7 @@ test('the peek stays open across sessions in the worktree and closes when you sw
 
   const row = (name: string) => [...document.querySelectorAll<HTMLElement>('.wt-row')].find((r) => r.querySelector('.wt-name')?.textContent === name)!
   fireEvent.click(row('other'))
-  await waitFor(() => expect(screen.getByText('No sessions')).toBeTruthy())
+  await waitFor(() => expect(screen.getByText('Claude starts when you send.')).toBeTruthy())
   fireEvent.click(row('checkout'))
   await waitFor(() => expect(screen.getByRole('tab', { name: /Second/ })).toBeTruthy())
   expect(screen.queryByRole('complementary', { name: 'File peek' })).toBeNull()

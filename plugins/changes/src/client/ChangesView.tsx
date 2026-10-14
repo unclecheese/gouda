@@ -2,11 +2,12 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Sh
 import { diffLines, isChange } from '@gouda/core/diff-lines.ts'
 import type { GitStatus } from '@gouda/protocol/domain.ts'
 import { ApiError } from '@gouda/ui/errors.ts'
-import { Button, ConfirmButton, EmptyState, IconButton, Label, Spinner, Tabs } from '@gouda/ui/kit.tsx'
+import { Button, ConfirmButton, EmptyState, IconButton, Label, SegmentedControl, Spinner, Tabs } from '@gouda/ui/kit.tsx'
 import type { ConflictSides } from '@gouda/core/conflicts.ts'
 import type { ChangedFile, Conflicts, FileDiff, FileStatus, LinesRequest } from '../contract/changes.ts'
 import type { ChangesApi } from './api.ts'
 import { BranchBar, type BranchSwitching } from './BranchBar.tsx'
+import { BranchChangesView } from './BranchChangesView.tsx'
 import { BusyConfirm, createBusyHold, type BusyHold } from './busy.tsx'
 import { CommitBox, type CommitRequest } from './CommitBox.tsx'
 import { ConflictCard } from './ConflictCard.tsx'
@@ -24,6 +25,14 @@ type Selection = { path: string; side: Side }
 type LinesAction = LinesRequest['action']
 
 type Tab = 'changes' | 'history' | 'stashes'
+/** All the branch changes against the default branch, or only what's uncommitted. */
+type Scope = 'all' | 'unstaged'
+const SCOPES: Array<{ value: Scope; label: string }> = [
+  { value: 'all', label: 'All' },
+  { value: 'unstaged', label: 'Unstaged' },
+]
+// Kept while the app runs, so coming back to Changes from the Editor finds it as it was left.
+const [scope, setScope] = createSignal<Scope>('all')
 const TABS: Array<{ id: Tab; label: string }> = [
   { id: 'changes', label: 'Changes' },
   { id: 'history', label: 'History' },
@@ -209,6 +218,15 @@ export function ChangesView(props: BranchSwitching & {
     }
   }
 
+  const scopeSwitch = () => (
+    <div class="changes-scope">
+      <SegmentedControl options={SCOPES} value={scope()} onChange={setScope} />
+    </div>
+  )
+  const commitBox = () => (
+    <CommitBox api={props.api} worktreeId={props.worktreeId} staged={grouped().staged.length} changed={files()?.length ?? 0} disabled={busy()} onCommit={commit} />
+  )
+
   return (
     <div class="changes">
       <Show when={props.git?.operation || props.git?.conflicted}>
@@ -272,11 +290,24 @@ export function ChangesView(props: BranchSwitching & {
           onError={props.onError}
         />
       </Show>
-      <div class="changes-body" hidden={tab() !== 'changes'}>
-        <Show when={files()} fallback={<div class="changes-loading"><Spinner /></div>}>
+      <div class="changes-body" hidden={tab() !== 'changes' || scope() !== 'all'}>
+        <Show when={scope() === 'all'}>
+          <BranchChangesView
+            api={props.api}
+            worktreeId={props.worktreeId}
+            head={scopeSwitch()}
+            foot={<Show when={files()?.length}>{commitBox()}</Show>}
+            onOpenInEditor={props.onOpenInEditor}
+            onError={props.onError}
+          />
+        </Show>
+      </div>
+      <div class="changes-body" hidden={tab() !== 'changes' || scope() !== 'unstaged'}>
+        <Show when={files()} fallback={<div class="changes-list">{scopeSwitch()}<div class="changes-loading"><Spinner /></div></div>}>
           {(list) => (
             <>
               <div class="changes-list" classList={{ 'changes-clean': !list().length }}>
+                {scopeSwitch()}
                 <Show when={list().length} fallback={<EmptyState icon="check" title="No changes" body="This worktree matches its last commit." />}>
                   <div class="changes-files">
                     <For each={['staged', 'unstaged'] as const}>
@@ -321,14 +352,7 @@ export function ChangesView(props: BranchSwitching & {
                     </Show>
                   </div>
                 </Show>
-                <CommitBox
-                  api={props.api}
-                  worktreeId={props.worktreeId}
-                  staged={grouped().staged.length}
-                  changed={list().length}
-                  disabled={busy()}
-                  onCommit={commit}
-                />
+                <Show when={scope() === 'unstaged'}>{commitBox()}</Show>
               </div>
               <Show when={list().length}>
                 <div class="changes-diff">

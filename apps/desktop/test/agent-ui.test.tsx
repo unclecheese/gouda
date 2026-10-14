@@ -594,3 +594,40 @@ test('queued prompts are read again when the events socket comes back, so ones a
   await waitFor(() => expect(transcripts.queued('s1')).toEqual([]))
   transcripts.dispose()
 })
+
+function firstMessage(onStart: () => Promise<string>) {
+  const { api } = fakeApi()
+  const onError = vi.fn()
+  const drafts = createDrafts()
+  const transcripts = createTranscripts(api)
+  render(() => (
+    <AgentView
+      api={api} transcripts={transcripts} drafts={drafts} worktreeId="w" worktreeName="main" worktreePath="/w"
+      sessions={[]} activeId={null} onSelect={() => {}} onNew={() => {}} onStart={onStart} onClose={() => {}}
+      onError={onError} peek={noPeek} onOpenUrl={() => {}}
+    />
+  ))
+  return { api, onError, drafts, input: screen.getByLabelText('Prompt') as HTMLTextAreaElement }
+}
+
+test('with no session open, the prompt box is ready and focused, and the first message starts a session and goes to it', async () => {
+  const onStart = vi.fn(async () => 's9')
+  const { api, input } = firstMessage(onStart)
+  expect(screen.queryByText('new')).toBeNull()
+  await waitFor(() => expect(document.activeElement).toBe(input))
+  expect(onStart).not.toHaveBeenCalled()
+
+  fireEvent.input(input, { target: { value: 'fix the header' } })
+  fireEvent.keyDown(input, { key: 'Enter' })
+  await waitFor(() => expect(api.post).toHaveBeenCalledWith('/v1/sessions/s9/prompt', { text: 'fix the header' }))
+  expect(onStart).toHaveBeenCalledOnce()
+  await waitFor(() => expect(input.value).toBe(''))
+})
+
+test('a first message whose session won’t start keeps its text and says why', async () => {
+  const { onError, input } = firstMessage(async () => { throw new Error('Claude is not installed') })
+  fireEvent.input(input, { target: { value: 'fix the header' } })
+  fireEvent.keyDown(input, { key: 'Enter' })
+  await waitFor(() => expect(onError).toHaveBeenCalledWith(new Error('Claude is not installed')))
+  expect(input.value).toBe('fix the header')
+})

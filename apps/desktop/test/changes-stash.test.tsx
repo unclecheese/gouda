@@ -5,6 +5,7 @@ import type { ChangedFile, CommitDetail, Stash } from '@gouda/plugin-changes/con
 import { ChangesView } from '@gouda/plugin-changes/client/ChangesView.tsx'
 import type { StashEvent } from '@gouda/plugin-changes/client/StashesView.tsx'
 import { ApiError } from '@gouda/ui/errors.ts'
+import { showUnstaged, unchangedBranch } from './changes-support.ts'
 import { fakeApi } from './fake-api.ts'
 
 afterEach(cleanup)
@@ -18,7 +19,7 @@ const sha = (n: number) => String(n).repeat(40)
 const stash = (n: number, fields: Partial<Stash> = {}): Stash => ({ sha: sha(n), index: n - 1, branch: 'feature', message: `Stash ${n}`, at: Date.now() - 3 * 3_600_000, ...fields })
 
 function setup(routes: Record<string, unknown> = {}, git: GitStatus = clean, files: ChangedFile[] = []) {
-  const fake = fakeApi({ [base]: { files }, [`${base}/stashes`]: [], ...routes })
+  const fake = fakeApi({ ...unchangedBranch(base), [base]: { files }, [`${base}/stashes`]: [], ...routes })
   const told: StashEvent[] = []
   const edits: Array<[string, number | undefined, string | undefined]> = []
   const errors: unknown[] = []
@@ -34,6 +35,7 @@ function setup(routes: Record<string, unknown> = {}, git: GitStatus = clean, fil
       onOpenInEditor={(path, line, from) => edits.push([path, line, from])}
     />
   ))
+  showUnstaged()
   return { ...fake, told, edits, errors }
 }
 

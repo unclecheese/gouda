@@ -298,6 +298,40 @@ export class GitChanges {
     return (await this.#git(root, [...KEEP_BLANK_CONTEXT, ...SHOW, ...FIXED_FLAGS, commit, '--', ...literal(paths)])).stdout
   }
 
+  /** The files the worktree changes against where its branch left `baseRef`, or null when they share no commit. */
+  async branchChanges(root: string, baseRef: string): Promise<{ mergeBase: string; files: CommitFileChange[] } | null> {
+    const mergeBase = await this.#mergeBase(root, baseRef)
+    if (!mergeBase) return null
+    const [names, counts, untracked] = await Promise.all([
+      this.#git(root, ['diff', '-M', '--no-color', '-z', '--name-status', mergeBase]),
+      this.#git(root, ['diff', '-M', '--no-color', '-z', '--numstat', mergeBase]),
+      this.#git(root, ['ls-files', '--others', '--exclude-standard', '-z']),
+    ])
+    const files = commitFiles(names.stdout, counts.stdout)
+    for (const path of untracked.stdout.split('\0').filter(Boolean)) {
+      files.push({ path, status: 'untracked', additions: await countLines(join(root, path)), deletions: 0, onDisk: true })
+    }
+    await Promise.all(files.map(async (file) => (file.onDisk = await lstat(join(root, file.path)).then(() => true, () => false))))
+    return { mergeBase, files: files.sort((a, b) => a.path.localeCompare(b.path)) }
+  }
+
+  /** One file's diff against where the branch left `baseRef`. A rename passes its old path `from`, so it diffs as a rename. */
+  async branchDiff(root: string, baseRef: string, path: string, from?: string): Promise<string> {
+    const safe = safePath(root, path)
+    const onDisk = await lstat(join(root, safe)).then(() => true, () => false)
+    if (from == null && onDisk && (await this.#isUntracked(root, safe))) {
+      return (await this.#git(root, [...FIXED_DIFF, '--no-index', '--', '/dev/null', safe], { ok: [0, 1] })).stdout
+    }
+    const mergeBase = await this.#mergeBase(root, baseRef)
+    if (!mergeBase) return ''
+    const paths = from == null ? [safe] : [safe, safePath(root, from)]
+    return (await this.#git(root, [...FIXED_DIFF, from == null ? '--no-renames' : '-M', mergeBase, '--', ...literal(paths)])).stdout
+  }
+
+  async #mergeBase(root: string, ref: string): Promise<string | null> {
+    return (await this.#git(root, ['merge-base', 'HEAD', ref], { ok: null })).stdout.trim() || null
+  }
+
   /** The repo's stashes, newest first. Every worktree of the repo shares the one list. */
   async stashes(root: string): Promise<Stash[]> {
     const out = (await this.#git(root, ['stash', 'list', '--format=%H%x1f%ct%x1f%gs%x1e'])).stdout

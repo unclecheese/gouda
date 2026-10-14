@@ -3,7 +3,7 @@ import type { SourceItemKey } from '@gouda/plugin-sources/contract.ts'
 
 export type ToolId = 'agent' | 'pr' | 'changes' | 'notes' | 'context' | 'editor' | 'database' | 'api' | 'terminal' | 'docker' | 'workflows' | 'dev-server' | 'preview'
 export type SectionId = 'github' | 'issues' | 'docker' | 'workflows' | 'archive'
-export type SidebarMode = 'mine' | 'reviews' | 'issues'
+export type SidebarMode = 'mine' | 'reviews'
 export type SettingsPageId = 'general' | 'notifications' | 'shortcuts' | 'claude' | 'mcp' | 'github' | 'services' | 'worktrees' | 'docker'
 
 export type UiState = {
@@ -39,6 +39,10 @@ export type UiState = {
   branchPickerWorktreeId: string | null
   /** The plan usage window the usage meter shows. Null means the 5-hour one. */
   usageWindow: string | null
+  /** Whether the terminal panel shows under the tool. */
+  terminalOpen: boolean
+  /** The terminal panel's height in pixels, once dragged. */
+  terminalHeight: number | null
 }
 
 const KEY = 'gouda.ui'
@@ -63,12 +67,16 @@ const DEFAULTS: UiState = {
   createPullWorktreeId: null,
   branchPickerWorktreeId: null,
   usageWindow: null,
+  terminalOpen: false,
+  terminalHeight: null,
 }
 
 function load(): UiState {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<UiState>
-    return { ...DEFAULTS, ...saved, settingsOpen: false, palette: null, projectSettingsId: null, projectSettingsSection: null, newWorktreeProjectId: null, resumeWorktreeId: null, createPullWorktreeId: null, branchPickerWorktreeId: null }
+    // The terminal was a tool before it was a panel.
+    const terminal = saved.tool === 'terminal'
+    return { ...DEFAULTS, ...saved, ...(terminal ? { tool: 'agent', terminalOpen: true } : {}), mode: saved.mode === 'reviews' ? 'reviews' : 'mine', settingsOpen: false, palette: null, projectSettingsId: null, projectSettingsSection: null, newWorktreeProjectId: null, resumeWorktreeId: null, createPullWorktreeId: null, branchPickerWorktreeId: null }
   } catch {
     return { ...DEFAULTS }
   }
