@@ -99,7 +99,7 @@ test('new and loaded sessions get Gouda’s MCP server with a token of their own
   const starts = sessionStarts(agentState)
   expect(starts.map((start) => start.method)).toEqual(['new', 'load'])
   for (const start of starts) {
-    expect(start.meta?.claudeCode?.options?.allowedTools).toEqual(['mcp__gouda__worktree_context', 'mcp__gouda__lookup', 'mcp__gouda__broken', 'mcp__gouda__post', 'mcp__gouda__shout'])
+    expect(start.meta?.claudeCode?.options?.allowedTools).toEqual(['mcp__gouda__worktree_context', 'mcp__gouda__worktree_create', 'mcp__gouda__lookup', 'mcp__gouda__broken', 'mcp__gouda__post', 'mcp__gouda__shout'])
     expect(start.mcpServers).toEqual([{ type: 'http', name: 'gouda', url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/), headers: [{ name: 'Authorization', value: expect.stringMatching(/^Bearer \w+$/) }] }])
   }
   expect(starts[1]!.mcpServers[0]).toMatchObject({ url: `${second.svc.url}/mcp` })
@@ -212,6 +212,31 @@ test('interrupting the turn withdraws Gouda’s card, and the tool doesn’t run
   expect(events.find((e) => e.type === 'tool')).toMatchObject({ tool: { status: 'failed', title: 'Declined: post hello' } })
   expect(posted).toEqual([])
   expect((await svc.post(`/v1/sessions/${session.id}/requests/${request.requestId}`, { optionId: 'allow' })).status).toBe(409)
+})
+
+test('a call Claude stops waiting on withdraws Gouda’s card while the turn carries on, and the tool doesn’t run', async () => {
+  const { svc, agentState, worktree } = await boot()
+  const session = await newSession(svc, worktree)
+  await prompt(svc, session.id, 'wait')
+  await waitFor(async () => sessionStarts(agentState).length > 0 && (await sessionState(svc, session.id)) === 'running')
+  const { url, authorization } = goudaServer(agentState)
+  const dropped = new AbortController()
+
+  const call = fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'post', arguments: { text: 'late' } } }),
+    signal: dropped.signal,
+  }).catch(() => null)
+  const request = await waitFor(async () => (await transcript(svc, session.id)).find((e): e is PermissionRequest => e.type === 'request'))
+  dropped.abort()
+  await call
+
+  await waitFor(async () => (await transcript(svc, session.id)).some((e) => e.type === 'request' && e.requestId === request.requestId && e.resolution != null))
+  expect(await sessionState(svc, session.id)).toBe('running')
+  expect((await svc.post(`/v1/sessions/${session.id}/requests/${request.requestId}`, { optionId: 'allow' })).status).toBe(409)
+  expect(posted).toEqual([])
+  await svc.post(`/v1/sessions/${session.id}/cancel`)
 })
 
 test('a workflow session can’t call a tool that asks without a person: its card waits for someone to answer, as any session’s does', async () => {

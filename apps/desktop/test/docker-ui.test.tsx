@@ -202,6 +202,7 @@ test('Settings has the Docker switches and the engine status', async () => {
   render(() => <StaticServiceProvider client={fake.api}><App /></StaticServiceProvider>)
   await screen.findByText('main', { selector: '.wt-name' })
   fireEvent.keyDown(window, { key: ',', metaKey: true })
+  fireEvent.click(within(await screen.findByRole('navigation', { name: 'Settings pages' })).getByRole('button', { name: 'Docker' }))
   expect(await screen.findByText('Docker engine: Running, version 29.1.0 (orbstack)')).toBeTruthy()
   const ask = screen.getByLabelText('Ask twice before destructive actions') as HTMLInputElement
   expect(ask.checked).toBe(true)

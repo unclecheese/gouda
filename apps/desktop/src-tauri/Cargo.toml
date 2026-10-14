@@ -14,7 +14,8 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["macos-private-api", "tray-icon"] }
+# `unstable` is for child webviews, which the preview pane draws pages in (src/preview.rs).
+tauri = { version = "2", features = ["macos-private-api", "tray-icon", "unstable"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
@@ -25,6 +26,11 @@ getrandom = "0.2"
 hex = "0.4"
 libc = "0.2"
 tauri-plugin-autostart = "2"
+tauri-plugin-notification = "2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Banners that say when they're clicked (src/notifications.rs). tauri-plugin-notification pulls it in too.
+mac-notification-sys = "0.6"
 
 [dev-dependencies]
 tauri = { version = "2", features = ["test"] }

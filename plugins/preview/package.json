@@ -1,0 +1,17 @@
+{
+  "name": "@gouda/plugin-preview",
+  "private": true,
+  "type": "module",
+  "description": "The Preview tool: a worktree's dev server, or any web address, in a pane beside its sessions.",
+  "exports": {
+    "./*": "./src/*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@gouda/ui": "workspace:*",
+    "solid-js": "catalog:"
+  }
+}

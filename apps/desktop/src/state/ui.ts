@@ -1,9 +1,10 @@
 import { createStore } from 'solid-js/store'
 import type { SourceItemKey } from '@gouda/plugin-sources/contract.ts'
 
-export type ToolId = 'agent' | 'pr' | 'changes' | 'notes' | 'context' | 'editor' | 'database' | 'api' | 'terminal' | 'docker' | 'workflows' | 'dev-server'
+export type ToolId = 'agent' | 'pr' | 'changes' | 'notes' | 'context' | 'editor' | 'database' | 'api' | 'terminal' | 'docker' | 'workflows' | 'dev-server' | 'preview'
 export type SectionId = 'github' | 'issues' | 'docker' | 'workflows' | 'archive'
 export type SidebarMode = 'mine' | 'reviews'
+export type SettingsPageId = 'general' | 'notifications' | 'shortcuts' | 'claude' | 'mcp' | 'github' | 'services' | 'worktrees' | 'docker'
 
 export type UiState = {
   projectId: string | null
@@ -20,6 +21,8 @@ export type UiState = {
   railCollapsed: boolean
   mode: SidebarMode
   settingsOpen: boolean
+  /** The Settings page last open, which Settings opens at next. */
+  settingsPage: SettingsPageId
   /** The open command palette, and the group frame it opened at. */
   palette: { at: string | null } | null
   /** The project whose settings dialog is open. */
@@ -55,6 +58,7 @@ const DEFAULTS: UiState = {
   railCollapsed: false,
   mode: 'mine',
   settingsOpen: false,
+  settingsPage: 'general',
   palette: null,
   projectSettingsId: null,
   projectSettingsSection: null,

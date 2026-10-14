@@ -64,7 +64,7 @@ export class McpEndpoint {
     if (!caller) return unauthorized()
     // Stateless: there is no stream to resume and nothing to end.
     if (request.method !== 'POST') return Response.json({ error: 'method_not_allowed' }, { status: 405, headers: { allow: 'POST' } })
-    const server = this.#server(caller)
+    const server = this.#server(caller, request.signal)
     const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true })
     try {
       await server.connect(transport)
@@ -83,7 +83,8 @@ export class McpEndpoint {
     return null
   }
 
-  #server(caller: AgentToolCaller): Server {
+  /** `dropped` aborts when Claude stops waiting for the response, which stops the call and takes back any card it raised. */
+  #server(caller: AgentToolCaller, dropped: AbortSignal): Server {
     const server = new Server({ name: GOUDA_SERVER, version: '0.1.0' }, { capabilities: { tools: {} } })
     server.setRequestHandler(ListToolsRequestSchema, () => ({
       tools: this.#tools.list().map((tool) => {
@@ -96,13 +97,14 @@ export class McpEndpoint {
       if (!tool) return failed(`Gouda has no tool named ${request.params.name}.`)
       const input = tool.input.safeParse(request.params.arguments ?? {})
       if (!input.success) return failed(z.prettifyError(input.error))
+      const signal = AbortSignal.any([extra.signal, dropped])
       try {
         const asks = tool.approval === 'ask' && (tool.asks?.(input.data, caller) ?? true)
         if (asks) await tool.beforeAsk?.(input.data, caller)
         const allowed = asks ? tool.asked?.(input.data, caller) ?? input.data : undefined
-        if (asks && !(await this.#approve(caller, this.#tools.card(tool, input.data, allowed), extra.signal))) return failed(DECLINED)
+        if (asks && !(await this.#approve(caller, this.#tools.card(tool, input.data, allowed), signal))) return failed(DECLINED)
         const toolCallId = request.params._meta?.[TOOL_USE_ID]
-        return succeeded(await tool.handler(input.data, { ...caller, signal: extra.signal, allowed, ...(typeof toolCallId === 'string' ? { toolCallId } : {}) }))
+        return succeeded(await tool.handler(input.data, { ...caller, signal, allowed, ...(typeof toolCallId === 'string' ? { toolCallId } : {}) }))
       } catch (error) {
         if (error instanceof ToolError || error instanceof HttpError) return failed(error.message)
         console.error(error)

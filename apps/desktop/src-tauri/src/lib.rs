@@ -1,6 +1,8 @@
 mod keychain;
 mod menu;
 mod node;
+mod notifications;
+mod preview;
 mod service;
 mod tray;
 
@@ -8,8 +10,10 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use preview::Previews;
 use service::{Endpoint, ServiceConfig, Supervisor};
-use tauri::{AppHandle, Emitter, Manager, RunEvent, Window, WindowEvent};
+use tauri::webview::PageLoadEvent;
+use tauri::{AppHandle, Emitter, Manager, RunEvent, Window, WindowEvent, Wry};
 
 // Quitting is deferred to the renderer, which warns when sessions are mid-turn. A second quit within
 // a few seconds goes through regardless, so a wedged renderer can't hold the app open.
@@ -86,10 +90,10 @@ fn hide_window(window: &Window) {
 }
 
 /// Brings the window back, and Gouda back to the Dock.
-fn show_main_window(app: &AppHandle) {
+pub(crate) fn show_main_window(app: &AppHandle) {
     #[cfg(target_os = "macos")]
     let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = app.get_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
@@ -104,6 +108,17 @@ fn show_window(app: AppHandle) {
 #[tauri::command]
 fn set_tray_status(app: AppHandle, status: tray::TrayStatus) {
     tray::update(&app, &status);
+}
+
+/// Shows a banner for a session. A click on it brings Gouda forward and says which session.
+#[tauri::command]
+fn show_notification(app: AppHandle, title: String, body: String, tag: String) -> bool {
+    notifications::show(app, title, body, tag)
+}
+
+#[tauri::command]
+fn set_badge(app: AppHandle, count: Option<i64>) {
+    notifications::set_badge(&app, count);
 }
 
 #[tauri::command]
@@ -150,6 +165,7 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::Builder::new().args([HIDDEN_ARG]).build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
         .menu(|app| menu::build(app))
         .on_menu_event(|app, event| match event.id().as_ref() {
             "quit" | tray::QUIT => quit(app),
@@ -157,7 +173,29 @@ pub fn run() {
             tray::PAUSE => tray::toggle_pause(app),
             id => menu::forward(app, id),
         })
-        .invoke_handler(tauri::generate_handler![service_endpoint, retry_service, confirm_quit, show_window, set_tray_status])
+        .manage(Previews::<Wry>::default())
+        // A reload takes the renderer's panes away until it draws them again, so the previews over them hide.
+        .on_page_load(|webview, payload| {
+            if webview.label() == "main" && payload.event() == PageLoadEvent::Started {
+                webview.app_handle().state::<Previews<Wry>>().hide_all();
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            service_endpoint,
+            retry_service,
+            confirm_quit,
+            show_window,
+            set_tray_status,
+            show_notification,
+            set_badge,
+            preview::preview_open,
+            preview::preview_bounds,
+            preview::preview_show,
+            preview::preview_hide,
+            preview::preview_load,
+            preview::preview_command,
+            preview::preview_close
+        ])
         .setup(|app| {
             let dir = data_dir();
             std::fs::create_dir_all(&dir)?;
@@ -201,7 +239,10 @@ pub fn run() {
                 api.prevent_exit();
             }
         }
-        RunEvent::Exit => handle.state::<Supervisor>().stop(),
+        RunEvent::Exit => {
+            handle.state::<Previews<Wry>>().dispose();
+            handle.state::<Supervisor>().stop();
+        }
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => show_main_window(handle),
         _ => {}

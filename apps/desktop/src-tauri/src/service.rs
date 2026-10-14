@@ -211,7 +211,7 @@ impl<R: Runtime> Supervisor<R> {
                             ServiceLine::Ready(json) => match serde_json::from_str::<Endpoint>(json) {
                                 Ok(endpoint) => {
                                     self.state.lock().unwrap().endpoint = Some(endpoint.clone());
-                                    let _ = app.emit("service-ready", endpoint);
+                                    let _ = app.emit_to("main", "service-ready", endpoint);
                                 }
                                 Err(error) => eprintln!("[service] bad handshake: {error}"),
                             },

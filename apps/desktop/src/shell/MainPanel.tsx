@@ -23,6 +23,7 @@ export type MainSlots = {
   database: () => JSX.Element
   devServer: () => JSX.Element
   devServerPill: () => JSX.Element
+  preview: () => JSX.Element
   workflows: () => JSX.Element
   workflowsTool: () => JSX.Element
   usage: () => JSX.Element
@@ -111,6 +112,7 @@ export function MainPanel(props: MainSlots) {
                 <Match when={tool().id === 'docker'}>{props.dockerTool()}</Match>
                 <Match when={tool().id === 'database'}>{props.database()}</Match>
                 <Match when={tool().id === 'dev-server'}>{props.devServer()}</Match>
+                <Match when={tool().id === 'preview'}>{props.preview()}</Match>
                 <Match when={tool().id === 'workflows'}>{props.workflowsTool()}</Match>
               </Switch>
               <Show when={app.ui.terminalOpen && isLive(worktree())}>{props.terminal()}</Show>
