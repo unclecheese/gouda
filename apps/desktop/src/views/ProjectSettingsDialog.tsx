@@ -15,6 +15,8 @@ export function ProjectSettingsDialog(props: {
   database?: (register: (save: () => Promise<boolean>) => void) => JSX.Element
   /** The Dev server tool's section, saved the same way. */
   devServer?: (register: (save: () => Promise<boolean>) => void) => JSX.Element
+  /** Where the Preview tool opens, saved the same way. */
+  preview?: (register: (save: () => Promise<boolean>) => void) => JSX.Element
   /** Which teams and projects the Issues section shows, saved the same way. */
   sources?: (register: (save: () => Promise<boolean>) => void) => JSX.Element
 }) {
@@ -125,6 +127,7 @@ export function ProjectSettingsDialog(props: {
           <TextInput placeholder="pnpm install" value={postCreate()} onInput={(e) => setPostCreate(e.currentTarget.value)} />
         </Field>
         {props.devServer?.((save) => saves.push(save))}
+        {props.preview?.((save) => saves.push(save))}
         {props.database?.((save) => saves.push(save))}
         {props.sources?.((save) => saves.push(save))}
         <button type="submit" hidden />

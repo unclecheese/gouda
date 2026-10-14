@@ -21,3 +21,20 @@ export type PreviewHost = {
   state(key: string): PreviewState | undefined
   onState(handler: (state: PreviewState) => void): () => void
 }
+
+/** Where a project's previews open: Gouda's dev server once it's up, one address for every worktree, or the one a command prints. */
+export type PreviewSource = 'dev-server' | 'url' | 'command'
+
+/** A project's Preview settings. `url` is used with the `url` source and `command` with the `command` source. */
+export type PreviewSettings = { source: PreviewSource; url: string; command: string }
+
+export const DEFAULT_PREVIEW_SETTINGS: PreviewSettings = { source: 'dev-server', url: '', command: '' }
+
+/**
+ * `GET /v1/worktrees/:id/preview/home`: the address a worktree's preview opens at. With the `dev-server` source the
+ * dev server's status gives it, so `url` is null. `error` says why a command gave none.
+ */
+export type PreviewHome = { source: PreviewSource; url: string | null; error: string | null }
+
+/** Payload of `preview:settings-changed`: the project whose Preview settings changed. */
+export type PreviewSettingsChanged = { projectId: string }
