@@ -23,7 +23,7 @@ const listed = (number: number, extra: Partial<ListedPull> = {}): ListedPull => 
 
 const WORKTREES = [
   worktree('main', { name: 'Main', isPrimary: true, path: '/code/widgets' }),
-  worktree('wip'), worktree('mine'), worktree('fresh'), worktree('feedback'), worktree('approved'), worktree('shipped'),
+  worktree('wip'), worktree('mine'), worktree('fresh'), worktree('feedback'), worktree('approved'), worktree('shipped'), worktree('dropped'),
 ]
 const PRS: Record<string, PullRequest> = {
   mine: pull(1),
@@ -31,6 +31,7 @@ const PRS: Record<string, PullRequest> = {
   feedback: theirs(3, 'in_revision'),
   approved: theirs(4, 'approved'),
   shipped: theirs(5, 'approved', { state: 'merged' }),
+  dropped: theirs(6, 'reviewing', { state: 'closed' }),
 }
 const offGitHub: Project = {
   id: 'p1', name: 'Widgets', slug: 'widgets', repoPath: '/code/widgets', colour: '#ff9357', label: null, iconPath: null, iconBackground: false,
@@ -48,17 +49,17 @@ test('My Work starts with Main, above the groups, and leaves out someone else’
   await waitFor(() => expect(outline()).toEqual(['Main', '# In progress', 'wip', '# Awaiting feedback', 'mine']))
 })
 
-test('Reviews groups someone else’s pull requests by where your review of each stands, saying whose each is', async () => {
+test('Reviews groups someone else’s pull requests by where your review of each stands, then merged or closed, saying whose each is', async () => {
   mountShell({ '/v1/worktrees': WORKTREES, '/v1/github/prs': PRS })
   fireEvent.click(await screen.findByRole('tab', { name: 'Reviews' }))
-  await waitFor(() => expect(outline()).toEqual(['# Reviewing', 'fresh', '# In revision', 'feedback', '# Approved', 'approved', '# Merged', 'shipped']))
+  await waitFor(() => expect(outline()).toEqual(['# Reviewing', 'fresh', '# In revision', 'feedback', '# Approved', 'approved', '# Merged', 'shipped', '# Closed', 'dropped']))
   expect(row('fresh').textContent).toContain('#2 · ana')
 })
 
 test('a project that isn’t on GitHub has no Reviews: it’s all your own work, Main first', async () => {
   localStorage.setItem('gouda.ui', JSON.stringify({ mode: 'reviews' }))
   mountShell({ '/v1/projects': [offGitHub], '/v1/worktrees': WORKTREES, '/v1/github/prs': {} })
-  await waitFor(() => expect(outline()).toEqual(['Main', '# In progress', 'wip', 'mine', 'fresh', 'feedback', 'approved', 'shipped']))
+  await waitFor(() => expect(outline()).toEqual(['Main', '# In progress', 'wip', 'mine', 'fresh', 'feedback', 'approved', 'shipped', 'dropped']))
   expect(screen.queryByRole('tab', { name: 'Reviews' })).toBeNull()
   expect(screen.getByTitle('New worktree')).toBeTruthy()
 })

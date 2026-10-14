@@ -35,13 +35,13 @@ test('a worktree on someone else’s pull request is a review, but never the pro
   expect(isReview({ isPrimary: false }, null)).toBe(false)
 })
 
-test('a review groups by where the user’s review stands until it’s merged or closed', () => {
+test('a review groups by where the user’s review stands until it’s merged, or closed unmerged', () => {
   expect(reviewGroupOf(pr('open', { mine: false, review: 'in_revision' }))).toBe('in_revision')
   expect(reviewGroupOf(pr('draft', { mine: false, review: 'approved' }))).toBe('approved')
   expect(reviewGroupOf(pr('merged', { mine: false, review: 'approved' }))).toBe('merged')
-  expect(reviewGroupOf(pr('closed', { mine: false, review: 'reviewing' }))).toBe('merged')
+  expect(reviewGroupOf(pr('closed', { mine: false, review: 'reviewing' }))).toBe('closed')
 })
 
 test('review groups render in the order a review goes through', () => {
-  expect(REVIEW_GROUP_ORDER).toEqual(['reviewing', 'in_revision', 'approved', 'merged'])
+  expect(REVIEW_GROUP_ORDER).toEqual(['reviewing', 'in_revision', 'approved', 'merged', 'closed'])
 })

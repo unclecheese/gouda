@@ -46,7 +46,7 @@ test("Main keeps its name as the project folder's branch follows what is checked
   expect(await followed(svc, folder, 'spike')).toMatchObject({ branch: 'spike', name: 'Main' })
 })
 
-test('on starting, a project folder by another name is Main, an archived one comes back, and a project without one gets one', async () => {
+test('on starting, a project folder keeps the name it has, an archived one comes back, and a project without one gets Main', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'gouda-main-'))
   const { project, folder } = await setup(dataDir)
   const other = await addProject(svc, await initRepo())
@@ -61,7 +61,7 @@ test('on starting, a project folder by another name is Main, an archived one com
 
   svc = await bootService({ dataDir })
 
-  expect(await list(project)).toEqual([expect.objectContaining({ id: folder.id, name: 'Main', archivedAt: null })])
+  expect(await list(project)).toEqual([expect.objectContaining({ id: folder.id, name: 'Hotfixes', archivedAt: null })])
   expect(await list(other)).toEqual([expect.objectContaining({ id: otherFolder.id, name: 'Main', branch: 'spike', archivedAt: null })])
   expect(await list(third)).toEqual([expect.objectContaining({ name: 'Main', branch: 'main', isPrimary: true, path: third.repoPath, archivedAt: null })])
 })

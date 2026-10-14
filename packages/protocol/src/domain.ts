@@ -59,7 +59,10 @@ export type WorktreeOrigin =
   | { kind: 'pull'; number: number; fork?: true }
   | { kind: 'issue'; provider: string; identifier: string }
 
-/** The project folder's name. It's always there, first in My Work, and isn't one of the project's worktrees as such. */
+/**
+ * A new project's folder's name. The project folder is always there, first in My Work, and isn't one of the project's
+ * worktrees as such.
+ */
 export const MAIN = 'Main'
 
 /** Whether a worktree's branch follows what is checked out in it. One a workflow or a schedule made keeps the branch it was made on. */
@@ -233,8 +236,8 @@ export type PullRequest = {
 
 export type SidebarGroup = 'in_progress' | 'awaiting_feedback' | 'merged' | 'archived'
 
-/** Reviews' groups: someone else's pull requests by where the user's review stands, then merged or closed. */
-export type ReviewGroup = ReviewStatus | 'merged'
+/** Reviews' groups: someone else's pull requests by where the user's review stands, then merged, then closed unmerged. */
+export type ReviewGroup = ReviewStatus | 'merged' | 'closed'
 
 export type Settings = {
   claudePath: string | null

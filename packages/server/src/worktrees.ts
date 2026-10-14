@@ -46,16 +46,6 @@ export class WorktreeStore {
     return this.insert({ projectId: project.id, name: MAIN, nameCustom: true, branch, path: project.repoPath, isPrimary: true, provisioning: null })
   }
 
-  /** Names the project folder Main, keeping the name as its branch changes. */
-  nameMain(id: string): Worktree {
-    const row = this.#db.get<{ name: string; name_custom: number }>('SELECT name, name_custom FROM worktrees WHERE id = ?', id)
-    if (row?.name === MAIN && row.name_custom) return this.get(id)
-    this.#db.run('UPDATE worktrees SET name = ?, name_custom = 1 WHERE id = ?', MAIN, id)
-    const worktree = this.get(id)
-    this.changed(worktree.projectId)
-    return worktree
-  }
-
   /** `nameCustom` marks a name the user typed; otherwise the name is the branch's and follows it. */
   insert(input: Pick<Worktree, 'projectId' | 'name' | 'branch' | 'path' | 'isPrimary' | 'provisioning' | 'origin'> & { nameCustom?: boolean }): Worktree {
     const id = randomUUID()

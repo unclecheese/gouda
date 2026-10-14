@@ -107,17 +107,13 @@ export class WorktreeOps {
   }
 
   /**
-   * Gives every project its project folder, Main, on whatever is checked out there. A project left without one, as
-   * archiving it once could, gets its last one back, or a new one.
+   * Gives every project its project folder, on whatever is checked out there. A project left without one, as archiving
+   * it once could, gets its last one back with the name it had, or a new one named Main.
    */
   async keepProjectFolders(): Promise<void> {
     for (const project of this.#projects.list()) {
       const folders = this.#worktrees.list(project.id).filter((w) => w.isPrimary)
-      const active = folders.find((w) => w.archivedAt == null)
-      if (active) {
-        this.#worktrees.nameMain(active.id)
-        continue
-      }
+      if (folders.some((w) => w.archivedAt == null)) continue
       const branch = (await this.#git.currentBranch(project.repoPath).catch(() => null)) ?? project.defaultBranch
       const last = folders.sort((a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0))[0]
       if (!last) {
@@ -126,7 +122,6 @@ export class WorktreeOps {
       }
       this.#worktrees.update(last.id, { archivedAt: null })
       this.#worktrees.followBranch(last.id, branch)
-      this.#worktrees.nameMain(last.id)
     }
   }
 

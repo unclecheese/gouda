@@ -117,7 +117,7 @@ function WorktreeRow(props: { worktree: Worktree; group: SidebarGroup | ReviewGr
   const state = () => app.stateOf(props.worktree.id)
   const pr = () => app.data.prs[props.worktree.id]
   const selected = () => app.worktree()?.id === props.worktree.id
-  const dim = () => props.group === 'merged'
+  const dim = () => props.group === 'merged' || props.group === 'closed'
   const provisioning = () => props.worktree.provisioning
   const meta = () => {
     const p = provisioning()
