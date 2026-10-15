@@ -12,7 +12,7 @@ import type { WorkingLine } from '../contract/markers.ts'
 import type { SearchQuery, SearchResult } from '../contract/search.ts'
 import { insideGit, realLocation, resolveInRoot } from './confine.ts'
 import { previewType, readImage } from './image.ts'
-import { readLocalFile, sensitive } from './local-file.ts'
+import { readLocalFile, readLocalImage, sensitive } from './local-file.ts'
 import { lineMarkers, uncommittedMarkers, workingLine, type LineMarkerProvider } from './markers.ts'
 import { ripgrepArgs, runRipgrep, SearchFailure } from './search.ts'
 import { systemTrash, type Trash } from './trash.ts'
@@ -181,11 +181,21 @@ export function editorPlugin(options: EditorPluginOptions = {}): ServerPlugin {
         return c.json({ text: decode(bytes) } satisfies EditorFile)
       })
 
-      app.get('/v1/worktrees/:id/editor/local-file', async (c) => {
-        const { projectId } = ctx.worktrees.get(c.req.param('id'))
+      /** Where a local file is read from for worktree `id`: home, Gouda's data folder and its project's worktrees. */
+      const localWhere = async (id: string) => {
+        const { projectId } = ctx.worktrees.get(id)
         const roots = await Promise.all(ctx.worktrees.list(projectId).map(async (w) => ({ id: w.id, path: await realpath(w.path).catch(() => '') })))
-        const file = await readLocalFile(c.req.query('path') ?? '', { home: home(), dataDir: ctx.dataDir, roots: roots.filter((r) => r.path) })
+        return { home: home(), dataDir: ctx.dataDir, roots: roots.filter((r) => r.path) }
+      }
+
+      app.get('/v1/worktrees/:id/editor/local-file', async (c) => {
+        const file = await readLocalFile(c.req.query('path') ?? '', await localWhere(c.req.param('id')))
         return c.json(file satisfies LocalFile)
+      })
+
+      app.get('/v1/worktrees/:id/editor/local-image', async (c) => {
+        const { type, bytes } = await readLocalImage(c.req.query('path') ?? '', await localWhere(c.req.param('id')))
+        return c.body(bytes, 200, { 'content-type': type, 'x-content-type-options': 'nosniff', 'cache-control': 'private, no-store' })
       })
 
       app.get('/v1/worktrees/:id/editor/image', async (c) => {

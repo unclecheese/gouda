@@ -13,7 +13,7 @@ export type EditorFile = { text: string }
 export const MAX_LOCAL_FILE_BYTES = 1024 * 1024
 
 /**
- * A text file read read-only by absolute path, which may be anywhere on disk. `path` is as asked, with
+ * A text file or an image read read-only by absolute path, which may be anywhere on disk. `path` is as asked, with
  * `~/` expanded; `realPath` follows symlinks. `inWorktree` is the project worktree whose folder holds
  * the real path, and `relativePath` is where in it.
  */
@@ -25,6 +25,8 @@ export type LocalFile = {
   mtime: number
   inWorktree: string | null
   relativePath?: string
+  /** The type of an image, which has no text: its bytes come from `GET …/editor/local-image`. */
+  image?: string
 }
 
 /** The body of `PUT …/editor/file`. */

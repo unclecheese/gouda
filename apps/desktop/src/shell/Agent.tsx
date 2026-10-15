@@ -29,6 +29,7 @@ export function Agent(props: { transcripts: ReturnType<typeof createTranscripts>
   const peek: PeekControls = {
     ...app.peeks.of(worktreeId),
     read: (path) => app.api.get<LocalFile>(`/v1/worktrees/${worktreeId()}/editor/local-file?path=${encodeURIComponent(path)}`),
+    image: (path) => app.api.blob(`/v1/worktrees/${worktreeId()}/editor/local-image?path=${encodeURIComponent(path)}`),
     openInEditor: (path, line) => openInEditor(app, { path, line }),
     reveal: (path) => void revealFile(path).catch(app.fail),
   }

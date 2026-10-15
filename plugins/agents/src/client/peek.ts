@@ -21,6 +21,8 @@ export type PeekControls = {
   forward(): void
   /** Reads a file for the peek by absolute or `~/` path. */
   read(path: string): Promise<LocalFile>
+  /** An image's bytes, for a file `read` found to be one. */
+  image(path: string): Promise<Blob>
   /** Opens a file in the worktree, by its relative path, in the Editor. */
   openInEditor(path: string, line?: number): void
   reveal(path: string): void
@@ -87,7 +89,7 @@ export function createPeeks() {
      * The peek of whichever worktree `worktreeId` names, minus what only the app can do. Another
      * worktree's peek changing leaves its `current` alone.
      */
-    of(worktreeId: () => string): Omit<PeekControls, 'read' | 'openInEditor' | 'reveal'> {
+    of(worktreeId: () => string): Omit<PeekControls, 'read' | 'image' | 'openInEditor' | 'reveal'> {
       const history = createMemo(() => peeks()[worktreeId()])
       const current = createMemo((): Peek | null => {
         const shown = history()

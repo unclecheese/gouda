@@ -142,6 +142,32 @@ test('a file swapped for a pipe just before it opens is refused rather than wait
   }
 })
 
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3])
+
+test('an image reads as its type with no text, its bytes served by local-image', async () => {
+  const { scratch, worktree, peek } = await setup()
+  const path = join(scratch, 'shot.png')
+  writeFileSync(path, PNG)
+  expect(await peek(path)).toEqual({
+    status: 200,
+    body: { path, realPath: path, text: '', size: PNG.length, mtime: statSync(path).mtimeMs, inWorktree: null, image: 'image/png' } satisfies LocalFile,
+  })
+  const res = await fetch(`${svc.url}/v1/worktrees/${worktree.id}/editor/local-image?path=${encodeURIComponent(path)}`, { headers: { authorization: `Bearer ${svc.token}` } })
+  expect(res.status).toBe(200)
+  expect(res.headers.get('content-type')).toBe('image/png')
+  expect(res.headers.get('x-content-type-options')).toBe('nosniff')
+  expect(Buffer.from(await res.arrayBuffer()).equals(PNG)).toBe(true)
+})
+
+test('local-image serves only images, and none from a credential folder', async () => {
+  const { home, scratch, worktree } = await setup()
+  mkdirSync(join(home, '.ssh'))
+  writeFileSync(join(home, '.ssh', 'qr.png'), PNG)
+  const image = (path: string) => svc.get(`/v1/worktrees/${worktree.id}/editor/local-image?path=${encodeURIComponent(path)}`)
+  expect(await image(join(scratch, 'query.sql'))).toMatchObject({ status: 422, body: { error: 'unsupported_image' } })
+  expect(await image('~/.ssh/qr.png')).toMatchObject(SENSITIVE)
+})
+
 const SENSITIVE = { status: 403, body: { error: 'sensitive_path', message: "Gouda doesn't show files from credential folders like ~/.ssh." } }
 
 test('a key in ~/.ssh is refused directly, by ~/ and through a symlink elsewhere', async () => {

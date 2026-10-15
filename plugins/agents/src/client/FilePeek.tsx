@@ -12,7 +12,8 @@ const KEY_STEP = 16
 
 /**
  * A read-only view of one local file beside the transcript, with the lines Claude pointed at
- * highlighted, or why it can't be shown. A file in `worktreeId` can be opened in the Editor.
+ * highlighted, an image fitted to the panel, or why it can't be shown. A file in `worktreeId` can be
+ * opened in the Editor.
  */
 export function FilePeek(props: {
   peek: Peek
@@ -41,6 +42,28 @@ export function FilePeek(props: {
     )
   }))
 
+  const [image, setImage] = createSignal<string | null>(null)
+  createEffect(on(file, (shown) => {
+    let current = true
+    let url: string | null = null
+    onCleanup(() => {
+      current = false
+      if (url) URL.revokeObjectURL(url)
+    })
+    if (!shown?.image) {
+      setImage(null)
+      return
+    }
+    props.controls.image(shown.path).then(
+      (blob) => {
+        if (!current) return
+        url = URL.createObjectURL(blob)
+        setImage(url)
+      },
+      (failure: unknown) => current && setError(messageOf(failure)),
+    )
+  }))
+
   createEffect(on(() => props.written, (written) => {
     if (written && [props.peek.target.path, file()?.path, file()?.realPath].includes(written.path)) props.controls.reload()
   }, { defer: true }))
@@ -48,7 +71,7 @@ export function FilePeek(props: {
   const path = () => file()?.path ?? props.peek.target.path
   const document = createMemo(() => {
     const shown = file()
-    return shown && new CodeDocument(shown.realPath, { text: shown.text, path: shown.realPath, save: async () => {} })
+    return shown && !shown.image && new CodeDocument(shown.realPath, { text: shown.text, path: shown.realPath, save: async () => {} })
   })
 
   // A reload keeps the target, so the range scrolls into view once per target and a reload keeps the reader's place.
@@ -119,6 +142,9 @@ export function FilePeek(props: {
       </div>
       <Switch>
         <Match when={error()}>{(message) => <div class="file-peek-message">{message()}</div>}</Match>
+        <Match when={image()}>
+          {(url) => <div class="file-peek-image"><img src={url()} alt={path().slice(path().lastIndexOf('/') + 1)} onError={() => setError('Unable to show this image.')} /></div>}
+        </Match>
         <Match when={document()}>{(shown) => <CodeEditor document={shown()} label={`Contents of ${path()}`} extensions={range()} readOnly viewState={viewStates} />}</Match>
       </Switch>
     </aside>
