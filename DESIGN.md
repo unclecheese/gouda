@@ -103,7 +103,7 @@ Same token roles, swapped values: **Fjord** (slate, accent `#4fc3f7`), **Paper**
 
 ## Motion
 - Hover: 150ms ease-out on color, background, border.
-- Running: row bar highlight sweep 2.2s; project tile glow orbit 2.2s; dot pulse ring 1.6s; "working" dot blink 1.2s.
+- Running: row bar highlight sweep 2.2s; project tile glow orbit 2.2s, and the same orbit round the My Work or Reviews segment not shown when one of its worktrees has an agent running; dot pulse ring 1.6s; "working" dot blink 1.2s.
 - No other animation.
 
 ## Iconography

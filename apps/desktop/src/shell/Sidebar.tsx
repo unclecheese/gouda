@@ -30,10 +30,14 @@ export function Sidebar(props: {
 
   const live = () => app.projectWorktrees().filter((w) => w.archivedAt == null)
   const main = () => live().find((w) => w.isPrimary)
+  const reviewing = (w: Worktree) => isReview(w, app.data.prs[w.id])
   const mine = createMemo(() =>
-    grouped(live().filter((w) => !w.isPrimary && !isReview(w, app.data.prs[w.id])), GROUP_ORDER, GROUP_TITLE, (w) => groupOf(w, app.data.prs[w.id])))
+    grouped(live().filter((w) => !w.isPrimary && !reviewing(w)), GROUP_ORDER, GROUP_TITLE, (w) => groupOf(w, app.data.prs[w.id])))
   const reviews = createMemo(() =>
-    grouped(live().filter((w) => isReview(w, app.data.prs[w.id])), REVIEW_GROUP_ORDER, REVIEW_GROUP_TITLE, (w) => reviewGroupOf(app.data.prs[w.id]!)))
+    grouped(live().filter(reviewing), REVIEW_GROUP_ORDER, REVIEW_GROUP_TITLE, (w) => reviewGroupOf(app.data.prs[w.id]!)))
+  /** Whether the segment not shown has an agent working in one of its worktrees. Main is My Work's. */
+  const workingIn = (mode: SidebarMode) =>
+    app.ui.mode !== mode && live().some((w) => reviewing(w) === (mode === 'reviews') && app.sessionsFor(w.id).some((s) => s.state === 'running'))
 
   const groups = (list: Group[]) => (
     <For each={list}>
@@ -77,8 +81,8 @@ export function Sidebar(props: {
                   value={app.ui.mode}
                   onChange={(mode) => app.setUi('mode', mode)}
                   options={[
-                    { value: 'mine', label: 'My Work' },
-                    { value: 'reviews', label: 'Reviews' },
+                    { value: 'mine', label: 'My Work', working: workingIn('mine') },
+                    { value: 'reviews', label: 'Reviews', working: workingIn('reviews') },
                   ]}
                 />
               </div>

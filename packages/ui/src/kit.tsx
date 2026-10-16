@@ -93,7 +93,8 @@ export function PillAction(props: ButtonAttrs & { icon: IconName; title: string 
   )
 }
 
-export type SegmentOption<T extends string> = { value: T; label: JSX.Element }
+/** A segment `working` has the orbit round it, for an agent working behind it. */
+export type SegmentOption<T extends string> = { value: T; label: JSX.Element; working?: boolean }
 
 export function SegmentedControl<T extends string>(props: { options: SegmentOption<T>[]; value: T; onChange(value: T): void }) {
   return (
@@ -109,6 +110,7 @@ export function SegmentedControl<T extends string>(props: { options: SegmentOpti
             onClick={() => props.onChange(option.value)}
           >
             {option.label}
+            <Show when={option.working}><span class="g-orbit" /></Show>
           </button>
         )}
       </For>

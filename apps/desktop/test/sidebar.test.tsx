@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test } from 'vitest'
-import type { Project, PullRequest, ReviewStatus, Worktree } from '@gouda/protocol/domain.ts'
+import type { Project, PullRequest, ReviewStatus, Session, SessionState, Worktree } from '@gouda/protocol/domain.ts'
 import type { ListedPull } from '@gouda/plugin-github/contract.ts'
 import { mountShell } from './pr-support.tsx'
 
@@ -71,6 +71,29 @@ test('Main has no context menu, since it stays', async () => {
   expect(screen.queryByRole('menu')).toBeNull()
   fireEvent.contextMenu(row('wip'))
   expect(within(screen.getByRole('menu')).getByText('Archive')).toBeTruthy()
+})
+
+test('the segment not shown circles while an agent works in one of its worktrees, Main counting as My Work', async () => {
+  const session = (id: string, worktreeId: string, state: SessionState): Session => ({
+    id, worktreeId, title: id, harness: 'claude', acpSessionId: null, state, order: 0, createdAt: 0, closedAt: null,
+  })
+  const fake = mountShell({
+    '/v1/worktrees': WORKTREES,
+    '/v1/github/prs': PRS,
+    '/v1/sessions': [session('s1', 'fresh', 'running'), session('s2', 'wip', 'idle')],
+    '/v1/sessions/s3/events': [],
+    '/v1/sessions/s3/commands': [],
+  })
+  const orbits = () => screen.getAllByRole('tab').filter((tab) => tab.querySelector('.g-orbit')).map((tab) => tab.textContent)
+
+  await waitFor(() => expect(orbits()).toEqual(['Reviews']))
+  fireEvent.click(screen.getByRole('tab', { name: 'Reviews' }))
+  expect(orbits()).toEqual([])
+
+  fake.emit('agents:session', session('s3', 'main', 'running'))
+  await waitFor(() => expect(orbits()).toEqual(['My Work']))
+  fake.emit('agents:session', session('s3', 'main', 'idle'))
+  await waitFor(() => expect(orbits()).toEqual([]))
 })
 
 test('in Reviews, the pencil checks out someone else’s open pull request that has no worktree yet, and nothing else', async () => {
