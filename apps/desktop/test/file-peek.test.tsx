@@ -126,6 +126,24 @@ test('clicking another path replaces the file in the peek', async () => {
   expect(peek().getByText('/tmp/plan.md')).toBeTruthy()
 })
 
+test('an image shows fitted in the peek, from its bytes, rather than as text', async () => {
+  const revoked: string[] = []
+  Object.assign(URL, { createObjectURL: () => 'blob:shot', revokeObjectURL: (url: string) => void revoked.push(url) })
+  const png = new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: 'image/png' })
+  const fake = mount({
+    '/v1/sessions/s1/events': said('The screenshot is `/tmp/shot.png`.'),
+    [peekPath('/tmp/shot.png')]: { ...file('/tmp/shot.png', ''), size: 4, image: 'image/png' } satisfies LocalFile,
+    [`/v1/worktrees/w1/editor/local-image?path=${encodeURIComponent('/tmp/shot.png')}`]: png,
+  })
+  await openPeek('/tmp/shot.png')
+  await waitFor(() => expect(peek().getByRole('img', { name: 'shot.png' }).getAttribute('src')).toBe('blob:shot'))
+  expect(peekPanel().querySelector('.cm-editor')).toBeNull()
+  expect(fake.calls.filter((c) => c.path.includes('local-image'))).toHaveLength(1)
+
+  fireEvent.click(peek().getByTitle('Close'))
+  expect(revoked).toEqual(['blob:shot'])
+})
+
 test.each([
   ['a missing', new ApiError(404, 'not_found', 'File not found.'), 'File not found.'],
   ['a binary', new ApiError(422, 'unsupported_text', 'This file is binary or not UTF-8 text.'), 'This file is binary or not UTF-8 text.'],

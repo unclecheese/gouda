@@ -221,7 +221,7 @@ function fakeApi() {
 
 const noPeek: PeekControls = {
   current: () => null, open: () => {}, close: () => {}, reload: () => {}, back: () => {}, forward: () => {},
-  read: async () => { throw new Error('no peek') }, openInEditor: () => {}, reveal: () => {}, width: () => null, setWidth: () => {},
+  read: async () => { throw new Error('no peek') }, image: async () => new Blob(), openInEditor: () => {}, reveal: () => {}, width: () => null, setWidth: () => {},
 }
 
 test('a prompt sent while Claude is working is posted, shows as queued, and can be taken back', async () => {
