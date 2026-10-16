@@ -1,5 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs'
-import { writeFile } from 'node:fs/promises'
+import { existsSync, mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import type { Project, Worktree, WorktreeOrigin } from '@gouda/protocol/domain.ts'
@@ -15,11 +15,10 @@ type Choices = {
   branches: string[]
   freeWorktrees: Array<{ path: string; branch: string }>
   freeBranches: Array<{ branch: string; remote: string | null; updatedAt: number }>
-  projectFolder: { available: boolean; branch: string | null }
 }
 
-async function setup() {
-  svc = await bootService()
+async function setup(dataDir?: string) {
+  svc = await bootService({ dataDir })
   const project = await addProject(svc, await initRepo())
   return { project, folder: (await list(project)).find((w) => w.isPrimary)! }
 }
@@ -27,55 +26,44 @@ async function setup() {
 const list = async (project: Project) => (await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[]
 const choices = async (project: Project) => (await svc.get(`/v1/projects/${project.id}/worktree-choices`)).body as Choices
 
-test('only one project folder worktree can be active', async () => {
+test('the project folder is Main, and stays: it can’t be archived, so it can’t be deleted', async () => {
   const { project, folder } = await setup()
-  expect((await choices(project)).projectFolder).toEqual({ available: false, branch: 'main' })
-  const refused = await svc.post(`/v1/projects/${project.id}/worktrees`, { kind: 'folder', name: 'second' })
-  expect(refused.status).toBe(409)
-  expect(refused.body.error).toBe('project_folder_in_use')
-
-  expect((await svc.post(`/v1/worktrees/${folder.id}/archive`)).status).toBe(200)
-  expect((await choices(project)).projectFolder.available).toBe(true)
-  const created = await svc.post(`/v1/projects/${project.id}/worktrees`, { kind: 'folder', name: 'hotfix' })
-  expect(created.status).toBe(201)
-  expect(created.body).toMatchObject({ name: 'hotfix', branch: 'main', path: project.repoPath, isPrimary: true, provisioning: null })
-
-  expect((await svc.post(`/v1/worktrees/${folder.id}/restore`)).status).toBe(409)
-})
-
-test('archiving the project folder stops its work but leaves the folder alone, even with changes', async () => {
-  const { project, folder } = await setup()
-  await writeFile(join(project.repoPath, 'README.md'), 'edited\n')
+  expect(folder).toMatchObject({ name: 'Main', branch: 'main', path: project.repoPath, isPrimary: true, archivedAt: null })
   const seen: string[] = []
   svc.service.ctx.onArchive((w) => void seen.push(w.id))
-  const res = await svc.post(`/v1/worktrees/${folder.id}/archive`)
-  expect(res.status).toBe(200)
-  expect(seen).toEqual([folder.id])
-  expect(readFileSync(join(project.repoPath, 'README.md'), 'utf8')).toBe('edited\n')
+
+  const archived = await svc.post(`/v1/worktrees/${folder.id}/archive`)
+  expect(archived.status).toBe(409)
+  expect(archived.body).toMatchObject({ error: 'project_folder', message: 'Main is the project folder, so it stays.' })
+  expect((await svc.del(`/v1/worktrees/${folder.id}`)).status).toBe(409)
+  expect(seen).toEqual([])
+  expect(await list(project)).toEqual([expect.objectContaining({ id: folder.id, archivedAt: null })])
 })
 
-test('an archived project folder restores without touching git, and can be deleted', async () => {
-  const { project, folder } = await setup()
-  await svc.post(`/v1/worktrees/${folder.id}/archive`)
-  expect((await svc.post(`/v1/worktrees/${folder.id}/restore`)).body.archivedAt).toBeNull()
-  await svc.post(`/v1/worktrees/${folder.id}/archive`)
-  expect((await svc.del(`/v1/worktrees/${folder.id}`)).status).toBe(204)
-  expect(await list(project)).toEqual([])
-  expect(existsSync(project.repoPath)).toBe(true)
-})
-
-test("the project folder's branch follows what is checked out there", async () => {
+test("Main keeps its name as the project folder's branch follows what is checked out there", async () => {
   const { project, folder } = await setup()
   git(project.repoPath, 'checkout', '-q', '-b', 'spike')
-  expect(await followed(svc, folder, 'spike')).toMatchObject({ branch: 'spike', name: 'spike' })
+  expect(await followed(svc, folder, 'spike')).toMatchObject({ branch: 'spike', name: 'Main' })
 })
 
-test("a project folder you named keeps its name when the branch changes", async () => {
-  const { project, folder } = await setup()
-  await svc.post(`/v1/worktrees/${folder.id}/archive`)
-  const named = (await svc.post(`/v1/projects/${project.id}/worktrees`, { kind: 'folder', name: 'Hotfixes' })).body as Worktree
-  git(project.repoPath, 'checkout', '-q', '-b', 'spike')
-  expect(await followed(svc, named, 'spike')).toMatchObject({ branch: 'spike', name: 'Hotfixes' })
+test('on starting, a project folder keeps the name it has, an archived one comes back, and a project without one gets Main', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'gouda-main-'))
+  const { project, folder } = await setup(dataDir)
+  const other = await addProject(svc, await initRepo())
+  const otherFolder = (await list(other)).find((w) => w.isPrimary)!
+  const third = await addProject(svc, await initRepo())
+  const thirdFolder = (await list(third)).find((w) => w.isPrimary)!
+  svc.service.db.run("UPDATE worktrees SET name = 'Hotfixes', name_custom = 1 WHERE id = ?", folder.id)
+  svc.service.ctx.worktrees.update(otherFolder.id, { archivedAt: Date.now() })
+  git(other.repoPath, 'checkout', '-q', '-b', 'spike')
+  svc.service.ctx.worktrees.delete(thirdFolder.id)
+  await svc.close()
+
+  svc = await bootService({ dataDir })
+
+  expect(await list(project)).toEqual([expect.objectContaining({ id: folder.id, name: 'Hotfixes', archivedAt: null })])
+  expect(await list(other)).toEqual([expect.objectContaining({ id: otherFolder.id, name: 'Main', branch: 'spike', archivedAt: null })])
+  expect(await list(third)).toEqual([expect.objectContaining({ name: 'Main', branch: 'main', isPrimary: true, path: third.repoPath, archivedAt: null })])
 })
 
 test("a linked worktree's branch follows a switch made in a terminal, keeping a name you gave it", async () => {
@@ -218,16 +206,12 @@ test('new is the default kind, and choices list base branches', async () => {
   expect(created).toMatchObject({ isPrimary: false, branch: 'plain' })
 })
 
-test('adopting a worktree or using the project folder is announced', async () => {
-  const { project, folder } = await setup()
+test('adopting a worktree is announced', async () => {
+  const { project } = await setup()
   const outside = join(project.repoPath, '..', 'outside')
   git(project.repoPath, 'worktree', 'add', '-q', '-b', 'outside-branch', outside)
   const events = await svc.events()
   await svc.post(`/v1/projects/${project.id}/worktrees`, { kind: 'existing', path: outside })
-  await events.next((m) => m.channel === 'worktrees:changed')
-  await svc.post(`/v1/worktrees/${folder.id}/archive`)
-  await events.next((m) => m.channel === 'worktrees:changed')
-  await svc.post(`/v1/projects/${project.id}/worktrees`, { kind: 'folder', name: 'again' })
   await events.next((m) => m.channel === 'worktrees:changed')
   events.close()
 })

@@ -38,7 +38,7 @@ const project: Project = {
 const worktree = (id: string, name: string, extra: Partial<Worktree> = {}): Worktree => ({
   id, projectId: 'p1', name, branch: name, path: `/code/${name}`, isPrimary: false, archivedAt: null, prNumber: null, provisioning: null, order: 0, createdAt: 0, ...extra,
 })
-const linked: PullRequest = { number: 7, title: 'Add widgets', url: 'https://github.com/acme/widgets/pull/7', state: 'open', headBranch: 'feature', updatedAt: 0 }
+const linked: PullRequest = { number: 7, title: 'Add widgets', url: 'https://github.com/acme/widgets/pull/7', state: 'open', headBranch: 'feature', updatedAt: 0, author: 'octocat', mine: true, review: null }
 
 /** The shell on a project with two worktrees: `feature`, linked to acme/widgets#7, and `lonely`, with no PR. */
 /** With `app`, the whole App mounts, shortcuts included. */

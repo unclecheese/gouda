@@ -88,7 +88,7 @@ export function coreCommands(): Command<ShellContext>[] {
       id: 'archive-worktree',
       title: 'Archive worktree',
       keywords: ['branch', 'remove'],
-      when: (ctx) => ctx.worktree != null && isLive(ctx.worktree),
+      when: (ctx) => ctx.worktree != null && isLive(ctx.worktree) && !ctx.worktree.isPrimary,
       // The palette closes first: archiving may ask about containers or uncommitted work in its own dialogs.
       run: (ctx) => void archiveWorktree(ctx.app, ctx.worktree!),
     },

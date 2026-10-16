@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { followsCheckout, type Project, type ProvisioningState, type Worktree, type WorktreeCreated, type WorktreeFollowed, type WorktreeOrigin } from '@gouda/protocol/domain.ts'
+import { followsCheckout, MAIN, type Project, type ProvisioningState, type Worktree, type WorktreeCreated, type WorktreeFollowed, type WorktreeOrigin } from '@gouda/protocol/domain.ts'
 import type { Database, Row } from './db.ts'
 import type { EventBus } from './events.ts'
 import { notFound } from './http.ts'
@@ -41,8 +41,9 @@ export class WorktreeStore {
     return toWorktree(row)
   }
 
+  /** The project folder, named Main whatever its branch. */
   insertPrimary(project: Project, branch: string): Worktree {
-    return this.insert({ projectId: project.id, name: branch, branch, path: project.repoPath, isPrimary: true, provisioning: null })
+    return this.insert({ projectId: project.id, name: MAIN, nameCustom: true, branch, path: project.repoPath, isPrimary: true, provisioning: null })
   }
 
   /** `nameCustom` marks a name the user typed; otherwise the name is the branch's and follows it. */

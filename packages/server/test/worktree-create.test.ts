@@ -220,8 +220,6 @@ test('every kind of worktree records what made it, and says so when it is announ
   git(repo, 'branch', 'loose')
   git(repo, 'worktree', 'add', '-q', join(repo, '..', 'adopted'), '-b', 'adopted')
   const project = await addProject(svc, repo)
-  const folder = ((await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[]).find((w) => w.isPrimary)!
-  await svc.post(`/v1/worktrees/${folder.id}/archive`)
   const events = await svc.events()
   const ops = svc.service.ctx.worktreeOps
   const origin = { kind: 'workflow', runId: 'run-1', stepId: 'build' } as const
@@ -229,7 +227,6 @@ test('every kind of worktree records what made it, and says so when it is announ
   const made = [
     await ops.create(project.id, { kind: 'branch', branch: 'loose' }, { origin }),
     await ops.create(project.id, { kind: 'existing', path: join(repo, '..', 'adopted') }, { origin }),
-    await ops.create(project.id, { kind: 'folder' }, { origin }),
   ]
 
   for (const worktree of made) {
@@ -237,7 +234,7 @@ test('every kind of worktree records what made it, and says so when it is announ
     expect(created.payload).toEqual({ projectId: project.id, worktreeId: worktree.id, origin, base: null })
   }
   const listed = (await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[]
-  expect(made.map((worktree) => listed.find((w) => w.id === worktree.id)!.origin)).toEqual([origin, origin, origin])
+  expect(made.map((worktree) => listed.find((w) => w.id === worktree.id)!.origin)).toEqual([origin, origin])
   events.close()
 })
 

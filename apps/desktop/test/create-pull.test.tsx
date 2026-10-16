@@ -14,7 +14,7 @@ const status: GitStatus = { branch: 'feature/widget-list', head: 'c0ffee1', dirt
 const commit = (subject: string, body = '') => ({ sha: subject, subject, body })
 const candidate = (extra: Partial<PullCandidate> = {}): PullCandidate =>
   ({ head: 'feature/widget-list', base: 'main', needsPush: true, commits: [commit('Add the widget list', 'It was missing.')], ...extra })
-const created: PullRequest = { number: 7, title: 'Add the widget list', url: 'https://github.com/acme/widgets/pull/7', state: 'open', headBranch: 'feature/widget-list', updatedAt: 0 }
+const created: PullRequest = { number: 7, title: 'Add the widget list', url: 'https://github.com/acme/widgets/pull/7', state: 'open', headBranch: 'feature/widget-list', updatedAt: 0, author: 'octocat', mine: true, review: null }
 
 /** The shell on a project on acme/widgets, showing `tool`, its worktree's branch with commits main doesn't have. */
 function mount(routes: Record<string, unknown> = {}, tool: 'changes' | 'pr' = 'changes', options: { app?: boolean } = {}) {

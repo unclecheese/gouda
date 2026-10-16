@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, realpathSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
-import type { Project, Worktree, WorktreeOrigin } from '@gouda/protocol/domain.ts'
+import { MAIN, type Project, type Worktree, type WorktreeOrigin } from '@gouda/protocol/domain.ts'
 import { baseBranchChoices } from '@gouda/core/command/base-choices.ts'
 import { branchFromName } from '@gouda/core/command/branch-name.ts'
 import type { CommandContext } from '@gouda/core/command/context.ts'
@@ -26,7 +26,7 @@ export type ArchiveHook = (worktree: Worktree, request: Record<string, unknown>)
 
 /**
  * `new` makes a branch and worktree, `branch` makes a worktree for a branch that has none,
- * `existing` adopts a worktree git already has, `folder` uses the project folder itself.
+ * `existing` adopts a worktree git already has.
  */
 export type CreateInput = { kind?: unknown; name?: unknown; branch?: unknown; base?: unknown; path?: unknown }
 
@@ -36,7 +36,6 @@ export type WorktreeChoices = {
   freeWorktrees: Array<{ path: string; branch: string }>
   /** Branches with no worktree, newest first. A remote one only appears when there's no local branch of that name. */
   freeBranches: FreeBranch[]
-  projectFolder: { available: boolean; branch: string | null }
 }
 
 export type FreeBranch = { branch: string; remote: string | null; updatedAt: number }
@@ -90,22 +89,39 @@ export class WorktreeOps {
     this.#scriptTimeoutMs = deps.scriptTimeoutMs ?? SCRIPT_TIMEOUT_MS
   }
 
-  /** What the new-worktree dialog can offer: base branches, worktrees git has that nobody uses, and the project folder. */
+  /** What the new-worktree dialog can offer: base branches, and worktrees and branches git has that nobody uses. */
   async choices(projectId: string): Promise<WorktreeChoices> {
     const project = this.#projects.get(projectId)
-    const [local, remote, freeWorktrees, freeBranches, folderBranch] = await Promise.all([
+    const [local, remote, freeWorktrees, freeBranches] = await Promise.all([
       this.#git.localBranches(project.repoPath),
       this.#git.remoteBranches(project.repoPath),
       this.#freeWorktrees(project),
       this.#freeBranches(project),
-      this.#git.currentBranch(project.repoPath),
     ])
     return {
       defaultBranch: project.defaultBranch,
       branches: baseBranchChoices({ local, remote, defaultBranch: project.defaultBranch }),
       freeWorktrees,
       freeBranches,
-      projectFolder: { available: !this.#activeFolder(projectId), branch: folderBranch },
+    }
+  }
+
+  /**
+   * Gives every project its project folder, on whatever is checked out there. A project left without one, as archiving
+   * it once could, gets its last one back with the name it had, or a new one named Main.
+   */
+  async keepProjectFolders(): Promise<void> {
+    for (const project of this.#projects.list()) {
+      const folders = this.#worktrees.list(project.id).filter((w) => w.isPrimary)
+      if (folders.some((w) => w.archivedAt == null)) continue
+      const branch = (await this.#git.currentBranch(project.repoPath).catch(() => null)) ?? project.defaultBranch
+      const last = folders.sort((a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0))[0]
+      if (!last) {
+        this.#worktrees.insertPrimary(project, branch)
+        continue
+      }
+      this.#worktrees.update(last.id, { archivedAt: null })
+      this.#worktrees.followBranch(last.id, branch)
     }
   }
 
@@ -113,8 +129,8 @@ export class WorktreeOps {
   async create(projectId: string, input: CreateInput, options: { origin?: WorktreeOrigin } = {}): Promise<Worktree> {
     const project = this.#projects.get(projectId)
     if (input.kind === 'branch') return this.#createForBranch(project, input, options.origin)
-    if (input.kind === 'folder' || input.kind === 'existing') {
-      const worktree = input.kind === 'folder' ? await this.#createFolder(project, input, options.origin) : await this.#adopt(project, input, options.origin)
+    if (input.kind === 'existing') {
+      const worktree = await this.#adopt(project, input, options.origin)
       this.#track(worktree.id, Promise.resolve(), null)
       return worktree
     }
@@ -140,15 +156,6 @@ export class WorktreeOps {
     if (!provisioning) return { status: 'ready', worktree }
     if (provisioning.status === 'failed') return { status: 'failed', error: provisioning.error ?? 'Worktree creation failed.' }
     return { status: 'failed', error: 'The worktree was still being created when Gouda stopped.' }
-  }
-
-  async #createFolder(project: Project, input: CreateInput, origin: WorktreeOrigin | undefined): Promise<Worktree> {
-    if (this.#activeFolder(project.id)) {
-      throw conflict('project_folder_in_use', 'This project already has a worktree in the project folder. Archive it first.')
-    }
-    const branch = (await this.#git.currentBranch(project.repoPath)) ?? project.defaultBranch
-    const typed = typeof input.name === 'string' ? input.name.trim() : ''
-    return this.#worktrees.insert({ projectId: project.id, name: typed || branch, nameCustom: !!typed, branch, path: project.repoPath, isPrimary: true, provisioning: null, origin })
   }
 
   async #adopt(project: Project, input: CreateInput, origin: WorktreeOrigin | undefined): Promise<Worktree> {
@@ -252,10 +259,7 @@ export class WorktreeOps {
     const request = options.request ?? {}
     const worktree = this.#worktrees.get(id)
     if (worktree.archivedAt != null) return worktree
-    if (worktree.isPrimary) {
-      for (const hook of this.#archiveHooks) await hook(worktree, request)
-      return this.#worktrees.update(id, { archivedAt: Date.now() })
-    }
+    if (worktree.isPrimary) throw conflict('project_folder', `${MAIN} is the project folder, so it stays.`)
     if (worktree.provisioning) throw conflict('worktree_provisioning', 'Wait for the worktree to finish creating.')
     const project = this.#projects.get(worktree.projectId)
 

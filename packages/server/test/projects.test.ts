@@ -24,7 +24,7 @@ test('adding a repo creates a project and its primary worktree', async () => {
 
   expect((await svc.get('/v1/projects')).body).toEqual([project])
   const worktrees = (await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[]
-  expect(worktrees).toEqual([expect.objectContaining({ isPrimary: true, path: repo, branch: 'main', name: 'main', archivedAt: null })])
+  expect(worktrees).toEqual([expect.objectContaining({ isPrimary: true, path: repo, branch: 'main', name: 'Main', archivedAt: null })])
   events.close()
 })
 

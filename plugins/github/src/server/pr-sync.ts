@@ -3,9 +3,10 @@ import type { Git } from '@gouda/server/git.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
 import type { PrLinked, PrLinkVia, PullRequestRef } from '../contract.ts'
 import type { RepoPull } from './client.ts'
+import { openedBy } from './reviews.ts'
 
 const STATE_RANK: Record<PullRequest['state'], number> = { open: 0, draft: 1, merged: 2, closed: 3 }
-const isOpen = (pr: PullRequest) => pr.state === 'open' || pr.state === 'draft'
+const isOpen = (pr: Pick<PullRequest, 'state'>) => pr.state === 'open' || pr.state === 'draft'
 
 export const sameRepo = (a: string | null, b: string) => a != null && a.toLowerCase() === b.toLowerCase()
 /** Whether a pull request goes into `repo` from a branch of `head`. */
@@ -33,8 +34,11 @@ export async function remoteRepos(git: Git, project: Project): Promise<Map<strin
   return repos
 }
 
-export const publicPull = ({ number, title, url, state, headBranch, updatedAt }: RepoPull): PullRequest =>
-  ({ number, title, url, state, headBranch, updatedAt })
+/** A pull request as the app shows it. Without a connected account to tell, each one counts as the user's own. */
+export function publicPull({ number, title, url, state, headBranch, updatedAt, author, review }: RepoPull, login: string | null): PullRequest {
+  const mine = login == null || openedBy({ author }, login)
+  return { number, title, url, state, headBranch, updatedAt, author, mine, review: mine ? null : review ?? 'reviewing' }
+}
 
 /** A pull request as the github events carry it, and nothing more. */
 export const pullRequestRef = ({ number, title, url, base, head, headSha }: PullRequestRef): PullRequestRef => ({ number, title, url, base, head, headSha })
@@ -130,9 +134,17 @@ export class PrLinks {
   /** The branch each worktree switched to that no lookup has seen since, so a pull request found there came with the switch. */
   readonly #followed = new Map<string, string>()
   readonly #ctx: ServiceContext
+  readonly #login: () => string | null
 
-  constructor(ctx: ServiceContext) {
+  /** `login` is the connected account's, which tells the user's own pull requests from others'. */
+  constructor(ctx: ServiceContext, login: () => string | null) {
     this.#ctx = ctx
+    this.#login = login
+  }
+
+  /** A pull request as the app shows it. */
+  public(pr: RepoPull): PullRequest {
+    return publicPull(pr, this.#login())
   }
 
   all(): Record<string, PullRequest> {
@@ -197,7 +209,7 @@ export class PrLinks {
       }
     }
     this.#pulls = pulls
-    const next = Object.fromEntries(Object.entries(pulls).map(([worktreeId, pr]) => [worktreeId, publicPull(pr)]))
+    const next = Object.fromEntries(Object.entries(pulls).map(([worktreeId, pr]) => [worktreeId, this.public(pr)]))
     if (JSON.stringify(next) !== JSON.stringify(this.#links)) {
       this.#links = next
       this.#ctx.events.publish('github:prs', next)
