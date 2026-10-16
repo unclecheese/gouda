@@ -1,7 +1,10 @@
 import type { WorkflowRunChanged, WorkflowRunStatus } from '@gouda/plugin-workflows/contract.ts'
 import { isLive } from '@gouda/protocol/domain.ts'
+import { scrubbedEnv } from '@gouda/server/child-env.ts'
 import type { EventBus } from '@gouda/server/events.ts'
+import { runShell } from '@gouda/server/exec.ts'
 import { conflict } from '@gouda/server/http.ts'
+import type { ProcessRegistry } from '@gouda/server/processes.ts'
 import type { WorktreeStore } from '@gouda/server/worktrees.ts'
 import type { DevServerSettings, DevServerStatus } from '../contract.ts'
 import type { DevServerStore } from './dev-server-store.ts'
@@ -20,6 +23,9 @@ export const MAX_DEV_SERVERS = 6
 const POLL_MS = 250
 const PROBE_TIMEOUT_MS = 2_000
 const DETECT_WINDOW = 8_192
+const URL_COMMAND_TIMEOUT_MS = 15_000
+/** How long after a URL command fails it runs again, as one that asks the server, or Docker, can't answer until it's up. */
+const URL_COMMAND_RETRY_MS = 1_000
 const ERROR_TAIL_LINES = 20
 const ENDED: ReadonlySet<WorkflowRunStatus> = new Set(['done', 'completed-with-failures', 'failed', 'safety-rail', 'cancelled'])
 const STOPS: ReadonlySet<WorkflowRunStatus> = new Set(['done', 'cancelled'])
@@ -75,6 +81,9 @@ export type DevServersDeps = {
   store: DevServerStore
   worktrees: WorktreeStore
   events: EventBus
+  /** What a URL command runs with, scrubbed of secrets as the server's own command is. */
+  env: NodeJS.ProcessEnv
+  processes?: ProcessRegistry
   graceMs?: number
   isFree?: (port: number) => Promise<boolean>
 }
@@ -258,7 +267,9 @@ export class DevServers {
     this.#set(entry, { worktreeId, state: 'starting', url: known, port: portOf(known, allocated), terminalId: terminal.id, exitCode: null, error: null, tail: null })
 
     // Written by the terminal's callbacks, so kept in an object the loop below reads afresh each time round.
-    const heard = { exited: false, exitCode: null as number | null, signal: null as NodeJS.Signals | null, output: '', url: null as string | null }
+    const heard = {
+      exited: false, exitCode: null as number | null, signal: null as NodeJS.Signals | null, output: '', url: null as string | null, urlError: null as string | null,
+    }
     const ended = () => (heard.signal ? `was killed (${heard.signal})` : `exited with code ${heard.exitCode}`)
     terminals.watch(terminal.id, {
       data: (text) => {
@@ -284,10 +295,20 @@ export class DevServers {
       if (!current()) return entry.status
       return this.#fail(entry, { ...entry.status, state: 'failed', exitCode, error: message, tail: this.#tail(terminal.id) })
     }
+    let askedAt = 0
     for (;;) {
       if (!current()) return entry.status
       if (heard.exited) return failed(`The dev server ${ended()} before it was ready.`)
-      if (Date.now() >= deadline) return failed(`The dev server wasn't ready within ${settings.readyTimeoutSeconds}s.`)
+      if (Date.now() >= deadline) {
+        return failed(`The dev server wasn't ready within ${settings.readyTimeoutSeconds}s.${heard.urlError ? ` Its URL command ${heard.urlError}` : ''}`)
+      }
+      if (settings.urlMode === 'command' && !heard.url && Date.now() - askedAt >= URL_COMMAND_RETRY_MS) {
+        askedAt = Date.now()
+        const found = await this.#urlFromCommand(settings.urlCommand, worktree.path, port)
+        if (!current()) return entry.status
+        heard.url = 'url' in found ? found.url : null
+        heard.urlError = 'url' in found ? null : found.error
+      }
       const url = known ?? heard.url
       if (url && !entry.status.url) this.#set(entry, { ...entry.status, url, port: portOf(url, allocated) })
       if (url && (await answers(joinPath(url, settings.readyPath || '/'))) && !heard.exited) break
@@ -330,10 +351,32 @@ export class DevServers {
     await Promise.all(idle.slice(0, live.length - MAX_DEV_SERVERS + 1).map(([id]) => this.stop(id)))
   }
 
-  /** The URL before the server has said anything: Gouda's port with the path, or the fixed URL. Null in detect mode. */
+  /**
+   * The last line a URL command prints, run in the worktree with the port in `PORT`, `GOUDA_DEV_PORT` and `{port}` as
+   * the server's command is, or what went wrong, said to follow "Its URL command".
+   */
+  async #urlFromCommand(command: string, cwd: string, port: string): Promise<{ url: string } | { error: string }> {
+    const result = await runShell(command.replaceAll('{port}', port), {
+      cwd,
+      env: { ...scrubbedEnv(this.#deps.env), PORT: port, GOUDA_DEV_PORT: port },
+      timeoutMs: URL_COMMAND_TIMEOUT_MS,
+      processes: this.#deps.processes,
+    })
+    if (result.timedOut) return { error: `took longer than ${URL_COMMAND_TIMEOUT_MS / 1000}s.` }
+    if (result.code !== 0) {
+      const said = tailOf(plainText(result.stderr), 3).replace(/\n/g, ' ')
+      return { error: said ? `exited with code ${result.code}: ${said}` : `exited with code ${result.code}.` }
+    }
+    const line = plainText(result.stdout).split('\n').map((l) => l.trim()).filter(Boolean).at(-1)
+    if (!line) return { error: 'printed nothing.' }
+    if (!/^https?:\/\/\S+$/.test(line)) return { error: `printed “${line}”, which isn't an http or https URL.` }
+    return { url: line }
+  }
+
+  /** The URL before the server has said anything: Gouda's port with the path, or the fixed URL. Null in detect and command mode. */
   #knownUrl(settings: DevServerSettings, port: number): string | null {
     if (settings.urlMode === 'fixed') return settings.url
-    if (settings.urlMode === 'detect') return null
+    if (settings.urlMode === 'detect' || settings.urlMode === 'command') return null
     return `http://127.0.0.1:${port}${leadingSlash(settings.url)}`
   }
 

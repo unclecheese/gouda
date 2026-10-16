@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import { createServer } from 'node:net'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { expect, test } from 'vitest'
 import WebSocket from 'ws'
 import type { Worktree } from '@gouda/protocol/domain.ts'
@@ -112,6 +112,40 @@ test('a server that never answers fails at the timeout, and its process group is
   expect(failed.error).toBe("The dev server wasn't ready within 5s.")
   expect(failed.tail).toMatch(/^booting with/)
   expect(await gone(await grandchild.read())).toBe(true)
+})
+
+test('command mode takes the last line the URL command prints, run in the worktree with the server’s port', async () => {
+  const { svc, worktree } = await setup({
+    command: serve(),
+    urlMode: 'command',
+    urlCommand: 'echo "working it out"; echo "http://127.0.0.1:{port}/$(basename "$PWD")"',
+  })
+
+  const ready = await start(svc, worktree)
+  expect(ready.state).toBe('ready')
+  expect(ready.url).toBe(`http://127.0.0.1:${ready.port}/${basename(worktree.path)}`)
+})
+
+test('a URL command that can’t answer yet runs again until it does', async () => {
+  const { svc, worktree } = await setup({
+    command: `(sleep 1 && touch url.ready) & ${serve()}`,
+    urlMode: 'command',
+    urlCommand: 'test -f url.ready && echo http://127.0.0.1:$PORT || { echo "not up yet" >&2; exit 1; }',
+  })
+
+  const ready = await start(svc, worktree)
+  expect(ready.state).toBe('ready')
+  expect(ready.url).toBe(`http://127.0.0.1:${ready.port}`)
+})
+
+test('a URL command that never gives a URL fails the start at the timeout, saying what it printed', async () => {
+  const { svc, worktree } = await setup({ command: serve(), urlMode: 'command', urlCommand: 'echo nope', readyTimeoutSeconds: 2 })
+  const failed = await start(svc, worktree)
+  expect(failed).toMatchObject({ state: 'failed', url: null })
+  expect(failed.error).toBe("The dev server wasn't ready within 2s. Its URL command printed “nope”, which isn't an http or https URL.")
+
+  await svc.patch(`/v1/projects/${worktree.projectId}/dev-server/settings`, { urlCommand: 'echo broken >&2; exit 4' })
+  expect((await start(svc, worktree)).error).toBe("The dev server wasn't ready within 2s. Its URL command exited with code 4: broken")
 })
 
 test('a crash after it’s ready is recorded with the tail and not restarted, until it’s started again', async () => {
@@ -297,7 +331,8 @@ test('settings default, refuse what makes no sense, and say which projects are c
   expect((await svc.get('/v1/dev-server/configured')).body).toEqual([])
   const events = await svc.events()
 
-  expect((await svc.patch(path, { urlMode: 'guess' })).body).toMatchObject({ error: 'invalid_setting', message: 'urlMode is port, detect or fixed.' })
+  expect((await svc.patch(path, { urlMode: 'guess' })).body).toMatchObject({ error: 'invalid_setting', message: 'urlMode is port, detect, fixed or command.' })
+  expect((await svc.patch(path, { command: 'pnpm dev', urlMode: 'command' })).body).toMatchObject({ message: 'Give the command that prints the URL.' })
   expect((await svc.patch(path, { readyTimeoutSeconds: 0 })).body).toMatchObject({ error: 'invalid_setting' })
   expect((await svc.patch(path, { command: 'pnpm dev', urlMode: 'fixed', url: 'localhost:3000' })).body).toMatchObject({ message: 'A fixed URL starts with http:// or https://.' })
   expect((await svc.patch(path, { colour: 'red' })).body).toMatchObject({ error: 'unknown_setting' })

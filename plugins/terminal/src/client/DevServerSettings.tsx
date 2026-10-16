@@ -50,7 +50,12 @@ export function DevServerSettings(props: { api: DevServerSettingsApi; projectId:
         <div class="g-field">
           <Label>URL</Label>
           <SegmentedControl<DevServerUrlMode>
-            options={[{ value: 'port', label: 'its port' }, { value: 'detect', label: 'from its output' }, { value: 'fixed', label: 'fixed' }]}
+            options={[
+              { value: 'port', label: 'its port' },
+              { value: 'detect', label: 'from its output' },
+              { value: 'fixed', label: 'fixed' },
+              { value: 'command', label: 'a command' },
+            ]}
             value={value('urlMode')}
             onChange={(next) => edit('urlMode', next)}
           />
@@ -59,6 +64,7 @@ export function DevServerSettings(props: { api: DevServerSettingsApi; projectId:
               <Match when={value('urlMode') === 'port'}>http://127.0.0.1 on the worktree's port.</Match>
               <Match when={value('urlMode') === 'detect'}>The first localhost URL the server prints.</Match>
               <Match when={value('urlMode') === 'fixed'}>The same URL for every worktree.</Match>
+              <Match when={value('urlMode') === 'command'}>What a command prints, worked out for each worktree.</Match>
             </Switch>
           </span>
         </div>
@@ -71,6 +77,14 @@ export function DevServerSettings(props: { api: DevServerSettingsApi; projectId:
           <Match when={value('urlMode') === 'fixed'}>
             <Field label="Fixed URL">
               <TextInput placeholder="http://localhost:3000" value={value('url')} onInput={(e) => edit('url', e.currentTarget.value)} />
+            </Field>
+          </Match>
+          <Match when={value('urlMode') === 'command'}>
+            <Field
+              label="URL command"
+              hint={<>Runs in the worktree with the server's port in <code>PORT</code>, <code>GOUDA_DEV_PORT</code> and <code>{'{port}'}</code>. The last line it prints is the URL. Until it prints one, it runs again every second.</>}
+            >
+              <TextInput placeholder="echo https://$(basename $PWD).app.test" value={value('urlCommand')} onInput={(e) => edit('urlCommand', e.currentTarget.value)} />
             </Field>
           </Match>
         </Switch>
