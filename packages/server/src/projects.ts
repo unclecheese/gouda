@@ -182,6 +182,14 @@ export class ProjectStore {
     return (await this.#git.remote(repoPath, remote))?.githubRepo ?? null
   }
 
+  /** Re-reads every project's GitHub repo from its base remote, which may have changed while Gouda wasn't running. */
+  async rereadGitHubRepos(isClosed: () => boolean): Promise<void> {
+    for (const project of this.list()) {
+      if (isClosed()) return
+      await this.refreshRemotes(project.id).catch(() => {})
+    }
+  }
+
   /** Looks for icons in projects added before icons existed. Each project is only ever scanned once. */
   async scanIcons(isClosed: () => boolean): Promise<void> {
     const rows = this.#db.all<{ id: string; repo_path: string }>('SELECT id, repo_path FROM projects WHERE icon_scanned = 0')

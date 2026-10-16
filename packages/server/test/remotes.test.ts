@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import type { Project, ProjectRemotes, Worktree } from '@gouda/protocol/domain.ts'
-import { addProject, createWorktree } from './helpers.ts'
+import { addProject, createWorktree, waitFor } from './helpers.ts'
 import { git, initRepo } from './repos.ts'
 import { bootService, type TestService } from './testkit.ts'
 
@@ -86,6 +86,19 @@ test('choosing another base remote re-reads the GitHub repo and the default bran
   await events.next((m) => m.channel === 'projects:changed')
   expect((await remotesOf(project)).base).toBe('upstream')
   events.close()
+})
+
+test('starting re-reads each project’s GitHub repo, so a remote changed while Gouda was closed is picked up', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'gouda-data-'))
+  svc = await bootService({ env, dataDir })
+  const { repo } = await forkRepo()
+  const project = await addProject(svc, repo)
+  expect(project.githubRepo).toBeNull()
+  await svc.close()
+
+  git(repo, 'remote', 'set-url', 'origin', 'git@github.com:/acme/widgets.git')
+  svc = await bootService({ env, dataDir })
+  await waitFor(async () => ((await svc.get(`/v1/projects`)).body as Project[])[0]?.githubRepo === 'acme/widgets')
 })
 
 test('a base remote has to be one of the project’s remotes', async () => {
