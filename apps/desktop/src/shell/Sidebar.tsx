@@ -4,6 +4,7 @@ import { GROUP_ORDER, GROUP_TITLE, groupOf, isReview, REVIEW_GROUP_ORDER, REVIEW
 import { EmptyState, IconButton, Button, SegmentedControl, StateDot, StateTag, Icon } from '@gouda/ui/kit.tsx'
 import { useApp, type App } from '../state/app.tsx'
 import type { SidebarMode } from '../state/ui.ts'
+import { isArchiving } from '../state/worktrees.ts'
 import { relativeTime } from '../views/time.ts'
 
 /** My Work or Reviews. A project that isn't on GitHub has no reviews, so all of it is the user's own work. */
@@ -121,10 +122,13 @@ function WorktreeRow(props: { worktree: Worktree; group: SidebarGroup | ReviewGr
   const state = () => app.stateOf(props.worktree.id)
   const pr = () => app.data.prs[props.worktree.id]
   const selected = () => app.worktree()?.id === props.worktree.id
-  const dim = () => props.group === 'merged' || props.group === 'closed'
+  const archiving = () => isArchiving(props.worktree.id)
+  const dim = () => props.group === 'merged' || props.group === 'closed' || archiving()
   const provisioning = () => props.worktree.provisioning
+  const busy = () => provisioning()?.status === 'running' || archiving()
   const meta = () => {
     const p = provisioning()
+    if (archiving()) return 'archiving…'
     if (p?.status === 'running') return 'creating…'
     if (p?.status === 'failed') return p.error ?? 'creation failed'
     const prText = pr() ? `#${pr()!.number}` : props.worktree.isPrimary ? 'project folder' : 'no PR'
@@ -174,7 +178,7 @@ function WorktreeRow(props: { worktree: Worktree; group: SidebarGroup | ReviewGr
         )}
       </Show>
       <span class="wt-indicator">
-        <Show when={provisioning()?.status !== 'running'} fallback={<Icon name="loader" size={10} class="g-spinner" />}>
+        <Show when={!busy()} fallback={<Icon name="loader" size={10} class="g-spinner" />}>
           <StateDot state={state()} />
         </Show>
       </span>
