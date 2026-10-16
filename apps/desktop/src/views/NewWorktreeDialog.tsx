@@ -1,5 +1,6 @@
 import { createResource, createSignal, For, Match, Show, Switch } from 'solid-js'
 import type { Project, Worktree } from '@gouda/protocol/domain.ts'
+import type { PullListPage } from '@gouda/plugin-github/contract.ts'
 import { branchFromName } from '@gouda/core/command/branch-name.ts'
 import { Button, Dialog, Field, Label, SegmentedControl, TextInput } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
@@ -31,6 +32,12 @@ export function NewWorktreeDialog(props: { project: Project; onClose(): void }) 
   const [busy, setBusy] = createSignal(false)
   const [loaded] = createResource(() => app.api.get<Choices>(`/v1/projects/${props.project.id}/worktree-choices`))
   const choices = () => (loaded.error ? undefined : loaded())
+  // A fork's head branch is in another repo, so a branch here sharing its name isn't its head.
+  const [pulls] = createResource(
+    () => props.project.githubRepo != null,
+    () => app.api.get<PullListPage>(`/v1/projects/${props.project.id}/pulls?state=open`)
+      .then(({ pulls }) => new Map(pulls.filter((p) => !p.fork).map((p) => [p.headRef, p.number])), () => undefined),
+  )
   const loadError = () => (loaded.error ? `Couldn't load branches and worktrees: ${loaded.error instanceof Error ? loaded.error.message : loaded.error}` : null)
 
   const derived = () => branch() ?? branchFromName(name())
@@ -104,7 +111,7 @@ export function NewWorktreeDialog(props: { project: Project; onClose(): void }) 
                 <>
                   <div class="g-field">
                     <Label>Worktree or branch</Label>
-                    <WorktreePicker worktrees={c().freeWorktrees} branches={c().freeBranches} picked={picked()} onPick={setPicked} />
+                    <WorktreePicker worktrees={c().freeWorktrees} branches={c().freeBranches} pulls={pulls()} picked={picked()} onPick={setPicked} />
                   </div>
                   <Show when={picked()}>
                     {(pick) => nameField(pick().branch, pick().kind === 'branch' ? 'Defaults to the branch name. Gouda makes a worktree for it.' : 'Defaults to the branch name.')}

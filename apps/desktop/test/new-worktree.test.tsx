@@ -18,9 +18,16 @@ const folder: Worktree = {
 
 type FreeBranch = { branch: string; remote: string | null; updatedAt: number }
 
-function mount(options: { worktrees?: Worktree[]; freeWorktrees?: Array<{ path: string; branch: string }>; freeBranches?: FreeBranch[] }) {
+function mount(options: {
+  worktrees?: Worktree[]
+  freeWorktrees?: Array<{ path: string; branch: string }>
+  freeBranches?: FreeBranch[]
+  project?: Project
+  routes?: Record<string, unknown>
+}) {
+  const shown = options.project ?? project
   const fake = fakeApi({
-    '/v1/projects': [project],
+    '/v1/projects': [shown],
     '/v1/worktrees': options.worktrees ?? [],
     '/v1/git/status': {},
     '/v1/github/prs': {},
@@ -35,10 +42,11 @@ function mount(options: { worktrees?: Worktree[]; freeWorktrees?: Array<{ path: 
       ],
     },
     'POST /v1/projects/p1/worktrees': { ...folder, id: 'new' },
+    ...options.routes,
   })
   render(() => (
     <StaticServiceProvider client={fake.api}>
-      <AppProvider api={fake.api}><NewWorktreeDialog project={project} onClose={() => {}} /></AppProvider>
+      <AppProvider api={fake.api}><NewWorktreeDialog project={shown} onClose={() => {}} /></AppProvider>
     </StaticServiceProvider>
   ))
   return fake
@@ -59,6 +67,22 @@ test('existing lists free worktrees, then branches with no worktree, its search 
   expect(rows()).toEqual(['colleague/fix'])
   fireEvent.input(search(), { target: { value: 'nothing-like-this' } })
   expect(await screen.findByText(/No worktree or branch matches/)).toBeTruthy()
+})
+
+test('existing finds a worktree or branch by its open pull request’s number, and not by a fork’s', async () => {
+  const pull = (number: number, headRef: string, fork = false) => ({ number, headRef, fork })
+  mount({
+    project: { ...project, githubRepo: 'acme/alpha' },
+    routes: { '/v1/projects/p1/pulls?state=open': { pulls: [pull(1234, 'feature/search'), pull(88, 'spike'), pull(4321, 'colleague/fix', true)], more: false } },
+  })
+  fireEvent.click(screen.getByText('existing'))
+  await waitFor(() => expect([...document.querySelectorAll('.pick-pull')].map((e) => e.textContent)).toEqual(['#88', '#1234']))
+  fireEvent.input(search(), { target: { value: '1234' } })
+  expect(rows()).toEqual(['feature/search'])
+  fireEvent.input(search(), { target: { value: '#88' } })
+  expect(rows()).toEqual(['spike'])
+  fireEvent.input(search(), { target: { value: '4321' } })
+  expect(rows()).toEqual([])
 })
 
 test('an existing worktree is adopted by path', async () => {
