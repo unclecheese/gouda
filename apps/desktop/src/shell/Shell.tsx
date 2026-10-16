@@ -11,6 +11,7 @@ import { ResumeSessionDialog } from '../views/ResumeSessionDialog.tsx'
 import { ArchiveView } from '../views/ArchiveView.tsx'
 import { ArchiveDialog } from '../views/ArchiveDialog.tsx'
 import { showCreatedPull } from '../state/pulls.ts'
+import { UnreadSync } from '../state/unread.ts'
 import { worktreeMenu } from '../state/worktrees.ts'
 import { Agent, createAgentTranscripts } from './Agent.tsx'
 import { Changes } from './Changes.tsx'
@@ -102,6 +103,7 @@ export function Shell() {
       <ToastStack toasts={app.toasts()} onDismiss={app.dismiss} />
       <ArchiveDialog />
       <Palette />
+      <UnreadSync />
       <WorkflowsCommands />
       <Show when={app.data.projects.find((p) => p.id === app.ui.newWorktreeProjectId)}>
         {(project) => (

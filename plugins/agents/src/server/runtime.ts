@@ -1,6 +1,6 @@
 import type { ContentBlock } from '@agentclientprotocol/sdk'
 import { randomUUID } from 'node:crypto'
-import { roundCost, STEP_SETTINGS_FIXED, type Session, type SessionState, type Usage } from '@gouda/protocol/domain.ts'
+import { roundCost, startedByPerson, STEP_SETTINGS_FIXED, type Session, type SessionState, type Usage } from '@gouda/protocol/domain.ts'
 import type { EventBus } from '@gouda/server/events.ts'
 import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
 import type { ProcessRegistry } from '@gouda/server/processes.ts'
@@ -182,6 +182,15 @@ export class AgentRuntime {
     const session = this.#deps.store.insert(worktreeId, from)
     this.#publishSession(session)
     return session
+  }
+
+  /** The user has looked at the session since its last turn ended. */
+  seen(sessionId: string): Session {
+    const session = this.#session(sessionId)
+    if (!session.unread) return session
+    const next = this.#deps.store.setUnread(sessionId, false)
+    this.#publishSession(next)
+    return next
   }
 
   rename(sessionId: string, title: string): Session {
@@ -832,7 +841,11 @@ export class AgentRuntime {
             ? 'error'
             : 'idle'
     const session = this.#deps.store.get(sessionId)
-    if (session && session.state !== state) this.#publishSession(this.#deps.store.update(sessionId, { state }))
+    if (!session || session.state === state) return
+    // A turn ending, whether it finished or failed, leaves something to read. A workflow step's run reports on it instead.
+    const ended = (session.state === 'running' || session.state === 'needs_input') && (state === 'idle' || state === 'error')
+    if (ended && startedByPerson(session)) this.#deps.store.setUnread(sessionId, true)
+    this.#publishSession(this.#deps.store.update(sessionId, { state }))
   }
 
   /** Publishes the session as it is now, which is as current as a pending usage republish would be. */

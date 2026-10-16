@@ -82,6 +82,19 @@ test('another project’s tile circles while one of its agents works, and stops 
   await waitFor(() => expect(screen.getByTitle('Alpha').querySelector('.g-orbit')).toBeNull())
 })
 
+test('another project’s tile has a dot while one of its sessions has a turn you haven’t seen, and needs input outranks it', async () => {
+  const fake = mount([])
+  await waitFor(() => expect(screen.getByTitle('Beta')).toBeTruthy())
+  fake.emit('agents:session', { ...session('s9', 'b-wait', 'idle'), unread: true })
+  fake.emit('agents:session', { ...session('s1', 'busy', 'idle'), unread: true })
+  await waitFor(() => expect(screen.getByTitle('Beta').querySelector('.badge[data-unread]')).not.toBeNull())
+  expect(screen.getByTitle('Alpha').querySelector('.badge')).toBeNull()
+
+  fake.emit('agents:session', session('s8', 'b-main', 'needs_input'))
+  await waitFor(() => expect(screen.getByTitle('Beta').querySelector('.badge[data-unread]')).toBeNull())
+  expect(screen.getByTitle('Beta').querySelector('.badge')).not.toBeNull()
+})
+
 test('collapsing the rail moves the project into the sections rail with a hover menu', async () => {
   mount([])
   await waitFor(() => expect(screen.getByLabelText('Projects')).toBeTruthy())

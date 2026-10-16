@@ -150,6 +150,8 @@ export type Session = {
   origin?: SessionOrigin
   /** Absent until a turn has run. */
   usage?: Usage
+  /** A turn of a session a person started has ended since they last looked at it. */
+  unread?: boolean
   /** How many tokens Claude's context holds, of how many it can, as Claude last reported. */
   contextWindow?: { used: number; size: number }
   /** The permission mode Claude runs the session in, as last chosen or reported. */

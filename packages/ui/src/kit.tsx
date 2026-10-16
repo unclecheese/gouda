@@ -93,8 +93,8 @@ export function PillAction(props: ButtonAttrs & { icon: IconName; title: string 
   )
 }
 
-/** A segment `working` has the orbit round it, for an agent working behind it. */
-export type SegmentOption<T extends string> = { value: T; label: JSX.Element; working?: boolean }
+/** A segment `working` has the orbit round it, for an agent working behind it, and one `unread` a dot for what an agent said there. */
+export type SegmentOption<T extends string> = { value: T; label: JSX.Element; working?: boolean; unread?: boolean }
 
 export function SegmentedControl<T extends string>(props: { options: SegmentOption<T>[]; value: T; onChange(value: T): void }) {
   return (
@@ -110,6 +110,7 @@ export function SegmentedControl<T extends string>(props: { options: SegmentOpti
             onClick={() => props.onChange(option.value)}
           >
             {option.label}
+            <Show when={option.unread}><UnreadDot /></Show>
             <Show when={option.working}><span class="g-orbit" /></Show>
           </button>
         )}
@@ -122,6 +123,11 @@ const TAG_LABEL: Partial<Record<SessionState, string>> = { running: 'Running', n
 
 export function StateTag(props: { state: SessionState }) {
   return <Show when={TAG_LABEL[props.state]}>{(label) => <span class="g-tag" data-kind={props.state}>{label()}</span>}</Show>
+}
+
+/** Something an agent said that you haven't read yet. */
+export function UnreadDot() {
+  return <span class="g-dot g-unread" title="Unread" />
 }
 
 export function StateDot(props: { state: SessionState; title?: string }) {

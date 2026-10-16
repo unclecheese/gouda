@@ -2,6 +2,7 @@ import { createSignal, For, Show } from 'solid-js'
 import type { Project } from '@gouda/protocol/domain.ts'
 import { Icon, Menu, MenuItem, MenuSeparator } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
+import { unreadProject } from '../state/unread.ts'
 import { ProjectBadge } from './ProjectBadge.tsx'
 
 export function ProjectsRail(props: { onAdd(): void; onReorder(ids: string[]): void; onContextMenu(project: Project, event: MouseEvent): void }) {
@@ -41,7 +42,12 @@ export function ProjectsRail(props: { onAdd(): void; onReorder(ids: string[]): v
           >
             <ProjectBadge project={project} size={32} />
             <Show when={app.project()?.id !== project.id && app.projectRunning(project.id)}><span class="g-orbit" /></Show>
-            <Show when={app.projectNeedsInput(project.id)}><span class="badge" title="A session needs input" /></Show>
+            <Show
+              when={app.projectNeedsInput(project.id)}
+              fallback={<Show when={app.project()?.id !== project.id && unreadProject(app, project.id)}><span class="badge" data-unread title="Unread" /></Show>}
+            >
+              <span class="badge" title="A session needs input" />
+            </Show>
           </button>
         )}
       </For>

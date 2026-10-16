@@ -69,6 +69,7 @@
 .g-dot[data-state='needs_input'] { width: 7px; height: 7px; background: var(--warn); }
 .g-dot[data-state='error'] { width: 7px; height: 7px; background: var(--bad); }
 .g-dot[data-state='idle'] { width: 5px; height: 5px; border: 1.5px solid var(--faint); }
+.g-unread { width: 6px; height: 6px; background: var(--ink-strong); }
 
 .g-empty {
   flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;

@@ -33,6 +33,9 @@ const PRS: Record<string, PullRequest> = {
   shipped: theirs(5, 'approved', { state: 'merged' }),
   dropped: theirs(6, 'reviewing', { state: 'closed' }),
 }
+const session = (id: string, worktreeId: string, state: SessionState, extra: Partial<Session> = {}): Session => ({
+  id, worktreeId, title: id, harness: 'claude', acpSessionId: null, state, order: 0, createdAt: 0, closedAt: null, ...extra,
+})
 const offGitHub: Project = {
   id: 'p1', name: 'Widgets', slug: 'widgets', repoPath: '/code/widgets', colour: '#ff9357', label: null, iconPath: null, iconBackground: false,
   githubRepo: null, baseRemote: 'origin', defaultBranch: 'main', postCreateCommand: null, order: 0, createdAt: 0,
@@ -74,9 +77,6 @@ test('Main has no context menu, since it stays', async () => {
 })
 
 test('the segment not shown circles while an agent works in one of its worktrees, Main counting as My Work', async () => {
-  const session = (id: string, worktreeId: string, state: SessionState): Session => ({
-    id, worktreeId, title: id, harness: 'claude', acpSessionId: null, state, order: 0, createdAt: 0, closedAt: null,
-  })
   const fake = mountShell({
     '/v1/worktrees': WORKTREES,
     '/v1/github/prs': PRS,
@@ -94,6 +94,54 @@ test('the segment not shown circles while an agent works in one of its worktrees
   await waitFor(() => expect(orbits()).toEqual(['My Work']))
   fake.emit('agents:session', session('s3', 'main', 'idle'))
   await waitFor(() => expect(orbits()).toEqual([]))
+})
+
+const transcriptRoutes = (...ids: string[]) =>
+  Object.fromEntries(ids.flatMap((id) => [[`/v1/sessions/${id}/events`, []], [`/v1/sessions/${id}/commands`, []], [`/v1/sessions/${id}/queue`, []]]))
+const unreadSegments = () => screen.getAllByRole('tab').filter((tab) => tab.querySelector('.g-unread')).map((tab) => tab.textContent)
+
+test('a worktree with a turn you haven’t seen is bold with a dot, and the segment not shown has the dot too', async () => {
+  mountShell({
+    '/v1/worktrees': WORKTREES,
+    '/v1/github/prs': PRS,
+    '/v1/sessions': [session('s1', 'wip', 'idle', { unread: true }), session('s2', 'fresh', 'idle', { unread: true }), session('s3', 'feedback', 'running', { unread: true })],
+  })
+  await waitFor(() => expect(row('wip').hasAttribute('data-unread')).toBe(true))
+  expect(row('wip').querySelector('.wt-indicator .g-unread')).toBeTruthy()
+  expect(row('mine').hasAttribute('data-unread')).toBe(false)
+  expect(unreadSegments()).toEqual(['Reviews'])
+
+  fireEvent.click(screen.getByRole('tab', { name: 'Reviews' }))
+  expect(unreadSegments()).toEqual(['My Work'])
+  expect(row('fresh').querySelector('.wt-indicator .g-unread')).toBeTruthy()
+  expect(row('feedback').querySelector('.wt-indicator .g-unread')).toBeNull()
+  expect(row('feedback').querySelector('.wt-indicator .g-dot')!.getAttribute('data-state')).toBe('running')
+})
+
+test('the session on screen never shows unread, and is marked seen once the window has focus', async () => {
+  const fake = mountShell({
+    '/v1/worktrees': WORKTREES,
+    '/v1/github/prs': PRS,
+    '/v1/sessions': [session('s1', 'main', 'idle'), session('s2', 'main', 'idle', { order: 1 })],
+    ...transcriptRoutes('s1', 's2'),
+  })
+  const seen = () => fake.calls.filter((c) => c.method === 'POST' && c.path.endsWith('/seen')).map((c) => c.path)
+  await waitFor(() => expect(screen.getAllByRole('tab', { name: /s[12]/ })).toHaveLength(2))
+  window.dispatchEvent(new Event('blur'))
+
+  fake.emit('agents:session', session('s1', 'main', 'idle', { unread: true }))
+  fake.emit('agents:session', session('s2', 'main', 'idle', { order: 1, unread: true }))
+  await waitFor(() => expect(row('Main').hasAttribute('data-unread')).toBe(true))
+  const tab = (selected: boolean) => screen.getAllByRole('tab', { name: /s[12]/ }).find((t) => (t.getAttribute('aria-selected') === 'true') === selected)!
+  expect(tab(true).hasAttribute('data-unread')).toBe(false)
+  expect(tab(false).hasAttribute('data-unread')).toBe(true)
+  expect(seen()).toEqual([])
+
+  const [shown, behind] = [tab(true).textContent, tab(false).textContent]
+  window.dispatchEvent(new Event('focus'))
+  await waitFor(() => expect(seen()).toEqual([`/v1/sessions/${shown}/seen`]))
+  fireEvent.click(tab(false))
+  await waitFor(() => expect(seen()).toEqual([`/v1/sessions/${shown}/seen`, `/v1/sessions/${behind}/seen`]))
 })
 
 test('archiving shows on the row, dimmed with a spinner, until it’s done; then the row goes, or comes back if it failed', async () => {

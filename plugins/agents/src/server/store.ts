@@ -53,6 +53,7 @@ const MIGRATIONS = [
   ALTER TABLE sessions ADD COLUMN efforts TEXT;`,
   `ALTER TABLE sessions ADD COLUMN title_generated INTEGER NOT NULL DEFAULT 0;`,
   `ALTER TABLE sessions ADD COLUMN fork_of TEXT;`,
+  `ALTER TABLE sessions ADD COLUMN unread INTEGER NOT NULL DEFAULT 0;`,
 ]
 
 /**
@@ -88,6 +89,7 @@ const toSession = (row: Row): Session => ({
   ...(row.models ? { models: JSON.parse(row.models as string) as SessionChoice[] } : {}),
   ...(row.effort ? { effort: row.effort as string } : {}),
   ...(row.efforts ? { efforts: JSON.parse(row.efforts as string) as SessionChoice[] } : {}),
+  ...(row.unread ? { unread: true } : {}),
 })
 
 export class SessionStore {
@@ -202,6 +204,11 @@ export class SessionStore {
     const next = { ...this.get(id)!, ...patch }
     this.db.run('UPDATE sessions SET title = ?, acp_session_id = ?, state = ?, closed_at = ? WHERE id = ?', next.title, next.acpSessionId, next.state, next.closedAt, id)
     return next
+  }
+
+  setUnread(id: string, unread: boolean): Session {
+    this.db.run('UPDATE sessions SET unread = ? WHERE id = ?', unread ? 1 : 0, id)
+    return this.get(id)!
   }
 
   /** A title the user chose. Claude's own titles no longer replace it. */
