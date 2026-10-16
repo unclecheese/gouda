@@ -73,6 +73,38 @@ test('Main has no context menu, since it stays', async () => {
   expect(within(screen.getByRole('menu')).getByText('Archive')).toBeTruthy()
 })
 
+test('archiving shows on the row, dimmed with a spinner, until it’s done; then the row goes, or comes back if it failed', async () => {
+  let finish: ((outcome: Error | null) => void) | undefined
+  const fake = mountShell({ '/v1/worktrees': WORKTREES, '/v1/github/prs': PRS, '/v1/worktrees/wip/containers': [] })
+  fake.routes['POST /v1/worktrees/wip/archive'] = () => new Promise((resolve, reject) => {
+    finish = (outcome) => (outcome ? reject(outcome) : resolve(null))
+  })
+  const archive = async () => {
+    finish = undefined
+    await waitFor(() => expect(row('wip')).toBeTruthy())
+    fireEvent.contextMenu(row('wip'))
+    fireEvent.click(within(screen.getByRole('menu')).getByText('Archive'))
+    await waitFor(() => expect(row('wip').querySelector('.wt-meta')!.textContent).toBe('archiving…'))
+    await waitFor(() => expect(finish).toBeTypeOf('function'))
+  }
+
+  await archive()
+  expect(row('wip').hasAttribute('data-dim')).toBe(true)
+  expect(row('wip').querySelector('.wt-indicator .g-spinner')).toBeTruthy()
+  fireEvent.contextMenu(row('wip'))
+  expect(within(screen.getByRole('menu')).getByText('Archiving…').closest('button')!.disabled).toBe(true)
+  fireEvent.keyDown(window, { key: 'Escape' })
+
+  finish!(new Error('git worktree remove failed'))
+  await waitFor(() => expect(row('wip').querySelector('.wt-meta')!.textContent).not.toBe('archiving…'))
+  expect(row('wip').hasAttribute('data-dim')).toBe(false)
+  expect(await screen.findByText('git worktree remove failed')).toBeTruthy()
+
+  await archive()
+  finish!(null)
+  await waitFor(() => expect(outline()).not.toContain('wip'))
+})
+
 test('in Reviews, the pencil checks out someone else’s open pull request that has no worktree yet, and nothing else', async () => {
   const made = worktree('pr-8', { prNumber: 8, origin: { kind: 'pull', number: 8 } })
   const fake = mountShell({
