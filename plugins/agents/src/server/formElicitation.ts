@@ -21,10 +21,26 @@ type FormProperty = {
 
 type EnumOption = { const: string; title?: string | null; description?: string | null }
 
+const propertiesOf = (request: FormElicitationRequest) =>
+  ((request.requestedSchema as { properties?: Record<string, unknown> } | undefined)?.properties ?? {}) as Record<string, FormProperty>
+
+/**
+ * Each question's free-text "Other" field, by the question's key. Claude's adapter follows every AskUserQuestion
+ * question with one, keyed `<question>_custom`, which the card's own "Type something else" answers instead.
+ */
+const otherFields = (properties: Record<string, FormProperty>): Map<string, string> => {
+  const others = new Map<string, string>()
+  for (const key of Object.keys(properties)) {
+    const other = `${key}_custom`
+    if (formOptions(properties[key]!) && properties[other] && !formOptions(properties[other])) others.set(key, other)
+  }
+  return others
+}
+
 const questionsFor = (request: FormElicitationRequest): AgentQuestion[] => {
-  const schema = request.requestedSchema as { properties?: Record<string, unknown> } | undefined
-  return Object.entries(schema?.properties ?? {}).map(([key, value]) => {
-    const property = value as FormProperty
+  const properties = propertiesOf(request)
+  const others = new Set(otherFields(properties).values())
+  return Object.entries(properties).filter(([key]) => !others.has(key)).map(([key, property]) => {
     const options = formOptions(property)
     const title = property.title ?? undefined
     const description = property.description ?? undefined
@@ -101,14 +117,22 @@ export function formElicitationResponse(
 
   const answers = (typeof row.answers === 'object' && row.answers != null ? row.answers : {}) as Record<string, unknown>
   const content: Record<string, string | number | boolean | string[]> = {}
-  const schema = request.requestedSchema as { properties?: Record<string, unknown> } | undefined
-  for (const [key, value] of Object.entries(schema?.properties ?? {})) {
-    const property = value as FormProperty
+  const properties = propertiesOf(request)
+  const others = otherFields(properties)
+  for (const [key, property] of Object.entries(properties)) {
     const answer = answers[key]
     const picked = (Array.isArray(answer) ? answer.map(String) : [String(answer ?? '')])
       .filter((item) => item !== '')
       .map((label) => formValue(property, label))
     if (!picked.length) continue
+    // Typed text alone goes in the question's Other field. Beside picked options it stays in the list, since the
+    // adapter would take a filled Other over the picks.
+    const other = others.get(key)
+    const ids = new Set(formOptions(property)?.map((option) => option.id))
+    if (other && picked.every((value) => !ids.has(value))) {
+      content[other] = picked.join(', ')
+      continue
+    }
     if (property.type === 'array') content[key] = picked
     else if (property.type === 'boolean') content[key] = picked[0] === 'true'
     else if (property.type === 'number' || property.type === 'integer') {

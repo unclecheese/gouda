@@ -75,7 +75,6 @@ const multi = {
   options: [{ id: 'decline', label: 'Skip', kind: 'reject_once' as const }],
   questions: [
     { id: 'question_0', prompt: 'Comments', multiple: true, options: [{ id: 'a', label: 'Direct-insert NOW' }, { id: 'b', label: 'Random refDate' }, { id: 'c', label: 'Rename helper' }] },
-    { id: 'question_0_custom', header: 'Other', prompt: 'Type your own answer instead of choosing an option above (optional).' },
   ],
 }
 
@@ -97,7 +96,7 @@ test('"type something else" answers a question in your own words', () => {
   expect(onAnswer).toHaveBeenCalledWith({ answers: { when: 'On change' } })
 })
 
-test('a multi-select question takes several options, then moves on to an optional text question', () => {
+test('a multi-select question takes several options until Continue', () => {
   const onAnswer = vi.fn()
   render(() => <RequestCard request={multi} live onAnswer={onAnswer} />)
   fireEvent.click(screen.getByText('Direct-insert NOW'))
@@ -105,21 +104,18 @@ test('a multi-select question takes several options, then moves on to an optiona
   expect(onAnswer).not.toHaveBeenCalled()
   expect(screen.getByText('Direct-insert NOW').closest('button')!.getAttribute('aria-pressed')).toBe('true')
   fireEvent.click(screen.getByText('Continue'))
-
-  expect(screen.getByText(/Type your own answer/)).toBeTruthy()
-  const input = screen.getByLabelText('Your answer')
-  fireEvent.input(input, { target: { value: 'and tidy the tests' } })
-  fireEvent.keyDown(input, { key: 'Enter' })
-  expect(onAnswer).toHaveBeenCalledWith({ answers: { question_0: ['Direct-insert NOW', 'Rename helper'], question_0_custom: 'and tidy the tests' } })
+  expect(onAnswer).toHaveBeenCalledWith({ answers: { question_0: ['Direct-insert NOW', 'Rename helper'] } })
 })
 
-test('an optional text question can be left blank', () => {
+test('a multi-select question takes something typed beside the options picked', () => {
   const onAnswer = vi.fn()
   render(() => <RequestCard request={multi} live onAnswer={onAnswer} />)
   fireEvent.click(screen.getByText('Random refDate'))
-  fireEvent.click(screen.getByText('Continue'))
-  fireEvent.click(screen.getByText('Continue'))
-  expect(onAnswer).toHaveBeenCalledWith({ answers: { question_0: ['Random refDate'] } })
+  fireEvent.click(screen.getByText('Type something else…'))
+  const input = screen.getByLabelText('Your answer')
+  fireEvent.input(input, { target: { value: 'and tidy the tests' } })
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(onAnswer).toHaveBeenCalledWith({ answers: { question_0: ['Random refDate', 'and tidy the tests'] } })
 })
 
 test('the whole form can be skipped', () => {
