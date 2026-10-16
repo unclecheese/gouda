@@ -1,8 +1,8 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { Project, Worktree } from '@gouda/protocol/domain.ts'
-import type { PreviewHost, PreviewState } from '@gouda/plugin-preview/contract.ts'
+import { DEFAULT_PREVIEW_SETTINGS, type PreviewHome, type PreviewHost, type PreviewState } from '@gouda/plugin-preview/contract.ts'
 import { PreviewPane } from '@gouda/plugin-preview/client/PreviewPane.tsx'
 import type { DevServerStatus } from '@gouda/plugin-terminal/contract.ts'
 import { StaticServiceProvider } from '../src/api/service.tsx'
@@ -151,7 +151,7 @@ test('an address typed into the bar loads in the preview, and one it can’t pre
   fireEvent.keyDown(address(), { key: 'Escape' })
   expect(address().value).toBe('http://localhost:4000/admin')
 
-  fireEvent.click(screen.getByRole('button', { name: 'Dev server' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Home' }))
   await waitFor(() => expect(fake.last()).toEqual(['load', 'w1', 'http://localhost:3000/']))
   expect(screen.queryByRole('alert')).toBeNull()
 
@@ -204,6 +204,8 @@ const worktree: Worktree = {
   id: 'w1', projectId: 'p1', name: 'feature', branch: 'feature', path: '/code/feature', isPrimary: false, archivedAt: null, prNumber: null, provisioning: null, order: 0, createdAt: 0,
 }
 const STATUS = '/v1/worktrees/w1/dev-server'
+const HOME = '/v1/worktrees/w1/preview/home'
+const SETTINGS = '/v1/projects/p1/preview/settings'
 const stopped: DevServerStatus = { worktreeId: 'w1', state: 'stopped', url: null, port: null, terminalId: null, exitCode: null, error: null, tail: null }
 const ready: DevServerStatus = { ...stopped, state: 'ready', url: 'http://127.0.0.1:41234', port: 41234, terminalId: 't7' }
 
@@ -213,6 +215,8 @@ function mountShell(routes: Record<string, unknown>) {
     '/v1/projects/p1/icon-suggestion': { path: null },
     '/v1/dev-server/configured': ['p1'],
     [STATUS]: stopped,
+    [HOME]: { source: 'dev-server', url: null, error: null } satisfies PreviewHome,
+    [SETTINGS]: DEFAULT_PREVIEW_SETTINGS,
     ...routes,
   })
   render(() => (
@@ -265,5 +269,51 @@ test('a project with no dev server previews whatever address is typed', async ()
   mountShell({ '/v1/dev-server/configured': [] })
   await openTool()
   expect(await screen.findByText('Nothing to preview')).toBeTruthy()
-  expect((screen.getByRole('button', { name: 'Dev server' }) as HTMLButtonElement).disabled).toBe(true)
+  expect((screen.getByRole('button', { name: 'Home' }) as HTMLButtonElement).disabled).toBe(true)
+})
+
+test('a project whose previews open at a URL opens it without a dev server', async () => {
+  vi.stubGlobal('__TAURI_INTERNALS__', {})
+  const host = fakeHost()
+  previews.host = host.host
+  mountShell({ '/v1/dev-server/configured': [], [HOME]: { source: 'url', url: 'http://localhost:8080/', error: null } })
+  await openTool()
+  await waitFor(() => expect(host.calls).toContainEqual(['show', 'w1']))
+  expect(host.calls).toContainEqual(['open', 'w1', 'http://localhost:8080/'])
+  expect((screen.getByRole('button', { name: 'Home' }) as HTMLButtonElement).disabled).toBe(false)
+})
+
+test('a URL command that fails says why, and is asked again on request or when the project’s settings change', async () => {
+  vi.stubGlobal('__TAURI_INTERNALS__', {})
+  const host = fakeHost()
+  previews.host = host.host
+  const fake = mountShell({ [HOME]: { source: 'command', url: null, error: 'The command exited with code 3. no containers up' } })
+  await openTool()
+  expect(await screen.findByText('The command exited with code 3. no containers up')).toBeTruthy()
+
+  fake.routes[HOME] = { source: 'command', url: 'http://127.0.0.1:4100/', error: null }
+  fireEvent.click(screen.getByRole('button', { name: 'try again' }))
+  await waitFor(() => expect(host.calls).toContainEqual(['open', 'w1', 'http://127.0.0.1:4100/']))
+
+  const asked = () => fake.calls.filter((c) => c.path === HOME).length
+  const before = asked()
+  fake.emit('preview:settings-changed', { projectId: 'p2' })
+  expect(asked()).toBe(before)
+  fake.routes[HOME] = { source: 'command', url: 'http://127.0.0.1:4200/', error: null }
+  fake.emit('preview:settings-changed', { projectId: 'p1' })
+  await waitFor(() => expect(host.calls).toContainEqual(['open', 'w1', 'http://127.0.0.1:4200/']))
+})
+
+test('Project settings says where the project’s previews open', async () => {
+  previews.host = fakeHost().host
+  const fake = mountShell({})
+  fireEvent.contextMenu(await find(() => document.querySelector<HTMLElement>('.project-tile')))
+  fireEvent.click(await screen.findByText('Project settings…'))
+  const section = await find(() => [...document.querySelectorAll('section')].find((s) => s.querySelector('.g-label')?.textContent === 'Preview'))
+  await waitFor(() => expect(within(section).getByText("The dev server's URL, once it's running.")).toBeTruthy())
+
+  fireEvent.click(within(section).getByText('command'))
+  fireEvent.input(await within(section).findByPlaceholderText('./scripts/preview-url.sh'), { target: { value: './bin/preview-url' } })
+  fireEvent.click(screen.getByText('save'))
+  await waitFor(() => expect(fake.calls).toContainEqual({ method: 'PATCH', path: SETTINGS, body: { source: 'command', command: './bin/preview-url' } }))
 })

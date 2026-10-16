@@ -183,6 +183,9 @@ importers:
       '@gouda/plugin-notes':
         specifier: workspace:*
         version: link:../../plugins/notes
+      '@gouda/plugin-preview':
+        specifier: workspace:*
+        version: link:../../plugins/preview
       '@gouda/plugin-rollbar':
         specifier: workspace:*
         version: link:../../plugins/rollbar
@@ -573,9 +576,18 @@ importers:
 
   plugins/preview:
     dependencies:
+      '@gouda/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+      '@gouda/server':
+        specifier: workspace:*
+        version: link:../../packages/server
       '@gouda/ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      hono:
+        specifier: 'catalog:'
+        version: 4.13.13
       solid-js:
         specifier: 'catalog:'
         version: 1.9.15

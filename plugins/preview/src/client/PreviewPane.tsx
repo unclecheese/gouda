@@ -119,7 +119,7 @@ export function PreviewPane(props: {
         <Show when={state()?.loading} fallback={<IconButton icon="refresh" title="Reload" disabled={!opened()} onClick={() => act('reload')} />}>
           <IconButton icon="x" title="Stop" onClick={() => act('stop')} />
         </Show>
-        <IconButton icon="house" title="Dev server" disabled={!props.home} onClick={() => props.home && void navigate(props.home)} />
+        <IconButton icon="house" title="Home" disabled={!props.home} onClick={() => props.home && void navigate(props.home)} />
         <input
           class="g-input preview-address"
           aria-label="Address"

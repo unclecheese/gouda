@@ -2,7 +2,7 @@
   "name": "@gouda/plugin-preview",
   "private": true,
   "type": "module",
-  "description": "The Preview tool: a worktree's dev server, or any web address, in a pane beside its sessions.",
+  "description": "The Preview tool: a worktree's dev server, or the address its project gives, in a pane beside its sessions.",
   "exports": {
     "./*": "./src/*"
   },
@@ -11,7 +11,10 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@gouda/protocol": "workspace:*",
+    "@gouda/server": "workspace:*",
     "@gouda/ui": "workspace:*",
+    "hono": "catalog:",
     "solid-js": "catalog:"
   }
 }

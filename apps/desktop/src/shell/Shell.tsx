@@ -32,6 +32,7 @@ import { SourcesSettings } from '@gouda/plugin-sources/client/SourcesSettings.ts
 import { DockerStatus } from '@gouda/plugin-docker/client/DockerStatus.tsx'
 import { DatabaseSettings } from '@gouda/plugin-database/client/DatabaseSettings.tsx'
 import { DevServerSettings } from '@gouda/plugin-terminal/client/DevServerSettings.tsx'
+import { PreviewSettings } from '@gouda/plugin-preview/client/PreviewSettings.tsx'
 import { openExternal } from '../state/dialogs.ts'
 import { Footer } from './Footer.tsx'
 import { MainPanel } from './MainPanel.tsx'
@@ -110,6 +111,7 @@ export function Shell() {
             project={project()}
             onClose={() => app.setUi({ projectSettingsId: null, projectSettingsSection: null })}
             devServer={(register) => <DevServerSettings api={app.api} projectId={project().id} register={register} />}
+            preview={(register) => <PreviewSettings api={app.api} projectId={project().id} register={register} />}
             database={(register) => <DatabaseSettings api={app.api} projectId={project().id} register={register} focus={app.ui.projectSettingsSection === 'database'} />}
             sources={(register) => <SourcesSettings api={app.api} projectId={project().id} register={register} />}
           />
