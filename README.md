@@ -18,6 +18,17 @@ GOUDA_BROWSER_SMOKE=1 pnpm vitest run plugins/browser/test/smoke.test.ts   # Cla
 
 `GOUDA_DATA_DIR` overrides the data folder (`~/Library/Application Support/Gouda`).
 
+## Using Gouda while working on it
+
+`pnpm dev` runs Gouda from the repo you're editing, so a change there, a merge included, restarts its service and the Claude sessions running in it. To use Gouda day to day, build it from a checkout of its own instead:
+
+```sh
+pnpm app:update                       # clones this repo to ../gouda.build, builds main, installs ~/Applications/Gouda.app
+pnpm app:update ~/src/gouda-app --ref release --install-dir /Applications
+```
+
+The installed app runs its service from that checkout, so it only changes when you run `app:update` again, then quit and reopen Gouda. It shares the data folder with `pnpm dev`, and only one of them can use it at a time: quit one before opening the other, or give `pnpm dev` its own with `GOUDA_DATA_DIR`.
+
 ## Letting Claude use a browser
 
 Claude has a headless browser of Gouda's own, with no setup: its `browser_open`, `browser_snapshot`, `browser_click`, `browser_type`, `browser_screenshot` and `browser_console` tools drive the Google Chrome or Chromium already installed, or the browser path in Settings. Nothing is downloaded. Each session gets a private context, local addresses open freely, and any other site asks first.
