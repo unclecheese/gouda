@@ -1,9 +1,11 @@
 import { createMemo, For, Show } from 'solid-js'
 import { GIT_OPERATION_LABELS, type Project, type ReviewGroup, type SidebarGroup, type Worktree } from '@gouda/protocol/domain.ts'
 import { GROUP_ORDER, GROUP_TITLE, groupOf, isReview, REVIEW_GROUP_ORDER, REVIEW_GROUP_TITLE, reviewGroupOf } from '@gouda/core/grouping.ts'
-import { EmptyState, IconButton, Button, SegmentedControl, StateDot, StateTag, Icon } from '@gouda/ui/kit.tsx'
+import { EmptyState, IconButton, Button, SegmentedControl, StateDot, StateTag, Icon, UnreadDot } from '@gouda/ui/kit.tsx'
 import { useApp, type App } from '../state/app.tsx'
 import type { SidebarMode } from '../state/ui.ts'
+import { unreadWorktree } from '../state/unread.ts'
+import { isArchiving } from '../state/worktrees.ts'
 import { relativeTime } from '../views/time.ts'
 
 /** My Work or Reviews. A project that isn't on GitHub has no reviews, so all of it is the user's own work. */
@@ -30,10 +32,16 @@ export function Sidebar(props: {
 
   const live = () => app.projectWorktrees().filter((w) => w.archivedAt == null)
   const main = () => live().find((w) => w.isPrimary)
+  const reviewing = (w: Worktree) => isReview(w, app.data.prs[w.id])
   const mine = createMemo(() =>
-    grouped(live().filter((w) => !w.isPrimary && !isReview(w, app.data.prs[w.id])), GROUP_ORDER, GROUP_TITLE, (w) => groupOf(w, app.data.prs[w.id])))
+    grouped(live().filter((w) => !w.isPrimary && !reviewing(w)), GROUP_ORDER, GROUP_TITLE, (w) => groupOf(w, app.data.prs[w.id])))
   const reviews = createMemo(() =>
-    grouped(live().filter((w) => isReview(w, app.data.prs[w.id])), REVIEW_GROUP_ORDER, REVIEW_GROUP_TITLE, (w) => reviewGroupOf(app.data.prs[w.id]!)))
+    grouped(live().filter(reviewing), REVIEW_GROUP_ORDER, REVIEW_GROUP_TITLE, (w) => reviewGroupOf(app.data.prs[w.id]!)))
+  /** Whether one of the worktrees behind the segment not shown passes `test`. Main is My Work's. */
+  const behind = (mode: SidebarMode, test: (w: Worktree) => boolean) =>
+    app.ui.mode !== mode && live().some((w) => reviewing(w) === (mode === 'reviews') && test(w))
+  const working = (w: Worktree) => app.sessionsFor(w.id).some((s) => s.state === 'running')
+  const unread = (w: Worktree) => unreadWorktree(app, w.id)
 
   const groups = (list: Group[]) => (
     <For each={list}>
@@ -77,8 +85,8 @@ export function Sidebar(props: {
                   value={app.ui.mode}
                   onChange={(mode) => app.setUi('mode', mode)}
                   options={[
-                    { value: 'mine', label: 'My Work' },
-                    { value: 'reviews', label: 'Reviews' },
+                    { value: 'mine', label: 'My Work', working: behind('mine', working), unread: behind('mine', unread) },
+                    { value: 'reviews', label: 'Reviews', working: behind('reviews', working), unread: behind('reviews', unread) },
                   ]}
                 />
               </div>
@@ -117,10 +125,14 @@ function WorktreeRow(props: { worktree: Worktree; group: SidebarGroup | ReviewGr
   const state = () => app.stateOf(props.worktree.id)
   const pr = () => app.data.prs[props.worktree.id]
   const selected = () => app.worktree()?.id === props.worktree.id
-  const dim = () => props.group === 'merged' || props.group === 'closed'
+  const archiving = () => isArchiving(props.worktree.id)
+  const unread = () => unreadWorktree(app, props.worktree.id)
+  const dim = () => props.group === 'merged' || props.group === 'closed' || archiving()
   const provisioning = () => props.worktree.provisioning
+  const busy = () => provisioning()?.status === 'running' || archiving()
   const meta = () => {
     const p = provisioning()
+    if (archiving()) return 'archiving…'
     if (p?.status === 'running') return 'creating…'
     if (p?.status === 'failed') return p.error ?? 'creation failed'
     const prText = pr() ? `#${pr()!.number}` : props.worktree.isPrimary ? 'project folder' : 'no PR'
@@ -136,6 +148,7 @@ function WorktreeRow(props: { worktree: Worktree; group: SidebarGroup | ReviewGr
       class="wt-row"
       data-selected={selected() ? '' : undefined}
       data-attention={state() === 'needs_input' ? '' : undefined}
+      data-unread={unread() ? '' : undefined}
       data-dim={dim() ? '' : undefined}
       onClick={() => {
         app.setUi('worktreeByProject', props.worktree.projectId, props.worktree.id)
@@ -170,8 +183,10 @@ function WorktreeRow(props: { worktree: Worktree; group: SidebarGroup | ReviewGr
         )}
       </Show>
       <span class="wt-indicator">
-        <Show when={provisioning()?.status !== 'running'} fallback={<Icon name="loader" size={10} class="g-spinner" />}>
-          <StateDot state={state()} />
+        <Show when={!busy()} fallback={<Icon name="loader" size={10} class="g-spinner" />}>
+          <Show when={state() === 'idle' && unread()} fallback={<StateDot state={state()} />}>
+            <UnreadDot />
+          </Show>
         </Show>
       </span>
     </button>

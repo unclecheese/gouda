@@ -14,24 +14,54 @@ export type ArchivePrompt = { worktree: Worktree; concern: ArchiveConcern; resol
 const [prompt, setPrompt] = createSignal<ArchivePrompt | null>(null)
 export const archivePrompt = prompt
 
+const [archiving, setArchiving] = createSignal<ReadonlySet<string>>(new Set())
+
+/** Whether a worktree is being archived: from the click until it's archived or that fails, apart from while a question about it is open. */
+export const isArchiving = (worktreeId: string): boolean => archiving().has(worktreeId)
+
+const markArchiving = (worktreeId: string, on: boolean) =>
+  setArchiving((ids) => {
+    const next = new Set(ids)
+    if (on) next.add(worktreeId)
+    else next.delete(worktreeId)
+    return next
+  })
+
+/** Takes an archived worktree out of the list straight away, rather than once the list is read again. */
+const archived = (app: App, worktree: Worktree) => {
+  app.setData('worktrees', (w) => w.id === worktree.id, 'archivedAt', Date.now())
+  forgetWorktree(worktree.id)
+}
+
 const ask = (worktree: Worktree, concern: ArchiveConcern) =>
   new Promise<{ stopContainers: boolean } | null>((resolve) => setPrompt({ worktree, concern, resolve })).finally(() => setPrompt(null))
 
 export async function archiveWorktree(app: App, worktree: Worktree): Promise<void> {
-  const concern = await dockerArchiveConcern(app.api, worktree.id)
-  let request = {}
-  if (concern) {
-    const choice = await ask(worktree, concern)
-    if (!choice) return
-    request = choice
-  }
+  if (isArchiving(worktree.id)) return
+  markArchiving(worktree.id, true)
   try {
-    await app.api.post(`/v1/worktrees/${worktree.id}/archive`, request)
-    forgetWorktree(worktree.id)
-  } catch (error) {
-    if (!(error instanceof ApiError) || error.code !== 'worktree_dirty') return app.fail(error)
-    const ok = await confirmAction(`${error.message} Archiving deletes them.`, { title: `Archive ${worktree.name}?`, okLabel: 'Archive anyway', danger: true })
-    if (ok) await app.api.post(`/v1/worktrees/${worktree.id}/archive`, { ...request, force: true }).then(() => forgetWorktree(worktree.id), app.fail)
+    const concern = await dockerArchiveConcern(app.api, worktree.id)
+    let request = {}
+    if (concern) {
+      markArchiving(worktree.id, false)
+      const choice = await ask(worktree, concern)
+      if (!choice) return
+      markArchiving(worktree.id, true)
+      request = choice
+    }
+    try {
+      await app.api.post(`/v1/worktrees/${worktree.id}/archive`, request)
+      archived(app, worktree)
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.code !== 'worktree_dirty') return app.fail(error)
+      markArchiving(worktree.id, false)
+      const ok = await confirmAction(`${error.message} Archiving deletes them.`, { title: `Archive ${worktree.name}?`, okLabel: 'Archive anyway', danger: true })
+      if (!ok) return
+      markArchiving(worktree.id, true)
+      await app.api.post(`/v1/worktrees/${worktree.id}/archive`, { ...request, force: true }).then(() => archived(app, worktree), app.fail)
+    }
+  } finally {
+    markArchiving(worktree.id, false)
   }
 }
 
@@ -73,6 +103,7 @@ export function worktreeMenu(app: App, worktree: Worktree): ContextMenuItem[] {
   if (worktree.isPrimary) return []
   if (worktree.provisioning?.status === 'failed') return [{ label: 'Dismiss', icon: 'trash', danger: true, onSelect: () => void app.api.del(`/v1/worktrees/${worktree.id}`).catch(app.fail) }]
   if (worktree.provisioning) return [{ label: 'Creating…', disabled: true, onSelect: () => {} }]
+  if (isArchiving(worktree.id)) return [{ label: 'Archiving…', disabled: true, onSelect: () => {} }]
   if (worktree.archivedAt != null) {
     return [
       { label: 'Restore', icon: 'undo', onSelect: () => void restoreWorktree(app, worktree) },

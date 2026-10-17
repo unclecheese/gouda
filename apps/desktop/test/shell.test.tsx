@@ -67,19 +67,32 @@ test('the project tile and bell flag needs-input anywhere, and update live', asy
 test('another project’s tile circles while one of its agents works, and stops when it’s the open project or done', async () => {
   const fake = mount([session('s1', 'busy', 'running'), session('s2', 'busy', 'idle')], { '/v1/sessions/s8/events': [], '/v1/sessions/s8/commands': [], '/v1/sessions/s8/queue': [] })
   await waitFor(() => expect(screen.getByTitle('Beta')).toBeTruthy())
-  expect(screen.getByTitle('Alpha').querySelector('.orbit')).toBeNull()
-  expect(screen.getByTitle('Beta').querySelector('.orbit')).toBeNull()
+  expect(screen.getByTitle('Alpha').querySelector('.g-orbit')).toBeNull()
+  expect(screen.getByTitle('Beta').querySelector('.g-orbit')).toBeNull()
 
   fake.emit('agents:session', session('s9', 'b-wait', 'running'))
   fake.emit('agents:session', session('s8', 'b-main', 'needs_input'))
-  await waitFor(() => expect(screen.getByTitle('Beta').querySelector('.orbit')).not.toBeNull())
+  await waitFor(() => expect(screen.getByTitle('Beta').querySelector('.g-orbit')).not.toBeNull())
 
   fireEvent.click(screen.getByTitle('Beta'))
-  await waitFor(() => expect(screen.getByTitle('Beta').querySelector('.orbit')).toBeNull())
-  expect(screen.getByTitle('Alpha').querySelector('.orbit')).not.toBeNull()
+  await waitFor(() => expect(screen.getByTitle('Beta').querySelector('.g-orbit')).toBeNull())
+  expect(screen.getByTitle('Alpha').querySelector('.g-orbit')).not.toBeNull()
 
   fake.emit('agents:session', session('s1', 'busy', 'idle'))
-  await waitFor(() => expect(screen.getByTitle('Alpha').querySelector('.orbit')).toBeNull())
+  await waitFor(() => expect(screen.getByTitle('Alpha').querySelector('.g-orbit')).toBeNull())
+})
+
+test('another project’s tile has a dot while one of its sessions has a turn you haven’t seen, and needs input outranks it', async () => {
+  const fake = mount([])
+  await waitFor(() => expect(screen.getByTitle('Beta')).toBeTruthy())
+  fake.emit('agents:session', { ...session('s9', 'b-wait', 'idle'), unread: true })
+  fake.emit('agents:session', { ...session('s1', 'busy', 'idle'), unread: true })
+  await waitFor(() => expect(screen.getByTitle('Beta').querySelector('.badge[data-unread]')).not.toBeNull())
+  expect(screen.getByTitle('Alpha').querySelector('.badge')).toBeNull()
+
+  fake.emit('agents:session', session('s8', 'b-main', 'needs_input'))
+  await waitFor(() => expect(screen.getByTitle('Beta').querySelector('.badge[data-unread]')).toBeNull())
+  expect(screen.getByTitle('Beta').querySelector('.badge')).not.toBeNull()
 })
 
 test('collapsing the rail moves the project into the sections rail with a hover menu', async () => {

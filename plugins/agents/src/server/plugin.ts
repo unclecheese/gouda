@@ -235,6 +235,7 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
       })
       app.patch('/v1/sessions/:id', async (c) => c.json(runtime.rename(c.req.param('id'), String((await c.req.json()).title ?? ''))))
       app.post('/v1/sessions/:id/close', async (c) => c.json(await runtime.close(c.req.param('id'))))
+      app.post('/v1/sessions/:id/seen', (c) => c.json(runtime.seen(c.req.param('id'))))
       app.post('/v1/sessions/:id/fork', (c) => {
         const session = store.get(c.req.param('id'))
         if (!session) throw notFound('Session')

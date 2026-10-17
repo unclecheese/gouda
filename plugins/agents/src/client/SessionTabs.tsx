@@ -16,6 +16,8 @@ export function SessionTabs(props: {
   onOpenOrigin?(session: Session): void
 }) {
   const [editing, setEditing] = createSignal<string | null>(null)
+  /** A tab behind the active one with a turn ended since it was last looked at. */
+  const unread = (session: Session) => session.unread === true && session.id !== props.activeId
   const [menu, setMenu] = createSignal<{ x: number; y: number; items: ContextMenuItem[] } | null>(null)
   const menuFor = (session: Session): ContextMenuItem[] => [
     { label: 'Rename', icon: 'square-pen', onSelect: () => setEditing(session.id) },
@@ -45,6 +47,7 @@ export function SessionTabs(props: {
             role="tab"
             aria-selected={props.activeId === session.id}
             data-active={props.activeId === session.id ? '' : undefined}
+            data-unread={unread(session) ? '' : undefined}
             title={editing() === session.id ? undefined : session.title}
             onClick={() => props.onSelect(session.id)}
             onDblClick={() => setEditing(session.id)}
@@ -54,7 +57,7 @@ export function SessionTabs(props: {
               setMenu({ x: e.clientX, y: e.clientY, items: menuFor(session) })
             }}
           >
-            <span class="tab-dot" data-state={session.state} />
+            <span class="tab-dot" data-state={session.state} data-unread={unread(session) && session.state === 'idle' ? '' : undefined} />
             <Show when={editing() === session.id} fallback={<span class="tab-name">{session.title}</span>}>
               <input
                 class="tab-edit"

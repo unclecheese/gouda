@@ -76,7 +76,7 @@ Same token roles, swapped values: **Fjord** (slate, accent `#4fc3f7`), **Paper**
 - Window: 12px radius, 1px `stroke`, flat panes split by `stroke-soft` hairlines. No inset/rounded content panel.
 - **Resizing:** every panel beside another drags wider or narrower; only the rails are fixed. Width figures here are defaults. The kit's `PanelResize` handle sits on the hairline between them: 6px of `col-resize` over the line, `stroke` on hover or focus, arrow keys step 16px, a double-click goes back to the default. A panel never goes under its minimum and always leaves the rest of its row 320px. Widths are remembered per panel, not per worktree.
 - **Title bar:** traffic lights · sidebar toggle · centered breadcrumb `gouda / project / worktree` · `⌘K jump to…` pill · notifications bell with `accent` count badge.
-- **Projects rail (outer):** 54×50 tiles, initials, 4px left color bar per project, `warn` dot when any worktree needs input. Active: `surface-low` + inset 1px `ink-2`. Another project with an agent running: a 2px `accent` @35% ring round the tile with a glow orbiting it (2.2s).
+- **Projects rail (outer):** 54×50 tiles, initials, 4px left color bar per project, `warn` dot when any worktree needs input, otherwise an `ink-strong` dot on another project with a turn you haven't seen. Active: `surface-low` + inset 1px `ink-2`. Another project with an agent running: a 2px `accent` @35% ring round the tile with a glow orbiting it (2.2s).
 - **Sections rail (inner):** GitHub, Issues, Docker, Workflows, Archive. 54px items, 18px icons, 2px stroke, optional 9px uppercase labels.
 - **Collapsed mode:** the sidebar toggle hides the projects rail; the current project tile moves to the top of the sections rail. Hovering it opens a 230px menu listing projects (✓ for current, warn dot) and "Add project".
 - **Sidebar:** header (project name + chevron, `~/code/<slug>` path, cog + pencil-square icon buttons) · My Work | Reviews segmented control, left out for a project that isn't on GitHub · the worktree list.
@@ -93,8 +93,8 @@ Same token roles, swapped values: **Fjord** (slate, accent `#4fc3f7`), **Paper**
 - **Filled button:** `accent` bg, `on-accent` text, 8px radius, 700 weight, lowercase label.
 - **Icon button:** 28×28, 6px radius, `muted` → `ink` on hover with `surface-high` bg.
 - **Segmented control:** `surface-low` track, 1px `stroke-soft`; active segment `surface-high` + inset `stroke`.
-- **Worktree row:** 4px status bar · name + (tag, `#PR · activity`) · status dot. Selected: `surface-high` + inset `stroke`.
-- **Session tab:** editor-style, divided by `stroke-soft`; active tab = `surface` bg + 2px `accent` top inset; status dot before the name.
+- **Worktree row:** 4px status bar · name + (tag, `#PR · activity`) · status dot. Selected: `surface-high` + inset `stroke`. Unread (a turn of one of its sessions ended since you last looked, the session on screen aside): name `ink-strong` 600 and, while idle, a 6px `ink-strong` dot for the status dot. The My Work or Reviews segment not shown has the same dot after its label when one of its worktrees is unread.
+- **Session tab:** editor-style, divided by `stroke-soft`; active tab = `surface` bg + 2px `accent` top inset; status dot before the name. A tab behind the active one with an unread turn has an `ink-strong` dot and name.
 - **Usage meter:** one plan window at a time: its short label (`5h`, `week`), 10 segments 4×10px (`accent` filled / `stroke` empty), percent, `↻` reset time. Clicking shows the next window (5-hour, weekly, then any other the plan reports), remembered across restarts; the 5-hour one shows while the chosen one isn't reported. A 6px dot after the reset time flags a hidden window near (`warn`) or at (`bad`) its limit. The tooltip lists every window. Near the limit the filled segments turn `warn` and the figure `warn-ink`; at the limit both turn `bad`. When Claude gives a status but no percent, a status word (`ok`, `near limit`, `limit reached`) stands in for the segments and percent.
 - **Transcript:** 56px timestamp gutter. Speaker labels uppercase (`YOU` muted, `CLAUDE` accent). User prompts in `surface-low` card with `›` accent glyph; the files sent with one sit under it, images as tool-image thumbnails and the rest as file chips. Tool calls as a list with a `stroke-soft` left rule: `● verb  path  meta`. Todos as `[x] [~] [ ]`.
 - **Needs-input card:** `warn` 55% border, 7% fill, numbered answer rows with `→`, hover border `accent`.
@@ -103,7 +103,7 @@ Same token roles, swapped values: **Fjord** (slate, accent `#4fc3f7`), **Paper**
 
 ## Motion
 - Hover: 150ms ease-out on color, background, border.
-- Running: row bar highlight sweep 2.2s; project tile glow orbit 2.2s; dot pulse ring 1.6s; "working" dot blink 1.2s.
+- Running: row bar highlight sweep 2.2s; project tile glow orbit 2.2s, and the same orbit round the My Work or Reviews segment not shown when one of its worktrees has an agent running; dot pulse ring 1.6s; "working" dot blink 1.2s.
 - No other animation.
 
 ## Iconography
