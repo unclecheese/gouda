@@ -186,9 +186,10 @@ export function createService(options: ServiceOptions) {
   app.get('/v1/projects/:id/icon-suggestion', async (c) => c.json({ path: await findIcon(projects.get(c.req.param('id')).repoPath) }))
   let stopping = false
   const iconScan = projects.scanIcons(() => stopping)
+  const githubReread = projects.rereadGitHubRepos(() => stopping)
   closers.push(async () => {
     stopping = true
-    await iconScan
+    await Promise.all([iconScan, githubReread])
   })
   app.delete('/v1/projects/:id', async (c) => {
     await worktreeOps.removeProject(c.req.param('id'))
