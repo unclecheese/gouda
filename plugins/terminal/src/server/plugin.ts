@@ -53,7 +53,9 @@ export function terminalPlugin(options: TerminalPluginOptions = {}): TerminalPlu
       stepServices = { worktrees: ctx.worktrees, env: ctx.env, processes: ctx.processes }
       const store = new DevServerStore(ctx.dataDir)
       const terminals = new Terminals({ events: ctx.events, env: ctx.env, shell: options.shell, processes: ctx.processes })
-      const devServers = new DevServers({ terminals, store, worktrees: ctx.worktrees, events: ctx.events, graceMs: options.stopGraceMs, isFree: options.isFree })
+      const devServers = new DevServers({
+        terminals, store, worktrees: ctx.worktrees, events: ctx.events, env: ctx.env, processes: ctx.processes, graceMs: options.stopGraceMs, isFree: options.isFree,
+      })
       shared = terminals
       servers = devServers
       devServerServices = { devServers, events: ctx.events }

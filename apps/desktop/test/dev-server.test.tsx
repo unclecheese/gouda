@@ -191,6 +191,18 @@ test('Project settings edits the dev server, sending only what changed', async (
   await waitFor(() => expect(document.querySelector('[role="dialog"], .g-dialog')).toBeNull())
 })
 
+test('Project settings can take the URL from a command', async () => {
+  const stored: DevServerSettings = { ...DEFAULT_DEV_SERVER_SETTINGS, command: 'pnpm dev' }
+  const fake = mount({ [SETTINGS]: stored, [`PATCH ${SETTINGS}`]: { ...stored, urlMode: 'command', urlCommand: 'bin/dev-url' } })
+  await openSettings()
+  await waitFor(() => expect((screen.getByPlaceholderText('pnpm dev') as HTMLInputElement).value).toBe('pnpm dev'))
+  fireEvent.click(screen.getByText('a command'))
+  expect(screen.getByText(/The last line it prints is the URL/)).toBeTruthy()
+  fireEvent.input(screen.getByPlaceholderText('echo https://$(basename $PWD).app.test'), { target: { value: 'bin/dev-url' } })
+  fireEvent.click(screen.getByText('save'))
+  await waitFor(() => expect(fake.calls).toContainEqual({ method: 'PATCH', path: SETTINGS, body: { urlMode: 'command', urlCommand: 'bin/dev-url' } }))
+})
+
 test('a refused setting keeps Project settings open and says why', async () => {
   const fake = mount({ [`PATCH ${SETTINGS}`]: new ApiError(400, 'invalid_setting', 'A fixed URL starts with http:// or https://.') })
   await openSettings()
