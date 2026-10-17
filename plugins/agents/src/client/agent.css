@@ -161,6 +161,15 @@
 .g-markdown code { font-size: 12.5px; background: var(--surface-low); border: 1px solid var(--stroke-soft); border-radius: 4px; padding: 0 4px; }
 .g-markdown pre { background: var(--surface-lowest); border: 1px solid var(--stroke-soft); border-radius: 8px; padding: 10px 12px; overflow: auto; font-size: 12px; line-height: 1.5; }
 .g-markdown pre code { background: none; border: 0; padding: 0; }
+.g-markdown .code-block { position: relative; margin: 0 0 10px; }
+.g-markdown .code-block pre { margin: 0; }
+.code-copy {
+  position: absolute; top: 6px; right: 6px; height: 22px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--stroke-soft);
+  background: var(--surface-high); color: var(--muted); font-size: 11px; opacity: 0; transition: opacity var(--ease), color var(--ease);
+}
+.code-block:hover .code-copy, .code-copy:focus-visible, .code-copy[data-copied] { opacity: 1; }
+.code-copy:hover { color: var(--ink); }
+.code-copy[data-copied] { color: var(--good); }
 .g-markdown ul, .g-markdown ol { margin: 0 0 10px; padding-left: 22px; }
 .g-markdown h1, .g-markdown h2, .g-markdown h3 { font-size: 14px; margin: 14px 0 8px; }
 .g-markdown a { color: var(--accent); }
