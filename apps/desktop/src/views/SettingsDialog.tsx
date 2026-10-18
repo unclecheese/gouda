@@ -26,6 +26,12 @@ export const SETTINGS_GROUPS: Array<{ label: string; pages: SettingsPage[] }> = 
     label: 'Agents',
     pages: [
       { id: 'claude', title: 'Claude', icon: 'agent' },
+      {
+        id: 'context',
+        title: 'Global context',
+        icon: 'context',
+        lede: 'Told to Claude in every session, in every project. A project’s Main has notes for its own sessions, and each worktree’s Context tool has notes for that worktree.',
+      },
       { id: 'mcp', title: 'MCP servers', icon: 'server', lede: 'The servers a worktree’s Claude sessions load beside Gouda’s own, from Claude Code’s config.' },
     ],
   },
@@ -135,6 +141,18 @@ export function SettingsDialog(props: { github: () => JSX.Element; services: () 
                   <TextInput placeholder="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" value={s.browserPath ?? ''} onChange={(e) => save('browserPath', e.currentTarget.value)} />
                 </Field>
               </>
+            ))}
+          </Match>
+          <Match when={page().id === 'context'}>
+            {loaded((s) => (
+              <textarea
+                class="g-input settings-context"
+                aria-label="Global context"
+                spellcheck={false}
+                placeholder={'Write NZ English.\nPrefer small commits.'}
+                value={s.globalContext ?? ''}
+                onChange={(e) => save('globalContext', e.currentTarget.value)}
+              />
             ))}
           </Match>
           <Match when={page().id === 'mcp'}>

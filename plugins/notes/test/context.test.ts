@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from 'vitest'
-import type { Project, Worktree } from '@gouda/protocol/domain.ts'
+import type { Worktree } from '@gouda/protocol/domain.ts'
 import type { WorktreeContext } from '@gouda/plugin-agents/contract/context.ts'
-import { addProject } from '@gouda/server/test/helpers.ts'
+import { addProject, createWorktree } from '@gouda/server/test/helpers.ts'
 import { initRepo } from '@gouda/server/test/repos.ts'
 import type { TestService } from '@gouda/server/testkit'
 import { bootWithAgents, newSession, sessionStarts, turn } from '@gouda/plugin-agents/test/support.ts'
@@ -13,18 +13,18 @@ afterEach(async () => svc?.close())
 
 async function setup() {
   const notes = notesPlugin()
-  ;({ svc, agentState } = await bootWithAgents({ sections: [notes.contextSection], plugins: [notes] }))
+  ;({ svc, agentState } = await bootWithAgents({ sections: notes.contextSections, plugins: [notes] }))
   const project = await addProject(svc, await initRepo())
-  const worktree = ((await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[])[0]!
-  return { project, worktree }
+  const main = ((await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[])[0]!
+  const worktree = await createWorktree(svc, project, { name: 'spike' })
+  return { project, main, worktree }
 }
 
-const base = (where: Worktree | Project | 'global') =>
-  where === 'global' ? '/v1/notes' : 'projectId' in where ? `/v1/worktrees/${where.id}/notes` : `/v1/projects/${where.id}/notes`
+const base = (worktree: Worktree) => `/v1/worktrees/${worktree.id}/notes`
 
-async function write(where: Worktree | Project | 'global', title: string, body: string) {
-  const { slug } = (await svc.post(base(where), { title })).body as { slug: string }
-  await svc.patch(`${base(where)}/${slug}`, { body })
+async function write(worktree: Worktree, title: string, body: string) {
+  const { slug } = (await svc.post(base(worktree), { title })).body as { slug: string }
+  await svc.patch(`${base(worktree)}/${slug}`, { body })
   return slug
 }
 
@@ -36,65 +36,76 @@ async function appendFor(worktree: Worktree) {
   return append?.slice(append.indexOf('\n\n') + 2)
 }
 
-const notesSection = async (worktree: Worktree) =>
-  ((await svc.get(`/v1/worktrees/${worktree.id}/context`)).body as WorktreeContext).sections.find((s) => s.id === 'notes')!
+const sectionOf = async (worktree: Worktree, id: string) =>
+  ((await svc.get(`/v1/worktrees/${worktree.id}/context`)).body as WorktreeContext).sections.find((s) => s.id === id)!
 
-test('included notes go to Claude worktree first, then project, then everywhere', async () => {
-  const { project, worktree } = await setup()
-  await write('global', 'Shell', 'Use rg.\n')
-  await write(project, 'Conventions', '  Tabs, never spaces.  ')
+test('Claude gets the worktree\'s notes, then Main\'s, then the global context', async () => {
+  const { main, worktree } = await setup()
+  await svc.patch('/v1/settings', { globalContext: 'Use rg.\n' })
+  await write(main, 'Conventions', '  Tabs, never spaces.  ')
   await write(worktree, 'Plan', '1. Read\n2. Write')
   expect(await appendFor(worktree)).toBe([
-    '## Notes',
-    '### Plan (scratch)',
-    '1. Read\n2. Write',
-    '### Conventions (scratch)',
-    'Tabs, never spaces.',
-    '### Shell (scratch)',
-    'Use rg.',
-  ].join('\n'))
+    '## Notes\n### Plan (scratch)\n1. Read\n2. Write',
+    '## Project notes\n### Conventions (scratch)\nTabs, never spaces.',
+    '## Global context\nUse rg.',
+  ].join('\n\n'))
+})
+
+test('Main\'s notes are its own Notes, not project notes as well', async () => {
+  const { main } = await setup()
+  await write(main, 'Conventions', 'Tabs.')
+  expect(await appendFor(main)).toBe('## Notes\n### Conventions (scratch)\nTabs.')
 })
 
 test('empty notes, an untouched scratchpad, opted-out notes and other worktrees are left out', async () => {
-  const { project, worktree } = await setup()
+  const { main, worktree } = await setup()
   await svc.post(base(worktree), { title: 'Scratchpad', scratchpad: true })
   await write(worktree, 'Blank', '   \n')
   const secret = await write(worktree, 'Secret', 'not for Claude')
   await svc.post(`${base(worktree)}/${secret}/included`, { included: false })
+  const hidden = await write(main, 'Hidden', 'not from Main either')
+  await svc.post(`${base(main)}/${hidden}/included`, { included: false })
   const other = await addProject(svc, await initRepo())
-  const otherWorktree = ((await svc.get(`/v1/worktrees?projectId=${other.id}`)).body as Worktree[])[0]!
-  await write(otherWorktree, 'Elsewhere', 'other worktree')
-  await write(other, 'Other project', 'other project')
-  await write(project, 'Kept', 'this one')
+  const otherMain = ((await svc.get(`/v1/worktrees?projectId=${other.id}`)).body as Worktree[])[0]!
+  await write(otherMain, 'Other project', 'other project')
+  await write(worktree, 'Kept', 'this one')
   expect(await appendFor(worktree)).toBe('## Notes\n### Kept (scratch)\nthis one')
 })
 
 test('at most ten notes go, each cut to 2000 bytes', async () => {
   const { worktree } = await setup()
+  for (let i = 0; i < 11; i++) await write(worktree, `Note ${i}`, `body ${i}`)
+  await new Promise((resolve) => setTimeout(resolve, 20))
   await write(worktree, 'Long', 'é'.repeat(1500))
-  for (let i = 0; i < 11; i++) await write('global', `Global ${i}`, `body ${i}`)
   const append = (await appendFor(worktree))!
   expect(append.match(/^### /gm)).toHaveLength(10)
-  expect(append).toContain(`### Long (scratch)\n${'é'.repeat(998)}…\n###`)
-  expect((await notesSection(worktree)).omitted).toBe(2)
+  expect(append).toContain(`### Long (scratch)\n${'é'.repeat(998)}…`)
+  expect((await sectionOf(worktree, 'notes')).omitted).toBe(2)
 })
 
-test('the Notes section lists each note with where to edit it', async () => {
-  const { project, worktree } = await setup()
-  const slug = await write(project, 'Conventions', 'Tabs.')
-  expect(await notesSection(worktree)).toMatchObject({
+test('each note says where to edit it: in this worktree, on Main, or in Settings', async () => {
+  const { main, worktree } = await setup()
+  const plan = await write(worktree, 'Plan', 'Read.')
+  const conventions = await write(main, 'Conventions', 'Tabs.')
+  await svc.patch('/v1/settings', { globalContext: 'Be brief.' })
+  expect(await sectionOf(worktree, 'notes')).toMatchObject({
     label: 'Notes',
     defaultIncluded: true,
     included: true,
     budget: { maxItems: 10, maxBytesPerItem: 2000, overflow: 'truncate-tail' },
-    items: [{
-      id: `project:${slug}`, kind: 'scratch', label: 'Conventions', body: 'Tabs.', details: ['Project'],
-      origin: { author: 'user' }, jump: { tool: 'notes', label: 'Edit in Notes', scope: 'project', id: slug },
-    }],
+    items: [{ id: plan, kind: 'scratch', label: 'Plan', body: 'Read.', origin: { author: 'user' }, jump: { tool: 'context', label: 'Edit note', worktreeId: worktree.id, id: plan } }],
+  })
+  expect(await sectionOf(worktree, 'project-notes')).toMatchObject({
+    label: 'Project notes',
+    items: [{ id: conventions, label: 'Conventions', jump: { tool: 'context', label: 'Edit on Main', worktreeId: main.id, id: conventions } }],
+  })
+  expect(await sectionOf(worktree, 'global')).toMatchObject({
+    label: 'Global context',
+    items: [{ id: 'global', label: 'Global context', body: 'Be brief.', jump: { tool: 'settings', label: 'Edit in Settings', id: 'context' } }],
   })
 })
 
-test('a worktree with no included notes sends no append', async () => {
+test('a worktree with no included notes and no global context sends no append', async () => {
   const { worktree } = await setup()
   const secret = await write(worktree, 'Secret', 'hidden')
   await svc.post(`${base(worktree)}/${secret}/included`, { included: false })

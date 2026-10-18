@@ -30,44 +30,63 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
-const CONTEXT = '/v1/worktrees/w1/context'
+const CONTEXT = '/v1/worktrees/w2/context'
+const MAIN_CONTEXT = '/v1/worktrees/w1/context'
 
 const project: Project = {
   id: 'p1', name: 'Alpha', slug: 'alpha', repoPath: '/code/alpha', colour: '#ff9357', label: null, iconPath: null, iconBackground: false, githubRepo: null, baseRemote: 'origin', defaultBranch: 'main', postCreateCommand: null, order: 0, createdAt: 0,
 }
-const worktree: Worktree = {
-  id: 'w1', projectId: 'p1', name: 'checkout', branch: 'checkout', path: '/code/alpha', isPrimary: true, archivedAt: null, prNumber: null, provisioning: null, order: 0, createdAt: 0,
+const main: Worktree = {
+  id: 'w1', projectId: 'p1', name: 'Main', branch: 'main', path: '/code/alpha', isPrimary: true, archivedAt: null, prNumber: null, provisioning: null, order: 0, createdAt: 0,
 }
+const worktree: Worktree = { ...main, id: 'w2', name: 'checkout', branch: 'checkout', path: '/code/alpha-checkout', isPrimary: false, order: 1 }
 
-const notes = (extra: Partial<ContextSectionState> = {}): ContextSectionState => ({
-  id: 'notes', label: 'Notes', defaultIncluded: true, included: true,
+const section = (id: string, label: string, extra: Partial<ContextSectionState> = {}): ContextSectionState => ({
+  id, label, defaultIncluded: true, included: true,
   budget: { maxItems: 10, maxBytesPerItem: 2000, overflow: 'truncate-tail' },
+  items: [], compact: '', omitted: 0,
+  ...extra,
+})
+
+const notes = (extra: Partial<ContextSectionState> = {}) => section('notes', 'Notes', {
+  items: [{ id: 'plan', kind: 'plan', label: 'Plan', body: 'Read the code first.', origin: { author: 'agent' }, jump: { tool: 'context', label: 'Edit note', worktreeId: 'w2', id: 'plan' } }],
+  compact: '## Notes\n### Plan (plan)\nRead the code first.',
+  ...extra,
+})
+
+const projectNotes = (extra: Partial<ContextSectionState> = {}) => section('project-notes', 'Project notes', {
   items: [
-    {
-      id: 'project:plan', kind: 'plan', label: 'Plan', body: 'Read the code first.', details: ['Project'], origin: { author: 'agent' },
-      jump: { tool: 'notes', label: 'Edit in Notes', scope: 'project', id: 'plan' },
-    },
-    { id: 'global:shell', kind: 'scratch', label: 'Shell', body: 'Use rg.', details: ['Everywhere'], jump: { tool: 'notes', label: 'Edit in Notes', scope: 'global', id: 'shell' } },
+    { id: 'conventions', kind: 'plan', label: 'Conventions', body: 'Tabs, never spaces.', details: ['From Main'], origin: { author: 'agent' }, jump: { tool: 'context', label: 'Edit on Main', worktreeId: 'w1', id: 'conventions' } },
+    { id: 'shell', kind: 'scratch', label: 'Shell', body: 'Use rg.', jump: { tool: 'context', label: 'Edit on Main', worktreeId: 'w1', id: 'shell' } },
   ],
-  compact: '## Notes\n### Plan (plan)\nRead the code first.\n### Shell (scratch)\nUse rg.',
+  compact: '## Project notes\n### Conventions (plan)\nTabs, never spaces.\n### Shell (scratch)\nUse rg.',
   omitted: 3,
   ...extra,
 })
 
+const global = section('global', 'Global context', {
+  budget: { maxItems: 1, maxBytesPerItem: 8000, overflow: 'truncate-tail' },
+  items: [{ id: 'global', kind: 'setting', label: 'Global context', body: 'Be brief.', jump: { tool: 'settings', label: 'Edit in Settings', id: 'context' } }],
+  compact: '## Global context\nBe brief.',
+})
+
 const context = (sections: ContextSectionState[], block = `# Worktree: checkout (Alpha · checkout)\n\n${sections.map((s) => s.compact).join('\n\n')}`): WorktreeContext => ({
-  worktree: { id: 'w1', name: 'checkout', repo: 'Alpha', branch: 'checkout' },
+  worktree: { id: 'w2', name: 'checkout', repo: 'Alpha', branch: 'checkout' },
   sections,
   block,
 })
 
+const summary = (slug: string, title: string): NoteSummary => ({ slug, title, author: 'user', kind: 'scratch', included: true, updatedAt: 1 })
+const note = (slug: string, title: string, body: string): Note => ({ ...summary(slug, title), body, originSessionId: null, originWorktreeId: null, createdAt: 0 })
+
 const base = (routes: Record<string, unknown>) => ({
-  '/v1/projects': [project], '/v1/worktrees': [worktree], '/v1/git/status': {}, '/v1/github/prs': {},
-  '/v1/sessions': [], '/v1/worktrees/w1/notes': [], '/v1/projects/p1/notes': [], '/v1/notes': [],
+  '/v1/projects': [project], '/v1/worktrees': [main, worktree], '/v1/git/status': {}, '/v1/github/prs': {},
+  '/v1/sessions': [], '/v1/worktrees/w1/notes': [], '/v1/worktrees/w2/notes': [],
   ...routes,
 })
 
-function mount(routes: Record<string, unknown>) {
-  localStorage.setItem('gouda.ui', JSON.stringify({ tool: 'context', worktreeByProject: { p1: 'w1' } }))
+function mount(routes: Record<string, unknown>, worktreeId = 'w2') {
+  localStorage.setItem('gouda.ui', JSON.stringify({ tool: 'context', projectId: 'p1', worktreeByProject: { p1: worktreeId } }))
   const fake = fakeApi(base(routes))
   render(() => (
     <StaticServiceProvider client={fake.api}>
@@ -77,65 +96,102 @@ function mount(routes: Record<string, unknown>) {
   return fake
 }
 
-const fold = async (label: string) => screen.findByRole('region', { name: label })
+const region = async (label: string) => screen.findByRole('region', { name: label })
+const sourceRow = async (label: string) => within(await region('Sources')).findByRole('button', { name: new RegExp(`^${label}`) })
+const pick = async (label: string) => {
+  fireEvent.click(await sourceRow(label))
+  return region(label)
+}
 
-test('each section with something to say is a fold with its items, size and budget', async () => {
-  const empty: ContextSectionState = { ...notes(), id: 'pr', label: 'Pull request', items: [], compact: '', omitted: 0 }
-  mount({ [CONTEXT]: context([empty, notes()]) })
-  const section = await fold('Notes')
-  expect(screen.queryByRole('region', { name: 'Pull request' })).toBeNull()
-  expect(screen.getByText('1 section · 2 items')).toBeTruthy()
-  expect(within(section).getByText('Plan')).toBeTruthy()
-  expect(within(section).getByText('Shell')).toBeTruthy()
-  expect(within(section).getByText('plan')).toBeTruthy()
-  expect(within(section).getByText('agent')).toBeTruthy()
-  expect(within(section).getByText('+3 omitted')).toBeTruthy()
-  expect(within(section).getByText('73 B · ~18 tok')).toBeTruthy()
-  const meter = within(section).getByRole('meter', { name: 'Notes budget' })
-  expect(Number(meter.getAttribute('aria-valuenow'))).toBeCloseTo(73 / 20_000)
+test('the left pane lists the worktree\'s notes, then every other source with something to say', async () => {
+  const empty = section('pr', 'Pull request')
+  mount({ [CONTEXT]: context([empty, notes(), projectNotes(), global]), '/v1/worktrees/w2/notes': [summary('plan', 'Plan')] })
+  const own = await region('Notes')
+  expect(within(own).getByText('Scratchpad')).toBeTruthy()
+  expect(within(own).getByText('Plan')).toBeTruthy()
+  expect(within(own).getByText('45 B · ~11 tok')).toBeTruthy()
+  const sources = await region('Sources')
+  expect(within(sources).getByText('Also told to Claude')).toBeTruthy()
+  expect(within(sources).getByRole('button', { name: /^Project notes/ })).toBeTruthy()
+  expect(within(sources).getByRole('button', { name: /^Global context/ })).toBeTruthy()
+  expect(within(sources).queryByRole('button', { name: /^Pull request/ })).toBeNull()
+  expect(within(sources).queryByRole('button', { name: /^Notes/ })).toBeNull()
+  expect(screen.getByText('3 sections · 4 items')).toBeTruthy()
+  expect(screen.queryByText(/go to every workspace/)).toBeNull()
+})
+
+test('the notes editor is on show until a source is picked, and picking a note brings it back', async () => {
+  mount({ [CONTEXT]: context([notes(), projectNotes()]), '/v1/worktrees/w2/notes': [summary('plan', 'Plan')], '/v1/worktrees/w2/notes/plan': note('plan', 'Plan', 'Read the code first.') })
+  await waitFor(() => expect((screen.getByLabelText('Note title') as HTMLInputElement).value).toBe('Scratchpad'))
+  const detail = await pick('Project notes')
+  expect(screen.queryByLabelText('Note title')).toBeNull()
+  expect(within(detail).getByText('Tabs, never spaces.')).toBeTruthy()
+  expect((await sourceRow('Project notes')).classList.contains('selected')).toBe(true)
+
+  fireEvent.click(within(await region('Notes')).getByText('Plan'))
+  await waitFor(() => expect((screen.getByLabelText('Note title') as HTMLInputElement).value).toBe('Plan'))
+  expect(screen.queryByRole('region', { name: 'Project notes' })).toBeNull()
+  expect((await sourceRow('Project notes')).classList.contains('selected')).toBe(false)
+})
+
+test('a picked source shows its items, size and budget', async () => {
+  mount({ [CONTEXT]: context([notes(), projectNotes()]) })
+  const detail = await pick('Project notes')
+  expect(within(detail).getByText('Conventions')).toBeTruthy()
+  expect(within(detail).getByText('Use rg.')).toBeTruthy()
+  expect(within(detail).getByText('From Main')).toBeTruthy()
+  expect(within(detail).getByText('agent')).toBeTruthy()
+  expect(within(detail).getByText('+3 omitted')).toBeTruthy()
+  expect(within(detail).getByText('87 B · ~22 tok')).toBeTruthy()
+  const meter = within(detail).getByRole('meter', { name: 'Project notes budget' })
+  expect(Number(meter.getAttribute('aria-valuenow'))).toBeCloseTo(87 / 20_000)
   expect(meter.getAttribute('data-level')).toBeNull()
 })
 
 test('the budget meter warns from 80%', async () => {
-  const full = notes({ budget: { maxItems: 1, maxBytesPerItem: 2000, overflow: 'truncate-tail' }, compact: 'x'.repeat(1600) })
+  const full = projectNotes({ budget: { maxItems: 1, maxBytesPerItem: 2000, overflow: 'truncate-tail' }, compact: 'x'.repeat(1600) })
   mount({ [CONTEXT]: context([full]) })
-  const meter = within(await fold('Notes')).getByRole('meter', { name: 'Notes budget' })
-  expect(meter.getAttribute('data-level')).toBe('warn')
-  expect(within(await fold('Notes')).getByText('1.6 KB · ~400 tok')).toBeTruthy()
+  const detail = await pick('Project notes')
+  expect(within(detail).getByRole('meter', { name: 'Project notes budget' }).getAttribute('data-level')).toBe('warn')
+  expect(within(detail).getByText('1.6 KB · ~400 tok')).toBeTruthy()
 })
 
-test('an item expands to show its body and details', async () => {
-  mount({ [CONTEXT]: context([notes()]) })
-  const section = await fold('Notes')
-  expect(within(section).queryByText('Read the code first.')).toBeNull()
-  fireEvent.click(within(section).getByRole('button', { name: /Plan/ }))
-  expect(within(section).getByText('Read the code first.')).toBeTruthy()
-  expect(within(section).getByText('Project')).toBeTruthy()
+test('an item folds away and back', async () => {
+  mount({ [CONTEXT]: context([projectNotes()]) })
+  const detail = await pick('Project notes')
+  fireEvent.click(within(detail).getByRole('button', { name: /Conventions/ }))
+  expect(within(detail).queryByText('Tabs, never spaces.')).toBeNull()
+  fireEvent.click(within(detail).getByRole('button', { name: /Conventions/ }))
+  expect(within(detail).getByText('Tabs, never spaces.')).toBeTruthy()
 })
 
-test('a section that could not be read shows why, and the summary counts it incomplete', async () => {
-  const broken: ContextSectionState = { ...notes(), id: 'pr', label: 'Pull request', items: [], compact: '', omitted: 0, absent: { reason: 'The mirror is offline.' } }
+test('a section that could not be read says so in the list and why when picked', async () => {
+  const broken = section('pr', 'Pull request', { absent: { reason: 'The mirror is offline.' } })
   mount({ [CONTEXT]: context([broken, notes()]) })
-  const section = await fold('Pull request')
-  expect(within(section).getByRole('alert').textContent).toContain('The mirror is offline.')
-  expect(screen.getByText('2 sections · 2 items · 1 incomplete')).toBeTruthy()
-  expect(await fold('Notes')).toBeTruthy()
+  expect(within(await sourceRow('Pull request')).getByText('incomplete')).toBeTruthy()
+  expect(screen.getByText('2 sections · 1 item · 1 incomplete')).toBeTruthy()
+  const detail = await pick('Pull request')
+  expect(within(detail).getByRole('alert').textContent).toContain('The mirror is offline.')
+})
+
+test('Main says its notes go to every workspace in the project', async () => {
+  mount({ [MAIN_CONTEXT]: { ...context([notes()]), worktree: { id: 'w1', name: 'Main', repo: 'Alpha', branch: 'main' } } }, 'w1')
+  expect(await screen.findByText('Notes here go to every workspace in this project, as well as to this one.')).toBeTruthy()
 })
 
 test('"What Claude gets" shows the exact block and its size', async () => {
   mount({ [CONTEXT]: context([notes()], '# Worktree: checkout (Alpha · checkout)\n\n## Notes') })
-  const preview = await fold('What Claude gets')
+  const preview = await region('What Claude gets')
   expect(within(preview).getByText('50 B · ~13 tok')).toBeTruthy()
   fireEvent.click(within(preview).getByRole('button', { name: /What Claude gets/ }))
   expect(within(preview).getByText((_, el) => el?.tagName === 'PRE' && el.textContent === '# Worktree: checkout (Alpha · checkout)\n\n## Notes')).toBeTruthy()
 })
 
-const pr = (extra: Partial<ContextSectionState> = {}): ContextSectionState => ({
-  id: 'pr', label: 'Pull request', defaultIncluded: false, included: false,
+const pr = (extra: Partial<ContextSectionState> = {}): ContextSectionState => section('pr', 'Pull request', {
+  defaultIncluded: false, included: false,
   budget: { maxItems: 1, maxBytesPerItem: 4000, overflow: 'truncate-tail' },
   items: [{ id: '7', kind: 'pull request', label: '#7 Checkout' }],
   compact: '## Pull request\n#7 Checkout',
-  omitted: 0,
   ...extra,
 })
 
@@ -146,7 +202,7 @@ const preview = async () => {
 }
 
 const includeBox = async (label: string) =>
-  within(await fold(label)).getByRole('checkbox', { name: `Include ${label} in Claude's context` }) as HTMLInputElement
+  (await screen.findAllByRole('checkbox', { name: `Include ${label} in Claude's context` }))[0] as HTMLInputElement
 
 test('ticking a section saves the whole selection and shows the new block', async () => {
   const fake = mount({
@@ -161,6 +217,7 @@ test('ticking a section saves the whole selection and shows the new block', asyn
   expect(fake.calls).toContainEqual({ method: 'PUT', path: `${CONTEXT}/selection`, body: { pr: true, notes: true } })
   await waitFor(() => expect(block()).toBe('# Worktree: checkout (Alpha · checkout)\n\n## Pull request\n\n## Notes'))
   expect((await includeBox('Pull request')).checked).toBe(true)
+  expect(screen.queryByRole('region', { name: 'Pull request' })).toBeNull()
 })
 
 test('a selection that could not be saved shows why and puts the box back', async () => {
@@ -170,26 +227,20 @@ test('a selection that could not be saved shows why and puts the box back', asyn
   expect((await includeBox('Notes')).checked).toBe(true)
 })
 
-test('a collapsed section stays collapsed when its box is ticked', async () => {
-  mount({ [CONTEXT]: context([pr(), notes()]), [`PUT ${CONTEXT}/selection`]: context([pr({ included: true }), notes()]) })
-  const section = await fold('Notes')
-  fireEvent.click(within(section).getByRole('button', { name: /^Notes/ }))
-  expect(within(section).queryByText('Plan')).toBeNull()
-  fireEvent.click(await includeBox('Pull request'))
-  await waitFor(async () => expect((await includeBox('Pull request')).checked).toBe(true))
-  expect(within(await fold('Notes')).queryByText('Plan')).toBeNull()
-})
-
-test('Refresh and a change to notes read the context again', async () => {
-  const fake = mount({ [CONTEXT]: context([notes()]) })
-  await fold('Notes')
-  fake.routes[CONTEXT] = context([notes({ label: 'Notes', items: [notes().items[0]!], omitted: 0 })])
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
-  await waitFor(() => expect(screen.queryByText('Shell')).toBeNull())
-
+test('Refresh, a change to notes and a change to settings read the context again', async () => {
+  const fake = mount({ [CONTEXT]: context([notes(), projectNotes()]) })
+  await sourceRow('Project notes')
   fake.routes[CONTEXT] = context([notes()])
-  fake.emit('notes:changed', { scope: 'global' })
-  expect(await screen.findByText('Shell')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+  await waitFor(() => expect(screen.queryByRole('button', { name: /^Project notes/ })).toBeNull())
+
+  fake.routes[CONTEXT] = context([notes(), projectNotes()])
+  fake.emit('notes:changed', { worktreeId: 'w1' })
+  expect(await sourceRow('Project notes')).toBeTruthy()
+
+  fake.routes[CONTEXT] = context([notes(), projectNotes(), global])
+  fake.emit('settings:changed', {})
+  expect(await sourceRow('Global context')).toBeTruthy()
 })
 
 test('a failed read shows the reason', async () => {
@@ -197,25 +248,36 @@ test('a failed read shows the reason', async () => {
   expect((await screen.findByRole('alert')).textContent).toContain('The service is down.')
 })
 
-test('Edit in Notes opens that note in the Notes tool', async () => {
-  const summary: NoteSummary = { slug: 'plan', title: 'Plan', author: 'agent', kind: 'plan', included: true, updatedAt: 1 }
-  const note: Note = { slug: 'plan', title: 'Plan', body: 'Read the code first.', author: 'agent', kind: 'plan', originSessionId: null, originWorktreeId: null, included: true, createdAt: 0 }
-  mount({ [CONTEXT]: context([notes()]), '/v1/projects/p1/notes': [summary], '/v1/projects/p1/notes/plan': note })
-  const section = await fold('Notes')
-  fireEvent.click(within(section).getAllByRole('button', { name: 'Edit in Notes' })[0]!)
-  await waitFor(() => expect((screen.getByLabelText('Note title') as HTMLInputElement).value).toBe('Plan'))
+test('Edit on Main opens Main\'s Context tool on that note', async () => {
+  mount({
+    [CONTEXT]: context([notes(), projectNotes()]),
+    [MAIN_CONTEXT]: context([notes()]),
+    '/v1/worktrees/w1/notes': [summary('conventions', 'Conventions')],
+    '/v1/worktrees/w1/notes/conventions': note('conventions', 'Conventions', 'Tabs, never spaces.'),
+  })
+  const detail = await pick('Project notes')
+  fireEvent.click(within(detail).getAllByRole('button', { name: 'Edit on Main' })[0]!)
+  await waitFor(() => expect((screen.getByLabelText('Note title') as HTMLInputElement).value).toBe('Conventions'))
+  expect(await screen.findByText('Notes here go to every workspace in this project, as well as to this one.')).toBeTruthy()
+})
+
+test('Edit in Settings opens the Global context page', async () => {
+  mount({ [CONTEXT]: context([notes(), global]), '/v1/settings': { globalContext: 'Be brief.' } })
+  const detail = await pick('Global context')
+  fireEvent.click(within(detail).getByRole('button', { name: 'Edit in Settings' }))
+  expect(((await screen.findByRole('textbox', { name: 'Global context' })) as HTMLTextAreaElement).value).toBe('Be brief.')
 })
 
 test('⌘⇧X opens the Context tool', async () => {
-  const fake = fakeApi(base({ [CONTEXT]: context([notes()]) }))
+  const fake = fakeApi(base({ [MAIN_CONTEXT]: context([notes()]) }))
   render(() => <StaticServiceProvider client={fake.api}><App /></StaticServiceProvider>)
   await waitFor(() => expect(document.querySelector('.main-title')).toBeTruthy())
   fireEvent.keyDown(window, { key: 'X', metaKey: true, shiftKey: true })
-  expect(await fold('Notes')).toBeTruthy()
+  expect(await region('Sources')).toBeTruthy()
 })
 
 const session = (id: string, extra: Partial<Session> = {}): Session => ({
-  id, worktreeId: 'w1', title: `Session ${id}`, harness: 'claude', acpSessionId: null, state: 'idle', order: 0, createdAt: 0, closedAt: null, ...extra,
+  id, worktreeId: 'w2', title: `Session ${id}`, harness: 'claude', acpSessionId: null, state: 'idle', order: 0, createdAt: 0, closedAt: null, ...extra,
 })
 
 const sessions = [session('s1', { title: 'Older', order: 0, createdAt: 1 }), session('s2', { title: 'Newer', order: 1, createdAt: 2 }), session('s0', { title: 'Closed', createdAt: 3, closedAt: 4 })]
@@ -278,7 +340,7 @@ test('the pill compares against what the service says it sent', async () => {
   await screen.findByText('Sent.')
   await waitFor(() => expect(pill()).toBe('1 change since you sent it'))
   fake.routes[CONTEXT] = context([notes({ compact: '## Notes\nnewer' })])
-  fake.emit('notes:changed', { scope: 'global' })
+  fake.emit('notes:changed', { worktreeId: 'w2' })
   await waitFor(() => expect(pill()).toBe('Sent just now'))
 })
 
@@ -289,12 +351,12 @@ test('the pill counts the sections that changed since the send, per session', as
   await waitFor(() => expect(pill()).toBe('Sent just now'))
 
   fake.routes[CONTEXT] = context([pr(), notes(), docs('## Docs\nv2')])
-  fake.emit('notes:changed', { scope: 'global' })
+  fake.emit('notes:changed', { worktreeId: 'w2' })
   await waitFor(() => expect(pill()).toBe('1 change since you sent it'))
   expect(document.querySelector('.context-send .g-badge')?.getAttribute('data-tone')).toBe('warn')
 
   fake.routes[CONTEXT] = context([pr({ included: true }), notes(), docs('## Docs\nv2')])
-  fake.emit('notes:changed', { scope: 'global' })
+  fake.emit('notes:changed', { worktreeId: 'w2' })
   await waitFor(() => expect(pill()).toBe('2 changes since you sent it'))
 
   fireEvent.change(screen.getByRole('combobox', { name: 'Session' }), { target: { value: 's1' } })

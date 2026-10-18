@@ -10,8 +10,8 @@ export type ContextOverflow = 'truncate-tail' | 'index-only' | 'omit-with-marker
 
 export type ContextBudget = { maxItems?: number; maxBytesPerItem?: number; overflow: ContextOverflow }
 
-/** Where an item can be edited: a tool in the rail, and what to open there. */
-export type ContextJump = { tool: string; label: string; scope?: string; id?: string }
+/** Where an item can be edited: a tool in the rail, in `worktreeId` when it isn't the worktree on show, and what to open there. */
+export type ContextJump = { tool: string; label: string; worktreeId?: string; id?: string }
 
 export type ContextItem = {
   id: string

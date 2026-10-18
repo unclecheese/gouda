@@ -10,7 +10,6 @@ export const TOOLS: Tool[] = [
   { id: 'agent', icon: 'agent', label: 'Agent', ready: true },
   { id: 'pr', icon: 'pr', label: 'Pull request', ready: true, unavailable: (app, worktreeId) => (app.data.prs[worktreeId ?? ''] ? null : 'No pull request for this branch') },
   { id: 'changes', icon: 'changes', label: 'Changes', ready: true },
-  { id: 'notes', icon: 'notes', label: 'Notes', ready: true },
   { id: 'docker', icon: 'docker', label: 'Docker', ready: true, hidden: (app) => !app.docker(app.worktree()?.id)?.total },
   { id: 'context', icon: 'context', label: 'Context', ready: true },
   { id: 'editor', icon: 'editor', label: 'Editor', ready: true },
@@ -30,8 +29,8 @@ export const TOOLS: Tool[] = [
 
 /** The tool on screen: a hidden tool gives way to the agent without forgetting the choice. */
 export const shownTool = (app: App): Tool => {
-  const tool = TOOLS.find((t) => t.id === app.ui.tool)!
-  return tool.hidden?.(app) || tool.id === 'terminal' ? TOOLS[0]! : tool
+  const tool = TOOLS.find((t) => t.id === app.ui.tool)
+  return !tool || tool.hidden?.(app) || tool.id === 'terminal' ? TOOLS[0]! : tool
 }
 
 /** Shows a tool: the terminal opens in its panel under the tool on screen, and any other takes the main panel. */

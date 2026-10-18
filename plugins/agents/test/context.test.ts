@@ -110,7 +110,7 @@ test('with nothing to say, a session starts without an append', async () => {
 
 test('the context route reports every section, what it would add, and the block of the included ones', async () => {
   const note: ContextItem = {
-    id: 'n', kind: 'plan', label: 'Plan', body: 'Read it', details: ['Worktree'], jump: { tool: 'notes', label: 'Edit in Notes', scope: 'worktree', id: 'plan' },
+    id: 'n', kind: 'plan', label: 'Plan', body: 'Read it', jump: { tool: 'context', label: 'Edit note', id: 'plan' },
   }
   const { svc } = await boot([
     section('notes', { label: 'Notes', order: 30, items: async () => [note] }),

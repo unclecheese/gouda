@@ -1,10 +1,9 @@
 import { OPEN_CONTEXT } from '@gouda/plugin-agents/client/commands.ts'
 import { FIND_IN_FILES, GO_TO_FILE } from '@gouda/plugin-editor/client/commands.ts'
 import { OPEN_PULL_REQUEST } from '@gouda/plugin-github/client/commands.ts'
-import { OPEN_NOTES } from '@gouda/plugin-notes/client/commands.ts'
 
 /** A ⌘ shortcut, as the native menu names it. */
-export type Shortcut = 'palette' | 'settings' | 'new-session' | 'close-session' | 'notes' | 'pull-request' | 'context' | 'editor' | 'database' | 'go-to-file' | 'find-in-files'
+export type Shortcut = 'palette' | 'settings' | 'new-session' | 'close-session' | 'pull-request' | 'context' | 'editor' | 'database' | 'go-to-file' | 'find-in-files'
 
 /**
  * Each shortcut's key after ⌘, `⇧` first when it takes Shift, and the palette command it runs, so a
@@ -16,7 +15,6 @@ const SHORTCUTS: Record<Shortcut, { keys: string; command?: string; label: strin
   settings: { keys: ',', command: 'settings', label: 'Open settings' },
   'new-session': { keys: 't', command: 'new-session', label: 'New session' },
   'close-session': { keys: 'w', command: 'close-session', label: 'Close session, or the Editor’s tab' },
-  notes: { keys: '⇧d', command: OPEN_NOTES, label: 'Open Notes' },
   'pull-request': { keys: '⇧r', command: OPEN_PULL_REQUEST, label: 'Open Pull request' },
   context: { keys: '⇧x', command: OPEN_CONTEXT, label: 'Open Context' },
   editor: { keys: '⇧e', command: 'tool.editor', label: 'Open Editor' },

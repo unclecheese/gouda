@@ -1,7 +1,8 @@
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
-import type { Worktree } from '@gouda/protocol/domain.ts'
+import type { Settings, Worktree } from '@gouda/protocol/domain.ts'
 import { addProject, createWorktree } from '@gouda/server/test/helpers.ts'
 import { initRepo } from '@gouda/server/test/repos.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
@@ -140,7 +141,7 @@ test('every change publishes notes:changed for the worktree', async () => {
   const events = await svc.events()
   const changed = () => events.next((m) => m.channel === 'notes:changed')
   await create(base, 'Watched')
-  expect((await changed()).payload).toEqual({ scope: 'worktree', worktreeId: worktree.id })
+  expect((await changed()).payload).toEqual({ worktreeId: worktree.id })
   await svc.patch(`${base}/watched`, { body: 'x' })
   await changed()
   await svc.post(`${base}/watched/title`, { title: 'Still watched' })
@@ -150,30 +151,34 @@ test('every change publishes notes:changed for the worktree', async () => {
   events.close()
 })
 
-test('project and global notes live beside worktree notes', async () => {
-  const { project, base } = await setup()
-  const events = await svc.events()
-  const changed = () => events.next((m) => m.channel === 'notes:changed')
-  const projectBase = `/v1/projects/${project.id}/notes`
+test('project notes move into the project\'s Main, and included global notes into the global context', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'gouda-notes-'))
+  svc = await bootService({ dataDir, plugins: [notesPlugin()] })
+  const project = await addProject(svc, await initRepo())
+  const main = ((await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[])[0]!
+  const base = `/v1/worktrees/${main.id}/notes`
+  await create(base, 'Conventions')
+  await svc.patch('/v1/settings', { globalContext: 'Be brief.' })
+  await svc.close()
 
-  expect(await create(projectBase, 'Conventions')).toBe('conventions')
-  expect((await changed()).payload).toEqual({ scope: 'project', projectId: project.id })
-  expect(await create('/v1/notes', 'Shell tricks')).toBe('shell-tricks')
-  expect((await changed()).payload).toEqual({ scope: 'global' })
-  await svc.patch(`${projectBase}/conventions`, { body: 'Tabs, never spaces' })
-  await svc.post('/v1/notes/shell-tricks/title', { title: 'Shell' })
+  const old = (...path: string[]) => {
+    mkdirSync(join(dataDir, 'notes', ...path.slice(0, -1)), { recursive: true })
+    return join(dataDir, 'notes', ...path)
+  }
+  writeFileSync(old('project', project.id, 'conventions.md'), '---\ntitle: Old conventions\nauthor: user\nkind: scratch\ncreatedAt: 1\n---\nTabs, never spaces\n')
+  writeFileSync(old('project', project.id, 'deploys.md'), '---\ntitle: Deploys\nauthor: user\nkind: plan\nincluded: false\ncreatedAt: 2\n---\nFridays off\n')
+  writeFileSync(old('project', 'gone', 'orphan.md'), 'lost\n')
+  writeFileSync(old('global', 'shell.md'), '---\ntitle: Shell\nauthor: user\nkind: scratch\ncreatedAt: 3\n---\nUse zsh\n')
+  writeFileSync(old('global', 'private.md'), '---\ntitle: Private\nauthor: user\nkind: scratch\nincluded: false\ncreatedAt: 4\n---\nnot for Claude\n')
+  writeFileSync(old('global', 'empty.md'), '---\ntitle: Empty\nauthor: user\nkind: scratch\ncreatedAt: 5\n---\n')
 
-  expect(readFileSync(join(svc.dataDir, 'notes', 'project', project.id, 'conventions.md'), 'utf8')).toMatch(/^---\ntitle: Conventions\nauthor: user\nkind: scratch\ncreatedAt: \d+\n---\nTabs, never spaces$/)
-  expect((await svc.get('/v1/notes/shell-tricks')).body).toMatchObject({ title: 'Shell', body: '' })
-  expect((await list(projectBase)).map((n) => n.slug)).toEqual(['conventions'])
-  expect((await list('/v1/notes')).map((n) => n.slug)).toEqual(['shell-tricks'])
-  expect(await list(base)).toEqual([])
-
-  expect((await svc.post(projectBase, { title: 'Scratchpad', scratchpad: true })).status).toBe(400)
-  expect((await svc.get('/v1/projects/nope/notes')).status).toBe(404)
-  expect((await svc.del('/v1/notes/shell-tricks')).status).toBe(204)
-  expect(await list('/v1/notes')).toEqual([])
-  events.close()
+  svc = await bootService({ dataDir, plugins: [notesPlugin()] })
+  const notes = Object.fromEntries((await list(base)).map((n) => [n.slug, n]))
+  expect(Object.keys(notes).sort()).toEqual(['conventions', 'conventions-2', 'deploys'])
+  expect(notes['conventions-2']).toMatchObject({ title: 'Old conventions', included: true })
+  expect(notes.deploys).toMatchObject({ title: 'Deploys', kind: 'plan', included: false })
+  expect(((await svc.get('/v1/settings')).body as Settings).globalContext).toBe('Be brief.\n\n### Shell\nUse zsh')
+  expect(readdirSync(join(dataDir, 'notes'))).toEqual(['worktree'])
 })
 
 test('archiving keeps a worktree\'s notes and deleting it drops them', async () => {
@@ -187,15 +192,11 @@ test('archiving keeps a worktree\'s notes and deleting it drops them', async () 
   expect(existsSync(join(svc.dataDir, 'notes', 'worktree', worktree.id))).toBe(false)
 })
 
-test('removing a project drops its notes and its worktrees\' notes, and leaves global notes', async () => {
+test('removing a project drops its worktrees\' notes', async () => {
   const { project, worktree, base } = await setup()
   await create(base, 'Worktree note')
-  await create(`/v1/projects/${project.id}/notes`, 'Project note')
-  await create('/v1/notes', 'Global note')
   expect((await svc.del(`/v1/projects/${project.id}`)).status).toBe(204)
   expect(existsSync(join(svc.dataDir, 'notes', 'worktree', worktree.id))).toBe(false)
-  expect(existsSync(join(svc.dataDir, 'notes', 'project', project.id))).toBe(false)
-  expect((await list('/v1/notes')).map((n) => n.slug)).toEqual(['global-note'])
 })
 
 test('include is on by default and only an opt-out is written down', async () => {
@@ -220,16 +221,15 @@ test('appending through the handle starts the note, then adds each piece under t
   svc = await bootService({ plugins: [notes] })
   const project = await addProject(svc, await initRepo())
   const worktree = ((await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[])[0]!
-  const location = { scope: 'worktree', worktreeId: worktree.id } as const
   const base = `/v1/worktrees/${worktree.id}/notes`
   const events = await svc.events()
   const init = { title: 'Handoffs', author: 'workflow', kind: 'handoff' } as const
 
-  await notes.append(location, 'handoffs', '## Plan\nthe plan', init)
+  await notes.append(worktree.id, 'handoffs', '## Plan\nthe plan', init)
   await events.next((m) => m.channel === 'notes:changed')
   await Promise.all([
-    notes.append(location, 'handoffs', '## Build\nbuilt', init),
-    notes.append(location, 'handoffs', '## Test\ntested', init),
+    notes.append(worktree.id, 'handoffs', '## Build\nbuilt', init),
+    notes.append(worktree.id, 'handoffs', '## Test\ntested', init),
   ])
 
   const note = (await svc.get(`${base}/handoffs`)).body as Note
@@ -241,11 +241,12 @@ test('appending through the handle starts the note, then adds each piece under t
 test('the handle sets a note not included, and the last of several writes keeps every change', async () => {
   const notes = notesPlugin()
   svc = await bootService({ plugins: [notes] })
-  const location = { scope: 'global' } as const
+  const project = await addProject(svc, await initRepo())
+  const worktree = ((await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[])[0]!
   const init = { title: 'Log', author: 'workflow' } as const
-  await notes.append(location, 'log', 'one', init)
+  await notes.append(worktree.id, 'log', 'one', init)
 
-  await Promise.all([notes.append(location, 'log', 'two', init), notes.setIncluded(location, 'log', false)])
+  await Promise.all([notes.append(worktree.id, 'log', 'two', init), notes.setIncluded(worktree.id, 'log', false)])
 
-  expect((await svc.get('/v1/notes/log')).body).toMatchObject({ included: false, kind: 'scratch', body: 'one\n\ntwo\n' })
+  expect((await svc.get(`/v1/worktrees/${worktree.id}/notes/log`)).body).toMatchObject({ included: false, kind: 'scratch', body: 'one\n\ntwo\n' })
 })

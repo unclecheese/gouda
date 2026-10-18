@@ -59,7 +59,7 @@ const tool = () => document.querySelector<HTMLButtonElement>('.tool[title="Docke
 const row = (name: string) => [...document.querySelectorAll<HTMLElement>('.wt-row')].find((r) => r.querySelector('.wt-name')?.textContent === name)!
 const chips = () => [...document.querySelectorAll('.docker-tool-chips .g-chip')].map((c) => [c.textContent, c.querySelector('.g-status-dot')!.getAttribute('data-tone'), c.hasAttribute('data-selected')])
 
-test('the Docker tool shows only for a worktree with linked containers, after Notes', async () => {
+test('the Docker tool shows only for a worktree with linked containers, after Changes', async () => {
   const fake = mount([box('shop-web-1')], [])
   await waitFor(() => expect(row('feature')).toBeTruthy())
   fireEvent.click(row('feature'))
@@ -67,7 +67,7 @@ test('the Docker tool shows only for a worktree with linked containers, after No
   fake.emit('docker:summaries', [{ worktreeId: 'w1', running: 0, total: 1 }])
   await waitFor(() => expect(tool()).not.toBeNull())
   const titles = [...document.querySelectorAll('.tool')].map((t) => t.getAttribute('title'))
-  expect(titles.indexOf('Docker')).toBe(titles.findIndex((t) => t?.startsWith('Notes')) + 1)
+  expect(titles.indexOf('Docker')).toBe(titles.findIndex((t) => t?.startsWith('Changes')) + 1)
   fireEvent.click(row('other'))
   await waitFor(() => expect(tool()).toBeNull())
 })

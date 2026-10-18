@@ -14,7 +14,7 @@ import { archiveWorktree } from './worktrees.ts'
 import type { ToolId } from './ui.ts'
 
 /** Tools whose plugin contributes its own Open command. */
-const PLUGIN_OPENED: ReadonlySet<ToolId> = new Set(['pr', 'notes', 'context'])
+const PLUGIN_OPENED: ReadonlySet<ToolId> = new Set(['pr', 'context'])
 
 /** The shell's own palette commands: tools, sections, sessions and settings. */
 export function coreCommands(): Command<ShellContext>[] {
@@ -132,7 +132,7 @@ export function pluginCommands(app: App): Command<ShellContext>[] {
       openContext: (ctx) => ctx.app.setUi({ tool: 'context', section: null }),
       notify: (message) => app.notify('info', message),
     }),
-    ...notesCommands<ShellContext>({ open: (ctx) => ctx.app.setUi({ tool: 'notes', section: null }) }),
+    ...notesCommands<ShellContext>({ open: (ctx) => ctx.app.setUi({ tool: 'context', section: null }) }),
     ...githubCommands<ShellContext>({
       linked: (ctx) => ctx.app.data.prs[ctx.worktree!.id] != null,
       open: (ctx) => ctx.app.setUi({ tool: 'pr', section: null }),

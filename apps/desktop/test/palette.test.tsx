@@ -53,9 +53,10 @@ const action = (id: string, title: string, extra: Partial<Command<ShellContext>>
 test('⌘K opens the palette at the root, each entry with its shortcut', async () => {
   mountShell({}, { app: true })
   await palette()
-  expect(titles()).toEqual(expect.arrayContaining(['Open Agent', 'Open notes', 'Open Editor', 'Show GitHub', 'Show Workflows', 'Open settings', 'Project settings…', 'New session']))
-  const notes = rows().find((row) => row.textContent?.startsWith('Open notes'))!
-  expect(notes.querySelector('.g-kbd')!.textContent).toBe('⌘⇧D')
+  expect(titles()).toEqual(expect.arrayContaining(['Open Agent', 'Open Context', 'Open Editor', 'Show GitHub', 'Show Workflows', 'Open settings', 'Project settings…', 'New session']))
+  const context = rows().find((row) => row.textContent?.startsWith('Open Context'))!
+  expect(context.querySelector('.g-kbd')!.textContent).toBe('⌘⇧X')
+  expect(titles()).not.toContain('Open notes')
   expect(rows()[0]!.getAttribute('aria-selected')).toBe('true')
 })
 
@@ -71,8 +72,8 @@ test('⌘K from the native menu opens the palette', async () => {
 test('typing fuzzy-matches titles and keywords, best first', async () => {
   mountShell({}, { app: true })
   await palette()
-  type('notes')
-  expect(titles()).toEqual(['Open notes'])
+  type('scratchpad')
+  expect(titles()).toEqual(['New note…'])
   type('flows')
   expect(titles()).toEqual(['Show Workflows', 'Start workflow…', 'New workflow…', 'Edit workflow…'])
   type('preferences')
@@ -91,11 +92,11 @@ test('arrows move the selection round the list, hovering moves it too, and Enter
   expect(selected()).toBe(titles().at(-1))
   key('ArrowDown')
   expect(selected()).toBe(first)
-  fireEvent.mouseMove(rows().find((row) => row.textContent?.startsWith('Open notes'))!)
-  expect(selected()).toBe('Open notes')
+  fireEvent.mouseMove(rows().find((row) => row.textContent?.startsWith('Open Context'))!)
+  expect(selected()).toBe('Open Context')
   key('Enter')
   await waitFor(closed)
-  await waitFor(() => expect(document.querySelector('.tool[aria-pressed="true"]')!.getAttribute('title')).toBe('Notes'))
+  await waitFor(() => expect(document.querySelector('.tool[aria-pressed="true"]')!.getAttribute('title')).toBe('Context'))
 })
 
 test('clicking an entry runs it: Open settings and Project settings… open their dialogs', async () => {
@@ -127,7 +128,7 @@ test('entries whose when is false are hidden: no New session for an archived wor
   await palette()
   expect(titles()).not.toContain('New session')
   expect(titles()).not.toContain('Open pull request')
-  expect(titles()).toContain('Open notes')
+  expect(titles()).toContain('Open Context')
 })
 
 test('Escape closes the palette at the root', async () => {

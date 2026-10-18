@@ -1,6 +1,6 @@
-import { createSignal, For, Index, onCleanup, Show } from 'solid-js'
+import { createSignal, For, onCleanup, Show, type JSX } from 'solid-js'
 import type { Session } from '@gouda/protocol/domain.ts'
-import { Alert, Badge, Button, Fold, Icon, IconButton, Meter } from '@gouda/ui/kit.tsx'
+import { Alert, Badge, Button, EmptyState, Fold, Icon, IconButton, Label, Meter, PanelResize } from '@gouda/ui/kit.tsx'
 import { messageOf } from '@gouda/ui/errors.ts'
 import { bytesOf, sentSections, type ContextItem, type ContextJump, type ContextSectionState, type WorktreeContext } from '../contract/context.ts'
 import type { AgentsApi } from './api.ts'
@@ -24,7 +24,10 @@ export function contextSummary(sections: ContextSectionState[]): string {
 /** The most a section can weigh under its budget, or null when the budget doesn't say. */
 const capOf = ({ budget }: ContextSectionState) => (budget.maxBytesPerItem == null ? null : (budget.maxItems ?? 1) * budget.maxBytesPerItem)
 
-/** What Claude is told about a worktree: one fold per section, the exact block it gets, and a way to send it mid-session. */
+/**
+ * What Claude is told about a worktree, in two panes: the worktree's own notes and every other source on the left,
+ * and the notes editor or the picked source on the right. Below, the exact block Claude gets and a way to send it mid-session.
+ */
 export function ContextView(props: {
   api: AgentsApi
   worktreeId: string
@@ -32,12 +35,19 @@ export function ContextView(props: {
   sessions: Session[]
   /** Channels whose events can change a section, so the tool reads the context again. */
   watch: string[]
+  /** The section on show in the right pane, or null for the notes editor. */
+  source: string | null
+  onSource(id: string | null): void
+  /** The worktree's own notes, standing in for `section`: their list and + on the left, their editor on the right. */
+  notes?: { section: string; actions(): JSX.Element; list(): JSX.Element; editor(): JSX.Element }
+  /** A line above the left pane. */
+  lede?: string
   onJump(jump: ContextJump): void
   onNotify(message: string): void
 }) {
   const [context, setContext] = createSignal<WorktreeContext | null>(null)
   const [error, setError] = createSignal<string | null>(null)
-  const [open, setOpen] = createSignal<ReadonlySet<string>>(new Set())
+  const [closed, setClosed] = createSignal<ReadonlySet<string>>(new Set())
 
   const [sending, setSending] = createSignal(false)
   const [now, setNow] = createSignal(Date.now())
@@ -104,27 +114,31 @@ export function ContextView(props: {
   }
 
   const shown = () => context()?.sections.filter((section) => section.items.length || section.absent) ?? []
+  const own = () => (props.notes ? context()?.sections.find((section) => section.id === props.notes!.section) : undefined)
+  const sources = () => shown().filter((section) => section.id !== props.notes?.section)
+  const picked = () => sources().find((section) => section.id === props.source) ?? (props.notes ? undefined : sources()[0])
   const toggle = (key: string) => {
-    const next = new Set(open())
+    const next = new Set(closed())
     if (!next.delete(key)) next.add(key)
-    setOpen(next)
+    setClosed(next)
   }
 
   const ItemRow = (row: { section: ContextSectionState; item: ContextItem }) => {
     const key = () => `${row.section.id}:${row.item.id}`
     const expandable = () => !!row.item.body || !!row.item.details?.length
+    const open = () => expandable() && !closed().has(key())
     return (
       <div class="context-item">
         <div class="context-item-head">
-          <button type="button" class="context-item-toggle" aria-expanded={open().has(key())} disabled={!expandable()} onClick={() => toggle(key())}>
-            <Icon name={open().has(key()) ? 'chevron-down' : 'chevron-right'} size={11} stroke={2.5} />
+          <button type="button" class="context-item-toggle" aria-expanded={open()} disabled={!expandable()} onClick={() => toggle(key())}>
+            <Icon name={open() ? 'chevron-down' : 'chevron-right'} size={11} stroke={2.5} />
             <span class="context-item-label">{row.item.label}</span>
             <Badge>{row.item.kind}</Badge>
             <Show when={row.item.origin?.author}>{(author) => <Badge>{author()}</Badge>}</Show>
           </button>
           <Show when={row.item.jump}>{(jump) => <IconButton icon="square-pen" size={13} title={jump().label} onClick={() => props.onJump(jump())} />}</Show>
         </div>
-        <Show when={open().has(key())}>
+        <Show when={open()}>
           <div class="context-item-body">
             <Show when={row.item.body}>{(body) => <pre class="context-text">{body()}</pre>}</Show>
             <For each={row.item.details}>{(detail) => <div class="context-detail">{detail}</div>}</For>
@@ -134,33 +148,54 @@ export function ContextView(props: {
     )
   }
 
-  const SectionFold = (fold: { section: ContextSectionState }) => {
-    const bytes = () => bytesOf(fold.section.compact)
+  /** A section's weight, its budget when `full`, and whether it's included. */
+  const SectionMeta = (meta: { section: ContextSectionState; full?: boolean }) => {
+    const bytes = () => bytesOf(meta.section.compact)
     return (
-      <Fold
-        title={fold.section.label}
-        count={fold.section.items.length}
-        actions={
-          <span class="context-meta">
-            <Show when={fold.section.omitted}>{(omitted) => <span>+{omitted()} omitted</span>}</Show>
-            <span>{formatSize(bytes())}</span>
-            <Show when={capOf(fold.section)}>{(cap) => <Meter label={`${fold.section.label} budget`} value={bytes() / cap()} warnAt={0.8} />}</Show>
-            <label class="g-check" title={`Include ${fold.section.label} in Claude's context`}>
-              <input
-                type="checkbox"
-                aria-label={`Include ${fold.section.label} in Claude's context`}
-                checked={fold.section.included}
-                onChange={(e) => void include(fold.section.id, e.currentTarget.checked)}
-              />
-            </label>
-          </span>
-        }
-      >
-        <Show when={fold.section.absent}>{(absent) => <Alert tone="warn">{absent().reason}</Alert>}</Show>
-        <For each={fold.section.items}>{(item) => <ItemRow section={fold.section} item={item} />}</For>
-      </Fold>
+      <span class="context-meta" onClick={(e) => e.stopPropagation()}>
+        <Show when={meta.full && meta.section.omitted}>{(omitted) => <span>+{omitted()} omitted</span>}</Show>
+        <span>{formatSize(bytes())}</span>
+        <Show when={meta.full && capOf(meta.section)}>{(cap) => <Meter label={`${meta.section.label} budget`} value={bytes() / cap()} warnAt={0.8} />}</Show>
+        <label class="g-check" title={`Include ${meta.section.label} in Claude's context`}>
+          <input
+            type="checkbox"
+            aria-label={`Include ${meta.section.label} in Claude's context`}
+            checked={meta.section.included}
+            onChange={(e) => void include(meta.section.id, e.currentTarget.checked)}
+          />
+        </label>
+      </span>
     )
   }
+
+  const SourceRow = (row: { section: ContextSectionState }) => (
+    <div
+      class="context-source"
+      role="button"
+      tabindex="0"
+      classList={{ selected: picked()?.id === row.section.id }}
+      onClick={() => props.onSource(row.section.id)}
+      onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && e.currentTarget.click()}
+    >
+      <span class="context-source-label">{row.section.label}</span>
+      <span class="context-count">{row.section.items.length}</span>
+      <Show when={row.section.absent}><Badge tone="warn">incomplete</Badge></Show>
+      <SectionMeta section={row.section} />
+    </div>
+  )
+
+  const SourceDetail = (detail: { section: ContextSectionState }) => (
+    <section class="context-detail-pane" aria-label={detail.section.label}>
+      <div class="context-detail-head">
+        <span class="context-detail-title">{detail.section.label}</span>
+        <SectionMeta section={detail.section} full />
+      </div>
+      <div class="context-detail-items">
+        <Show when={detail.section.absent}>{(absent) => <Alert tone="warn">{absent().reason}</Alert>}</Show>
+        <For each={detail.section.items}>{(item) => <ItemRow section={detail.section} item={item} />}</For>
+      </div>
+    </section>
+  )
 
   return (
     <div class="context">
@@ -170,12 +205,38 @@ export function ContextView(props: {
         <IconButton icon="refresh" title="Refresh" onClick={() => void load()} />
       </div>
       <Show when={error()}>{(message) => <div class="context-error"><Alert>{message()}</Alert></div>}</Show>
-      <div class="context-body">
-        <Show when={context()} fallback={<p class="context-empty">{error() ? '' : 'Loading…'}</p>}>
-          <Show when={shown().length} fallback={<p class="context-empty">Nothing to tell Claude about this worktree yet.</p>}>
-            <Index each={shown()}>{(section) => <SectionFold section={section()} />}</Index>
+      <div class="context-panes">
+        <div class="context-list">
+          <Show when={props.lede}>{(lede) => <p class="context-lede">{lede()}</p>}</Show>
+          <Show when={props.notes}>
+            {(notes) => (
+              <section class="context-group" aria-label="Notes">
+                <div class="context-group-head">
+                  <Label>Notes</Label>
+                  <Show when={own()}>{(section) => <SectionMeta section={section()} />}</Show>
+                  {notes().actions()}
+                </div>
+                {notes().list()}
+              </section>
+            )}
           </Show>
-        </Show>
+          <section class="context-group" aria-label="Sources">
+            <Show when={props.notes}>
+              <div class="context-group-head"><Label>Also told to Claude</Label></div>
+            </Show>
+            <Show when={context()} fallback={<p class="context-empty">{error() ? '' : 'Loading…'}</p>}>
+              <For each={sources()} fallback={<p class="context-empty">{props.notes ? 'Nothing else yet.' : 'Nothing to tell Claude about this worktree yet.'}</p>}>
+                {(section) => <SourceRow section={section} />}
+              </For>
+            </Show>
+          </section>
+        </div>
+        <PanelResize id="context-list" label="Resize the context list" min={200} />
+        <div class="context-pane">
+          <Show when={picked()} fallback={props.notes?.editor() ?? <EmptyState icon="context" title="Nothing to show" body="Pick a source to see what it tells Claude." />}>
+            {(section) => <SourceDetail section={section()} />}
+          </Show>
+        </div>
       </div>
       <Show when={context()}>
         {(ctx) => (

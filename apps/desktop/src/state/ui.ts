@@ -1,10 +1,10 @@
 import { createStore } from 'solid-js/store'
 import type { SourceItemKey } from '@gouda/plugin-sources/contract.ts'
 
-export type ToolId = 'agent' | 'pr' | 'changes' | 'notes' | 'context' | 'editor' | 'database' | 'api' | 'terminal' | 'docker' | 'workflows' | 'dev-server' | 'preview'
+export type ToolId = 'agent' | 'pr' | 'changes' | 'context' | 'editor' | 'database' | 'api' | 'terminal' | 'docker' | 'workflows' | 'dev-server' | 'preview'
 export type SectionId = 'github' | 'issues' | 'docker' | 'workflows' | 'archive'
 export type SidebarMode = 'mine' | 'reviews'
-export type SettingsPageId = 'general' | 'notifications' | 'shortcuts' | 'claude' | 'mcp' | 'github' | 'services' | 'worktrees' | 'docker'
+export type SettingsPageId = 'general' | 'notifications' | 'shortcuts' | 'claude' | 'context' | 'mcp' | 'github' | 'services' | 'worktrees' | 'docker'
 
 export type UiState = {
   projectId: string | null
@@ -74,9 +74,10 @@ const DEFAULTS: UiState = {
 function load(): UiState {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<UiState>
-    // The terminal was a tool before it was a panel.
+    // The terminal was a tool before it was a panel, and notes were a tool before they were part of Context.
     const terminal = saved.tool === 'terminal'
-    return { ...DEFAULTS, ...saved, ...(terminal ? { tool: 'agent', terminalOpen: true } : {}), mode: saved.mode === 'reviews' ? 'reviews' : 'mine', settingsOpen: false, palette: null, projectSettingsId: null, projectSettingsSection: null, newWorktreeProjectId: null, resumeWorktreeId: null, createPullWorktreeId: null, branchPickerWorktreeId: null }
+    const notes = (saved.tool as string) === 'notes'
+    return { ...DEFAULTS, ...saved, ...(terminal ? { tool: 'agent', terminalOpen: true } : {}), ...(notes ? { tool: 'context' } : {}), mode: saved.mode === 'reviews' ? 'reviews' : 'mine', settingsOpen: false, palette: null, projectSettingsId: null, projectSettingsSection: null, newWorktreeProjectId: null, resumeWorktreeId: null, createPullWorktreeId: null, branchPickerWorktreeId: null }
   } catch {
     return { ...DEFAULTS }
   }

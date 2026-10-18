@@ -48,7 +48,7 @@ test('Settings opens on General, lists its pages by group, and opens again at th
   await mount()
   const rail = await openSettings()
   expect(within(rail).getAllByRole('button').map((b) => b.textContent)).toEqual([
-    'General', 'Notifications', 'Keyboard shortcuts', 'Claude', 'MCP servers', 'GitHub', 'Services', 'Worktrees', 'Docker',
+    'General', 'Notifications', 'Keyboard shortcuts', 'Claude', 'Global context', 'MCP servers', 'GitHub', 'Services', 'Worktrees', 'Docker',
   ])
   expect(within(rail).getByRole('button', { name: 'General' }).getAttribute('aria-current')).toBe('page')
   expect(await pageNamed('General')).toBeTruthy()
@@ -60,6 +60,15 @@ test('Settings opens on General, lists its pages by group, and opens again at th
 
   await openSettings()
   expect(await pageNamed('Worktrees')).toBeTruthy()
+})
+
+test('Global context is a box whose text is saved for every session when it loses focus', async () => {
+  const fake = await mount()
+  fireEvent.click(within(await openSettings()).getByRole('button', { name: 'Global context' }))
+  const box = (await screen.findByRole('textbox', { name: 'Global context' })) as HTMLTextAreaElement
+  expect(box.value).toBe('')
+  fireEvent.change(box, { target: { value: 'Write NZ English.' } })
+  await waitFor(() => expect(fake.calls).toContainEqual({ method: 'PATCH', path: '/v1/settings', body: { globalContext: 'Write NZ English.' } }))
 })
 
 test('the palette opens Settings at Keyboard shortcuts', async () => {
@@ -79,9 +88,9 @@ test('Keyboard shortcuts names each ⌘ shortcut by the command it runs, with it
   expect(read).toContainEqual(['Jump to…', '⌘K'])
   expect(read).toContainEqual(['New session', '⌘T'])
   expect(read).toContainEqual(['Open settings', '⌘,'])
-  expect(read).toContainEqual(['Open notes', '⌘⇧D'])
+  expect(read).toContainEqual(['Open Context', '⌘⇧X'])
   expect(read).toContainEqual(['Find in files…', '⌘⇧F'])
-  expect(read).toHaveLength(11)
+  expect(read).toHaveLength(10)
   expect(within(screen.getByRole('region', { name: 'In a session' })).getByText('Interrupt Claude')).toBeTruthy()
 })
 

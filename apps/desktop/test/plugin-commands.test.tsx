@@ -127,28 +127,18 @@ const untitled: Note = {
 const noteRoutes = { 'POST /v1/worktrees/w1/notes': { slug: 'untitled' }, '/v1/worktrees/w1/notes/untitled': untitled }
 const titleField = () => screen.findByLabelText<HTMLInputElement>('Note title')
 
-test('Open notes shows the Notes tool, with its shortcut', async () => {
-  mountShell({}, { app: true })
-  await palette()
-  type('open notes')
-  expect(rows()[0]!.querySelector('.g-kbd')!.textContent).toBe('⌘⇧D')
-  key('Enter')
-  await waitFor(closed)
-  await waitFor(() => expect(shownTool()).toBe('Notes'))
-})
-
-test('New note… starts an untitled worktree note in the Notes tool, ready to name', async () => {
+test('New note… starts an untitled note in the Context tool, ready to name', async () => {
   const fake = mountShell(noteRoutes, { app: true })
   await run('new note')
   await waitFor(closed)
-  await waitFor(() => expect(shownTool()).toBe('Notes'))
+  await waitFor(() => expect(shownTool()).toBe('Context'))
   await waitFor(async () => expect((await titleField()).value).toBe('Untitled'))
   expect(fake.calls.filter((call) => call.method === 'POST')).toEqual([{ method: 'POST', path: '/v1/worktrees/w1/notes', body: { title: 'Untitled' } }])
   expect(document.activeElement).toBe(await titleField())
 })
 
-test('New note… with the Notes tool already open starts the note there', async () => {
-  localStorage.setItem('gouda.ui', JSON.stringify({ tool: 'notes', worktreeByProject: { p1: 'w1' } }))
+test('New note… with the Context tool already open starts the note there', async () => {
+  localStorage.setItem('gouda.ui', JSON.stringify({ tool: 'context', worktreeByProject: { p1: 'w1' } }))
   const fake = mountShell(noteRoutes, { app: true })
   await screen.findByLabelText('Note title')
   await run('new note')

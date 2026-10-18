@@ -460,7 +460,7 @@ test('open folders stay open across a tool switch', async () => {
   await mountEditor(files)
   fireEvent.click(await waitFor(() => row('src')))
   await waitFor(() => expect(row('a.ts')).toBeTruthy())
-  await openTool('Notes')
+  await openTool('Context')
   await waitFor(() => expect(screen.queryByRole('region', { name: 'Files' })).toBeNull())
   await openTool('Editor')
   await waitFor(() => expect(row('a.ts')).toBeTruthy())

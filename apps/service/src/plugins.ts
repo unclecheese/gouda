@@ -22,7 +22,7 @@ export const plugins = (): ServerPlugin[] => {
   const browser = browserPlugin({ devServers: () => terminal.devServers() })
   const sources = sourcesPlugin({ providers: [linearSource(), rollbarSource()] })
   const agents = agentsPlugin({
-    sections: [github.contextSection, sources.contextSection, notes.contextSection],
+    sections: [github.contextSection, sources.contextSection, ...notes.contextSections],
     tools: [...notes.agentTools, ...github.agentTools, ...terminal.agentTools, ...browser.agentTools, ...sources.agentTools],
     readUsage: (ctx) => claudeUsageReader(ctx.env, () => ctx.settings.get().claudePath),
   })
