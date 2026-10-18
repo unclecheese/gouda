@@ -114,3 +114,19 @@ test('placeholder tools show a coming-soon state', async () => {
   fireEvent.click(screen.getByTitle('API (coming soon)'))
   expect(screen.getByText('Coming soon.')).toBeTruthy()
 })
+
+test('the tools rail sits under the worktree’s header, beside the tool, and leaves with it for a section', async () => {
+  mount([])
+  const rail = await screen.findByRole('navigation', { name: 'Tools' })
+  const header = document.querySelector('.main-header')!
+  expect(header.compareDocumentPosition(rail) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(header.contains(rail)).toBe(false)
+  expect(rail.parentElement!.classList.contains('main-work')).toBe(true)
+  expect(rail.previousElementSibling!.classList.contains('main-tool')).toBe(true)
+
+  localStorage.setItem('gouda.ui', JSON.stringify({ section: 'archive' }))
+  cleanup()
+  mount([])
+  await waitFor(() => expect(row('main')).toBeTruthy())
+  expect(screen.queryByRole('navigation', { name: 'Tools' })).toBeNull()
+})

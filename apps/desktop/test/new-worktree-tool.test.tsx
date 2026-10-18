@@ -143,7 +143,7 @@ test('a tool the worktree started from an issue has nothing for gives way to the
 
 test('a tool hidden for the new worktree gives way to the agent', async () => {
   const fake = mount('docker', { '/v1/docker/summaries': [{ worktreeId: 'feature', running: 1, total: 1 }] })
-  await waitFor(() => expect(shownTool()).toBe('Docker'))
+  await waitFor(() => expect(fake.calls).toContainEqual({ method: 'GET', path: '/v1/docker/summaries' }))
   await createFromDialog(fake)
   expect(shownTool()).toBe('Agent')
 })

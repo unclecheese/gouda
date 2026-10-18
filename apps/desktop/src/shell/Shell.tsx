@@ -42,7 +42,6 @@ import { CollapsedProject, ProjectsRail } from './ProjectsRail.tsx'
 import { SectionsRail } from './SectionsRail.tsx'
 import { Sidebar, sidebarMode } from './Sidebar.tsx'
 import { TitleBar } from './TitleBar.tsx'
-import { ToolsRail } from './ToolsRail.tsx'
 import { UsageMeter } from './UsageMeter.tsx'
 import './shell.css'
 
@@ -94,7 +93,6 @@ export function Shell() {
           workflowsTool={() => <WorkflowsTool transcripts={transcripts} />}
           usage={() => <UsageMeter limits={app.limits()} window={app.ui.usageWindow} onWindow={(usageWindow) => app.setUi({ usageWindow })} />}
         />
-        <ToolsRail />
       </div>
       <Footer />
       <Show when={menu()}>{(m) => <ContextMenu x={m().x} y={m().y} items={m().items} onClose={() => setMenu(null)} />}</Show>
