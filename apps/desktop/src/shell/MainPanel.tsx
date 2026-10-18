@@ -14,7 +14,6 @@ export type MainSlots = {
   editor: () => JSX.Element
   github: () => JSX.Element
   issues: () => JSX.Element
-  notes: () => JSX.Element
   pullRequest: () => JSX.Element
   terminal: () => JSX.Element
   archive: () => JSX.Element
@@ -95,7 +94,7 @@ export function MainPanel(props: MainSlots) {
               </div>
               <Switch fallback={<ComingSoon icon={tool().icon} title={tool().label} />}>
                 <Match when={worktree().provisioning}><Provisioning worktree={worktree()} /></Match>
-                <Match when={tool().id === 'notes'}>{props.notes()}</Match>
+                <Match when={tool().id === 'context'}>{props.context()}</Match>
                 <Match when={worktree().archivedAt != null}>
                   <EmptyState
                     icon="archive"
@@ -107,7 +106,6 @@ export function MainPanel(props: MainSlots) {
                 <Match when={tool().id === 'agent'}>{props.agent()}</Match>
                 <Match when={tool().id === 'pr'}>{props.pullRequest()}</Match>
                 <Match when={tool().id === 'changes'}>{props.changes()}</Match>
-                <Match when={tool().id === 'context'}>{props.context()}</Match>
                 <Match when={tool().id === 'editor'}>{props.editor()}</Match>
                 <Match when={tool().id === 'docker'}>{props.dockerTool()}</Match>
                 <Match when={tool().id === 'database'}>{props.database()}</Match>

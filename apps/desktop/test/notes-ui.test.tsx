@@ -17,8 +17,6 @@ afterEach(() => {
 })
 
 const W = '/v1/worktrees/w1/notes'
-const P = '/v1/projects/p1/notes'
-const G = '/v1/notes'
 
 const project: Project = {
   id: 'p1', name: 'Alpha', slug: 'alpha', repoPath: '/code/alpha', colour: '#ff9357', label: null, iconPath: null, iconBackground: false, githubRepo: null, baseRemote: 'origin', defaultBranch: 'main', postCreateCommand: null, order: 0, createdAt: 0,
@@ -39,8 +37,7 @@ function mount(routes: Record<string, unknown>, extra: Partial<Worktree> = {}) {
     '/v1/github/prs': {},
     '/v1/sessions': [],
     [W]: [],
-    [P]: [],
-    [G]: [],
+    '/v1/worktrees/w1/context': { worktree: { id: 'w1', name: 'checkout', repo: 'Alpha', branch: 'checkout' }, sections: [], block: '' },
     ...routes,
   })
   render(() => (
@@ -58,8 +55,8 @@ const withPlan = {
 }
 
 async function openNotes() {
-  await waitFor(() => expect(screen.getByTitle('Notes').hasAttribute('disabled')).toBe(false))
-  fireEvent.click(screen.getByTitle('Notes'))
+  await waitFor(() => expect(screen.getByTitle(/^Context/).hasAttribute('disabled')).toBe(false))
+  fireEvent.click(screen.getByTitle(/^Context/))
   await screen.findByLabelText('Note title')
 }
 
@@ -67,7 +64,6 @@ const titleField = () => screen.getByLabelText<HTMLInputElement>('Note title')
 const bodyField = () => screen.getByLabelText<HTMLTextAreaElement>('Note body')
 const rowTitles = () => [...document.querySelectorAll('.notes-row-title')].map((r) => r.textContent)
 const row = (title: string) => [...document.querySelectorAll<HTMLElement>('.notes-row')].find((r) => r.querySelector('.notes-row-title')?.textContent === title)!
-const groupCount = (label: string) => screen.getByRole('region', { name: `${label} notes` }).querySelector('.notes-count')!.textContent
 const writes = (calls: Array<{ method: string; path: string }>) => calls.filter((c) => c.method !== 'GET')
 
 async function openPlan(fake: ReturnType<typeof mount>) {
@@ -78,14 +74,12 @@ async function openPlan(fake: ReturnType<typeof mount>) {
   return fake
 }
 
-test('the worktree group lists the scratchpad first, then notes newest first', async () => {
+test('the notes list the scratchpad first, then notes newest first', async () => {
   mount({ ...withPlan, [W]: [summary('newer', 'Newer', 3), summary('plan', 'Plan', 2), summary('scratchpad', 'Scratchpad', 1)] })
   await openNotes()
   await waitFor(() => expect(rowTitles()).toEqual(['Scratchpad', 'Newer', 'Plan']))
-  expect(groupCount('Worktree')).toBe('3')
   expect(titleField().value).toBe('Scratchpad')
   expect(bodyField().value).toBe('jotting')
-  expect(document.querySelector('.notes-badge')!.textContent).toBe('Worktree')
 })
 
 test('an untouched scratchpad writes nothing until the first keystroke', async () => {
@@ -140,7 +134,7 @@ test('+ creates an Untitled note, opens it and selects the title', async () => {
   const fake = mount({ [`POST ${W}`]: { slug: 'untitled' }, [`${W}/untitled`]: note('untitled', 'Untitled', '') })
   await openNotes()
   fake.routes[W] = [summary('untitled', 'Untitled', 5)]
-  fireEvent.click(screen.getByLabelText('New worktree note'))
+  fireEvent.click(screen.getByLabelText('New note'))
   await waitFor(() => expect(titleField().value).toBe('Untitled'))
   expect(fake.calls).toContainEqual({ method: 'POST', path: W, body: { title: 'Untitled' } })
   expect(rowTitles()).toEqual(['Scratchpad', 'Untitled'])
@@ -234,54 +228,16 @@ test('an archived worktree keeps its notes', async () => {
   expect(screen.queryByText('Archived')).toBeNull()
 })
 
-test('project and Everywhere groups sit beside the worktree, each with a count and +', async () => {
-  const fake = mount({
-    ...withPlan,
-    [P]: [summary('conventions', 'Conventions', 4)],
-    [G]: [summary('shell', 'Shell tricks', 3), summary('keys', 'Keyboard', 2)],
-    [`${P}/conventions`]: note('conventions', 'Conventions', 'Tabs'),
-    [`POST ${G}`]: { slug: 'untitled' },
-    [`${G}/untitled`]: note('untitled', 'Untitled', ''),
-  })
-  await openNotes()
-  await waitFor(() => expect(rowTitles()).toEqual(['Scratchpad', 'Plan', 'Conventions', 'Shell tricks', 'Keyboard']))
-  expect([groupCount('Worktree'), groupCount('Project'), groupCount('Everywhere')]).toEqual(['2', '1', '2'])
-  expect(document.querySelector('.notes-head .notes-count')!.textContent).toBe('5')
-
-  fireEvent.click(row('Conventions'))
-  await waitFor(() => expect(titleField().value).toBe('Conventions'))
-  expect(document.querySelector('.notes-badge')!.textContent).toBe('Project')
-
-  fireEvent.click(screen.getByLabelText('New note for everywhere'))
-  await waitFor(() => expect(titleField().value).toBe('Untitled'))
-  expect(fake.calls).toContainEqual({ method: 'POST', path: G, body: { title: 'Untitled' } })
-  expect(document.querySelector('.notes-badge')!.textContent).toBe('Everywhere')
-  expect(screen.getByLabelText('New project note')).toBeTruthy()
-})
-
-test('the filter matches titles and slugs across every group', async () => {
-  mount({ ...withPlan, [P]: [summary('conventions', 'House style', 4)], [G]: [summary('shell', 'Shell tricks', 3)] })
-  await openNotes()
-  await waitFor(() => expect(rowTitles()).toHaveLength(4))
-  fireEvent.input(screen.getByPlaceholderText('Filter notes…'), { target: { value: 'CONV' } })
-  expect(rowTitles()).toEqual(['House style'])
-  fireEvent.input(screen.getByPlaceholderText('Filter notes…'), { target: { value: 's' } })
-  expect(rowTitles()).toEqual(['Scratchpad', 'House style', 'Shell tricks'])
-  expect(document.querySelector('.notes-head .notes-count')!.textContent).toBe('3')
-})
-
 test('notes written elsewhere appear without a refresh', async () => {
   const fake = mount(withPlan)
   await openNotes()
   await waitFor(() => expect(rowTitles()).toEqual(['Scratchpad', 'Plan']))
-  fake.routes[G] = [summary('from-api', 'From the API', 9)]
-  fake.routes[P] = [summary('other', 'Other project', 9)]
-  fake.emit('notes:changed', { scope: 'project', projectId: 'p2' })
-  fake.emit('notes:changed', { scope: 'global' })
-  await waitFor(() => expect(rowTitles()).toEqual(['Scratchpad', 'Plan', 'From the API']))
   fake.routes[W] = [summary('agent-note', 'Agent note', 10), ...withPlan[W]]
-  fake.emit('notes:changed', { scope: 'worktree', worktreeId: 'w1' })
-  await waitFor(() => expect(rowTitles()).toEqual(['Scratchpad', 'Agent note', 'Plan', 'From the API']))
+  fake.emit('notes:changed', { worktreeId: 'w2' })
+  await Promise.resolve()
+  expect(rowTitles()).toEqual(['Scratchpad', 'Plan'])
+  fake.emit('notes:changed', { worktreeId: 'w1' })
+  await waitFor(() => expect(rowTitles()).toEqual(['Scratchpad', 'Agent note', 'Plan']))
 })
 
 test('a failed save keeps the text and the error, reopening restores it, and the next save retries', async () => {

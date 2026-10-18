@@ -1,28 +1,50 @@
-import { Show } from 'solid-js'
+import { createSignal, Show } from 'solid-js'
 import type { ContextJump } from '@gouda/plugin-agents/contract/context.ts'
 import { ContextView } from '@gouda/plugin-agents/client/ContextView.tsx'
-import type { NoteScope } from '@gouda/plugin-notes/contract/notes.ts'
-import { rememberSelection } from '@gouda/plugin-notes/client/model.ts'
+import { createNotesModel, rememberSelection } from '@gouda/plugin-notes/client/model.ts'
+import { NewNoteButton, NoteEditor, NoteList } from '@gouda/plugin-notes/client/notes.tsx'
+import type { SettingsPageId } from '../state/ui.ts'
 import { useApp } from '../state/app.tsx'
 
 export function Context() {
   const app = useApp()
-  const jump = (worktreeId: string, target: ContextJump) => {
-    if (target.tool === 'notes' && target.scope && target.id) rememberSelection(worktreeId, { scope: target.scope as NoteScope, slug: target.id })
-    if (target.tool === 'notes') app.setUi({ tool: 'notes', section: null })
+  const jump = (target: ContextJump) => {
+    if (target.tool === 'settings') return app.setUi({ settingsOpen: true, settingsPage: (target.id ?? 'general') as SettingsPageId })
+    const worktree = app.data.worktrees.find((w) => w.id === target.worktreeId)
+    if (target.tool !== 'context' || !worktree) return
+    if (target.id) rememberSelection(worktree.id, { slug: target.id })
+    app.setUi('projectId', worktree.projectId)
+    app.setUi('worktreeByProject', worktree.projectId, worktree.id)
+    app.setUi({ mode: 'mine', tool: 'context', section: null })
   }
   return (
-    <Show when={app.worktree()?.id} keyed>
-      {(worktreeId) => (
-        <ContextView
-          api={app.api}
-          worktreeId={worktreeId}
-          sessions={app.sessionsFor(worktreeId)}
-          watch={['notes:changed', 'github:prs', 'github:pr-synced']}
-          onJump={(target) => jump(worktreeId, target)}
-          onNotify={(message) => app.notify('info', message)}
-        />
-      )}
+    <Show when={app.worktree()} keyed>
+      {(worktree) => <WorktreeContext worktreeId={worktree.id} isMain={worktree.isPrimary} onJump={jump} />}
     </Show>
+  )
+}
+
+function WorktreeContext(props: { worktreeId: string; isMain: boolean; onJump(target: ContextJump): void }) {
+  const app = useApp()
+  const [source, setSource] = createSignal<string | null>(null)
+  const model = createNotesModel({ api: app.api, worktreeId: props.worktreeId, onSaved: () => app.notify('info', 'Note saved'), onOpen: () => setSource(null) })
+  return (
+    <ContextView
+      api={app.api}
+      worktreeId={props.worktreeId}
+      sessions={app.sessionsFor(props.worktreeId)}
+      watch={['notes:changed', 'settings:changed', 'github:prs', 'github:pr-synced']}
+      source={source()}
+      onSource={setSource}
+      notes={{
+        section: 'notes',
+        actions: () => <NewNoteButton model={model} />,
+        list: () => <NoteList model={model} active={source() === null} onPick={() => setSource(null)} />,
+        editor: () => <NoteEditor model={model} />,
+      }}
+      lede={props.isMain ? 'Notes here go to every workspace in this project, as well as to this one.' : undefined}
+      onJump={props.onJump}
+      onNotify={(message) => app.notify('info', message)}
+    />
   )
 }

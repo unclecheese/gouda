@@ -1,42 +1,39 @@
 import { z } from 'zod'
 import { agentTool, ToolError, type AgentTool } from '@gouda/plugin-agents/server/tools.ts'
 import { HttpError } from '@gouda/server/http.ts'
-import type { Note, NoteLocation, NoteScope, NoteSummary } from '../contract/notes.ts'
+import type { Note, NoteSummary } from '../contract/notes.ts'
 import type { NoteWriter } from './store.ts'
 
+/** A session's worktree's notes. */
 export type NotesAccess = {
-  /** Where a session's notes of a scope live, from its worktree. */
-  locate(scope: NoteScope, worktreeId: string): NoteLocation
-  list(location: NoteLocation): Promise<NoteSummary[]>
-  read(location: NoteLocation, slug: string): Promise<Note>
-  write(location: NoteLocation, slug: string, body: string, writer: NoteWriter): Promise<void>
-  append(location: NoteLocation, slug: string, text: string, writer: NoteWriter): Promise<void>
+  list(worktreeId: string): Promise<NoteSummary[]>
+  read(worktreeId: string, slug: string): Promise<Note>
+  write(worktreeId: string, slug: string, body: string, writer: NoteWriter): Promise<void>
+  append(worktreeId: string, slug: string, text: string, writer: NoteWriter): Promise<void>
 }
-
-const scope = z.enum(['worktree', 'project', 'global']).optional().describe("Whose notes: this worktree's (the default), its project's, or global ones.")
 
 export const notesTools = (notes: NotesAccess): AgentTool[] => [
   agentTool({
     name: 'notes_list',
     description: 'Notes for the current worktree (slug, title, kind, author, included).',
-    input: z.object({ scope }),
+    input: z.object({}),
     risk: 'read',
-    row: ({ scope = 'worktree' }) => ({ verb: 'list', subject: `${scope} notes` }),
-    handler: async ({ scope = 'worktree' }, { worktreeId }) =>
-      (await notes.list(notes.locate(scope, worktreeId))).map(({ slug, title, kind, author, included }) => ({ slug, title, kind, author, included })),
+    row: () => ({ verb: 'list', subject: 'notes' }),
+    handler: async (_input, { worktreeId }) =>
+      (await notes.list(worktreeId)).map(({ slug, title, kind, author, included }) => ({ slug, title, kind, author, included })),
   }),
   agentTool({
     name: 'notes_read',
     description: 'Read one note.',
-    input: z.object({ slug: z.string().min(1), scope }),
+    input: z.object({ slug: z.string().min(1) }),
     risk: 'read',
     row: ({ slug }) => ({ verb: 'read', subject: `note ${slug}` }),
-    handler: async ({ slug, scope = 'worktree' }, { worktreeId }) => {
+    handler: async ({ slug }, { worktreeId }) => {
       try {
-        const { title, kind, author, included, body } = await notes.read(notes.locate(scope, worktreeId), slug)
+        const { title, kind, author, included, body } = await notes.read(worktreeId, slug)
         return { slug, title, kind, author, included, body }
       } catch (error) {
-        if (error instanceof HttpError && error.status === 404) throw new ToolError(`There's no ${scope} note named ${slug}.`)
+        if (error instanceof HttpError && error.status === 404) throw new ToolError(`There's no note named ${slug}.`)
         throw error
       }
     },
@@ -44,22 +41,22 @@ export const notesTools = (notes: NotesAccess): AgentTool[] => [
   agentTool({
     name: 'notes_write',
     description: 'Replace a note body (creates the note if missing, attributed to Claude).',
-    input: z.object({ slug: z.string().min(1), body: z.string(), title: z.string().min(1).optional(), scope }),
+    input: z.object({ slug: z.string().min(1), body: z.string(), title: z.string().min(1).optional() }),
     risk: 'write',
     row: ({ slug }) => ({ verb: 'wrote', subject: `note ${slug}` }),
-    handler: async ({ slug, body, title, scope = 'worktree' }, { sessionId, worktreeId }) => {
-      await notes.write(notes.locate(scope, worktreeId), slug, body, { author: 'claude', originSessionId: sessionId, title })
+    handler: async ({ slug, body, title }, { sessionId, worktreeId }) => {
+      await notes.write(worktreeId, slug, body, { author: 'claude', originSessionId: sessionId, title })
       return { ok: true }
     },
   }),
   agentTool({
     name: 'notes_append',
     description: 'Append to a note (findings, plans, handoffs). Creates it if missing, attributed to Claude.',
-    input: z.object({ slug: z.string().min(1), text: z.string(), scope }),
+    input: z.object({ slug: z.string().min(1), text: z.string() }),
     risk: 'write',
     row: ({ slug }) => ({ verb: 'appended to', subject: `note ${slug}` }),
-    handler: async ({ slug, text, scope = 'worktree' }, { sessionId, worktreeId }) => {
-      await notes.append(notes.locate(scope, worktreeId), slug, text, { author: 'claude', originSessionId: sessionId })
+    handler: async ({ slug, text }, { sessionId, worktreeId }) => {
+      await notes.append(worktreeId, slug, text, { author: 'claude', originSessionId: sessionId })
       return { ok: true }
     },
   }),

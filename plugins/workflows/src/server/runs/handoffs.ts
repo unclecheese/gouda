@@ -12,17 +12,16 @@ type HandoffRun = Pick<RunRecord, 'id' | 'worktreeId' | 'name'>
  */
 export function handoffNotes(notes: HandoffNotes | undefined) {
   const slug = (run: HandoffRun) => `workflow-handoffs-${run.id}`
-  const location = (run: HandoffRun) => ({ scope: 'worktree', worktreeId: run.worktreeId }) as const
   return {
     async write(run: HandoffRun, stepName: string, text: string): Promise<void> {
-      await notes?.append(location(run), slug(run), `## ${stepName}\n${text}`, { title: `Workflow handoffs · ${run.name}`, author: 'workflow', kind: 'handoff' })
+      await notes?.append(run.worktreeId, slug(run), `## ${stepName}\n${text}`, { title: `Workflow handoffs · ${run.name}`, author: 'workflow', kind: 'handoff' })
         .catch(() => {})
     },
     async finish(run: HandoffRun): Promise<void> {
-      await notes?.setIncluded(location(run), slug(run), false).catch(() => {})
+      await notes?.setIncluded(run.worktreeId, slug(run), false).catch(() => {})
     },
     async resume(run: HandoffRun): Promise<void> {
-      await notes?.setIncluded(location(run), slug(run), true).catch(() => {})
+      await notes?.setIncluded(run.worktreeId, slug(run), true).catch(() => {})
     },
   }
 }

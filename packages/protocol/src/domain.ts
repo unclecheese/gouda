@@ -265,4 +265,6 @@ export type Settings = {
   notifyError: boolean | null
   /** The number of worktrees waiting on you on Gouda's Dock icon. Null means the default, on. */
   dockBadge: boolean | null
+  /** What Claude is told in every session of every project, after the worktree's and its project's notes. */
+  globalContext: string | null
 }

@@ -22,7 +22,6 @@ import { Docker, DockerTool } from './Docker.tsx'
 import { Editor } from './Editor.tsx'
 import { GitHub } from './GitHub.tsx'
 import { Issues } from './Issues.tsx'
-import { Notes } from './Notes.tsx'
 import { Preview } from './Preview.tsx'
 import { PullRequest } from './PullRequest.tsx'
 import { TerminalPanel } from './Terminal.tsx'
@@ -82,7 +81,6 @@ export function Shell() {
           editor={() => <Editor />}
           github={() => <GitHub />}
           issues={() => <Issues />}
-          notes={() => <Notes />}
           pullRequest={() => <PullRequest />}
           terminal={() => <TerminalPanel />}
           archive={() => <ArchiveView />}
