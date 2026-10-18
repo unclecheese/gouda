@@ -8,6 +8,7 @@
   },
   "scripts": {
     "dev": "pnpm --filter @gouda/desktop dev",
+    "app:update": "node scripts/app-update.ts",
     "service": "pnpm --filter @gouda/service start",
     "lint": "oxlint",
     "typecheck": "turbo run typecheck",
