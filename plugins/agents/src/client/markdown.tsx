@@ -1,6 +1,6 @@
 import DOMPurify from 'dompurify'
 import { marked } from 'marked'
-import { createMemo } from 'solid-js'
+import { createMemo, onCleanup } from 'solid-js'
 import { findFileRefs, isAbsolute, type FileRef } from './paths.ts'
 
 marked.setOptions({ gfm: true, breaks: false })
@@ -99,11 +99,54 @@ export function linkFiles(html: string, resolve?: (relative: string) => string |
   return template.innerHTML
 }
 
-/** Rendered markdown. With `files`, file paths in it become links, relative ones as `resolve` finds them (see `linkFiles`). */
+/** How long a copy button says it copied. */
+const COPIED_MS = 1500
+
+/** Puts each code block in a frame with a button that copies it, which `copyCode` answers. */
+export function withCopyButtons(html: string): string {
+  const template = document.createElement('template')
+  template.innerHTML = html
+  for (const pre of template.content.querySelectorAll('pre')) {
+    const frame = document.createElement('div')
+    frame.className = 'code-block'
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'code-copy'
+    button.title = 'Copy to clipboard'
+    button.textContent = 'copy'
+    pre.replaceWith(frame)
+    frame.append(pre, button)
+  }
+  return template.innerHTML
+}
+
+/** Copies the code block whose button was clicked, saying so on the button for a moment. */
+function copyCode(event: MouseEvent, timers: Set<ReturnType<typeof setTimeout>>): void {
+  const button = (event.target as Element).closest<HTMLButtonElement>('.code-copy')
+  const code = button?.parentElement?.querySelector('pre')
+  if (!button || !code) return
+  void navigator.clipboard?.writeText(code.textContent ?? '').then(() => {
+    button.textContent = 'copied'
+    button.dataset.copied = ''
+    const timer = setTimeout(() => {
+      timers.delete(timer)
+      button.textContent = 'copy'
+      delete button.dataset.copied
+    }, COPIED_MS)
+    timers.add(timer)
+  }, () => {})
+}
+
+/**
+ * Rendered markdown, each code block with a button that copies it. With `files`, file paths in it become links,
+ * relative ones as `resolve` finds them (see `linkFiles`).
+ */
 export function Markdown(props: { text: string; class?: string; files?: boolean; resolve?(relative: string): string | undefined }) {
   const html = createMemo(() => {
     const safe = safeMarkdown(props.text)
-    return props.files ? linkFiles(safe, props.resolve) : safe
+    return withCopyButtons(props.files ? linkFiles(safe, props.resolve) : safe)
   })
-  return <div class={`g-markdown ${props.class ?? ''}`} innerHTML={html()} />
+  const timers = new Set<ReturnType<typeof setTimeout>>()
+  onCleanup(() => timers.forEach(clearTimeout))
+  return <div class={`g-markdown ${props.class ?? ''}`} innerHTML={html()} onClick={(event) => copyCode(event, timers)} />
 }
