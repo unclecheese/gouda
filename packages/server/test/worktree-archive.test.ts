@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { writeFile } from 'node:fs/promises'
+import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import type { Worktree } from '@gouda/protocol/domain.ts'
@@ -45,6 +45,35 @@ test('a worktree whose folder is already gone still archives', async () => {
   const { project, worktree } = await setup()
   git(project.repoPath, 'worktree', 'remove', '--force', worktree.path)
   expect((await svc.post(`/v1/worktrees/${worktree.id}/archive`)).status).toBe(200)
+})
+
+test.each([
+  ['still registered', false],
+  ['pruned from git', true],
+])('a folder that lost its .git, %s, is archived and left on disk, saying why', async (_, pruned) => {
+  const { project, worktree } = await setup()
+  await rm(join(worktree.path, '.git'))
+  if (pruned) git(project.repoPath, 'worktree', 'prune')
+  const res = await svc.post(`/v1/worktrees/${worktree.id}/archive`)
+  expect(res.status).toBe(200)
+  expect(res.body).toMatchObject({ id: worktree.id, archivedAt: expect.any(Number), folderKept: 'git no longer treats it as a worktree' })
+  expect(existsSync(join(worktree.path, 'README.md'))).toBe(true)
+  expect(git(project.repoPath, 'worktree', 'list')).not.toContain(worktree.path)
+})
+
+test('a worktree git refuses to remove is still archived, with git\'s reason', async () => {
+  const { project, worktree } = await setup()
+  git(project.repoPath, 'worktree', 'lock', '--reason', 'in use', worktree.path)
+  const res = await svc.post(`/v1/worktrees/${worktree.id}/archive`)
+  expect(res.status).toBe(200)
+  expect(res.body.archivedAt).toEqual(expect.any(Number))
+  expect(res.body.folderKept).toMatch(/locked/)
+  expect(existsSync(worktree.path)).toBe(true)
+})
+
+test('a worktree git removes says nothing about its folder', async () => {
+  const { worktree } = await setup()
+  expect((await svc.post(`/v1/worktrees/${worktree.id}/archive`)).body).not.toHaveProperty('folderKept')
 })
 
 test('a custom remove command is used', async () => {

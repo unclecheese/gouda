@@ -85,6 +85,9 @@ export const isLive = (worktree: Pick<Worktree, 'archivedAt' | 'provisioning'>):
 
 export const WORKTREE_OWNED = 'A workflow or a schedule made this worktree, so it stays on its branch.'
 
+/** `POST /v1/worktrees/:id/archive`: the archived worktree, and why its folder is still on disk when git couldn't remove it. */
+export type ArchivedWorktree = Worktree & { folderKept?: string }
+
 /** `worktrees:followed`, when a worktree's branch follows a checkout from the branch it was on. */
 export type WorktreeFollowed = { projectId: string; worktreeId: string; branch: string; from: string }
 
