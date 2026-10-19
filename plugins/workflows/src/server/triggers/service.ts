@@ -1,4 +1,4 @@
-import type { ChecksSettled, ChecksWatch, PrLinked } from '@gouda/plugin-github/contract.ts'
+import type { ChecksSettled, ChecksWatch, PrClosed, PrLinked } from '@gouda/plugin-github/contract.ts'
 import type { Project, Worktree, WorktreeCreated, WorktreeOrigin } from '@gouda/protocol/domain.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
@@ -22,6 +22,8 @@ const SOURCES: Record<string, (payload: never, worktree: Worktree) => TriggerEve
   'github:pr-linked': ({ worktreeId, pr, via }: PrLinked) => via === 'opened' || via === 'found'
     ? { on: 'pr-opened', worktreeId, subject: String(pr.number), cause: `PR #${pr.number} opened`, event: { pr } }
     : null,
+  'github:pr-closed': ({ worktreeId, pr, merged }: PrClosed) =>
+    ({ on: merged ? 'pr-merged' : 'pr-closed', worktreeId, subject: String(pr.number), cause: `PR #${pr.number} ${merged ? 'merged' : 'closed'}`, event: { pr } }),
   'github:checks-settled': ({ worktreeId, pr, headSha, state, failing }: ChecksSettled) =>
     state === 'red' ? { on: 'checks-failed', worktreeId, subject: headSha, cause: `checks failed on #${pr.number}`, event: { pr, failing } } : null,
   // A worktree a workflow or a schedule made is left alone, so fan-out can't set off more workflows.

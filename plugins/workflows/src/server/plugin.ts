@@ -3,7 +3,7 @@ import type { AgentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
 import type { ChecksSettled, ChecksWatch } from '@gouda/plugin-github/contract.ts'
 import { claudeGenerator, type ClaudeGenerator } from '@gouda/server/claude.ts'
 import type { ServerPlugin, ServiceContext } from '@gouda/server/service.ts'
-import type { LoadedWorkflow, StepKindContribution } from '../contract.ts'
+import type { LoadedWorkflow, StepKindContribution, WorkflowRunChanged, WorkflowRunNotice } from '../contract.ts'
 import { DraftStore } from './drafts.ts'
 import { loadCommittedWorkflows, loadWorkflowFiles } from './files.ts'
 import { builtinStepKinds, registerStepKind, unavailableSteps, validationCatalog } from './kinds.ts'
@@ -24,6 +24,8 @@ import { triggerRoutes } from './triggers/routes.ts'
 import { Scheduler } from './triggers/scheduler.ts'
 import { TriggerService } from './triggers/service.ts'
 import { TriggerStore } from './triggers/store.ts'
+import { messageOf } from '@gouda/ui/errors.ts'
+import { ARCHIVE_KIND, archiveStep, deferredArchives, type ArchiveServices } from './steps/archive.ts'
 import { notifyStep } from './steps/notify.ts'
 
 export type WorkflowsPluginOptions = {
@@ -79,7 +81,9 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
     ...(options.agents ? { agent: agentStep(options.agents), decide: decideStep(options.agents) } : {}),
     ...(options.github && options.agents ? { 'ci-loop': ciLoopStep(options.github, options.agents, { pollMs: options.checksPollMs, graceMs: options.checksGraceMs }) } : {}),
   })
+  let archiving: ArchiveServices | null = null
   registerStepKind(kinds, 'gouda:notify', notifyStep(() => events))
+  registerStepKind(kinds, ARCHIVE_KIND, archiveStep(() => archiving))
   return {
     id: 'workflows',
     register: (id, contribution) => registerStepKind(kinds, id, contribution),
@@ -135,6 +139,28 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
         schedules: await scheduler.armed(),
       }))
       ctx.onArchive((worktree) => runner.cancelWorktreeRuns(worktree.id, 'The worktree was archived.'))
+      const treeOf = (rootRunId: string) => [rootRunId, ...runner.state.descendants(rootRunId)]
+      archiving = {
+        worktrees: ctx.worktrees,
+        uncommitted: async (worktree) => {
+          const status = await ctx.git.status(worktree.path).catch(() => null)
+          return status?.dirty ? status.modified + status.untracked : 0
+        },
+        archive: (worktreeId, force) => ctx.worktreeOps.archive(worktreeId, { force }),
+        inTree: (run) => new Set(treeOf(run.rootRunId ?? run.id).flatMap((id) => [runner.state.run(id)?.worktreeId, ...runner.state.steps(id).map((step) => step.worktreeId)]).filter((id): id is string => !!id)),
+      }
+      // A worktree an archive step left for later goes once its run's whole tree has finished done.
+      const stopArchives = ctx.events.subscribe((channel, payload) => {
+        if (channel !== 'workflows:run-changed') return
+        const { runId, rootRunId, status } = payload as WorkflowRunChanged
+        if (status !== 'done' || runId !== rootRunId) return
+        for (const [worktreeId, force] of deferredArchives(treeOf(runId).flatMap((id) => runner.state.steps(id)))) {
+          const name = ctx.worktrees.get(worktreeId).name
+          void ctx.worktreeOps.archive(worktreeId, { force }).catch((error) =>
+            ctx.events.publish('workflows:notice', { worktreeId, runId, kind: 'run-failed', message: `Couldn’t archive ${name}: ${messageOf(error)}` } satisfies WorkflowRunNotice))
+        }
+      })
+      ctx.onClose(stopArchives)
       ctx.onDelete((worktree) => {
         runner.deleteWorktreeRuns(worktree.id)
         drafts.removeWorktree(worktree.id)

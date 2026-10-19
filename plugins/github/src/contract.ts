@@ -162,6 +162,8 @@ export type PullRequestRef = {
 export type PrLinkVia = 'opened' | 'found' | 'follow' | 'checkout'
 /** `github:pr-linked`, when a worktree that had no pull request gets an open one. */
 export type PrLinked = { worktreeId: string; pr: PullRequestRef; via: PrLinkVia }
+/** `github:pr-closed`, when a worktree's open pull request is seen merged, or closed without merging. */
+export type PrClosed = { worktreeId: string; pr: PullRequestRef; merged: boolean }
 
 /** A commit on a worktree's branch that its pull request's base doesn't have. */
 export type CandidateCommit = { sha: string; subject: string; body: string }

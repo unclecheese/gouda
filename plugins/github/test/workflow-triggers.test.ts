@@ -39,6 +39,12 @@ with = { pr = { event = "/pr/number", as = "text" } }
 ${extra}
 `
 
+const onPr = (on: string) => `
+[[triggers]]
+on = "${on}"
+with = { pr = { event = "/pr/number", as = "text" } }
+`
+
 const onChecksFailed = `
 [[triggers]]
 on = "checks-failed"
@@ -83,6 +89,11 @@ async function setup(text = review(onPrOpened())) {
     /** Makes `number` the worktree's only pull request, open, and syncs. */
     open: async (number: number, extra: Partial<StubPull> = {}) => {
       env.gh.state.pulls.set('acme/widgets', [{ number, title: `Pull ${number}`, state: 'open', head: worktree.branch, sha: `sha${number}`, ...extra }])
+      await env.svc.post('/v1/github/sync', {})
+    },
+    /** Moves pull `number` from open to merged, or closed unmerged, and syncs. */
+    end: async (number: number, merged: boolean) => {
+      env.gh.state.pulls.set('acme/widgets', [{ number, title: `Pull ${number}`, state: 'closed', head: worktree.branch, sha: `sha${number}`, ...(merged ? { merged_at: '2026-10-01T00:00:00Z' } : {}) }])
       await env.svc.post('/v1/github/sync', {})
     },
     /** Leaves the worktree with no pull request, and syncs. */
@@ -171,6 +182,26 @@ test('a pull request trigger fires only for the authors, drafts and labels it na
   await t.open(10, { author: 'hubot', labels: ['needs-review', 'ui'] })
   const [run] = await waitFor(async () => (await t.runs()).length ? t.runs() : null)
   expect(run!.trigger).toMatchObject({ event: { pr: { number: 10, author: 'hubot', draft: false, labels: ['needs-review', 'ui'] } } })
+})
+
+test('pr-merged and pr-closed fire when the worktree’s open pull request merges, or closes unmerged', async () => {
+  const t = await setup(review(onPr('pr-merged') + onPr('pr-closed')))
+  await t.switchOn(0)
+  await t.switchOn(1)
+  await t.open(7)
+  expect(await t.runs()).toEqual([])
+
+  await t.end(7, true)
+  const [merged] = await waitFor(async () => (await t.runs()).length ? t.runs() : null)
+  expect(merged!.trigger).toMatchObject({ on: 'pr-merged', cause: 'PR #7 merged', event: { pr: { number: 7, title: 'Pull 7' } } })
+  await env.svc.post(`/v1/workflow-runs/${merged!.id}/gate`, { stepId: 'look', approved: true })
+  await waitFor(async () => (await t.runs())[0]!.status === 'done')
+
+  await t.close()
+  await t.open(8)
+  await t.end(8, false)
+  const runs = await waitFor(async () => (await t.runs()).length === 2 ? t.runs() : null)
+  expect(runs.map((run) => run.trigger?.cause)).toEqual(['PR #8 closed', 'PR #7 merged'])
 })
 
 test('a trigger never starts a second run beside a live one, and never fires twice for the same pull request', async () => {
