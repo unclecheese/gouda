@@ -40,9 +40,9 @@ async function boot(env: Record<string, string> = {}, options: { dataDir?: strin
   return { svc, worktree, home }
 }
 
-const workflow = (worktree: Worktree, file: string, steps: Array<{ id: string; with: string }>, header = '') => {
+const workflow = (worktree: Worktree, file: string, steps: Array<{ id: string; with: string; step?: string }>, header = '') => {
   mkdirSync(join(worktree.path, '.gouda', 'workflows'), { recursive: true })
-  const text = steps.map((step) => `[[steps]]\nid = "${step.id}"\nname = "${step.id}"\nkind = "terminal:command"\n[steps.with]\n${step.with}\n`).join('\n')
+  const text = steps.map((step) => `[[steps]]\nid = "${step.id}"\nname = "${step.id}"\nkind = "terminal:command"\n${step.step ?? ''}\n[steps.with]\n${step.with}\n`).join('\n')
   writeFileSync(join(worktree.path, '.gouda', 'workflows', `${file}.toml`), `format_version = 1\nname = "${file}"\n${header}\n${text}`)
   return `repo:${file}`
 }
@@ -52,7 +52,7 @@ async function run(svc: TestService, worktree: Worktree, workflowId: string, inp
   expect(started.status).toBe(201)
   return waitFor(async () => {
     const detail = (await svc.get(`/v1/workflow-runs/${(started.body as WorkflowRunDetail).id}`)).body as WorkflowRunDetail
-    return ['done', 'failed', 'cancelled'].includes(detail.status) ? detail : null
+    return ['done', 'failed', 'cancelled', 'safety-rail'].includes(detail.status) ? detail : null
   })
 }
 
@@ -175,13 +175,13 @@ test('the service’s secrets stay out of a command’s environment', async () =
   expect(stdout).not.toMatch(/secret-/)
 })
 
-test('a command that outlives its timeout fails the step', async () => {
+test('a command that outlives its step’s timeout is stopped at a limit', async () => {
   const { svc, worktree } = await boot()
-  const id = workflow(worktree, 'slow', [{ id: 'wait', with: 'command = "sleep 10"\ntimeoutMs = 1000' }])
+  const id = workflow(worktree, 'slow', [{ id: 'wait', step: 'timeout_ms = 1000', with: 'command = "sleep 10"' }])
 
   const detail = await run(svc, worktree, id)
-  expect(detail.status).toBe('failed')
-  expect(detail.steps[0]!.error).toBe('The command did not finish within 1000ms.')
+  expect(detail.status).toBe('safety-rail')
+  expect(detail.steps[0]!.error).toBe('Timed out after 1 second.')
 })
 
 test('a command that ignores SIGTERM is gone once the service closes, and runs once more when it starts again', async () => {
@@ -235,7 +235,7 @@ test('the host checks the command’s fields, and the step checks its env lines'
   expect(errors.map((e) => [e.id, e.message])).toEqual([
     ['repo:empty', "step 'a' needs command\nstep 'a' allow failure must be true or false"],
     ['repo:env', "step 'a' env: 'not a pair' is not a KEY=value line"],
-    ['repo:quick', "step 'a' timeout must be between 1000 and 600000"],
+    ['repo:quick', "step 'a' sets timeoutMs in [steps.with]. Set timeout_ms on the step instead."],
   ])
 })
 

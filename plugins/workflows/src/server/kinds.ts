@@ -106,6 +106,8 @@ export function stepKindContributionProblems(value: unknown): string[] {
   if (!description.output || typeof description.output.description !== 'string' || !description.output.description.trim()) {
     problems.push('describe.output.description is required')
   }
+  const timeout = description.defaultTimeoutMs
+  if (timeout !== undefined && !(Number.isSafeInteger(timeout) && timeout > 0)) problems.push('describe.defaultTimeoutMs must be a positive whole number')
   return problems
 }
 

@@ -76,6 +76,7 @@ const catalog: WorkflowCatalog = {
       label: 'Run a command',
       description: 'Run a shell command in the worktree.',
       icon: 'terminal',
+      defaultTimeoutMs: 120_000,
       fields: [{ id: 'command', label: 'Command', type: 'textarea', required: true, templates: true }],
       output: { description: 'What it printed.' },
     },
@@ -162,11 +163,14 @@ test('Add after on the selected step adds one waiting on it alone, through the s
   await openGraph()
   expect(graph().queryByRole('button', { name: /^Add step after/ })).toBeNull()
   fireEvent.click(node('Plan'))
+  expect(inspector().getByText('The step stops once it has run this long. Empty for no limit.')).toBeTruthy()
   fireEvent.click(graph().getByRole('button', { name: 'Add step after Plan' }))
   fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Run a command' }))
   expect(screen.queryByRole('menu')).toBeNull()
   expect(selectedNodes()).toEqual(['Run a command'])
   expect(inspector().getByRole('textbox', { name: 'Command' })).toBeTruthy()
+  expect(inspector().getByText('The step stops once it has run this long. Defaults to 2 minutes.')).toBeTruthy()
+  expect(inspector().getByPlaceholderText('2')).toBeTruthy()
   expect(wires()).toContain('plan→command')
 
   let def = written()

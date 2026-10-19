@@ -1,4 +1,5 @@
 import { messageOf } from '@gouda/ui/errors.ts'
+import { durationInWords } from '../../cadence.ts'
 import { cancelledOutcome, type StepHandler, type StepHandlerContext, type StepHandlerOutcome, type WorkflowStep, type WorkflowStepDef } from '../../contract.ts'
 import { stepUnavailable, type StepKindEntry } from '../kinds.ts'
 import { TERMINAL_STEP, type FinishStatus } from '../../statuses.ts'
@@ -104,7 +105,8 @@ export class StepExecution {
     try {
       // An agent step in a worktree of its own waits for it before it takes a slot.
       const isolated = def.isolation === 'worktree' && entry?.describe.runsAgent ? await this.#isolate(run, step, def, controller.signal) : undefined
-      const work = () => this.#run(run, isolated?.step ?? step, prepared, handler, controller, isolated?.worktree.worktreeId ?? run.worktreeId)
+      const timeoutMs = def.timeoutMs ?? entry?.describe.defaultTimeoutMs
+      const work = () => this.#run(run, isolated?.step ?? step, prepared, handler, controller, isolated?.worktree.worktreeId ?? run.worktreeId, timeoutMs)
       outcome = entry?.describe.slotless
         ? await work()
         : await this.#slots.use(controller.signal, work, { key: root.id, limit: root.def.maxConcurrency ?? MAX_CONCURRENT_STEPS })
@@ -136,7 +138,10 @@ export class StepExecution {
     return { step: { ...step, worktreeId: worktree.worktreeId, sessionId: null }, worktree }
   }
 
-  async #run(run: RunRecord, step: WorkflowStep, prepared: PreparedStep, handler: StepHandler, controller: AbortController, worktreeId: string): Promise<StepHandlerOutcome> {
+  /** Runs the step's handler, stopping it at a safety rail once it has run `timeoutMs`. */
+  async #run(
+    run: RunRecord, step: WorkflowStep, prepared: PreparedStep, handler: StepHandler, controller: AbortController, worktreeId: string, timeoutMs: number | undefined,
+  ): Promise<StepHandlerOutcome> {
     const { state } = this.#services
     if (run.deadlineAt != null && run.deadlineAt <= Date.now()) return { status: 'safety-rail', error: 'Workflow wall-time budget exhausted.' }
     const inputs = {
@@ -160,7 +165,6 @@ export class StepExecution {
       needsYou: () => this.#needsYou(run, step, prepared.def),
       reserveTurn: () => admitTurn(state, run, step.stepId, prepared.def.budget),
     }
-    const { timeoutMs } = prepared.def
     let timedOut = false
     const timer = timeoutMs == null ? undefined : setTimeout(() => {
       timedOut = true
@@ -176,7 +180,7 @@ export class StepExecution {
     } finally {
       clearTimeout(timer)
     }
-    return timedOut ? { status: 'safety-rail', error: `Wall-time budget exhausted after ${timeoutMs}ms.` } : outcome
+    return timedOut ? { status: 'safety-rail', error: `Timed out after ${durationInWords(timeoutMs!)}.` } : outcome
   }
 
   #needsYou(run: RunRecord, step: WorkflowStep, def: WorkflowStepDef): void {
