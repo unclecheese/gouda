@@ -366,6 +366,25 @@ test('outputs, triggers and budgets are edited in the Outline and saved to the f
   expect(saved.triggers).toEqual([{ id: 'red', on: 'checks-failed', branches: ['main', 'release/*'], with: { branch: { event: '/pr/head' } } }])
 })
 
+test('a pull request’s trigger narrows by author, draft and label, and a trigger on another event drops them', async () => {
+  await openTriage()
+  part('Triggers')
+  fireEvent.click(button('Add trigger'))
+  const card = () => within(inspector().getByRole('region', { name: 'Trigger 1' }))
+  commit('Authors', 'octocat, hubot', card())
+  choose('Drafts', 'false', card())
+  commit('Labels', 'needs-review', card())
+  expect(written().triggers).toEqual([{ on: 'pr-opened', authors: ['octocat', 'hubot'], draft: false, labels: ['needs-review'] }])
+
+  choose('Drafts', '', card())
+  expect(written().triggers).toEqual([{ on: 'pr-opened', authors: ['octocat', 'hubot'], labels: ['needs-review'] }])
+  choose('Event', 'checks-failed', card())
+  expect(written().triggers).toEqual([{ on: 'checks-failed', authors: ['octocat', 'hubot'], labels: ['needs-review'] }])
+  choose('Event', 'worktree-created', card())
+  expect(card().queryByRole('textbox', { name: 'Authors' })).toBeNull()
+  expect(written().triggers).toEqual([{ on: 'worktree-created' }])
+})
+
 test('a schedule trigger picks its cadence and zone instead of branches, and shows when it next runs', async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(Date.parse('2026-10-10T00:00:00Z'))

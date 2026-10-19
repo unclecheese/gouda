@@ -93,7 +93,10 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       if (!detail || !pull?.headSha) return null
       const settled = settledChecks(detail.checks)
       if (!settled) return null
-      const pr = pullRequestRef({ number: detail.number, title: pull.title, url: detail.url, base: pull.baseRef, head: pull.headRef, headSha: pull.headSha })
+      const pr = pullRequestRef({
+        number: detail.number, title: pull.title, url: detail.url, base: pull.baseRef, head: pull.headRef, headSha: pull.headSha,
+        author: pull.author, draft: pull.draft, labels: detail.labels.map((label) => label.name),
+      })
       return { worktreeId, pr, headSha: pull.headSha, ...settled }
     },
   })

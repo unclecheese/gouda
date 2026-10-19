@@ -9,7 +9,7 @@ import { workflowsPlugin } from '@gouda/plugin-workflows/server/plugin.ts'
 import { followed, waitFor } from '@gouda/server/test/helpers.ts'
 import { git } from '@gouda/server/test/repos.ts'
 import { bootGitHub, graphqlCalls, widgetsProject } from './support.ts'
-import { stubDetail, type StubContext } from './stub-github.ts'
+import { stubDetail, type StubContext, type StubPull } from './stub-github.ts'
 
 let env: Awaited<ReturnType<typeof bootGitHub>>
 const homes: string[] = []
@@ -81,8 +81,8 @@ async function setup(text = review(onPrOpened())) {
       env.svc.post(triggers, { workflowId: 'repo:review', triggerId: (await listed()).triggers[position]?.triggerId ?? 'none', enabled }),
     pause: (paused: boolean) => env.svc.post(`${triggers}/pause`, { paused }),
     /** Makes `number` the worktree's only pull request, open, and syncs. */
-    open: async (number: number) => {
-      env.gh.state.pulls.set('acme/widgets', [{ number, title: `Pull ${number}`, state: 'open', head: worktree.branch, sha: `sha${number}` }])
+    open: async (number: number, extra: Partial<StubPull> = {}) => {
+      env.gh.state.pulls.set('acme/widgets', [{ number, title: `Pull ${number}`, state: 'open', head: worktree.branch, sha: `sha${number}`, ...extra }])
       await env.svc.post('/v1/github/sync', {})
     },
     /** Leaves the worktree with no pull request, and syncs. */
@@ -157,6 +157,20 @@ test('a trigger fires only on a branch its patterns match', async () => {
   await t.open(8)
   const [run] = await waitFor(async () => (await t.runs()).length ? t.runs() : null)
   expect(run!.trigger).toMatchObject({ triggerId: (await t.triggers()).triggers[1]!.triggerId })
+})
+
+test('a pull request trigger fires only for the authors, drafts and labels it names, and its event says which', async () => {
+  const t = await setup(review(onPrOpened('authors = ["Hubot"]\ndraft = false\nlabels = ["Needs-Review", "urgent"]')))
+  await t.switchOn()
+  for (const [number, extra] of [[7, { author: 'octocat', labels: ['needs-review'] }], [8, { author: 'hubot', draft: true, labels: ['needs-review'] }], [9, { author: 'hubot', labels: ['wip'] }]] as const) {
+    await t.open(number, { ...extra, labels: [...extra.labels] })
+    await t.close()
+  }
+  expect(await t.runs()).toEqual([])
+
+  await t.open(10, { author: 'hubot', labels: ['needs-review', 'ui'] })
+  const [run] = await waitFor(async () => (await t.runs()).length ? t.runs() : null)
+  expect(run!.trigger).toMatchObject({ event: { pr: { number: 10, author: 'hubot', draft: false, labels: ['needs-review', 'ui'] } } })
 })
 
 test('a trigger never starts a second run beside a live one, and never fires twice for the same pull request', async () => {

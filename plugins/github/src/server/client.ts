@@ -29,6 +29,7 @@ type RawPull = {
   base: { ref: string; repo: { full_name: string } }
   user?: { login: string } | null
   requested_reviewers?: Array<{ login: string }>
+  labels?: Array<{ name: string }>
 }
 
 /**
@@ -41,6 +42,7 @@ export type RepoPull = Omit<PullRequest, 'mine' | 'review'> & {
   baseBranch: string
   headSha: string | null
   requested: string[]
+  labels: string[]
   review?: ReviewStatus
 }
 
@@ -63,6 +65,7 @@ const toPull = (p: RawPull): RepoPull => ({
   headSha: p.head.sha ?? null,
   author: p.user?.login ?? null,
   requested: (p.requested_reviewers ?? []).map((r) => r.login),
+  labels: (p.labels ?? []).map((label) => label.name),
 })
 
 /** A pull request to open, from `head` into `base`, both branches of the repo itself. */

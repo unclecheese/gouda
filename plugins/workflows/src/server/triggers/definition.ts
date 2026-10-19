@@ -5,7 +5,7 @@ import { isTable } from '@gouda/core/values.ts'
 import { BINDING_PLACES } from '../../binding-places.ts'
 import { CADENCE_FORMS, CADENCE_KEYS, type CadenceKey, knownTimezone, parseDaily, parseEvery, parseWeekly, SCHEDULE_KEYS } from '../../cadence.ts'
 import type { JsonValue, WorkflowInput, WorkflowProblem, WorkflowTrigger } from '../../contract.ts'
-import { TRIGGER_EVENTS } from '../../triggers.ts'
+import { PULL_FILTER_KEYS, PULL_TRIGGER_EVENTS, TRIGGER_EVENTS } from '../../triggers.ts'
 import { bindingProblems, MISSING, readBinding } from '../bindings.ts'
 
 /** A value with its tables' keys in order, so two tables that say the same thing read the same. */
@@ -15,11 +15,14 @@ const sorted = (value: unknown): unknown => {
   return Object.fromEntries(Object.keys(value).sort().map((key) => [key, sorted(value[key])]))
 }
 
-/** The trigger's `id`, or without one, a name made from what it does: its event, branches, cadence, zone and bindings. */
+/** The trigger's `id`, or without one, a name made from what it does: its event, branches, pull request filters, cadence, zone and bindings. */
 export const triggerId = (trigger: WorkflowTrigger): string =>
   trigger.id ?? `~${createHash('sha256').update(JSON.stringify(sorted({
     on: trigger.on,
     branches: trigger.branches ?? [],
+    authors: trigger.authors,
+    draft: trigger.draft,
+    labels: trigger.labels,
     every: trigger.every,
     daily: trigger.daily,
     weekly: trigger.weekly,
@@ -39,6 +42,19 @@ function scheduleProblems(trigger: WorkflowTrigger, label: string): string[] {
   else if (CADENCE_READERS[named[0]!](trigger[named[0]!]) == null) errors.push(`${label} ${named[0]} must be ${CADENCE_FORMS[named[0]!]}`)
   if (trigger.timezone !== undefined && !knownTimezone(trigger.timezone)) errors.push(`${label} timezone must be an IANA name such as "Europe/London"`)
   if (trigger.branches !== undefined) errors.push(`${label} branches can’t be set on a schedule, which runs in a new worktree off the default branch`)
+  return errors
+}
+
+const isNameList = (value: unknown): boolean => Array.isArray(value) && value.every((each) => typeof each === 'string' && !!each.trim())
+
+/** What is wrong with a trigger's pull request filters: lists of names and a true or false draft, on a pull request's event only. */
+function pullFilterProblems(trigger: WorkflowTrigger, label: string): string[] {
+  const set = PULL_FILTER_KEYS.filter((key) => trigger[key] !== undefined)
+  if (!PULL_TRIGGER_EVENTS.has(trigger.on)) return set.map((key) => `${label} ${key} is for pull request triggers only`)
+  const errors: string[] = []
+  if (trigger.authors !== undefined && !isNameList(trigger.authors)) errors.push(`${label} authors must be a list of GitHub logins`)
+  if (trigger.labels !== undefined && !isNameList(trigger.labels)) errors.push(`${label} labels must be a list of label names`)
+  if (trigger.draft !== undefined && typeof trigger.draft !== 'boolean') errors.push(`${label} draft must be true or false`)
   return errors
 }
 
@@ -71,6 +87,7 @@ export function triggerProblems(triggers: readonly WorkflowTrigger[], inputs: re
       add(`${label} branches must be a list of branch patterns`)
     }
     add(...scheduleProblems(trigger, label))
+    add(...pullFilterProblems(trigger, label))
     if (trigger.with !== undefined && !isTable(trigger.with)) {
       add(`${label} with must be a table of bindings`)
       continue
@@ -91,6 +108,17 @@ export function triggerProblems(triggers: readonly WorkflowTrigger[], inputs: re
 /** Whether a trigger fires on a branch: any branch without patterns, else one a pattern matches. */
 export const branchMatches = (trigger: WorkflowTrigger, branch: string): boolean =>
   !trigger.branches?.length || trigger.branches.some((pattern) => matchesGlob(branch, pattern))
+
+const named = (names: readonly string[], name: unknown) => typeof name === 'string' && names.some((each) => each.toLowerCase() === name.toLowerCase())
+
+/** Whether a trigger's pull request filters let its event's pull request through. Names match whatever their case. */
+export function pullMatches(trigger: WorkflowTrigger, event: JsonValue): boolean {
+  const pr = isTable(event) && isTable(event.pr) ? event.pr : {}
+  if (trigger.authors?.length && !named(trigger.authors, pr.author)) return false
+  if (trigger.draft !== undefined && (pr.draft === true) !== trigger.draft) return false
+  const labels = Array.isArray(pr.labels) ? pr.labels : []
+  return !trigger.labels?.length || labels.some((label) => named(trigger.labels!, label))
+}
 
 /** The inputs a trigger reads from its event. One whose value is missing is left for its default. */
 export function triggerInputs(trigger: WorkflowTrigger, event: JsonValue): Record<string, JsonValue> {

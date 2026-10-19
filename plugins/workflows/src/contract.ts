@@ -80,6 +80,9 @@ export type WorkflowTriggerOn = 'checks-failed' | 'pr-opened' | 'worktree-create
  * Nothing fires until the trigger is switched on for the project. `id` names it, so its switch and
  * what it fired for stay with it wherever the file moves it; without one, it is known by what it does.
  *
+ * A pull request's triggers can narrow which pull requests they fire for: `authors` by login, `draft`
+ * true for drafts alone or false for ready ones alone, and `labels` for one that has any of them.
+ *
  * A `schedule` names no branches and exactly one cadence: `every` a duration such as `"30m"`, `daily`
  * a time such as `"09:00"`, or `weekly` a day and time such as `"mon 09:00"`, in `timezone`, an IANA
  * name, or the system's without one.
@@ -88,6 +91,9 @@ export type WorkflowTrigger = {
   id?: string
   on: WorkflowTriggerOn
   branches?: string[]
+  authors?: string[]
+  draft?: boolean
+  labels?: string[]
   every?: string
   daily?: string
   weekly?: string
@@ -413,8 +419,10 @@ export type WorkflowStepEventMessage = { runId: string; stepId: string; event: R
 /** `workflows:notice`: something a person should hear about, in the words to tell them. `run-failed` also covers a
  *  run that finished with failures or stopped at a limit, and `trigger-skipped` is a trigger that would have started
  *  a run but couldn't. */
-export type WorkflowNotice = WorkflowRunNotice | { worktreeId: string; workflowId: string; kind: 'trigger-skipped'; message: string }
+export type WorkflowNotice = WorkflowRunNotice | WorkflowNotifyNotice | { worktreeId: string; workflowId: string; kind: 'trigger-skipped'; message: string }
 export type WorkflowRunNotice = { worktreeId: string; runId: string; stepId?: string; kind: 'gate' | 'run-done' | 'run-failed' | 'triggered'; message: string }
+/** What a `gouda:notify` step says about the worktree it works in: a title, and its body as the message, which may be empty. */
+export type WorkflowNotifyNotice = { worktreeId: string; runId: string; stepId: string; kind: 'notify'; title: string; message: string }
 
 /** One child a `for-each` step ran, as its output lists it. */
 export type ForEachChild = {

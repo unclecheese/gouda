@@ -14,6 +14,8 @@ export type StubPull = {
   sha?: string
   /** The head's repository, when it isn't the base repo (a fork). */
   headRepo?: string
+  /** Its labels' names. */
+  labels?: string[]
   updated_at?: string
   /** Its author's login. Defaults to octocat. */
   author?: string
@@ -148,6 +150,7 @@ const rawPull = (repo: string, p: StubPull) => ({
   base: { ref: p.base ?? 'main', repo: { full_name: repo } },
   user: { login: p.author ?? 'octocat' },
   requested_reviewers: (p.reviewRequests ?? []).flatMap((r) => ('login' in r ? [{ login: r.login }] : [])),
+  labels: (p.labels ?? []).map((name) => ({ name })),
 })
 
 /** A pull as the GraphQL list and search queries return it. */
@@ -168,6 +171,7 @@ const pullNode = (repo: string, p: StubPull) => ({
   mergeStateStatus: p.mergeStateStatus ?? 'CLEAN',
   reviewRequests: { nodes: (p.reviewRequests ?? []).map((r) => ({ requestedReviewer: 'login' in r ? { login: r.login } : { slug: r.team } })) },
   commits: { nodes: [{ commit: { statusCheckRollup: p.checks ? { state: p.checks } : null } }] },
+  labels: { nodes: (p.labels ?? []).map((name) => ({ name })) },
 })
 
 const stateOf = (p: StubPull) => (p.merged_at ? 'MERGED' : p.state === 'closed' ? 'CLOSED' : 'OPEN')

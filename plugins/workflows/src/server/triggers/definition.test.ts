@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { WorkflowDef, WorkflowTrigger } from '../../contract.ts'
 import { validateWorkflow } from '../definition.ts'
 import { builtinStepKinds, validationCatalog } from '../kinds.ts'
-import { branchMatches, triggerId, triggerInputs } from './definition.ts'
+import { branchMatches, pullMatches, triggerId, triggerInputs } from './definition.ts'
 
 const check = (triggers: unknown[], inputs: WorkflowDef['inputs'] = [{ name: 'pr', required: true }, { name: 'note', default: 'none' }]) => validateWorkflow({
   formatVersion: 1, name: 'w', inputs, triggers: triggers as WorkflowTrigger[], steps: [{ id: 'gate', name: 'gate', kind: 'gate-human' }],
@@ -56,6 +56,24 @@ describe('a workflow’s triggers', () => {
     ])
   })
 
+  it('accept pull request filters on a pull request’s events, and refuse them elsewhere or malformed', () => {
+    const fill = { pr: { literal: '1' } }
+    expect(check([
+      { on: 'pr-opened', authors: ['octocat'], draft: false, labels: ['needs-review'], with: fill },
+      { on: 'checks-failed', labels: ['ci'], with: fill },
+    ])).toEqual([])
+    expect(check([
+      { on: 'worktree-created', authors: ['octocat'], draft: true, with: fill },
+      { on: 'pr-opened', authors: 'octocat', labels: [''], draft: 'no', with: fill },
+    ])).toEqual([
+      'trigger 1 authors is for pull request triggers only',
+      'trigger 1 draft is for pull request triggers only',
+      'trigger 2 authors must be a list of GitHub logins',
+      'trigger 2 labels must be a list of label names',
+      'trigger 2 draft must be true or false',
+    ])
+  })
+
   it('refuse an input the workflow doesn’t declare, a binding that reads a step, and a required input left empty', () => {
     expect(check([{ on: 'pr-opened', with: { issue: { literal: 1 }, pr: { step: 'gate' } } }, { on: 'pr-opened' }])).toEqual([
       "trigger 1 with names undeclared input 'issue'",
@@ -78,6 +96,12 @@ describe('a trigger’s name', () => {
     expect(new Set(names).size).toBe(names.length)
     expect(triggerId({ on: 'schedule', daily: '09:00', timezone: 'UTC' })).toBe(names[3])
   })
+
+  it('is made from its pull request filters too, when it has them', () => {
+    const plain: WorkflowTrigger = { on: 'pr-opened' }
+    const names = [plain, { ...plain, authors: ['octocat'] }, { ...plain, draft: false }, { ...plain, draft: true }, { ...plain, labels: ['ci'] }].map(triggerId)
+    expect(new Set(names).size).toBe(names.length)
+  })
 })
 
 describe('a trigger firing', () => {
@@ -87,6 +111,20 @@ describe('a trigger firing', () => {
     expect(branchMatches({ on: 'pr-opened', branches: ['feature/*'] }, 'feature/a/b')).toBe(false)
     expect(branchMatches({ on: 'pr-opened', branches: ['feature/**', 'main'] }, 'feature/a/b')).toBe(true)
     expect(branchMatches({ on: 'pr-opened', branches: ['main'] }, 'mainline')).toBe(false)
+  })
+
+  it('lets through a pull request by one of its authors, draft or not as it asks, with one of its labels, whatever their case', () => {
+    const pr = (extra: Record<string, unknown>) => ({ pr: { number: 1, author: 'Hubot', draft: false, labels: ['Needs-Review'], ...extra } })
+    expect(pullMatches({ on: 'pr-opened' }, pr({}))).toBe(true)
+    expect(pullMatches({ on: 'pr-opened', authors: ['hubot', 'octocat'] }, pr({}))).toBe(true)
+    expect(pullMatches({ on: 'pr-opened', authors: ['octocat'] }, pr({}))).toBe(false)
+    expect(pullMatches({ on: 'pr-opened', authors: ['octocat'] }, pr({ author: null }))).toBe(false)
+    expect(pullMatches({ on: 'pr-opened', draft: false }, pr({}))).toBe(true)
+    expect(pullMatches({ on: 'pr-opened', draft: true }, pr({}))).toBe(false)
+    expect(pullMatches({ on: 'pr-opened', draft: true }, pr({ draft: true }))).toBe(true)
+    expect(pullMatches({ on: 'pr-opened', labels: ['urgent', 'needs-review'] }, pr({}))).toBe(true)
+    expect(pullMatches({ on: 'pr-opened', labels: ['urgent'] }, pr({}))).toBe(false)
+    expect(pullMatches({ on: 'pr-opened', labels: ['urgent'] }, pr({ labels: undefined }))).toBe(false)
   })
 
   it('reads its inputs from the event, leaving out what isn’t there', () => {

@@ -41,7 +41,7 @@ export function publicPull({ number, title, url, state, headBranch, updatedAt, a
 }
 
 /** A pull request as the github events carry it, and nothing more. */
-export const pullRequestRef = ({ number, title, url, base, head, headSha }: PullRequestRef): PullRequestRef => ({ number, title, url, base, head, headSha })
+export const pullRequestRef = ({ number, title, url, base, head, headSha, author, draft, labels }: PullRequestRef): PullRequestRef => ({ number, title, url, base, head, headSha, author, draft, labels })
 
 const headKey = (repo: string, branch: string) => `${repo.toLowerCase()}:${branch}`
 
@@ -205,7 +205,7 @@ export class PrLinks {
         if (worktree.prNumber != null || !pr || !isOpen(pr) || this.#announced.get(worktree.id) === pr.number) continue
         this.#announced.set(worktree.id, pr.number)
         const how = via[worktree.id] ?? (followed === pr.headBranch ? 'follow' : 'found')
-        opened.push({ worktreeId: worktree.id, pr: pullRequestRef({ ...pr, base: pr.baseBranch, head: pr.headBranch }), via: how })
+        opened.push({ worktreeId: worktree.id, pr: pullRequestRef({ ...pr, base: pr.baseBranch, head: pr.headBranch, draft: pr.state === 'draft' }), via: how })
       }
     }
     this.#pulls = pulls

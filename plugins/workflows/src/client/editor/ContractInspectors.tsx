@@ -21,7 +21,7 @@ import {
   WEEKDAY_NAMES,
   WEEKDAYS,
 } from '../../cadence.ts'
-import { TRIGGER_EVENT_FIELDS, TRIGGER_EVENTS, TRIGGER_LABEL } from '../../triggers.ts'
+import { PULL_FILTER_KEYS, PULL_TRIGGER_EVENTS, TRIGGER_EVENT_FIELDS, TRIGGER_EVENTS, TRIGGER_LABEL } from '../../triggers.ts'
 import { BindingEditor, bindingOptions, NamedBindings } from './BindingEditor.tsx'
 import { freeName, moved, nameProblem, setList } from './edits.ts'
 import { CardHead, CommitText, FieldProblems, JsonText, type Edit } from './Inspector.tsx'
@@ -85,12 +85,14 @@ export function OutputsInspector(props: Props) {
 }
 
 /** Branch patterns, separated by commas, taken once they're finished. */
-function BranchPatterns(props: { value: string[] | undefined; onChange(next: string[] | undefined): void }) {
+/** A list of names written as one line, split on commas when the field is left. */
+function NameList(props: { label: string; hint: string; value: string[] | undefined; onChange(next: string[] | undefined): void }) {
   const [text, setText] = createSignal<string | null>(null)
   return (
-    <Field label="Branches" hint="Patterns separated by commas, such as main or release/*. Empty for any branch.">
+    <Field label={props.label} hint={props.hint}>
       <TextInput
         class="g-input workflow-inspector-mono"
+        aria-label={props.label}
         value={text() ?? props.value?.join(', ') ?? ''}
         onInput={(event) => setText(event.currentTarget.value)}
         onChange={(event) => {
@@ -103,9 +105,42 @@ function BranchPatterns(props: { value: string[] | undefined; onChange(next: str
   )
 }
 
-/** What changes when a trigger moves to another event: a schedule starts daily at 09:00 with no branches, and anything else has no cadence or zone. */
+const BranchPatterns = (props: { value: string[] | undefined; onChange(next: string[] | undefined): void }) => (
+  <NameList label="Branches" hint="Patterns separated by commas, such as main or release/*. Empty for any branch." value={props.value} onChange={props.onChange} />
+)
+
+const DRAFT_CHOICES = [
+  { value: '', label: 'Drafts and ready ones' },
+  { value: 'false', label: 'Ready ones only' },
+  { value: 'true', label: 'Drafts only' },
+]
+
+/** Which pull requests a pull request's trigger fires for: by author, draft or not, and label. */
+function PullFilters(props: { trigger: WorkflowTrigger; onChange(change: Partial<WorkflowTrigger>): void }) {
+  return (
+    <>
+      <NameList label="Authors" hint="GitHub logins separated by commas. Empty for anyone." value={props.trigger.authors} onChange={(authors) => props.onChange({ authors })} />
+      <Field label="Drafts">
+        <select
+          class="g-input"
+          aria-label="Drafts"
+          value={props.trigger.draft === undefined ? '' : String(props.trigger.draft)}
+          onChange={(event) => props.onChange({ draft: event.currentTarget.value === '' ? undefined : event.currentTarget.value === 'true' })}
+        >
+          <For each={DRAFT_CHOICES}>{(choice) => <option value={choice.value}>{choice.label}</option>}</For>
+        </select>
+      </Field>
+      <NameList label="Labels" hint="Label names separated by commas, any of which will do. Empty for any." value={props.trigger.labels} onChange={(labels) => props.onChange({ labels })} />
+    </>
+  )
+}
+
+/**
+ * What changes when a trigger moves to another event: a schedule starts daily at 09:00 with no branches, anything else
+ * has no cadence or zone, and only a pull request's event keeps its pull request filters.
+ */
 function onEvent(event: WorkflowTriggerOn): Partial<WorkflowTrigger> {
-  const cleared = Object.fromEntries(SCHEDULE_KEYS.map((key) => [key, undefined]))
+  const cleared = Object.fromEntries([...SCHEDULE_KEYS, ...(PULL_TRIGGER_EVENTS.has(event) ? [] : PULL_FILTER_KEYS)].map((key) => [key, undefined]))
   return event === 'schedule' ? { on: event, branches: undefined, ...cleared, daily: '09:00' } : { on: event, ...cleared }
 }
 
@@ -222,7 +257,7 @@ export function TriggersInspector(props: Props & { schedules?(): Promise<Workflo
       if (!next.id) delete next.id
       if (!next.branches) delete next.branches
       if (!next.with) delete next.with
-      for (const key of SCHEDULE_KEYS) if (next[key] === undefined) delete next[key]
+      for (const key of [...SCHEDULE_KEYS, ...PULL_FILTER_KEYS]) if (next[key] === undefined) delete next[key]
       return next
     }), fold)
   const slots = () =>
@@ -253,6 +288,9 @@ export function TriggersInspector(props: Props & { schedules?(): Promise<Workflo
                   <Button variant="quiet" onClick={() => patch(index, { id: freeId(triggers(), trigger(), props.def.name) })}>Add id</Button>
                 </div>
               </Show>
+            </Show>
+            <Show when={PULL_TRIGGER_EVENTS.has(trigger().on)}>
+              <PullFilters trigger={trigger()} onChange={(change) => patch(index, change)} />
             </Show>
             <Field label="Id" hint="Optional. Keeps its switch with it when the file changes how it fires.">
               <TextInput class="g-input workflow-inspector-mono" value={trigger().id ?? ''} onInput={(event) => patch(index, { id: event.currentTarget.value }, `trigger:${index}:id`)} />

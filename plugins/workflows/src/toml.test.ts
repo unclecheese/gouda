@@ -333,12 +333,18 @@ every = "2h"
 weekly = 3
 timezone = ""
 branches = ["main"]
+[[triggers]]
+on = "checks-failed"
+authors = ["octocat"]
+draft = false
+labels = ["needs-review", "ui"]
 [[steps]]
 id = "a"
 `)
     expect(parsed.triggers!.slice(3)).toEqual([
       { id: 'nightly', on: 'schedule', daily: '02:30', timezone: 'Europe/London', with: { slot: { event: '/schedule/dueAt' } } },
       { on: 'schedule', branches: ['main'], every: '2h', weekly: 3, timezone: '' },
+      { on: 'checks-failed', authors: ['octocat'], draft: false, labels: ['needs-review', 'ui'] },
     ])
   })
 

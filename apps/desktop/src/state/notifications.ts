@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { createEffect, onCleanup } from 'solid-js'
 import { startedByPerson, type Session, type SessionState, type Settings } from '@gouda/protocol/domain.ts'
+import type { WorkflowNotice } from '@gouda/plugin-workflows/contract.ts'
 import { shownTool } from '../shell/ToolsRail.tsx'
 import { useApp, type App } from './app.tsx'
 
@@ -42,6 +43,17 @@ export type NotifierHost = {
 export const looking = (app: App, host: NotifierHost, sessionId: string): boolean =>
   host.focused() && app.ui.section == null && shownTool(app).id === 'agent' && app.session()?.id === sessionId
 
+/** What a banner's tag says to go to: a worktree, for a workflow's notice, or a session. */
+const WORKTREE_TAG = 'worktree:'
+
+/** Takes Gouda to the worktree, out of any section. */
+export function goToWorktree(app: App, worktreeId: string): void {
+  const worktree = app.data.worktrees.find((w) => w.id === worktreeId)
+  if (!worktree) return
+  app.setUi('worktreeByProject', worktree.projectId, worktree.id)
+  app.setUi({ projectId: worktree.projectId, section: null })
+}
+
 /** Takes Gouda to the session: its project, worktree and tab, with its transcript on screen. */
 export function goToSession(app: App, sessionId: string): void {
   const session = app.data.sessions.find((s) => s.id === sessionId)
@@ -55,7 +67,8 @@ export function goToSession(app: App, sessionId: string): void {
 /**
  * Shows a banner when a session you aren't looking at needs you, finishes a turn or fails, as the settings allow, and
  * keeps the Dock badge at the number of worktrees waiting on you. Each change waits `HOLD_MS` first and is dropped if
- * the session has moved on; whether you're looking is asked then. Clicking a banner takes you to its session.
+ * the session has moved on; whether you're looking is asked then. A workflow's Notify step shows one whenever Gouda
+ * isn't focused, since its toast covers the rest. Clicking a banner takes you to its session, or its worktree.
  */
 export function createNotifier(app: App, host: NotifierHost, options: { holdMs?: number } = {}): void {
   const states = new Map<string, SessionState>()
@@ -82,12 +95,20 @@ export function createNotifier(app: App, host: NotifierHost, options: { holdMs?:
     clearTimeout(held.get(session.id))
     held.set(session.id, setTimeout(() => release(session.id, kind, session.state), options.holdMs ?? HOLD_MS))
   })
-  const offActivated = host.onActivated((tag) => goToSession(app, tag))
+  const offNotice = app.api.on('workflows:notice', (notice: WorkflowNotice) => {
+    if (notice.kind !== 'notify' || host.focused()) return
+    const worktree = app.data.worktrees.find((w) => w.id === notice.worktreeId)
+    const project = worktree && app.data.projects.find((p) => p.id === worktree.projectId)
+    const where = [project?.slug, worktree?.name].filter(Boolean).join(' / ')
+    host.show({ title: notice.title, body: notice.message || where, tag: `${WORKTREE_TAG}${notice.worktreeId}` })
+  })
+  const offActivated = host.onActivated((tag) => (tag.startsWith(WORKTREE_TAG) ? goToWorktree(app, tag.slice(WORKTREE_TAG.length)) : goToSession(app, tag)))
 
   createEffect(() => host.setBadge(on('dockBadge') && app.attentionCount() > 0 ? app.attentionCount() : null))
 
   onCleanup(() => {
     offSession()
+    offNotice()
     offActivated()
     for (const timer of held.values()) clearTimeout(timer)
     host.setBadge(null)
