@@ -121,8 +121,8 @@ async function lookUpPull(worktree: Worktree, repo: string, head: string | null,
   return discoveredPull(await lookups.openFor(worktree.branch, head), repo, worktree.branch, head) ?? kept
 }
 
-/** A pull request as a trigger reads it. */
-const refOf = (pr: RepoPull): PullRequestRef => pullRequestRef({ ...pr, base: pr.baseBranch, head: pr.headBranch, draft: pr.state === 'draft' })
+/** A pull request as GitHub lists it, the way a trigger reads it. */
+export const repoPullRef = (pr: RepoPull): PullRequestRef => pullRequestRef({ ...pr, base: pr.baseBranch, head: pr.headBranch, draft: pr.state === 'draft' })
 
 /**
  * Holds the latest links, writes prNumber back to worktree rows, and announces changes. A worktree
@@ -203,7 +203,7 @@ export class PrLinks {
         }
         const pr = pulls[worktree.id]
         const before = this.#pulls[worktree.id]
-        if (pr && before?.number === pr.number && isOpen(before) && !isOpen(pr)) closed.push({ worktreeId: worktree.id, pr: refOf(pr), merged: pr.state === 'merged' })
+        if (pr && before?.number === pr.number && isOpen(before) && !isOpen(pr)) closed.push({ worktreeId: worktree.id, pr: repoPullRef(pr), merged: pr.state === 'merged' })
         const followed = this.#followed.get(worktree.id)
         if (followed != null && branch === followed && followed === worktree.branch) this.#followed.delete(worktree.id)
         if (!pr && unknown.has(worktree.id)) continue
@@ -213,7 +213,7 @@ export class PrLinks {
         if (worktree.prNumber != null || !pr || !isOpen(pr) || this.#announced.get(worktree.id) === pr.number) continue
         this.#announced.set(worktree.id, pr.number)
         const how = via[worktree.id] ?? (followed === pr.headBranch ? 'follow' : 'found')
-        opened.push({ worktreeId: worktree.id, pr: refOf(pr), via: how })
+        opened.push({ worktreeId: worktree.id, pr: repoPullRef(pr), via: how })
       }
     }
     this.#pulls = pulls

@@ -6,13 +6,13 @@ import type { LineMarkerProvider } from '@gouda/plugin-editor/server/plugin.ts'
 import { HttpError } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { AgentTool } from '@gouda/plugin-agents/server/tools.ts'
-import type { ChecksSettled, CreatePullInput, DevicePoll, ParentRemote, PullDetail, PullFiles } from '../contract.ts'
+import type { ChecksSettled, CreatePullInput, DevicePoll, ParentRemote, PullDetail, PullFiles, PullWorktrees } from '../contract.ts'
 import { AccountStore } from './account.ts'
 import { GitHubClient, GitHubUnauthorized, type RepoPull } from './client.ts'
 import { BlobStore } from './blobs.ts'
 import { checkStates, settledChecks, type CheckStates } from './checks.ts'
 import { CheckWatch } from './check-watch.ts'
-import { checkoutPull } from './checkout.ts'
+import { checkoutPull, pullWorktree } from './checkout.ts'
 import { createWorktreePull, pullBase, pullCandidate, type WorktreePullDeps } from './create-pull.ts'
 import { pullRequestSection, type ContextPull } from './context.ts'
 import { openGitHubDatabase } from './db.ts'
@@ -46,7 +46,7 @@ export type GitHubPluginOptions = {
   checksWatchMs?: number
 }
 
-export type GitHubPlugin = ServerPlugin & {
+export type GitHubPlugin = ServerPlugin & PullWorktrees & {
   /** The worktree's pull request, as a section of what Claude is told. */
   contextSection: ContextSection
   /** The lines of a worktree's file that its pull request changes, as Editor gutter markers. */
@@ -83,6 +83,8 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
     if (!started) throw new Error('The github plugin has not started.')
     return started
   }
+  // A trigger and a step can ask for the same pull request's worktree at once, and only one may check it out.
+  const checkingOut = new Map<string, Promise<{ worktree: Worktree; created: boolean }>>()
   const pullDetail = async (worktreeId: string) => (await started?.detailFor(worktreeId)) ?? null
   const pullFiles = async (worktreeId: string) => (await started?.filesFor(worktreeId)) ?? null
   const checkWatch = new CheckWatch({
@@ -127,6 +129,14 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         throw error
       })
       return pull ? checkStates(pull.checks, pull.pull?.headSha ?? null) : null
+    },
+    pullWorktree: async (projectId, number) => {
+      const key = `${projectId}#${number}`
+      const running = checkingOut.get(key)
+      if (running) return running
+      const task = pullWorktree(live().creating, projectId, number).finally(() => checkingOut.delete(key))
+      checkingOut.set(key, task)
+      return task
     },
     watchChecks: (worktreeId) => checkWatch.watch(worktreeId),
     onChecksPoll: (listener) => checkWatch.onPoll(listener),

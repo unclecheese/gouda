@@ -137,6 +137,7 @@ function parseStep(value: unknown, index: number): WorkflowStepDef {
     title: str(raw.title),
     titleWith: raw.title_with as Record<string, WorkflowBinding> | undefined,
     isolation: raw.isolation as WorkflowStepDef['isolation'],
+    worktree: raw.worktree as WorkflowBinding | undefined,
     // Passed through unread: `[steps.with]` belongs to whichever plugin contributed the kind.
     with: table(raw.with),
   }
@@ -273,6 +274,7 @@ const tomlStep = (step: WorkflowStepDef): Fields => ({
   after: step.after,
   timeout_ms: step.timeoutMs,
   isolation: step.isolation,
+  worktree: step.worktree,
   inputs: step.inputs,
   workflow: step.workflow,
   items: step.items,

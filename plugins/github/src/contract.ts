@@ -1,3 +1,5 @@
+import type { Worktree } from '@gouda/protocol/domain.ts'
+
 export type GitHubAccount =
   | { connected: false }
   | { connected: true; login: string; avatarUrl: string | null; scopes: string[] }
@@ -142,7 +144,6 @@ export type PullsChanged = { repo: string }
 /** Published after a pull's mirror is refreshed or written. `repo` is `owner/name`, lower case. */
 export type PrSynced = { repo: string; number: number; headSha: string | null }
 
-/** A pull request as a trigger reads it: where it goes from and to, and the commit it is at. */
 /** A pull request as a trigger reads it. `author` is null for a deleted account, and `labels` holds the labels' names. */
 export type PullRequestRef = {
   number: number
@@ -164,6 +165,13 @@ export type PrLinkVia = 'opened' | 'found' | 'follow' | 'checkout'
 export type PrLinked = { worktreeId: string; pr: PullRequestRef; via: PrLinkVia }
 /** `github:pr-closed`, when a worktree's open pull request is seen merged, or closed without merging. */
 export type PrClosed = { worktreeId: string; pr: PullRequestRef; merged: boolean }
+/**
+ * `github:review-requested`, when an open pull request in `repo`, `owner/name` in lower case, newly asks the signed-in
+ * user's review. `fork` says its head is outside the repo.
+ */
+export type ReviewRequested = { repo: string; pr: PullRequestRef; fork: boolean }
+/** A pull request's worktree in a project: the live one that has it, or one checked out for it, and whether it's new. */
+export type PullWorktrees = { pullWorktree(projectId: string, number: number): Promise<{ worktree: Worktree; created: boolean }> }
 
 /** A commit on a worktree's branch that its pull request's base doesn't have. */
 export type CandidateCommit = { sha: string; subject: string; body: string }

@@ -1,7 +1,7 @@
 import { isSafeBranchName } from '@gouda/core/command/ref-safety.ts'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import { GitError, remoteFailure, type Git } from '@gouda/server/git.ts'
-import { badRequest, conflict } from '@gouda/server/http.ts'
+import { badRequest, conflict, HttpError } from '@gouda/server/http.ts'
 import { REMOTE_MESSAGES } from '@gouda/server/push.ts'
 import type { WorktreePullDeps } from './create-pull.ts'
 import { noGitHubRepo } from './errors.ts'
@@ -38,6 +38,18 @@ export async function checkoutPull(deps: WorktreePullDeps, projectId: string, nu
   const worktree = await ctx.worktreeOps.create(project.id, { kind: 'branch', branch }, { origin: fork ? { kind: 'pull', number, fork } : { kind: 'pull', number } })
   links.link(worktree.id, pr, 'checkout')
   return ctx.worktrees.get(worktree.id)
+}
+
+/** The live worktree with pull request `number`, or its head branch, or else one checked out for it, and whether it's new. */
+export async function pullWorktree(deps: WorktreePullDeps, projectId: string, number: number): Promise<{ worktree: Worktree; created: boolean }> {
+  const held = deps.ctx.worktrees.list(projectId).find((worktree) => worktree.archivedAt == null && worktree.prNumber === number)
+  if (held) return { worktree: held, created: false }
+  try {
+    return { worktree: await checkoutPull(deps, projectId, number), created: true }
+  } catch (error) {
+    if (!(error instanceof HttpError) || error.code !== 'pull_checked_out') throw error
+    return { worktree: deps.ctx.worktrees.get(error.details.worktreeId as string), created: false }
+  }
 }
 
 /** Runs a fetch of `what` from `remote`, failing as a 409 that names why. */

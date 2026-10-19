@@ -209,6 +209,7 @@ test('the catalog lists every kind with its description, and the host checks a c
     ['for-each', null, 'For each'],
     ['gouda:notify', 'gouda', 'Notify'],
     ['gouda:archive-worktree', 'gouda', 'Archive worktree'],
+    ['gouda:checkout-pr', 'gouda', 'Check out pull request'],
     ['test:scripted', 'test', 'Scripted'],
   ])
 

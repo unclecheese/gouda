@@ -2,9 +2,9 @@ import type { Worktree } from '@gouda/protocol/domain.ts'
 import type { Database } from '@gouda/server/db.ts'
 import type { EventBus } from '@gouda/server/events.ts'
 import { badRequest } from '@gouda/server/http.ts'
-import type { ListedPull, PullListFilter, PullListPage, PullListState, PullsChanged } from '../contract.ts'
+import type { ListedPull, PullListFilter, PullListPage, PullListState, PullsChanged, ReviewRequested } from '../contract.ts'
 import { ownerAndName, type GitHubClient, type RepoPull } from './client.ts'
-import { ownPull } from './pr-sync.ts'
+import { ownPull, repoPullRef } from './pr-sync.ts'
 import { STALE_AFTER_MS } from './pulls.ts'
 
 const PAGE_SIZE = 25
@@ -138,7 +138,9 @@ export class PullLists {
 
   /**
    * Reads the repo's open pull requests into the mirror, announcing `github:pulls` when they changed, and
-   * returns them with the most recently closed and merged, for linking. Concurrent calls share one read.
+   * `github:review-requested` for each that newly asks the signed-in user's review, and returns them with
+   * the most recently closed and merged, for linking. Concurrent calls share one read. A repo's first read
+   * announces no review requests, since there's nothing to tell new ones from.
    */
   refresh(repo: string): Promise<RepoPull[]> {
     const key = repo.toLowerCase()
@@ -150,7 +152,9 @@ export class PullLists {
         const open = pullsOf(data.repository?.open.nodes ?? [])
         const rest = data.repository?.open.pageInfo
         const after = rest?.hasNextPage ? rest.endCursor : null
+        const before = this.#held(key)
         if (this.#write(key, open.map((node) => listed(key, node)), after)) this.#deps.events.publish('github:pulls', { repo: key } satisfies PullsChanged)
+        if (before) this.#announceRequests(key, before.pulls, open)
         return [...open, ...pullsOf(data.repository?.done.nodes ?? [])].map(repoPull)
       } finally {
         this.#inFlight.delete(key)
@@ -176,6 +180,18 @@ export class PullLists {
         const fork = pull.fork && !(headRepo && own.has(headRepo.toLowerCase()))
         return { ...pull, fork, stackedOn: under != null && under !== pull.number ? under : null, worktreeId: linked.get(pull.number) ?? null }
       }),
+    }
+  }
+
+  #announceRequests(repo: string, before: MirroredPull[], open: PullNode[]): void {
+    const login = this.#deps.login()?.toLowerCase()
+    if (!login) return
+    const asks = (logins: string[]) => logins.some((each) => each.toLowerCase() === login)
+    const asked = new Set(before.filter((pull) => asks(pull.reviewRequests)).map((pull) => pull.number))
+    for (const node of open) {
+      const pull = repoPull(node)
+      if (!asks(pull.requested) || asked.has(pull.number)) continue
+      this.#deps.events.publish('github:review-requested', { repo, pr: repoPullRef(pull), fork: !ownPull(pull, repo) } satisfies ReviewRequested)
     }
   }
 

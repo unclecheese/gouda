@@ -402,6 +402,17 @@ test('a schedule the default branch doesn’t have yet says it won’t run, with
   expect(screen.queryByRole('region', { name: 'History' })).toBeNull()
 })
 
+test('a review request’s trigger says it won’t run while the default branch doesn’t have it', async () => {
+  const fake = mount(scheduleRoutes(triggered('user:nightly', 'asked', { on: 'review-requested', runsFrom: { branch: 'main', there: false } })))
+  await openWorkflows()
+  await screen.findByRole('switch', { name: 'When my review is requested' })
+  expect(scheduleRow().querySelector('.workflows-trigger-schedule')!.textContent).toBe(' · Runs from main. Not there yet, so it won’t run')
+
+  fake.routes['/v1/worktrees/w1/workflow-triggers'] = { paused: false, triggers: [triggered('user:nightly', 'asked', { on: 'review-requested', runsFrom: { branch: 'main', there: true } })] } satisfies WorkflowTriggers
+  fake.emit('workflows:triggers-changed', { projectId: 'p1' })
+  await waitFor(() => expect(scheduleRow().querySelector('.workflows-trigger-schedule')).toBeNull())
+})
+
 test('without a schedule the section doesn’t say when schedules run', async () => {
   mount({ ...scheduleRoutes(triggered('user:nightly', 'review')) })
   await openWorkflows()
