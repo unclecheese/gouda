@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { AgentEvent, AgentEventRecord } from '../contract/events.ts'
-import { currentActivity, pendingRequest, toBlocks, toolSubject, toolVerb } from './model.ts'
+import { currentActivity, pendingRequest, reuseBlocks, toBlocks, toolSubject, toolVerb, type Block } from './model.ts'
 
 let seq = 0
 const rec = (event: AgentEvent): AgentEventRecord => ({ sessionId: 's', seq: ++seq, event, at: seq * 1000 })
@@ -56,4 +56,25 @@ test('a row that names its own verb and subject reads that way', () => {
 test('an interrupt before any output still shows once', () => {
   const blocks = toBlocks([rec({ type: 'user_message', text: 'x' }), rec({ type: 'turn_completed', stopReason: 'cancelled' })])
   expect(blocks[1]).toMatchObject({ kind: 'agent', items: [{ kind: 'notice', message: 'Interrupted.' }] })
+})
+
+test('reusing blocks keeps each turn and item that reads the same, and replaces only what changed', () => {
+  const ask = rec({ type: 'user_message', text: 'do it' })
+  const said = rec({ type: 'assistant_message', text: 'Reading.' })
+  const read = rec({ type: 'tool', tool: { id: 'a', title: 'Read a', kind: 'read', status: 'completed' } })
+  const running = rec({ type: 'tool', tool: { id: 'b', title: 'Read b', kind: 'read', status: 'running' } })
+  const before = reuseBlocks([], toBlocks([ask, said, read, running]))
+  const agentOf = (blocks: Block[]) => blocks[1] as Extract<Block, { kind: 'agent' }>
+
+  const same = reuseBlocks(before, toBlocks([ask, said, read, running]))
+  expect(same[0]).toBe(before[0])
+  expect(same[1]).toBe(before[1])
+
+  const finished = { ...running, event: { type: 'tool' as const, tool: { id: 'b', title: 'Read b', kind: 'read', status: 'completed' as const } } }
+  const after = reuseBlocks(before, toBlocks([ask, said, read, finished, rec({ type: 'assistant_message', text: 'Done.' })]))
+  expect(after[0]).toBe(before[0])
+  expect(after[1]).not.toBe(before[1])
+  expect(agentOf(after).items[0]).toBe(agentOf(before).items[0])
+  expect(agentOf(after).items[1]).not.toBe(agentOf(before).items[1])
+  expect(agentOf(after).items.map((item) => item.kind)).toEqual(['text', 'tools', 'text'])
 })

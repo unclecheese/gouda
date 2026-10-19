@@ -245,19 +245,19 @@ test('a run’s steps list in graph order, with a join indented and saying what 
 })
 
 test('a run stopped at a limit says so, on the step that hit it and in the footer', async () => {
-  const stopped = run('r2', 'Slow', { status: 'safety-rail', error: "Step 'Step test': Wall-time budget exhausted after 50ms." })
+  const stopped = run('r2', 'Slow', { status: 'safety-rail', error: "Step 'Step test': Timed out after 50ms." })
   mount({
     '/v1/workflow-runs/worktrees': ['w1'],
     '/v1/worktrees/w1/workflow-runs': [stopped],
     '/v1/workflow-runs/r2': detail(stopped, [
-      step('test', { status: 'safety-rail', error: 'Wall-time budget exhausted after 50ms.' }),
+      step('test', { status: 'safety-rail', error: 'Timed out after 50ms.' }),
       step('deploy', { idx: 1 }),
     ]),
   })
   await waitFor(() => expect(metas('Workflow steps')[0]).toMatch(/^Stopped at a limit/))
   expect(document.querySelector('.workflows-step-name')!.textContent).toBe('Step test')
   expect(screen.getByText('This step stopped at a limit')).toBeTruthy()
-  expect(screen.getByText('Wall-time budget exhausted after 50ms.')).toBeTruthy()
+  expect(screen.getByText('Timed out after 50ms.')).toBeTruthy()
   expect(document.querySelector('.workflows-footer')!.textContent).toMatch(/^Stopped at a limit/)
 })
 

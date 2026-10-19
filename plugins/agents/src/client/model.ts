@@ -75,6 +75,50 @@ export function toBlocks(records: readonly AgentEventRecord[]): Block[] {
   return blocks
 }
 
+const sameItem = (a: AgentItem, b: AgentItem): boolean => {
+  if (a.kind !== b.kind || a.key !== b.key) return false
+  switch (a.kind) {
+    case 'text':
+    case 'reasoning':
+      return a.text === (b as typeof a).text
+    case 'tools': {
+      const tools = (b as typeof a).tools
+      return a.tools.length === tools.length && a.tools.every((tool, index) => tool === tools[index])
+    }
+    case 'plan':
+      return a.entries === (b as typeof a).entries
+    case 'request':
+      return a.request === (b as typeof a).request
+    case 'error':
+    case 'notice':
+      return a.message === (b as typeof a).message
+  }
+}
+
+/**
+ * `next`, with each block and item that reads the same as in `previous` kept as the object it was there, so a
+ * transcript redraws only what changed. Records are compared by identity, as the transcript store replaces one it updates.
+ */
+export function reuseBlocks(previous: readonly Block[], next: Block[]): Block[] {
+  const before = new Map(previous.map((block) => [block.key, block]))
+  return next.map((block) => {
+    const old = before.get(block.key)
+    if (!old || old.kind !== block.kind || old.at !== block.at) return block
+    if (block.kind === 'user') {
+      const user = old as typeof block
+      return user.text === block.text && user.files === block.files ? old : block
+    }
+    const agent = old as typeof block
+    const kept = new Map(agent.items.map((item) => [item.key, item]))
+    const items = block.items.map((item) => {
+      const was = kept.get(item.key)
+      return was && sameItem(was, item) ? was : item
+    })
+    const same = agent.endedAt === block.endedAt && agent.usage === block.usage && agent.items.length === items.length && items.every((item, index) => item === agent.items[index])
+    return same ? old : { ...block, items }
+  })
+}
+
 /** The request still waiting on an answer, if any. */
 export function pendingRequest(records: readonly AgentEventRecord[]): RequestEvent | null {
   for (let i = records.length - 1; i >= 0; i--) {

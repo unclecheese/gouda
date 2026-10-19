@@ -1,6 +1,7 @@
 import { createSignal, For, Index, Show, untrack, type JSX } from 'solid-js'
 import { Button, Chip, Field, IconButton, Label, TextInput } from '@gouda/ui/kit.tsx'
 import type { LoadedWorkflow, StepField, StepFieldOption, StepKindDescription, WorkflowDef, WorkflowInput, WorkflowInputSchema, WorkflowStepDef, WorkflowValue } from '../../contract.ts'
+import { durationInWords } from '../../cadence.ts'
 import { schemaOf } from '../../json-schema.ts'
 import { POLICY_OPTIONS, readStepField } from '../../step-fields.ts'
 import { bindingOptions, syncedText } from './BindingEditor.tsx'
@@ -393,6 +394,10 @@ export function StepInspector(props: {
     props.onSelect(next)
   }
   const isolationField = () => described()?.fields.some((field) => field.id === 'isolation')
+  const timeoutHint = () => {
+    const fallback = described()?.defaultTimeoutMs
+    return `The step stops once it has run this long. ${fallback ? `Defaults to ${durationInWords(fallback)}.` : 'Empty for no limit.'}`
+  }
   const withOptions = (field: StepField): StepField => {
     const options = FIELD_OPTIONS[`${props.step.kind}.${field.id}`]
     return options ? { ...field, options: [...options] } : field
@@ -493,8 +498,14 @@ export function StepInspector(props: {
           </select>
         </Field>
       </Show>
-      <Field label="Timeout (minutes)" hint="The step fails once it has run this long. Empty for no limit." error={at('timeoutMs')}>
-        <TextInput type="number" min={0} value={minutes(props.step.timeoutMs)} onInput={(event) => update({ timeoutMs: fromMinutes(event.currentTarget.value) }, 'timeout')} />
+      <Field label="Timeout (minutes)" hint={timeoutHint()} error={at('timeoutMs')}>
+        <TextInput
+          type="number"
+          min={0}
+          placeholder={minutes(described()?.defaultTimeoutMs)}
+          value={minutes(props.step.timeoutMs)}
+          onInput={(event) => update({ timeoutMs: fromMinutes(event.currentTarget.value) }, 'timeout')}
+        />
       </Field>
       <Show when={described()?.runsAgent}>
         <BudgetFields

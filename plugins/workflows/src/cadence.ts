@@ -33,11 +33,12 @@ export const EVERY_UNITS = [
 export const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const
 export const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const
 
-/** A length of time in its largest whole unit, such as "15 minutes" or "1 day". */
+/** A length of time in its largest whole unit, such as "15 minutes" or "1 day", in seconds or milliseconds under a whole minute. */
 export function durationInWords(ms: number): string {
-  const { ms: size, noun } = [...EVERY_UNITS].reverse().find((each) => ms % each.ms === 0) ?? EVERY_UNITS[0]
-  const count = ms / size
-  return `${count} ${noun}${count === 1 ? '' : 's'}`
+  const unit = [...EVERY_UNITS].reverse().find((each) => ms % each.ms === 0)
+  const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`
+  if (unit) return counted(ms / unit.ms, unit.noun)
+  return ms % 1000 === 0 ? counted(ms / 1000, 'second') : `${ms}ms`
 }
 
 /** What each cadence key takes, in the words a problem, the editor and the drafting prompt use. */

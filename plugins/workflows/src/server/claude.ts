@@ -4,7 +4,7 @@ import { addUsage, NO_USAGE } from '@gouda/plugin-agents/contract/turns.ts'
 import type { ClaudeGenerator } from '@gouda/server/claude.ts'
 import { badRequest } from '@gouda/server/http.ts'
 import { MAX_CLAUDE_INSTRUCTION, type LoadedWorkflow, type StepField, type StepKindDescription, type WorkflowCheck, type WriteWithClaude, type WrittenByClaude } from '../contract.ts'
-import { CADENCE_FORMS, CADENCE_KEYS } from '../cadence.ts'
+import { CADENCE_FORMS, CADENCE_KEYS, durationInWords } from '../cadence.ts'
 import { CONDITION_OPERATORS, PRESENCE_OPERATORS } from '../condition-operators.ts'
 import { fieldHome, POLICY_OPTIONS } from '../step-fields.ts'
 import { PULL_TRIGGER_EVENTS, TRIGGER_EVENT_FIELDS, TRIGGER_EVENTS } from '../triggers.ts'
@@ -134,7 +134,11 @@ function fieldLine(field: StepField): string {
 /** Each step kind with what it does, what it hands on, and its fields where the file puts them. */
 export function stepKindsText(kinds: ReadonlyArray<{ id: string; describe: StepKindDescription }>): string {
   return kinds.map(({ id, describe }) => {
-    const traits = [describe.runsAgent && 'It runs an agent.', describe.isolates && 'It can run in its own worktree.'].filter(Boolean).join(' ')
+    const traits = [
+      describe.runsAgent && 'It runs an agent.',
+      describe.isolates && 'It can run in its own worktree.',
+      describe.defaultTimeoutMs && `It stops after ${durationInWords(describe.defaultTimeoutMs)} unless the step sets timeout_ms.`,
+    ].filter(Boolean).join(' ')
     const lines = [`### ${id}: ${describe.label}`, `${describe.description} ${traits}`.trim(), `Output: ${describe.output.description}`]
     if (describe.output.schema) lines.push(`Structured output, which bindings and if conditions can read: ${JSON.stringify(describe.output.schema)}`)
     const own = describe.fields.filter((field) => fieldHome(id, field.id) === 'step')

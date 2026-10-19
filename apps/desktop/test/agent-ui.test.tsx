@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, expect, test, vi } from 'vitest'
+import type { AgentEvent, AgentEventRecord } from '@gouda/plugin-agents/contract/events.ts'
 import type { AgentsApi } from '@gouda/plugin-agents/client/api.ts'
 import { AgentView } from '@gouda/plugin-agents/client/AgentView.tsx'
 import { Composer } from '@gouda/plugin-agents/client/Composer.tsx'
@@ -286,6 +287,36 @@ test('a prompt sent while Claude is working is posted, shows as queued, and can 
   emit('agents:queue', { sessionId: 's1', queue: [] })
   await waitFor(() => expect(screen.queryByText('then the tests')).toBeNull())
   expect(onError).not.toHaveBeenCalled()
+})
+
+test('an event redraws only what it changed, keeping earlier turns, unchanged tool rows and an opened tool’s output', async () => {
+  const { api, emit } = fakeApi()
+  const record = (seq: number, event: AgentEvent): AgentEventRecord => ({ sessionId: 's1', seq, at: seq * 1000, event })
+  api.get.mockResolvedValueOnce([
+    record(1, { type: 'user_message', text: 'first ask' }),
+    record(2, { type: 'assistant_message', text: 'Earlier answer.' }),
+    record(3, { type: 'turn_completed', stopReason: 'end_turn' }),
+    record(4, { type: 'user_message', text: 'second ask' }),
+    record(5, { type: 'tool', tool: { id: 't1', title: 'Read a', kind: 'read', status: 'completed', output: 'contents of a' } }),
+    record(6, { type: 'tool', tool: { id: 't2', title: 'Read b', kind: 'read', status: 'running' } }),
+  ])
+  const transcripts = createTranscripts(api)
+  render(() => (
+    <Transcript api={api} session={session('s1', 'running')} root="/w" records={transcripts.records('s1')} onAnswer={() => {}} onPeek={() => {}} onOpenUrl={() => {}} />
+  ))
+  const earlier = await screen.findByText('Earlier answer.')
+  const first = screen.getByTitle('Read a')
+  fireEvent.click(first)
+  expect(screen.getByText('contents of a')).toBeTruthy()
+
+  emit('agents:event', record(6, { type: 'tool', tool: { id: 't2', title: 'Read b', kind: 'read', status: 'completed' } }))
+  emit('agents:event', record(7, { type: 'assistant_message', text: 'Both read.' }))
+  await screen.findByText('Both read.')
+
+  expect(screen.getByTitle('Read b').dataset.status).toBe('completed')
+  expect(screen.getByText('Earlier answer.')).toBe(earlier)
+  expect(screen.getByTitle('Read a')).toBe(first)
+  expect(screen.getByText('contents of a')).toBeTruthy()
 })
 
 const MODELS = [
