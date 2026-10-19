@@ -33,6 +33,7 @@ type PullNode = {
   mergeStateStatus: string | null
   reviewRequests: { nodes: Array<{ requestedReviewer: { login?: string; slug?: string } | null } | null> }
   commits: { nodes: Array<{ commit: { statusCheckRollup: { state: string } | null } } | null> }
+  labels?: { nodes: Array<{ name: string } | null> } | null
 }
 type Connection = { pageInfo: { endCursor: string | null; hasNextPage: boolean }; nodes: Array<PullNode | null> }
 
@@ -41,6 +42,7 @@ const PULL_FIELDS = `fragment Listed on PullRequest {
   headRepository { nameWithOwner } baseRepository { nameWithOwner } reviewDecision mergeStateStatus
   reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } ... on Team { slug } } } }
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+  labels(first: 20) { nodes { name } }
 }`
 const LIST_QUERY = `query PullList($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) {
   open: pullRequests(states: OPEN, first: ${OPEN_LIMIT}, orderBy: { field: UPDATED_AT, direction: DESC }) { pageInfo { endCursor hasNextPage } nodes { ...Listed } }
@@ -75,6 +77,7 @@ const repoPull = (node: PullNode): RepoPull => ({
   headSha: node.headRefOid,
   author: node.author?.login ?? null,
   requested: node.reviewRequests.nodes.flatMap((r) => (r?.requestedReviewer?.login ? [r.requestedReviewer.login] : [])),
+  labels: (node.labels?.nodes ?? []).flatMap((label) => (label ? [label.name] : [])),
 })
 
 const listed = (repo: string, node: PullNode): MirroredPull => {

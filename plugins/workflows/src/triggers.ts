@@ -11,6 +11,11 @@ export const TRIGGER_LABEL: Record<WorkflowTriggerOn, string> = {
 
 export const TRIGGER_EVENTS = Object.keys(TRIGGER_LABEL) as WorkflowTriggerOn[]
 
+/** The events about a pull request, whose triggers may filter by its author, whether it's a draft, and its labels. */
+export const PULL_TRIGGER_EVENTS: ReadonlySet<WorkflowTriggerOn> = new Set(['pr-opened', 'checks-failed'])
+
+export const PULL_FILTER_KEYS = ['authors', 'draft', 'labels'] as const
+
 const PR_FIELDS = [
   { pointer: '/pr/number', label: 'The pull request’s number' },
   { pointer: '/pr/title', label: 'Its title' },
@@ -18,6 +23,9 @@ const PR_FIELDS = [
   { pointer: '/pr/base', label: 'The branch it merges into' },
   { pointer: '/pr/head', label: 'Its branch' },
   { pointer: '/pr/headSha', label: 'Its head commit' },
+  { pointer: '/pr/author', label: 'Its author’s login' },
+  { pointer: '/pr/draft', label: 'Whether it’s a draft' },
+  { pointer: '/pr/labels', label: 'Its labels’ names' },
 ]
 
 /** What each trigger's event holds that a trigger's inputs may read, by JSON pointer, in the words the editor shows. */

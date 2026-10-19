@@ -52,7 +52,7 @@ test('nothing is polled until a worktree is watched, and settled checks are anno
   await waitFor(async () => t.settled().length > 0)
   expect(t.settled()).toEqual([{
     worktreeId: t.worktree.id,
-    pr: { number: 7, title: 'Add widgets', url: 'https://github.com/acme/widgets/pull/7', base: 'main', head: 'main', headSha: 'abc123' },
+    pr: { number: 7, title: 'Add widgets', url: 'https://github.com/acme/widgets/pull/7', base: 'main', head: 'main', headSha: 'abc123', author: 'octocat', draft: false, labels: [] },
     headSha: 'abc123',
     state: 'red',
     failing: [{ name: 'test', status: 'FAILURE', url: 'https://ci/test' }],

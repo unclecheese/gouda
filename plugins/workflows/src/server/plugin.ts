@@ -24,6 +24,7 @@ import { triggerRoutes } from './triggers/routes.ts'
 import { Scheduler } from './triggers/scheduler.ts'
 import { TriggerService } from './triggers/service.ts'
 import { TriggerStore } from './triggers/store.ts'
+import { notifyStep } from './steps/notify.ts'
 
 export type WorkflowsPluginOptions = {
   /** The folder whose `.gouda/workflows` holds personal workflows. Defaults to the home folder. */
@@ -78,6 +79,7 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
     ...(options.agents ? { agent: agentStep(options.agents), decide: decideStep(options.agents) } : {}),
     ...(options.github && options.agents ? { 'ci-loop': ciLoopStep(options.github, options.agents, { pollMs: options.checksPollMs, graceMs: options.checksGraceMs }) } : {}),
   })
+  registerStepKind(kinds, 'gouda:notify', notifyStep(() => events))
   return {
     id: 'workflows',
     register: (id, contribution) => registerStepKind(kinds, id, contribution),

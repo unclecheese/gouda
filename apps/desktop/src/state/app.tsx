@@ -127,7 +127,8 @@ function createApp(api: ApiClient) {
     api.on('dev-server:configured', (next: DevServerConfigured) => setDevServerProjects(next)),
     api.on('workflows:run-changed', (payload: WorkflowRunChanged) => noteWorkflowRun(payload.worktreeId)),
     api.on('workflows:notice', (notice: WorkflowNotice) => {
-      notify(notice.kind === 'run-failed' || notice.kind === 'trigger-skipped' ? 'error' : 'info', notice.message)
+      const message = notice.kind === 'notify' ? [notice.title, notice.message].filter(Boolean).join(': ') : notice.message
+      notify(notice.kind === 'run-failed' || notice.kind === 'trigger-skipped' ? 'error' : 'info', message)
       if (notice.kind === 'gate' && settings()?.needsInputSound !== false) playNeedsInputChime()
     }),
     api.on('agents:sessions-changed', () => void loadSessions().catch(fail)),

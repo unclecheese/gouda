@@ -4,6 +4,7 @@ import type { Project, Session, Settings, Worktree } from '@gouda/protocol/domai
 import { StaticServiceProvider } from '../src/api/service.tsx'
 import { AppProvider, useApp, type App } from '../src/state/app.tsx'
 import { createNotifier, noticeKind, type Notice } from '../src/state/notifications.ts'
+import type { WorkflowNotifyNotice } from '@gouda/plugin-workflows/contract.ts'
 import { fakeApi } from './fake-api.ts'
 
 beforeEach(() => globalThis.localStorage?.clear?.())
@@ -136,6 +137,33 @@ test('clicking a banner takes you to its session', async () => {
   expect(app.ui).toMatchObject({ tool: 'agent', section: null, projectId: 'p1' })
   activate('gone')
   expect(app.session()?.id).toBe('s2')
+})
+
+const notice = (worktreeId: string, title: string, message = ''): WorkflowNotifyNotice => ({ worktreeId, runId: 'r1', stepId: 'tell', kind: 'notify', title, message })
+
+test('a workflow’s Notify step raises a banner only while Gouda isn’t focused, saying where when it has no body', async () => {
+  const { fake, shown, app, blur } = await mount({ sessions: [] })
+  fake.emit('workflows:notice', notice('w2', 'Review ready', 'All checks passed'))
+  await waitFor(() => expect(app.toasts().map((toast) => toast.message)).toContain('Review ready: All checks passed'))
+  expect(shown).toEqual([])
+
+  blur()
+  fake.emit('workflows:notice', notice('w2', 'Review ready', 'All checks passed'))
+  fake.emit('workflows:notice', notice('w1', 'Deployed'))
+  fake.emit('workflows:notice', { worktreeId: 'w1', runId: 'r1', kind: 'run-done', message: 'Ping finished' })
+  expect(shown).toEqual([
+    { title: 'Review ready', body: 'All checks passed', tag: 'worktree:w2' },
+    { title: 'Deployed', body: 'alpha / header', tag: 'worktree:w1' },
+  ])
+})
+
+test('clicking a Notify banner takes you to its worktree', async () => {
+  const { app, activate } = await mount({ sessions: [] })
+  app.setUi({ tool: 'changes', section: 'archive' })
+  app.setUi('worktreeByProject', 'p1', 'w1')
+  activate('worktree:w2')
+  expect(app.worktree()?.id).toBe('w2')
+  expect(app.ui).toMatchObject({ tool: 'changes', section: null, projectId: 'p1' })
 })
 
 test('the Dock badge counts the worktrees waiting on you, as the setting allows, and clears when it stops', async () => {

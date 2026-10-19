@@ -143,7 +143,18 @@ export type PullsChanged = { repo: string }
 export type PrSynced = { repo: string; number: number; headSha: string | null }
 
 /** A pull request as a trigger reads it: where it goes from and to, and the commit it is at. */
-export type PullRequestRef = { number: number; title: string; url: string; base: string | null; head: string | null; headSha: string | null }
+/** A pull request as a trigger reads it. `author` is null for a deleted account, and `labels` holds the labels' names. */
+export type PullRequestRef = {
+  number: number
+  title: string
+  url: string
+  base: string | null
+  head: string | null
+  headSha: string | null
+  author: string | null
+  draft: boolean
+  labels: string[]
+}
 /**
  * How a worktree came to have its pull request: `opened` from Gouda, `found` open on the worktree's branch,
  * `follow` already open on a branch the worktree switched to, or `checkout` of the pull request into a worktree.

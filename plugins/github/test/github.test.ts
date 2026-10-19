@@ -166,7 +166,7 @@ test('a worktree that had no pull request and gets an open one is announced once
   const linked = await events.next((m) => m.channel === 'github:pr-linked')
   expect(linked.payload).toEqual({
     worktreeId: feature.id,
-    pr: { number: 11, title: 'Now', url: 'https://github.com/acme/widgets/pull/11', base: 'develop', head: feature.branch, headSha: 'f00d' },
+    pr: { number: 11, title: 'Now', url: 'https://github.com/acme/widgets/pull/11', base: 'develop', head: feature.branch, headSha: 'f00d', author: 'octocat', draft: false, labels: [] },
     via: 'found',
   })
 

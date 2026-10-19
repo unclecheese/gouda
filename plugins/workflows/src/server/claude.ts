@@ -7,7 +7,7 @@ import { MAX_CLAUDE_INSTRUCTION, type LoadedWorkflow, type StepField, type StepK
 import { CADENCE_FORMS, CADENCE_KEYS } from '../cadence.ts'
 import { CONDITION_OPERATORS, PRESENCE_OPERATORS } from '../condition-operators.ts'
 import { fieldHome, POLICY_OPTIONS } from '../step-fields.ts'
-import { TRIGGER_EVENT_FIELDS, TRIGGER_EVENTS } from '../triggers.ts'
+import { PULL_TRIGGER_EVENTS, TRIGGER_EVENT_FIELDS, TRIGGER_EVENTS } from '../triggers.ts'
 
 /** How many times Claude is asked to fix what's wrong with its answer before it's handed back as it is. */
 export const MAX_REPAIRS = 3
@@ -88,7 +88,7 @@ Top level:
 
 [[outputs]]: values the run promises when it ends. name, schema_json, from (a binding), and required = false when it may be missing.
 
-[[triggers]]: starts the workflow on its own once it's switched on for the project. on is one of ${TRIGGER_EVENTS.map((event) => `"${event}"`).join(', ')}. branches is an optional list of branch patterns. [triggers.with] fills inputs with bindings that may read the event, such as { event = "/pr/number" }. on = "schedule" runs it at a time instead, in a new worktree off the project's default branch. A schedule has no branches and exactly one of ${CADENCE_KEYS.map((key) => `${key} (${CADENCE_FORMS[key]})`).join(', ')}, and optionally timezone, an IANA name such as "Europe/London", which is the system's when absent. Cron syntax isn't supported. What each event holds:
+[[triggers]]: starts the workflow on its own once it's switched on for the project. on is one of ${TRIGGER_EVENTS.map((event) => `"${event}"`).join(', ')}. branches is an optional list of branch patterns. A pull request's triggers (${[...PULL_TRIGGER_EVENTS].map((event) => `"${event}"`).join(', ')}) may also narrow it to some pull requests: authors, a list of GitHub logins; draft = true for drafts alone or false for ready ones alone; labels, a list of label names, any of which will do. [triggers.with] fills inputs with bindings that may read the event, such as { event = "/pr/number" }. on = "schedule" runs it at a time instead, in a new worktree off the project's default branch. A schedule has no branches and exactly one of ${CADENCE_KEYS.map((key) => `${key} (${CADENCE_FORMS[key]})`).join(', ')}, and optionally timezone, an IANA name such as "Europe/London", which is the system's when absent. Cron syntax isn't supported. What each event holds:
 ${TRIGGER_EVENTS.map((event) => `- ${event}: ${TRIGGER_EVENT_FIELDS[event].map((field) => field.pointer).join(', ')}`).join('\n')}
 
 [[steps]]: the steps, in order. Every step has:

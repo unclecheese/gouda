@@ -7,7 +7,7 @@ import { resolveWorkflowInputs } from '../definition.ts'
 import type { WorkflowRunner } from '../runs/runner.ts'
 import type { WorkflowGraph } from '../store.ts'
 import { workflowTree } from '../tree.ts'
-import { branchMatches, triggerId, triggerInputs } from './definition.ts'
+import { branchMatches, pullMatches, triggerId, triggerInputs } from './definition.ts'
 import { triggerKey, type ScheduleKey, type TriggerStore } from './store.ts'
 
 /** Something that happened in a worktree that a trigger may start a run for. `subject` is what it fires for at most once. */
@@ -152,7 +152,7 @@ export class TriggerService {
       const { graph } = workflowTree(workflow, loaded)
       for (const trigger of workflow.triggers ?? []) {
         const id = triggerId(trigger)
-        if (trigger.on !== event.on || !enabled.has(triggerKey(workflow.id, id)) || !branchMatches(trigger, worktree.branch)) continue
+        if (trigger.on !== event.on || !enabled.has(triggerKey(workflow.id, id)) || !branchMatches(trigger, worktree.branch) || !pullMatches(trigger, event.event)) continue
         const live = runner.state.liveRuns().some((run) => run.worktreeId === worktree.id && run.workflowId === workflow.id)
         const fire = { workflowId: workflow.id, worktreeId: worktree.id, triggerId: id, subject: event.subject }
         if (live || store.hasFired(fire)) continue
