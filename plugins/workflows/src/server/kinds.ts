@@ -45,8 +45,11 @@ export const BUILTIN_STEP_VALIDATORS: Partial<Record<BuiltinStepKind, StepValida
   },
   // Which workflow, and whether it takes these inputs, is the tree's to check: it needs the catalogue.
   workflow: (step, { label, bindingProblems }) => {
-    if (step.with == null) return []
-    return Object.entries(step.with).flatMap(([name, binding]) => bindingProblems(`${label} input '${name}'`, binding))
+    const errors = Object.entries(step.with ?? {}).flatMap(([name, binding]) => bindingProblems(`${label} input '${name}'`, binding))
+    if (step.worktree === undefined) return errors
+    errors.push(...bindingProblems(`${label} worktree`, step.worktree, BINDING_PLACES.worktree))
+    if (step.isolation === 'worktree') errors.push(`${label} can't run its child both in a new worktree and in the one it names`)
+    return errors
   },
   'for-each': (step, { label, bindingProblems }) => {
     const errors = step.items === undefined

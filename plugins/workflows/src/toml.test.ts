@@ -476,7 +476,7 @@ condition = "yes"
     expect(written).toContain('condition = "yes"')
   })
 
-  it('round trips workflow and for-each steps: the child, items, item key, title and title bindings', () => {
+  it('round trips workflow and for-each steps: the child, the worktree it runs in, items, item key, title and title bindings', () => {
     const { parsed } = roundTrip(`
 format_version = 1
 [[steps]]
@@ -484,6 +484,7 @@ id = "child"
 kind = "workflow"
 workflow = "check"
 isolation = "shared"
+worktree = { step = "checkout", pointer = "/worktreeId" }
 [steps.with]
 target = { input = "target" }
 [[steps]]
@@ -502,6 +503,7 @@ kind = "for-each"
 item_key = 7
 title_with = "nope"
 `)
+    expect(parsed.steps[0]!.worktree).toEqual({ step: 'checkout', pointer: '/worktreeId' })
     expect(parsed.steps[1]!.itemKey).toBe('')
   })
 

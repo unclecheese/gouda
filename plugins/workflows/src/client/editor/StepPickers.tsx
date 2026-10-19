@@ -161,6 +161,9 @@ export function ChildFields(props: StepProps & { workflows: readonly LoadedWorkf
           onChange={(next, each) => props.update({ with: next }, each)}
         />
       </Show>
+      <Show when={!forEach()}>
+        <NamedWorktree {...props} />
+      </Show>
       <Show when={forEach()}>
         <NamedBindings
           label="Title names"
@@ -174,6 +177,36 @@ export function ChildFields(props: StepProps & { workflows: readonly LoadedWorkf
         />
       </Show>
     </>
+  )
+}
+
+/** The worktree a Run a workflow step's child runs in when an earlier step names one, such as a pull request's checkout. */
+function NamedWorktree(props: StepProps) {
+  const options = () => bindingOptions(props.def, props.describe, 'worktree', props.step.id)
+  const checkout = () => options().steps.find((step) => props.def.steps.find((each) => each.id === step.id)?.kind === 'gouda:checkout-pr')
+  return (
+    <div class="g-field">
+      <Label>Runs in</Label>
+      <Show
+        when={props.step.worktree}
+        fallback={
+          <>
+            <span class="g-field-hint">The Worktree above, unless an earlier step names one, such as a Check out pull request step.</span>
+            <Button variant="quiet" icon="plus" disabled={!options().steps.length} onClick={() => props.update({ worktree: { step: checkout()?.id ?? '', pointer: '/worktreeId' }, isolation: undefined })}>
+              Run it in a worktree a step names
+            </Button>
+          </>
+        }
+      >
+        {(worktree) => (
+          <>
+            <span class="g-field-hint">The id of the worktree to run it in, from an earlier step’s result.</span>
+            <BindingEditor label="Runs in" binding={worktree()} options={options()} fold="worktree" onChange={(next, each) => props.update({ worktree: next }, each)} />
+            <Button variant="quiet" icon="x" onClick={() => props.update({ worktree: undefined })}>Use the Worktree above</Button>
+          </>
+        )}
+      </Show>
+    </div>
   )
 }
 

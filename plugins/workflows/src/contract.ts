@@ -72,7 +72,7 @@ export type WorkflowBudget = {
 }
 
 /** What starts a workflow on its own, as a `[[triggers]]` table names it. */
-export type WorkflowTriggerOn = 'checks-failed' | 'pr-opened' | 'pr-merged' | 'pr-closed' | 'worktree-created' | 'schedule'
+export type WorkflowTriggerOn = 'checks-failed' | 'pr-opened' | 'pr-merged' | 'pr-closed' | 'review-requested' | 'worktree-created' | 'schedule'
 
 /**
  * `[[triggers]]`: starts the workflow when `on` happens in a worktree whose branch matches one of
@@ -82,6 +82,10 @@ export type WorkflowTriggerOn = 'checks-failed' | 'pr-opened' | 'pr-merged' | 'p
  *
  * A pull request's triggers can narrow which pull requests they fire for: `authors` by login, `draft`
  * true for drafts alone or false for ready ones alone, and `labels` for one that has any of them.
+ *
+ * `review-requested` fires when a pull request newly asks your review, in the worktree that has it, checked
+ * out first when none does, its `branches` matching the pull request's. Like a schedule, it runs the workflow
+ * as the default branch has it, never as the pull request does. One from a fork never fires.
  *
  * A `schedule` names no branches and exactly one cadence: `every` a duration such as `"30m"`, `daily`
  * a time such as `"09:00"`, or `weekly` a day and time such as `"mon 09:00"`, in `timezone`, an IANA
@@ -146,6 +150,8 @@ export type WorkflowStepDef = {
    * Defaults to shared, except on a `for-each` step, whose children each default to a worktree of their own.
    */
   isolation?: 'shared' | 'worktree'
+  /** `workflow` steps: the worktree the child runs in, by id, read from an earlier step's output. Absent means the run's. */
+  worktree?: WorkflowBinding
   // Kinds that run an agent only.
   budget?: WorkflowBudget
   /** `if` steps: what picks the branch. */
@@ -451,6 +457,8 @@ export type WorkflowTriggerState = {
   problem: string | null
   /** Where a schedule stands. Only a schedule has it. */
   schedule?: WorkflowScheduleState
+  /** The default branch a review request's trigger runs the workflow from, and whether that branch has the trigger. Only a review request's has it. */
+  runsFrom?: { branch: string; there: boolean }
 }
 /**
  * What a schedule's slot came to: claimed while its worktree is made, then started, skipped while the

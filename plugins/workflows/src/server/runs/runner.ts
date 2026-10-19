@@ -75,6 +75,9 @@ export class WorkflowRunner {
       persist: (run, step, def, outcome) => this.#execution.persist(run, step, def, outcome),
       tick: (runId) => this.#settle(this.tick(runId)),
       isolate: (worktreeId, owner, signal) => this.#isolate(worktreeId, owner, signal),
+      named: (worktreeId, target, signal) => this.#isolation
+        ? this.#isolation.named(worktreeId, target, signal)
+        : Promise.reject(new Error('Child runs can’t run in another worktree here.')),
     })
     this.#termination = new RunTermination({
       state: this.state,

@@ -1,4 +1,6 @@
 import { expect, test } from 'vitest'
+import type { Project } from '@gouda/protocol/domain.ts'
+import { createWorktree } from '@gouda/server/test/helpers.ts'
 import type { StepKindContribution, WorkflowListing, WorkflowRun, WorkflowRunDetail } from '../src/contract.ts'
 import { boot as bootService, flow, runIs, scripted, stepIs, tempFolder, type BootOptions } from './support.ts'
 
@@ -83,6 +85,27 @@ test('a workflow step runs its child in the same worktree with bound inputs, and
     stepId: 'lint', key: null, runId: lint.id, worktreeId: worktree.id, name: 'Lint', status: 'done', error: null,
     result: '{"target":"src","mode":"quick","verdict":"clean"}', outputs: { verdict: 'clean' }, usage,
   }])
+})
+
+test('a workflow step runs its child in the worktree an earlier step names, and fails when that isn’t one of the project’s', async () => {
+  const { svc, worktree, write, start, settled, read } = await boot()
+  const project = ((await svc.get('/v1/projects')).body as Project[]).find((candidate) => candidate.id === worktree.projectId)!
+  const feature = await createWorktree(svc, project, { name: 'feature' })
+  write('lint', LINT)
+  const ship = (id: string) => [
+    'format_version = 1\nname = "Ship"\n',
+    value('where', `{ worktreeId = "${id}" }`),
+    child('lint', 'Lint it', 'lint', 'worktree = { step = "where", pointer = "/worktreeId" }\nwith = { target = { literal = "src" } }'),
+  ].join('')
+  write('ship', ship(feature.id))
+
+  const parent = await settled(await start('repo:ship'))
+
+  expect(parent.status).toBe('done')
+  expect(await childOf(read, parent)).toMatchObject({ worktreeId: feature.id, status: 'done', parent: { worktreeId: worktree.id } })
+
+  write('ship', ship('nope'))
+  expect(await settled(await start('repo:ship'))).toMatchObject({ status: 'failed', error: "Step 'Lint it': 'nope' isn't a worktree in this project." })
 })
 
 test('a failed child fails the step and the run that started it, and nothing after it starts', async () => {
@@ -204,6 +227,10 @@ test('child workflows that are unknown, unreadable, in a cycle, too deep or give
   write('d0', flow('D0', child('run', 'Run', 'd1')))
   write('inputs', flow('Inputs', child('run', 'Lint it', 'lint', 'with = { colour = { literal = "red" } }')))
   write('binding', flow('Binding', child('run', 'Lint it', 'lint', 'with = { target = { step = "nowhere" } }')))
+  const lintIt = 'with = { target = { literal = "src" } }'
+  write('both', flow('Both', child('run', 'Lint it', 'lint', `isolation = "worktree"\nworktree = { step = "nowhere" }\n${lintIt}`)))
+  write('where', flow('Where', child('run', 'Lint it', 'lint', `worktree = { literal = "abc" }\n${lintIt}`)))
+  write('scripted', flow('Scripted', scripted('x', 'say = "hi"').replace('[steps.with]', 'worktree = { literal = "abc" }\n[steps.with]')))
 
   const { workflows, errors } = (await svc.get(`/v1/worktrees/${worktree.id}/workflows`)).body as WorkflowListing
 
@@ -211,6 +238,12 @@ test('child workflows that are unknown, unreadable, in a cycle, too deep or give
   expect(Object.fromEntries(errors.map((e) => [e.id, e.message.split('\n')]))).toEqual({
     'repo:broken': ['no [[steps]] declared'],
     'repo:binding': ["step 'Lint it' input 'target' references unknown step 'nowhere'"],
+    'repo:both': [
+      "step 'Lint it' worktree references unknown step 'nowhere'",
+      "step 'Lint it' can't run its child both in a new worktree and in the one it names",
+    ],
+    'repo:where': ["step 'Lint it' worktree can't read a literal here"],
+    'repo:scripted': ["step 'Step x' is a 'test:scripted' step, which can't run in a worktree it names"],
     'repo:ghost': ["step 'Run' runs unknown workflow 'nowhere'"],
     'repo:bad': ["step 'Run' runs workflow 'broken', which can't be read"],
     'repo:loop-a': ["workflows can't run each other in a cycle: Loop A → Loop B → Loop A"],

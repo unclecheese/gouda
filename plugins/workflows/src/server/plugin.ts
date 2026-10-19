@@ -1,6 +1,6 @@
 import { homedir } from 'node:os'
 import type { AgentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
-import type { ChecksSettled, ChecksWatch } from '@gouda/plugin-github/contract.ts'
+import type { ChecksSettled, ChecksWatch, PullWorktrees } from '@gouda/plugin-github/contract.ts'
 import { claudeGenerator, type ClaudeGenerator } from '@gouda/server/claude.ts'
 import type { ServerPlugin, ServiceContext } from '@gouda/server/service.ts'
 import type { LoadedWorkflow, StepKindContribution, WorkflowRunChanged, WorkflowRunNotice } from '../contract.ts'
@@ -26,6 +26,7 @@ import { TriggerService } from './triggers/service.ts'
 import { TriggerStore } from './triggers/store.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
 import { ARCHIVE_KIND, archiveStep, deferredArchives, type ArchiveServices } from './steps/archive.ts'
+import { CHECKOUT_KIND, checkoutStep, type CheckoutServices } from './steps/checkout.ts'
 import { notifyStep } from './steps/notify.ts'
 
 export type WorkflowsPluginOptions = {
@@ -33,9 +34,10 @@ export type WorkflowsPluginOptions = {
   home?: string
   /**
    * The github plugin's checks, which `gate-policy` and `ci-loop` read and `checks-failed` triggers
-   * watch. Without it, those kinds can't run and those triggers never fire.
+   * watch, and its pull requests' worktrees, which `gouda:checkout-pr` and `review-requested` triggers
+   * check out. Without it, those kinds can't run and those triggers never fire.
    */
-  github?: ChecksSource & ChecksWatch
+  github?: ChecksSource & ChecksWatch & Partial<PullWorktrees>
   /** How long `ci-loop` waits between reads of checks that are still running. */
   checksPollMs?: number
   /**
@@ -82,8 +84,10 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
     ...(options.github && options.agents ? { 'ci-loop': ciLoopStep(options.github, options.agents, { pollMs: options.checksPollMs, graceMs: options.checksGraceMs }) } : {}),
   })
   let archiving: ArchiveServices | null = null
+  let checkingOut: CheckoutServices | null = null
   registerStepKind(kinds, 'gouda:notify', notifyStep(() => events))
   registerStepKind(kinds, ARCHIVE_KIND, archiveStep(() => archiving))
+  registerStepKind(kinds, CHECKOUT_KIND, checkoutStep(() => checkingOut))
   return {
     id: 'workflows',
     register: (id, contribution) => registerStepKind(kinds, id, contribution),
@@ -114,6 +118,14 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
         now: options.now,
         tickMs: options.scheduleTickMs,
       })
+      const github = options.github
+      const pullWorktree = github?.pullWorktree && (async (projectId: string, number: number) => {
+        const found = await github.pullWorktree!(projectId, number)
+        const provisioned = await ctx.worktreeOps.provisioned(found.worktree.id)
+        if (provisioned.status === 'failed') throw new Error(`${found.worktree.name} couldn’t be set up: ${provisioned.error}`)
+        return { ...found, worktree: provisioned.worktree }
+      })
+      checkingOut = pullWorktree ? { worktrees: ctx.worktrees, pullWorktree } : null
       const triggers = new TriggerService({
         ctx,
         store: triggerStore,
@@ -123,6 +135,7 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
         unavailable,
         scheduled: (project) => scheduler.listing(project),
         schedule: (key, trigger, on, onDefaultBranch) => scheduler.standing(key, trigger, on, onDefaultBranch),
+        ...(pullWorktree ? { pullWorktree: async (projectId: string, number: number) => (await pullWorktree(projectId, number)).worktree } : {}),
       })
       const stopTriggers = triggers.listen()
       let stopScheduler = () => {}

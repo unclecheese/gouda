@@ -134,10 +134,11 @@ export class TriggerStore {
     ) !== undefined
   }
 
-  /** Records the run the trigger started, or null when it was skipped. */
+  /** Records the run the trigger started, or null when it was skipped or is yet to start one. */
   recordFire(fire: TriggerFire, runId: string | null): void {
     this.#db.run(
-      'INSERT OR IGNORE INTO workflow_trigger_fires (workflow_id, worktree_id, trigger_id, subject, run_id, fired_at) VALUES (?, ?, ?, ?, ?, ?)',
+      `INSERT INTO workflow_trigger_fires (workflow_id, worktree_id, trigger_id, subject, run_id, fired_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (workflow_id, worktree_id, trigger_id, subject) DO UPDATE SET run_id = coalesce(excluded.run_id, run_id)`,
       fire.workflowId, fire.worktreeId, fire.triggerId, fire.subject, runId, Date.now(),
     )
   }

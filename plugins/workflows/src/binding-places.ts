@@ -14,6 +14,8 @@ export const BINDING_PLACES = {
   forEach: ['literal', 'input', 'step', 'item'],
   /** A For each's list: an earlier step's result. */
   items: ['step'],
+  /** The worktree a Run a workflow step's child runs in: an earlier step's result. */
+  worktree: ['step'],
   /** A workflow's named outputs: any step's result. */
   output: ['step'],
   /** The inputs a trigger fills: a literal or the event. */

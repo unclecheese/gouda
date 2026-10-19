@@ -318,6 +318,21 @@ test('a step that runs another workflow picks it from the worktree’s others an
   })
 })
 
+test('a step that runs another workflow can run it in a worktree an earlier step names, or go back to its own', async () => {
+  await openTriage()
+  pick('Plan')
+  await addStep('Run a workflow')
+  choose('Workflow', 'fix')
+  fireEvent.click(button('Run it in a worktree a step names'))
+  expect(stepOf(written(), 'workflow').worktree).toEqual({ step: '', pointer: '/worktreeId' })
+  choose('Runs in step', 'plan')
+  expect(stepOf(written(), 'workflow').worktree).toEqual({ step: 'plan', pointer: '/worktreeId' })
+
+  fireEvent.click(button('Use the Worktree above'))
+  expect(stepOf(written(), 'workflow').worktree).toBeUndefined()
+  expect(button('Run it in a worktree a step names')).toBeTruthy()
+})
+
 test('outputs, triggers and budgets are edited in the Outline and saved to the file', async () => {
   const fake = await openTriage()
   fireEvent.input(inspector().getByRole('spinbutton', { name: 'Max cost (USD)' }), { target: { value: '1.5' } })

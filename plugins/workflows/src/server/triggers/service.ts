@@ -1,4 +1,4 @@
-import type { ChecksSettled, ChecksWatch, PrClosed, PrLinked } from '@gouda/plugin-github/contract.ts'
+import type { ChecksSettled, ChecksWatch, PrClosed, PrLinked, ReviewRequested } from '@gouda/plugin-github/contract.ts'
 import type { Project, Worktree, WorktreeCreated, WorktreeOrigin } from '@gouda/protocol/domain.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
@@ -8,7 +8,7 @@ import type { WorkflowRunner } from '../runs/runner.ts'
 import type { WorkflowGraph } from '../store.ts'
 import { workflowTree } from '../tree.ts'
 import { branchMatches, pullMatches, triggerId, triggerInputs } from './definition.ts'
-import { triggerKey, type ScheduleKey, type TriggerStore } from './store.ts'
+import { triggerKey, type ScheduleKey, type TriggerFire, type TriggerStore } from './store.ts'
 
 /** Something that happened in a worktree that a trigger may start a run for. `subject` is what it fires for at most once. */
 export type TriggerEvent = { on: WorkflowTriggerOn; worktreeId: string; subject: string; cause: string; event: JsonValue }
@@ -33,6 +33,9 @@ const SOURCES: Record<string, (payload: never, worktree: Worktree) => TriggerEve
       : null,
 }
 
+/** The triggers that run a workflow as the project's default branch has it, rather than as the worktree's branch does. */
+const FROM_DEFAULT_BRANCH: ReadonlySet<WorkflowTriggerOn> = new Set(['schedule', 'review-requested'])
+
 // After any of these, a different set of worktrees may have checks a trigger waits on.
 const REWATCH = new Set(['workflows:triggers-changed', 'projects:changed', 'worktrees:changed', 'github:prs', 'git:status'])
 
@@ -49,6 +52,8 @@ export type TriggerServiceOptions = {
   scheduled?(project: Project): Promise<WorkflowListing>
   /** Where a schedule trigger stands. `on` says whether it's switched on in a project that isn't paused, and `onDefaultBranch` whether the default branch has it. */
   schedule?(key: ScheduleKey, trigger: WorkflowTrigger, on: boolean, onDefaultBranch: boolean): WorkflowScheduleState | undefined
+  /** The ready worktree with a project's pull request, checked out first when none has it. Without it, review requests start nothing. */
+  pullWorktree?(projectId: string, number: number): Promise<Worktree>
 }
 
 /**
@@ -76,6 +81,7 @@ export class TriggerService {
       const source = SOURCES[channel]
       const event = source && this.#read(source, payload as { worktreeId: string })
       if (event) this.fire(event).catch((error: unknown) => console.error(error))
+      if (channel === 'github:review-requested') this.reviewRequested(payload as ReviewRequested).catch((error: unknown) => console.error(error))
       if (REWATCH.has(channel)) this.#scheduleWatch()
     })
     const offPoll = checks?.onChecksPoll(() => this.#refreshWatch(checks))
@@ -139,7 +145,7 @@ export class TriggerService {
   }
 
   async fire(event: TriggerEvent): Promise<void> {
-    const { ctx, store, runner, listing, unavailable } = this.#options
+    const { ctx, store, runner, listing } = this.#options
     await runner.reconciled
     let worktree: Worktree
     try {
@@ -158,27 +164,81 @@ export class TriggerService {
         const live = runner.state.liveRuns().some((run) => run.worktreeId === worktree.id && run.workflowId === workflow.id)
         const fire = { workflowId: workflow.id, worktreeId: worktree.id, triggerId: id, subject: event.subject }
         if (live || store.hasFired(fire)) continue
-        const skip = (reason: string) => {
-          store.recordFire(fire, null)
-          runner.state.notify({ worktreeId: worktree.id, workflowId: workflow.id, kind: 'trigger-skipped', message: `${workflow.name} wasn't started: ${reason}` })
-        }
-        const problems = unavailable(workflow, graph)
-        if (problems.length) {
-          skip(problems.join(' '))
-          continue
-        }
-        let inputs
-        try {
-          inputs = resolveWorkflowInputs(workflow, triggerInputs(trigger, event.event))
-        } catch (error) {
-          skip(messageOf(error, 'its inputs could not be filled.').split('\n').join('; '))
-          continue
-        }
-        const runId = runner.start(worktree.id, workflow, inputs, { graph, trigger: { triggerId: id, on: event.on, cause: event.cause, event: event.event } })
-        store.recordFire(fire, runId)
-        runner.state.notify({ worktreeId: worktree.id, runId, kind: 'triggered', message: `${workflow.name} started: ${event.cause}` })
+        this.#start(worktree.id, workflow, graph, trigger, fire, event)
       }
     }
+  }
+
+  /**
+   * Starts the runs a review request asks for, in each project of the pull request's repo that isn't paused: in the
+   * worktree with the pull request, checked out first when none has it. Workflows run as the default branch has them,
+   * with the personal ones, never as the pull request's branch does, since whoever opened it wrote that. A pull
+   * request from a fork starts nothing: checking it out runs the project's post-create command on a stranger's code.
+   * Each trigger fires once for each head commit it's asked on, kept against the project, as a schedule's slots are.
+   */
+  async reviewRequested({ repo, pr, fork }: ReviewRequested): Promise<void> {
+    const { ctx, store, runner, scheduled, pullWorktree } = this.#options
+    if (!scheduled || !pullWorktree) return
+    await runner.reconciled
+    const subject = `${pr.number}@${pr.headSha ?? ''}`
+    const event = { on: 'review-requested' as const, cause: `review requested on #${pr.number}`, event: { pr } }
+    for (const project of ctx.projects.list()) {
+      if (project.githubRepo?.toLowerCase() !== repo || store.paused(project.id)) continue
+      const enabled = store.enabled(project.id)
+      if (!enabled.size) continue
+      const loaded = await scheduled(project)
+      const due = loaded.workflows.flatMap((workflow) => (workflow.triggers ?? []).flatMap((trigger) => {
+        const id = triggerId(trigger)
+        const fire = { workflowId: workflow.id, worktreeId: project.id, triggerId: id, subject }
+        const wanted = trigger.on === 'review-requested' && enabled.has(triggerKey(workflow.id, id)) && branchMatches(trigger, pr.head ?? '')
+          && pullMatches(trigger, event.event) && !store.hasFired(fire)
+        return wanted ? [{ workflow, trigger, fire }] : []
+      }))
+      if (!due.length) continue
+      for (const { fire } of due) store.recordFire(fire, null)
+      const primary = ctx.worktrees.list(project.id).find((each) => each.isPrimary)
+      const skipAll = (reason: string) => {
+        for (const { workflow } of due) if (primary) runner.state.notify({ worktreeId: primary.id, workflowId: workflow.id, kind: 'trigger-skipped', message: `${workflow.name} wasn't started: ${reason}` })
+      }
+      if (fork) {
+        skipAll(`#${pr.number} comes from a fork, so it isn’t checked out on its own. Check it out to run it there.`)
+        continue
+      }
+      let worktree: Worktree
+      try {
+        worktree = await pullWorktree(project.id, pr.number)
+      } catch (error) {
+        skipAll(`#${pr.number} couldn’t be checked out: ${messageOf(error)}`)
+        continue
+      }
+      for (const { workflow, trigger, fire } of due) {
+        if (runner.state.liveRuns().some((run) => run.worktreeId === worktree.id && run.workflowId === workflow.id)) {
+          runner.state.notify({ worktreeId: worktree.id, workflowId: workflow.id, kind: 'trigger-skipped', message: `${workflow.name} wasn't started: it's already running in ${worktree.name}.` })
+          continue
+        }
+        this.#start(worktree.id, workflow, workflowTree(workflow, loaded).graph, trigger, fire, event)
+      }
+    }
+  }
+
+  /** Starts a trigger's run in the worktree, or says why it couldn't. Either way it has fired for its subject. */
+  #start(worktreeId: string, workflow: LoadedWorkflow, graph: WorkflowGraph, trigger: WorkflowTrigger, fire: TriggerFire, event: Pick<TriggerEvent, 'on' | 'cause' | 'event'>): void {
+    const { store, runner, unavailable } = this.#options
+    const skip = (reason: string) => {
+      store.recordFire(fire, null)
+      runner.state.notify({ worktreeId, workflowId: workflow.id, kind: 'trigger-skipped', message: `${workflow.name} wasn't started: ${reason}` })
+    }
+    const problems = unavailable(workflow, graph)
+    if (problems.length) return skip(problems.join(' '))
+    let inputs
+    try {
+      inputs = resolveWorkflowInputs(workflow, triggerInputs(trigger, event.event))
+    } catch (error) {
+      return skip(messageOf(error, 'its inputs could not be filled.').split('\n').join('; '))
+    }
+    const runId = runner.start(worktreeId, workflow, inputs, { graph, trigger: { triggerId: fire.triggerId, on: event.on, cause: event.cause, event: event.event } })
+    store.recordFire(fire, runId)
+    runner.state.notify({ worktreeId, runId, kind: 'triggered', message: `${workflow.name} started: ${event.cause}` })
   }
 
   /**
@@ -189,9 +249,9 @@ export class TriggerService {
     const { ctx, store, listing, unavailable, scheduled, schedule } = this.#options
     const project = ctx.projects.get(worktree.projectId)
     const loaded = listing(worktree.path)
-    const committed = loaded.workflows.some((workflow) => workflow.triggers?.some((trigger) => trigger.on === 'schedule')) ? await scheduled?.(project) : undefined
+    const committed = loaded.workflows.some((workflow) => workflow.triggers?.some((trigger) => FROM_DEFAULT_BRANCH.has(trigger.on))) ? await scheduled?.(project) : undefined
     const onDefaultBranch = (workflowId: string, id: string) => committed?.workflows.some((workflow) =>
-      workflow.id === workflowId && workflow.triggers?.some((trigger) => trigger.on === 'schedule' && triggerId(trigger) === id)) ?? false
+      workflow.id === workflowId && workflow.triggers?.some((trigger) => FROM_DEFAULT_BRANCH.has(trigger.on) && triggerId(trigger) === id)) ?? false
     const enabled = store.enabled(worktree.projectId)
     const paused = store.paused(worktree.projectId)
     return {
@@ -212,6 +272,7 @@ export class TriggerService {
             enabled: on,
             problem,
             ...(standing ? { schedule: standing } : {}),
+            ...(trigger.on === 'review-requested' ? { runsFrom: { branch: project.defaultBranch, there: onDefaultBranch(workflow.id, id) } } : {}),
           }
         })
       }),

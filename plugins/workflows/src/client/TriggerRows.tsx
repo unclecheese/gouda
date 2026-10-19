@@ -60,6 +60,9 @@ export function TriggerRows(props: { triggers: WorkflowTriggerState[]; disabled:
             <Show when={trigger.schedule && standing(trigger.schedule)}>
               {(words) => <span class="workflows-trigger-schedule">{words()}</span>}
             </Show>
+            <Show when={trigger.runsFrom && !trigger.runsFrom.there && trigger.runsFrom}>
+              {(from) => <span class="workflows-trigger-schedule">{` · Runs from ${from().branch}. Not there yet, so it won’t run`}</span>}
+            </Show>
             <Show when={trigger.branches.length}>
               <span class="workflows-trigger-branches">{`on ${trigger.branches.join(', ')}`}</span>
             </Show>

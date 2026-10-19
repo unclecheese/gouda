@@ -56,6 +56,8 @@ type ChildServices = {
   tick(runId: string): void
   /** The ready worktree an isolated child runs in, branched from `worktreeId`. Throws with the reason when it can't be made. */
   isolate(worktreeId: string, owner: IsolationOwner, signal: AbortSignal): Promise<IsolatedWorktree>
+  /** The ready worktree `target` a step names for its child, in `worktreeId`'s project. Throws with the reason when it isn't one. */
+  named(worktreeId: string, target: string, signal: AbortSignal): Promise<IsolatedWorktree>
 }
 
 const hash = (text: string): string => createHash('sha256').update(text).digest('hex')
@@ -91,7 +93,10 @@ export class ChildRuns {
     this.#services = services
   }
 
-  /** `workflow`: starts the step's child run, or finds the one it already started, and waits on it. */
+  /**
+   * `workflow`: starts the step's child run, or finds the one it already started, and waits on it. The child
+   * runs in the worktree the step's `worktree` reads, when it has one.
+   */
   async runSingle(ctx: StepHandlerContext): Promise<StepHandlerOutcome> {
     const tree = this.#tree(ctx)
     if ('status' in tree) return tree
@@ -101,7 +106,13 @@ export class ChildRuns {
     } catch (error) {
       return { status: 'failed', error: messageOf(error, 'The child’s inputs could not be read.') }
     }
-    return this.#dispatch(tree, ctx, [{ key: null, inputs }], ctx.def.isolation === 'worktree')
+    let target: string | undefined
+    if (ctx.def.worktree) {
+      const named = readBinding(ctx.def.worktree, { inputs: ctx.inputs, steps: ctx.values })
+      if (typeof named !== 'string' || !named) return { status: 'failed', error: 'The worktree to run the child in isn’t a worktree’s id.' }
+      target = named
+    }
+    return this.#dispatch(tree, ctx, [{ key: null, inputs }], ctx.def.isolation === 'worktree', target)
   }
 
   /**
@@ -154,7 +165,7 @@ export class ChildRuns {
    * A `workflow` step's child that can't start fails the step. A For-each item's leaves its dispatch
    * dead with the reason, for the step to count as a child that failed once the rest have finished.
    */
-  async #dispatch(tree: ChildTree, ctx: StepHandlerContext, items: readonly ChildItem[], isolated: boolean): Promise<StepHandlerOutcome> {
+  async #dispatch(tree: ChildTree, ctx: StepHandlerContext, items: readonly ChildItem[], isolated: boolean, target?: string): Promise<StepHandlerOutcome> {
     const { run, workflow, limit } = tree
     let dispatches
     try {
@@ -175,7 +186,7 @@ export class ChildRuns {
         : `Child run limit reached: ${items.length} child runs would take the tree past ${limit}.`
       return { status: 'safety-rail', error }
     }
-    const carried = await Promise.allSettled(dispatches.map((dispatch, index) => this.#startDispatch(run, ctx, dispatch, workflow, items[index]!, isolated)))
+    const carried = await Promise.allSettled(dispatches.map((dispatch, index) => this.#startDispatch(run, ctx, dispatch, workflow, items[index]!, isolated, target)))
     const failures = carried.flatMap((result, index) => (result.status === 'rejected' ? [{ dispatch: dispatches[index]!, reason: result.reason as unknown }] : []))
     if (!failures.length) return { status: 'waiting-children' }
     if (ctx.signal.aborted) return cancelledOutcome
@@ -186,13 +197,15 @@ export class ChildRuns {
 
   /**
    * Carries a reserved dispatch as far as a started run. An isolated child waits for its worktree first,
-   * the one made for this dispatch already if there is one.
+   * the one made for this dispatch already if there is one, and one the step names waits for that one.
    */
-  async #startDispatch(run: RunRecord, ctx: StepHandlerContext, dispatch: Dispatch, workflow: LoadedWorkflow, item: ChildItem, isolated: boolean): Promise<void> {
+  async #startDispatch(run: RunRecord, ctx: StepHandlerContext, dispatch: Dispatch, workflow: LoadedWorkflow, item: ChildItem, isolated: boolean, target?: string): Promise<void> {
     const { state } = this.#services
     const { callerKey } = dispatch
     if (dispatch.state === 'reserved') {
-      dispatch.worktreeId = isolated ? (await this.#services.isolate(run.worktreeId, ownerOf(run, ctx.def, item.key), ctx.signal)).worktreeId : run.worktreeId
+      dispatch.worktreeId = isolated
+        ? (await this.#services.isolate(run.worktreeId, ownerOf(run, ctx.def, item.key), ctx.signal)).worktreeId
+        : target ? (await this.#services.named(run.worktreeId, target, ctx.signal)).worktreeId : run.worktreeId
       dispatch.state = 'worktree-ready'
       state.dispatches.update(callerKey, { state: dispatch.state, worktreeId: dispatch.worktreeId })
     }

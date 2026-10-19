@@ -55,6 +55,20 @@ export class Isolation {
   }
 
   /**
+   * The worktree a step names for its child to run in, once it's ready: one of the parent's project's live
+   * worktrees. Throws with the reason when it isn't one, or with an AbortError when the signal stops the wait.
+   */
+  async named(parentWorktreeId: string, worktreeId: string, signal?: AbortSignal): Promise<IsolatedWorktree> {
+    const parent = this.#ctx.worktrees.get(parentWorktreeId)
+    const worktree = this.#ctx.worktrees.list(parent.projectId).find((each) => each.id === worktreeId)
+    if (!worktree) throw new Error(`'${worktreeId}' isn't a worktree in this project.`)
+    if (worktree.archivedAt != null) throw new Error(`${worktree.name} is archived.`)
+    const provisioned = await abortable(this.#ctx.worktreeOps.provisioned(worktree.id), signal)
+    if (provisioned.status === 'failed') throw new Error(`${worktree.name} couldn't be set up: ${provisioned.error}`)
+    return { worktreeId: worktree.id, branch: provisioned.worktree.branch }
+  }
+
+  /**
    * A new worktree on `<parent branch>-wf-<short run id>-<step id>[-<key>]`, cut from the parent's
    * current branch. A name a branch or another worktree already has takes the next free `-2`, `-3`.
    */

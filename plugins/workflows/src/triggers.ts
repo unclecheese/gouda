@@ -7,6 +7,7 @@ export const TRIGGER_LABEL: Record<WorkflowTriggerOn, string> = {
   'pr-opened': 'When a PR opens',
   'pr-merged': 'When a PR merges',
   'pr-closed': 'When a PR closes unmerged',
+  'review-requested': 'When my review is requested',
   'worktree-created': 'When a worktree is created',
   schedule: 'On a schedule',
 }
@@ -14,7 +15,7 @@ export const TRIGGER_LABEL: Record<WorkflowTriggerOn, string> = {
 export const TRIGGER_EVENTS = Object.keys(TRIGGER_LABEL) as WorkflowTriggerOn[]
 
 /** The events about a pull request, whose triggers may filter by its author, whether it's a draft, and its labels. */
-export const PULL_TRIGGER_EVENTS: ReadonlySet<WorkflowTriggerOn> = new Set(['pr-opened', 'pr-merged', 'pr-closed', 'checks-failed'])
+export const PULL_TRIGGER_EVENTS: ReadonlySet<WorkflowTriggerOn> = new Set(['pr-opened', 'pr-merged', 'pr-closed', 'review-requested', 'checks-failed'])
 
 export const PULL_FILTER_KEYS = ['authors', 'draft', 'labels'] as const
 
@@ -36,6 +37,7 @@ export const TRIGGER_EVENT_FIELDS: Record<WorkflowTriggerOn, { pointer: string; 
   'pr-opened': PR_FIELDS,
   'pr-merged': PR_FIELDS,
   'pr-closed': PR_FIELDS,
+  'review-requested': PR_FIELDS,
   'worktree-created': [
     { pointer: '/worktree/name', label: 'The worktree’s name' },
     { pointer: '/worktree/branch', label: 'Its branch' },

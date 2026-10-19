@@ -276,6 +276,7 @@ export function workflowProblems(def: WorkflowDef, catalog: WorkflowValidationCa
     }
     if (step.inputs != null && described && !described.runsAgent) add(at('inputs'), `${label} is a '${kind}' step, which cannot take inputs`)
     if (step.isolation != null && described && !described.isolates) add(at('isolation'), `${label} is a '${kind}' step, which can't run in a worktree of its own`)
+    if (step.worktree !== undefined && kind !== 'workflow') add(at('worktree'), `${label} is a '${kind}' step, which can't run in a worktree it names`)
     if (step.budget !== undefined) {
       if (described && !described.runsAgent) add(at('budget'), `${label} is a '${kind}' step, which cannot take a budget`)
       else add(at('budget'), ...budgetProblems(`${label} budget`, step.budget))
