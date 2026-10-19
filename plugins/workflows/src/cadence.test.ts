@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cadenceInWords, dueSlot, knownTimezone, nextOccurrence, nextOccurrences, occurrenceInWords, parseDaily, parseEvery, parseWeekly, stampInZone, triggerCadence } from './cadence.ts'
+import { cadenceInWords, dueSlot, durationInWords, knownTimezone, nextOccurrence, nextOccurrences, occurrenceInWords, parseDaily, parseEvery, parseWeekly, stampInZone, triggerCadence } from './cadence.ts'
 
 const at = (iso: string) => Date.parse(iso)
 const iso = (instant: number) => new Date(instant).toISOString()
@@ -130,6 +130,14 @@ describe('a cadence in words', () => {
     expect(cadenceInWords({ every: 3 * 24 * HOUR })).toBe('Every 3 days')
     expect(cadenceInWords({ daily: { hour: 9, minute: 0 } })).toBe('Every day at 09:00')
     expect(cadenceInWords({ weekly: { day: 1, hour: 17, minute: 30 } })).toBe('Every Monday at 17:30')
+  })
+
+  it('says a length of time in its largest whole unit, down to milliseconds', () => {
+    expect(durationInWords(2 * MINUTE)).toBe('2 minutes')
+    expect(durationInWords(HOUR)).toBe('1 hour')
+    expect(durationInWords(1000)).toBe('1 second')
+    expect(durationInWords(90_000)).toBe('90 seconds')
+    expect(durationInWords(50)).toBe('50ms')
   })
 
   it('names an occurrence by its day and time in the zone', () => {

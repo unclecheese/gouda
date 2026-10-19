@@ -47,6 +47,7 @@ async function boot() {
   const booted = await bootService({
     plugins: (workflows) => {
       workflows.register('test:held', held.kind)
+      workflows.register('test:brief', { ...held.kind, describe: { ...held.kind.describe, label: 'Brief', defaultTimeoutMs: 50 } })
       return []
     },
   })
@@ -145,12 +146,27 @@ test('a step that outlasts its timeout_ms stops at a limit and halts the run', a
 
   const run = await settled(await start('repo:slow'))
   expect(run.status).toBe('safety-rail')
-  expect(run.error).toBe("Step 'Step slow': Wall-time budget exhausted after 50ms.")
+  expect(run.error).toBe("Step 'Step slow': Timed out after 50ms.")
   expect(run.steps.map((s) => [s.stepId, s.status, s.error])).toEqual([
-    ['slow', 'safety-rail', 'Wall-time budget exhausted after 50ms.'],
+    ['slow', 'safety-rail', 'Timed out after 50ms.'],
     ['after', 'pending', null],
   ])
   expect(held.started).not.toContain('slow/after')
+})
+
+test('a step of a kind with a default timeout stops at it, unless the step sets its own', async () => {
+  const { held, write, start, settled, until } = await boot()
+  const brief = (extra = '') => `[[steps]]\nid = "brief"\nname = "Brief"\nkind = "test:brief"\n${extra}\n`
+  write('brief', '', brief())
+  write('longer', '', brief('timeout_ms = 60000'))
+
+  expect(await settled(await start('repo:brief'))).toMatchObject({ status: 'safety-rail', error: "Step 'Brief': Timed out after 50ms." })
+
+  const longer = await start('repo:longer')
+  await until(longer, (run) => run.steps[0]?.status === 'running')
+  await new Promise((resolve) => setTimeout(resolve, 150))
+  await held.release('longer/brief')
+  expect((await settled(longer)).status).toBe('done')
 })
 
 test('a run that outlasts max_wall_time_ms stops at a limit, cancelling what was in flight', async () => {

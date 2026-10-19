@@ -316,6 +316,8 @@ export type StepKindDescription = {
   isolates?: boolean
   /** How the renderer draws the step's detail. Without one it shows the step's output. */
   body?: StepBodyHint
+  /** How long, in milliseconds, its step runs before it's stopped when the step sets no `timeout_ms`. Without one, there's no limit. */
+  defaultTimeoutMs?: number
   fields: StepField[]
   output: { description: string; schema?: object }
 }

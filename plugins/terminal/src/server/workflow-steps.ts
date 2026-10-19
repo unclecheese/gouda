@@ -11,8 +11,6 @@ import type { DevServers } from './dev-servers.ts'
 import { joinPath } from './url-path.ts'
 
 export const COMMAND_TIMEOUT_MS = 120_000
-export const MIN_COMMAND_TIMEOUT_MS = 1_000
-export const MAX_COMMAND_TIMEOUT_MS = 600_000
 /** How much of the output a failed command's error repeats. Enough to read, short enough for a run list. */
 const ERROR_TAIL = 300
 
@@ -36,11 +34,13 @@ export function parseEnvLines(text: string): { env: Record<string, string>; prob
   return { env, problems }
 }
 
-// The host has already checked the fields' types and the timeout's range; this checks what they say.
+// The host has already checked the fields' types; this checks what they say. A timeout is the step's, so one
+// in `with` would sit there unread.
 const validateCommand: StepValidator = (step, { label }) => {
   const config = (step.with ?? {}) as CommandConfig
-  if (typeof config.env !== 'string') return []
-  return parseEnvLines(config.env).problems.map((problem) => `${label} env: ${problem}`)
+  const problems = config.timeoutMs === undefined ? [] : [`${label} sets timeoutMs in [steps.with]. Set timeout_ms on the step instead.`]
+  if (typeof config.env !== 'string') return problems
+  return [...problems, ...parseEnvLines(config.env).problems.map((problem) => `${label} env: ${problem}`)]
 }
 
 /** What a command hands on, so a later step can bind to whether it passed rather than ask an agent. */
@@ -66,9 +66,9 @@ export function commandStep(services: () => CommandStepServices | null): StepKin
       description: 'Run one shell command in the worktree and hand its output to the next step.',
       icon: 'terminal',
       body: 'command',
+      defaultTimeoutMs: COMMAND_TIMEOUT_MS,
       fields: [
         { id: 'command', label: 'Command', type: 'textarea', required: true, templates: true, placeholder: 'pnpm test', hint: 'Run with your login shell in the worktree.' },
-        { id: 'timeoutMs', label: 'Timeout', type: 'number', min: MIN_COMMAND_TIMEOUT_MS, max: MAX_COMMAND_TIMEOUT_MS, hint: `Milliseconds. Defaults to ${COMMAND_TIMEOUT_MS}.` },
         { id: 'allowFailure', label: 'Allow failure', type: 'boolean', hint: 'A non-zero exit becomes an answer the next step can read, not a failed run.' },
         { id: 'env', label: 'Environment', type: 'textarea', hint: 'One KEY=value per line, added to the environment. Never put a secret here: a workflow file is committed.' },
       ],
@@ -91,12 +91,10 @@ export function commandStep(services: () => CommandStepServices | null): StepKin
         return { status: 'failed', error: 'The run has no worktree to run in.' }
       }
       const extra = typeof config.env === 'string' ? parseEnvLines(config.env).env : {}
-      const timeoutMs = typeof config.timeoutMs === 'number' ? config.timeoutMs : COMMAND_TIMEOUT_MS
       const started = Date.now()
       const result = await runShell(command, {
         cwd,
         env: { ...scrubbedEnv(ready.env), ...extra },
-        timeoutMs,
         signal: ctx.signal,
         processes: ready.processes,
         onStdout: (text) => ctx.emit({ at: Date.now(), event: { type: 'stdout', text } }),
@@ -105,7 +103,6 @@ export function commandStep(services: () => CommandStepServices | null): StepKin
       const structured = { exitCode: result.code, passed: result.code === 0, stdout: result.stdout, stderr: result.stderr, truncated: result.truncated }
       const data = { result: { durationMs: Date.now() - started }, structured }
       if (result.aborted) return cancelledOutcome
-      if (result.timedOut) return { status: 'failed', error: `The command did not finish within ${timeoutMs}ms.`, ...data }
       // A non-zero exit fails the step unless it says otherwise. Then it's an answer, and a later step can read the code.
       if (result.code !== 0 && config.allowFailure !== true) {
         const tail = result.stderr.trim().slice(-ERROR_TAIL) || result.stdout.trim().slice(-ERROR_TAIL)
