@@ -284,7 +284,7 @@ test('each workflow lists its triggers with a switch, and a switch turns one on 
   })
   await openWorkflows()
   const switches = await waitFor(() => {
-    const found = screen.getAllByRole<HTMLInputElement>('switch', { name: 'When a PR opens' })
+    const found = screen.getAllByRole<HTMLInputElement>('switch', { name: 'When my PR opens' })
     expect(found).toHaveLength(2)
     return found
   })
@@ -295,7 +295,7 @@ test('each workflow lists its triggers with a switch, and a switch turns one on 
 
   fireEvent.click(switches[0]!)
   await waitFor(() => expect(fake.calls).toContainEqual({ method: 'POST', path: '/v1/worktrees/w1/workflow-triggers', body: { workflowId: 'repo:review', triggerId: 'release', enabled: true } }))
-  await waitFor(() => expect(screen.getAllByRole<HTMLInputElement>('switch', { name: 'When a PR opens' }).map((input) => input.checked)).toEqual([true, false]))
+  await waitFor(() => expect(screen.getAllByRole<HTMLInputElement>('switch', { name: 'When my PR opens' }).map((input) => input.checked)).toEqual([true, false]))
 })
 
 test('Pause triggers stops the whole project, and a trigger whose workflow can’t run says so', async () => {
@@ -324,7 +324,7 @@ test('a refused switch says why, and switches change when the project’s change
     'POST /v1/worktrees/w1/workflow-triggers': new Error('Trigger not found.'),
   })
   await openWorkflows()
-  fireEvent.click(await screen.findByRole('switch', { name: 'When a PR opens' }))
+  fireEvent.click(await screen.findByRole('switch', { name: 'When my PR opens' }))
   expect(await screen.findByText('Trigger not found.')).toBeTruthy()
 
   fake.routes['/v1/worktrees/w1/workflow-triggers'] = { paused: false, triggers: [triggered('repo:review', 'review', { enabled: true })] } satisfies WorkflowTriggers
@@ -334,7 +334,7 @@ test('a refused switch says why, and switches change when the project’s change
   await new Promise((resolve) => setTimeout(resolve, 50))
   expect(reads()).toBe(before)
   fake.emit('workflows:triggers-changed', { projectId: 'p1' })
-  await waitFor(() => expect(screen.getByRole<HTMLInputElement>('switch', { name: 'When a PR opens' }).checked).toBe(true))
+  await waitFor(() => expect(screen.getByRole<HTMLInputElement>('switch', { name: 'When my PR opens' }).checked).toBe(true))
 })
 
 test('without triggers there are no switches, and no Pause', async () => {
@@ -416,7 +416,7 @@ test('a review request’s trigger says it won’t run while the default branch 
 test('without a schedule the section doesn’t say when schedules run', async () => {
   mount({ ...scheduleRoutes(triggered('user:nightly', 'review')) })
   await openWorkflows()
-  await screen.findByRole('switch', { name: 'When a PR opens' })
+  await screen.findByRole('switch', { name: 'When my PR opens' })
   expect(screen.queryByText('Schedules run while Gouda is open or in the menu bar. A missed slot runs once when the Mac wakes or Gouda opens.')).toBeNull()
 })
 

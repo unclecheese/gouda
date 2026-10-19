@@ -3,10 +3,10 @@ import type { WorkflowTriggerOn } from './contract.ts'
 
 /** What each trigger waits for, in the words the Workflows section shows. */
 export const TRIGGER_LABEL: Record<WorkflowTriggerOn, string> = {
-  'checks-failed': 'When checks fail',
-  'pr-opened': 'When a PR opens',
-  'pr-merged': 'When a PR merges',
-  'pr-closed': 'When a PR closes unmerged',
+  'checks-failed': 'When checks fail on my PR',
+  'pr-opened': 'When my PR opens',
+  'pr-merged': 'When my PR merges',
+  'pr-closed': 'When my PR closes unmerged',
   'review-requested': 'When my review is requested',
   'worktree-created': 'When a worktree is created',
   schedule: 'On a schedule',
