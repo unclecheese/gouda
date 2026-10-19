@@ -206,4 +206,5 @@
 .turn[data-queued] .prompt-card { border-style: dashed; color: var(--muted); }
 .prompt-card .unqueue { margin-left: auto; align-self: flex-start; flex: none; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 4px; color: var(--faint); }
 .prompt-card .unqueue:hover { color: var(--ink); background: var(--surface-high); }
+.prompt-card .unqueue + .unqueue { margin-left: -6px; }
 .send[aria-disabled='true'] { opacity: 0.5; cursor: default; }

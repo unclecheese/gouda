@@ -30,6 +30,8 @@ export function Transcript(props: {
   files?: ReadonlySet<string>
   onAnswer(requestId: string, resolution: RequestResolution): void
   onUnqueue?(promptId: string): void
+  /** Starts a queued prompt now, in a new session carrying on from this one. Absent leaves the button out. */
+  onBranch?(promptId: string): void
   /** A file link was clicked. */
   onPeek(target: PeekTarget): void
   /** A web link was clicked. */
@@ -134,6 +136,13 @@ export function Transcript(props: {
                 <div class="prompt-card">
                   <span class="glyph">›</span>
                   <span class="text">{queued.text}</span>
+                  <Show when={props.onBranch}>
+                    {(onBranch) => (
+                      <button type="button" class="unqueue" data-branch title="Start now in a new session" onClick={() => onBranch()(queued.id)}>
+                        <Icon name="git-branch" size={11} stroke={2.2} />
+                      </button>
+                    )}
+                  </Show>
                   <button type="button" class="unqueue" title="Remove from queue" onClick={() => props.onUnqueue?.(queued.id)}>
                     <Icon name="x" size={10} stroke={2.4} />
                   </button>

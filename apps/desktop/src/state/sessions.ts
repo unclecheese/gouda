@@ -37,6 +37,16 @@ export async function forkSession(app: App, sessionId: string): Promise<void> {
   if (worktree) show(app, worktree, session)
 }
 
+/**
+ * Starts a session's queued prompt now, in a new session in the same worktree carrying on from its conversation, and
+ * shows it. Throws, so the caller can say why it failed.
+ */
+export async function branchQueued(app: App, sessionId: string, promptId: string): Promise<void> {
+  const session = await app.api.post<Session>(`/v1/sessions/${sessionId}/queue/${promptId}/branch`)
+  const worktree = app.data.worktrees.find((w) => w.id === session.worktreeId)
+  if (worktree) show(app, worktree, session)
+}
+
 /** How long Ask Claude to start waits for a worktree to show up at all. */
 export const START_TIMEOUT_MS = 60_000
 

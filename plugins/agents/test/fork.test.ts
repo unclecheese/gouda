@@ -5,7 +5,8 @@ import { afterEach, expect, test } from 'vitest'
 import type { Session } from '@gouda/protocol/domain.ts'
 import { waitFor } from '@gouda/server/test/helpers.ts'
 import type { TestService } from '@gouda/server/testkit'
-import { bootWithAgents, newSession, primaryWorktree, prompt, sessionStarts, transcript, turn, waitForState } from './support.ts'
+import type { AgentEvent, QueuedPrompt } from '../src/contract/events.ts'
+import { bootWithAgents, newSession, primaryWorktree, prompt, promptsReceived, sessionStarts, sessionState, transcript, turn, waitForState } from './support.ts'
 
 const running: TestService[] = []
 afterEach(async () => {
@@ -25,6 +26,10 @@ async function fork(svc: TestService, sessionId: string): Promise<Session> {
 }
 
 const said = (text: string) => expect.objectContaining({ type: 'assistant_message', text })
+
+const queueOf = async (svc: TestService, sessionId: string) => (await svc.get(`/v1/sessions/${sessionId}/queue`)).body as QueuedPrompt[]
+
+const branch = (svc: TestService, sessionId: string, promptId: string) => svc.post(`/v1/sessions/${sessionId}/queue/${promptId}/branch`)
 
 test('a fork carries on from the conversation in the same worktree, showing the transcript so far, and each goes its own way', async () => {
   const { svc, agentState } = await boot()
@@ -113,4 +118,51 @@ test("a Claude that can't fork starts the fork fresh and says so", async () => {
   const events = await turn(svc, forked.id, 'history')
   expect(events).toContainEqual(expect.objectContaining({ type: 'diagnostic', level: 'warning', message: "This Claude can't fork sessions, so it starts fresh and can't see the conversation above." }))
   expect(events).toContainEqual(said('seen 1'))
+})
+
+test('a queued prompt branches into a session carrying on from the conversation so far, while the turn under way carries on', async () => {
+  const { svc, agentState } = await boot()
+  const worktree = await primaryWorktree(svc)
+  const source = await newSession(svc, worktree)
+  await turn(svc, source.id, 'echo one')
+  await prompt(svc, source.id, 'permission')
+  await waitForState(svc, source.id, 'needs_input')
+  await prompt(svc, source.id, 'history')
+  const [queued] = await queueOf(svc, source.id)
+
+  const res = await branch(svc, source.id, queued!.id)
+  expect(res.status).toBe(201)
+  const branched = res.body as Session
+  expect(branched).toMatchObject({ worktreeId: worktree.id, title: 'session 1 (branch)', closedAt: null })
+  expect(await queueOf(svc, source.id)).toEqual([])
+
+  await waitFor(async () => (await transcript(svc, branched.id)).some((e) => e.type === 'assistant_message' && e.text === 'seen 3'))
+  await waitForState(svc, branched.id, 'idle')
+  const events = await transcript(svc, branched.id)
+  expect(events.filter((e) => e.type === 'request')).toEqual([])
+  expect(events.filter((e) => e.type === 'user_message').map((e) => e.text)).toEqual(['echo one', 'permission', 'history'])
+  expect(events).toContainEqual({ type: 'diagnostic', level: 'info', message: 'Branched from session 1 while Claude was still working there.' })
+  expect(sessionStarts(agentState).map((s) => s.method)).toEqual(['new', 'fork'])
+  expect(promptsReceived(agentState).at(-1)!.text).toMatch(/^history\n\nGouda branched this session off "session 1" while you were still working/)
+
+  expect(await sessionState(svc, source.id)).toBe('needs_input')
+  const request = (await transcript(svc, source.id)).find((e): e is Extract<AgentEvent, { type: 'request' }> => e.type === 'request')!
+  await svc.post(`/v1/sessions/${source.id}/requests/${request.requestId}`, { optionId: 'allow' })
+  await waitForState(svc, source.id, 'idle')
+  expect((await transcript(svc, source.id)).filter((e) => e.type === 'user_message').map((e) => e.text)).toEqual(['echo one', 'permission'])
+})
+
+test('only a prompt still queued branches', async () => {
+  const { svc } = await boot()
+  const source = await newSession(svc, await primaryWorktree(svc))
+  await prompt(svc, source.id, 'wait')
+  await waitForState(svc, source.id, 'running')
+  await prompt(svc, source.id, 'echo later')
+  const [queued] = await queueOf(svc, source.id)
+  await svc.del(`/v1/sessions/${source.id}/queue/${queued!.id}`)
+
+  expect(await branch(svc, source.id, queued!.id)).toMatchObject({ status: 409, body: { error: 'prompt_gone' } })
+  expect((await branch(svc, 'nope', queued!.id)).status).toBe(404)
+  expect(((await svc.get('/v1/sessions')).body as Session[]).map((s) => s.id)).toEqual([source.id])
+  await svc.post(`/v1/sessions/${source.id}/cancel`)
 })

@@ -205,6 +205,12 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
         runtime.unqueue(c.req.param('id'), c.req.param('promptId'))
         return c.body(null, 204)
       })
+      app.post('/v1/sessions/:id/queue/:promptId/branch', (c) => {
+        const session = store.get(c.req.param('id'))
+        if (!session) throw notFound('Session')
+        if (ctx.worktrees.get(session.worktreeId).archivedAt != null) throw conflict('worktree_unavailable', 'That worktree is archived.')
+        return c.json(runtime.branch(session.id, c.req.param('promptId')), 201)
+      })
       app.post('/v1/sessions/:id/context', async (c) => {
         const session = store.get(c.req.param('id'))
         if (!session) throw notFound('Session')

@@ -168,9 +168,15 @@ export class SessionStore {
   /**
    * A person's session in the source's worktree, after the source's tabs, carrying on from its Claude session with a
    * copy of its transcript, settings and context window. Its title is Gouda's, so Claude's own doesn't replace it.
+   * A branch, taken while a turn is under way, leaves out the tool calls and requests still open in it, which the
+   * branch never sees the end of.
    */
-  fork(source: Session): Session {
+  fork(source: Session, kind: 'fork' | 'branch' = 'fork'): Session {
     const id = randomUUID()
+    const settled = kind === 'branch'
+      ? ` AND NOT (json_extract(payload, '$.type') = 'tool' AND json_extract(payload, '$.tool.status') IN ('pending', 'running'))
+          AND NOT (json_extract(payload, '$.type') = 'request' AND json_extract(payload, '$.resolution') IS NULL)`
+      : ''
     this.db.transaction(() => {
       const order = this.db.get<{ n: number }>('SELECT COALESCE(MAX(sort), -1) + 1 AS n FROM sessions WHERE worktree_id = ?', source.worktreeId)?.n ?? 0
       this.db.run(
@@ -178,9 +184,9 @@ export class SessionStore {
           commands, context_used, context_size, mode, modes, model, models, effort, efforts)
         SELECT ?, worktree_id, ?, harness, NULL, 'idle', ?, ?, NULL, 0, 1, acp_session_id,
           commands, context_used, context_size, mode, modes, model, models, effort, efforts FROM sessions WHERE id = ?`,
-        id, `${source.title} (fork)`, order, Date.now(), source.id,
+        id, `${source.title} (${kind})`, order, Date.now(), source.id,
       )
-      this.db.run('INSERT INTO events (session_id, seq, payload, at) SELECT ?, seq, payload, at FROM events WHERE session_id = ?', id, source.id)
+      this.db.run(`INSERT INTO events (session_id, seq, payload, at) SELECT ?, seq, payload, at FROM events WHERE session_id = ?${settled}`, id, source.id)
     })
     return this.get(id)!
   }

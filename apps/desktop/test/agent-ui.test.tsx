@@ -199,6 +199,27 @@ test('queued prompts show after the turn as queued, and each can be removed', ()
   expect(queued.textContent).toContain('queued')
   fireEvent.click(within(queued).getByRole('button', { name: 'Remove from queue' }))
   expect(onUnqueue).toHaveBeenCalledWith('q1')
+  expect(within(queued).queryByRole('button', { name: 'Start now in a new session' })).toBeNull()
+})
+
+test('a queued prompt can be started now in a new session', () => {
+  const onBranch = vi.fn()
+  render(() => (
+    <Transcript
+      api={{ blob: async () => new Blob() }}
+      session={session('s1', 'running')}
+      root="/w"
+      records={[]}
+      queued={[{ id: 'q1', text: 'then the tests' }, { id: 'q2', text: 'and the docs' }]}
+      onAnswer={() => {}}
+      onBranch={onBranch}
+      onPeek={() => {}}
+      onOpenUrl={() => {}}
+    />
+  ))
+  const queued = screen.getByText('and the docs').closest('[data-queued]') as HTMLElement
+  fireEvent.click(within(queued).getByRole('button', { name: 'Start now in a new session' }))
+  expect(onBranch).toHaveBeenCalledWith('q2')
 })
 
 function fakeApi() {
@@ -224,9 +245,10 @@ const noPeek: PeekControls = {
   read: async () => { throw new Error('no peek') }, image: async () => new Blob(), openInEditor: () => {}, reveal: () => {}, width: () => null, setWidth: () => {},
 }
 
-test('a prompt sent while Claude is working is posted, shows as queued, and can be taken back', async () => {
+test('a prompt sent while Claude is working is posted, shows as queued, and can be taken back or started now', async () => {
   const { api, emit } = fakeApi()
   const onError = vi.fn()
+  const onBranch = vi.fn()
   const transcripts = createTranscripts(api)
   const drafts = createDrafts()
   const sessions = [session('s1', 'running')]
@@ -243,6 +265,7 @@ test('a prompt sent while Claude is working is posted, shows as queued, and can 
       onSelect={() => {}}
       onNew={() => {}}
       onClose={() => {}}
+      onBranch={onBranch}
       onError={onError}
       peek={noPeek}
       onOpenUrl={() => {}}
@@ -256,6 +279,8 @@ test('a prompt sent while Claude is working is posted, shows as queued, and can 
 
   emit('agents:queue', { sessionId: 's1', queue: [{ id: 'q1', text: 'then the tests' }] })
   const queued = (await screen.findByText('then the tests')).closest('[data-queued]') as HTMLElement
+  fireEvent.click(within(queued).getByRole('button', { name: 'Start now in a new session' }))
+  expect(onBranch).toHaveBeenCalledWith('s1', 'q1')
   fireEvent.click(within(queued).getByRole('button', { name: 'Remove from queue' }))
   expect(api.del).toHaveBeenCalledWith('/v1/sessions/s1/queue/q1')
   emit('agents:queue', { sessionId: 's1', queue: [] })
