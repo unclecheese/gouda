@@ -3,7 +3,7 @@ import { isLive } from '@gouda/protocol/domain.ts'
 import { openExternal } from '../state/dialogs.ts'
 import { Button, ComingSoon, ContextMenu, EmptyState, Icon } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
-import { shownTool } from './ToolsRail.tsx'
+import { shownTool, ToolsRail } from './ToolsRail.tsx'
 import { Provisioning } from '../views/Provisioning.tsx'
 import { restoreWorktree } from '../state/worktrees.ts'
 
@@ -92,28 +92,33 @@ export function MainPanel(props: MainSlots) {
                   {props.usage()}
                 </div>
               </div>
-              <Switch fallback={<ComingSoon icon={tool().icon} title={tool().label} />}>
-                <Match when={worktree().provisioning}><Provisioning worktree={worktree()} /></Match>
-                <Match when={tool().id === 'context'}>{props.context()}</Match>
-                <Match when={worktree().archivedAt != null}>
-                  <EmptyState
-                    icon="archive"
-                    title="Archived"
-                    body="This worktree's folder was removed. Restore it to pick the work back up."
-                    action={<Button icon="undo" onClick={() => void restoreWorktree(app, worktree())}>restore</Button>}
-                  />
-                </Match>
-                <Match when={tool().id === 'agent'}>{props.agent()}</Match>
-                <Match when={tool().id === 'pr'}>{props.pullRequest()}</Match>
-                <Match when={tool().id === 'changes'}>{props.changes()}</Match>
-                <Match when={tool().id === 'editor'}>{props.editor()}</Match>
-                <Match when={tool().id === 'docker'}>{props.dockerTool()}</Match>
-                <Match when={tool().id === 'database'}>{props.database()}</Match>
-                <Match when={tool().id === 'dev-server'}>{props.devServer()}</Match>
-                <Match when={tool().id === 'preview'}>{props.preview()}</Match>
-                <Match when={tool().id === 'workflows'}>{props.workflowsTool()}</Match>
-              </Switch>
-              <Show when={app.ui.terminalOpen && isLive(worktree())}>{props.terminal()}</Show>
+              <div class="main-work">
+                <div class="main-tool">
+                  <Switch fallback={<ComingSoon icon={tool().icon} title={tool().label} />}>
+                    <Match when={worktree().provisioning}><Provisioning worktree={worktree()} /></Match>
+                    <Match when={tool().id === 'context'}>{props.context()}</Match>
+                    <Match when={worktree().archivedAt != null}>
+                      <EmptyState
+                        icon="archive"
+                        title="Archived"
+                        body="This worktree's folder was removed. Restore it to pick the work back up."
+                        action={<Button icon="undo" onClick={() => void restoreWorktree(app, worktree())}>restore</Button>}
+                      />
+                    </Match>
+                    <Match when={tool().id === 'agent'}>{props.agent()}</Match>
+                    <Match when={tool().id === 'pr'}>{props.pullRequest()}</Match>
+                    <Match when={tool().id === 'changes'}>{props.changes()}</Match>
+                    <Match when={tool().id === 'editor'}>{props.editor()}</Match>
+                    <Match when={tool().id === 'docker'}>{props.dockerTool()}</Match>
+                    <Match when={tool().id === 'database'}>{props.database()}</Match>
+                    <Match when={tool().id === 'dev-server'}>{props.devServer()}</Match>
+                    <Match when={tool().id === 'preview'}>{props.preview()}</Match>
+                    <Match when={tool().id === 'workflows'}>{props.workflowsTool()}</Match>
+                  </Switch>
+                  <Show when={app.ui.terminalOpen && isLive(worktree())}>{props.terminal()}</Show>
+                </div>
+                <ToolsRail />
+              </div>
             </>
           )}
         </Match>
