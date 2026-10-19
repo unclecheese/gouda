@@ -100,6 +100,8 @@ const NO_RESULT = 'Claude ended its turn without a fenced `json` block matching 
 const BAD_SCHEMA = "The schema isn't one Claude's reply can be checked against."
 const CLAIMED = 'Another caller is already waiting on a turn in that session.'
 const STOPPED = 'The session stopped before Claude started.'
+const branchNote = (title: string) =>
+  `Gouda branched this session off "${title}" while you were still working on the request before this one. That work carries on there, in this same worktree, so expect its changes and leave it to that session. Do only what this message asks.`
 /** How often, at most, a session is republished for what it spends alone. */
 const USAGE_INTERVAL_MS = 1000
 
@@ -176,6 +178,26 @@ export class AgentRuntime {
     this.#publishSession(session)
     void this.#ensureDriver(session.id).catch(() => undefined)
     return session
+  }
+
+  /**
+   * Starts a queued prompt now instead, in a session that carries on from this one's conversation as it stands,
+   * turn under way and all. That turn carries on here, and the branch is titled from its prompt.
+   */
+  branch(sessionId: string, promptId: string): Session {
+    const source = this.#session(sessionId)
+    const live = this.#live.get(sessionId)
+    const queued = live?.queue.find((q) => q.id === promptId)
+    if (!live || !queued) throw conflict('prompt_gone', 'That prompt is no longer queued.')
+    if (!source.acpSessionId) throw conflict('nothing_to_fork', 'Claude is still starting. Branch once it’s under way.')
+    const session = this.#deps.store.fork(source, 'branch')
+    this.#write(session.id, { type: 'diagnostic', level: 'info', message: `Branched from ${source.title} while Claude was still working there.` })
+    this.#publishSession(session)
+    void this.#ensureDriver(session.id).catch(() => undefined)
+    void this.#start(session.id, queued.text, undefined, queued.attached, branchNote(source.title))
+    this.#titles?.start(session.id, queued.text, this.#deps.cwdFor(session.worktreeId))
+    this.#setQueue(sessionId, live, live.queue.filter((q) => q.id !== promptId))
+    return this.#session(session.id)
   }
 
   #insert(worktreeId: string, from?: NewSession): Session {
@@ -325,9 +347,10 @@ export class AgentRuntime {
 
   /**
    * Validates and starts a turn, returning the turn itself to whoever wants to wait on it. `late` hears what
-   * the turn spends after it has ended, until the session's next turn starts.
+   * the turn spends after it has ended, until the session's next turn starts. `note` follows the prompt to Claude,
+   * and the transcript leaves it out.
    */
-  #start(sessionId: string, text: string, late?: (usage: Partial<Usage>) => void, files?: PromptFiles): Promise<Usage> {
+  #start(sessionId: string, text: string, late?: (usage: Partial<Usage>) => void, files?: PromptFiles, note?: string): Promise<Usage> {
     const session = this.#session(sessionId)
     if (session.closedAt != null) throw conflict('session_closed', 'That session is closed.')
     if (!text.trim() && !files?.blocks.length) throw badRequest('empty_prompt', 'Say something first.')
@@ -344,7 +367,7 @@ export class AgentRuntime {
     this.#eviction.touch(sessionId)
     this.#write(sessionId, { type: 'user_message', text, ...(files?.shown.length ? { files: files.shown } : {}) })
     this.#recompute(sessionId)
-    live.ending = this.#runTurn(sessionId, text, files?.blocks)
+    live.ending = this.#runTurn(sessionId, note ? [text, note].filter((part) => part.trim()).join('\n\n') : text, files?.blocks)
     return live.ending
   }
 

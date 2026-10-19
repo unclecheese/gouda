@@ -32,6 +32,8 @@ export function AgentView(props: {
   onClose(id: string): void
   /** Starts a session carrying on from this one's conversation. */
   onFork?(id: string): void
+  /** Starts a session's queued prompt now, in a new session carrying on from its conversation. */
+  onBranch?(sessionId: string, promptId: string): void
   onOpenOrigin?(session: Session): void
   onError(error: unknown): void
   /** The worktree's File peek. */
@@ -207,6 +209,7 @@ export function AgentView(props: {
                 queued={props.transcripts.queued(session.id)}
                 onAnswer={answer}
                 onUnqueue={unqueue}
+                onBranch={props.onBranch && ((promptId) => props.onBranch!(session.id, promptId))}
                 onPeek={props.peek.open}
                 onOpenUrl={props.onOpenUrl}
               />

@@ -4,7 +4,8 @@ import type { ClaudeGenerator, ClaudeRequest } from '@gouda/server/claude.ts'
 import { waitFor } from '@gouda/server/test/helpers.ts'
 import type { TestService } from '@gouda/server/testkit'
 import { cleanTitle, titleable, titlePrompt, TITLE_SYSTEM_PROMPT } from '../src/server/titles.ts'
-import { bootWithAgents, newSession, primaryWorktree, turn } from './support.ts'
+import type { QueuedPrompt } from '../src/contract/events.ts'
+import { bootWithAgents, newSession, primaryWorktree, prompt, turn, waitForState } from './support.ts'
 
 let svc: TestService | undefined
 afterEach(async () => {
@@ -112,6 +113,24 @@ test('a session renamed while its title is being written keeps the name it was g
   claude.answers[0]!.resolve('Remember collapsed sidebar groups')
   await turn(svc, session.id, 'echo settled')
   expect(await titleOf(svc, session.id)).toBe('Mine')
+})
+
+test('a queued prompt branched into a session of its own titles it', async () => {
+  const claude = scripted()
+  ;({ svc } = await bootWithAgents({ claude: claude.generate }))
+  const worktree = await primaryWorktree(svc)
+  const source = await newSession(svc, worktree)
+  await turn(svc, source.id, 'echo hi')
+  await prompt(svc, source.id, 'wait')
+  await waitForState(svc, source.id, 'running')
+  await prompt(svc, source.id, `echo ${LONG}`)
+  const [queued] = (await svc.get(`/v1/sessions/${source.id}/queue`)).body as QueuedPrompt[]
+  const branched = (await svc.post(`/v1/sessions/${source.id}/queue/${queued!.id}/branch`)).body as Session
+  expect(claude.asked.map((r) => r.prompt)).toEqual([`First user request:\necho ${LONG}`])
+  claude.answers[0]!.resolve('Remember collapsed sidebar groups')
+  await waitFor(async () => (await titleOf(svc!, branched.id)) === 'Remember collapsed sidebar groups')
+  expect(await titleOf(svc, source.id)).toBe('session 1')
+  await svc.post(`/v1/sessions/${source.id}/cancel`)
 })
 
 test('a session renamed before its first prompt is not titled', async () => {
