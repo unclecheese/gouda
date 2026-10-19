@@ -176,6 +176,16 @@ test('archiving shows on the row, dimmed with a spinner, until it’s done; then
   await waitFor(() => expect(outline()).not.toContain('wip'))
 })
 
+test('an archive that left the folder on disk says where it is and why', async () => {
+  const fake = mountShell({ '/v1/worktrees': WORKTREES, '/v1/github/prs': PRS, '/v1/worktrees/wip/containers': [] })
+  fake.routes['POST /v1/worktrees/wip/archive'] = () => ({ ...worktree('wip'), archivedAt: 1, folderKept: 'git no longer treats it as a worktree' })
+  await waitFor(() => expect(row('wip')).toBeTruthy())
+  fireEvent.contextMenu(row('wip'))
+  fireEvent.click(within(screen.getByRole('menu')).getByText('Archive'))
+  await waitFor(() => expect(outline()).not.toContain('wip'))
+  expect(await screen.findByText('Archived wip. Its folder is still at /code/wip: git no longer treats it as a worktree.')).toBeTruthy()
+})
+
 test('in Reviews, the pencil checks out someone else’s open pull request that has no worktree yet, and nothing else', async () => {
   const made = worktree('pr-8', { prNumber: 8, origin: { kind: 'pull', number: 8 } })
   const fake = mountShell({

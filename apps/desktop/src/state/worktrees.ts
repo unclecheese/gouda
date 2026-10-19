@@ -1,5 +1,5 @@
 import { createSignal } from 'solid-js'
-import type { GitStatus, Worktree } from '@gouda/protocol/domain.ts'
+import type { ArchivedWorktree, GitStatus, Worktree } from '@gouda/protocol/domain.ts'
 import { dockerArchiveConcern, type ArchiveConcern } from '@gouda/plugin-docker/client/archive.ts'
 import { forgetWorktree } from '@gouda/plugin-docker/client/view-state.ts'
 import type { ResolveWay } from '@gouda/plugin-github/client/pr/ResolveInWorktree.tsx'
@@ -27,10 +27,11 @@ const markArchiving = (worktreeId: string, on: boolean) =>
     return next
   })
 
-/** Takes an archived worktree out of the list straight away, rather than once the list is read again. */
-const archived = (app: App, worktree: Worktree) => {
+/** Takes an archived worktree out of the list straight away, rather than once the list is read again, and says when its folder stayed. */
+const archived = (app: App, worktree: Worktree, done: ArchivedWorktree | null) => {
   app.setData('worktrees', (w) => w.id === worktree.id, 'archivedAt', Date.now())
   forgetWorktree(worktree.id)
+  if (done?.folderKept) app.notify('info', `Archived ${worktree.name}. Its folder is still at ${worktree.path}: ${done.folderKept}.`)
 }
 
 const ask = (worktree: Worktree, concern: ArchiveConcern) =>
@@ -50,15 +51,14 @@ export async function archiveWorktree(app: App, worktree: Worktree): Promise<voi
       request = choice
     }
     try {
-      await app.api.post(`/v1/worktrees/${worktree.id}/archive`, request)
-      archived(app, worktree)
+      archived(app, worktree, await app.api.post<ArchivedWorktree>(`/v1/worktrees/${worktree.id}/archive`, request))
     } catch (error) {
       if (!(error instanceof ApiError) || error.code !== 'worktree_dirty') return app.fail(error)
       markArchiving(worktree.id, false)
       const ok = await confirmAction(`${error.message} Archiving deletes them.`, { title: `Archive ${worktree.name}?`, okLabel: 'Archive anyway', danger: true })
       if (!ok) return
       markArchiving(worktree.id, true)
-      await app.api.post(`/v1/worktrees/${worktree.id}/archive`, { ...request, force: true }).then(() => archived(app, worktree), app.fail)
+      await app.api.post<ArchivedWorktree>(`/v1/worktrees/${worktree.id}/archive`, { ...request, force: true }).then((done) => archived(app, worktree, done), app.fail)
     }
   } finally {
     markArchiving(worktree.id, false)

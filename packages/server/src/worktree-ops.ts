@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, realpathSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
-import { MAIN, type Project, type Worktree, type WorktreeOrigin } from '@gouda/protocol/domain.ts'
+import { MAIN, type ArchivedWorktree, type Project, type Worktree, type WorktreeOrigin } from '@gouda/protocol/domain.ts'
 import { baseBranchChoices } from '@gouda/core/command/base-choices.ts'
 import { branchFromName } from '@gouda/core/command/branch-name.ts'
 import type { CommandContext } from '@gouda/core/command/context.ts'
@@ -8,7 +8,7 @@ import { isSafeBranchName } from '@gouda/core/command/ref-safety.ts'
 import { commandEnv, substituteCommand } from '@gouda/core/command/template.ts'
 import { worktreePath } from '@gouda/core/worktrees/list.ts'
 import { runShell, type ShellOptions, type ShellResult } from './exec.ts'
-import type { Git } from './git.ts'
+import { GitError, type Git } from './git.ts'
 import { badRequest, conflict } from './http.ts'
 import type { ProcessRegistry } from './processes.ts'
 import type { ProjectStore } from './projects.ts'
@@ -55,6 +55,13 @@ function canonical(path: string): string {
   } catch {
     return resolve(path)
   }
+}
+
+/** Why git couldn't remove a worktree's folder, from its error. */
+function keptBecause(error: unknown): string {
+  const message = error instanceof GitError ? error.stderr : error instanceof Error ? error.message : String(error)
+  if (message.includes('is not a working tree') || /\.git' does not exist/.test(message)) return 'git no longer treats it as a worktree'
+  return (message.match(/fatal: (.*)/)?.[1] ?? message).trim().replace(/\.$/, '')
 }
 
 export class WorktreeOps {
@@ -255,7 +262,11 @@ export class WorktreeOps {
     this.#removeProjectHooks.push(hook)
   }
 
-  async archive(id: string, options: { force?: boolean; request?: Record<string, unknown> } = {}): Promise<Worktree> {
+  /**
+   * Archives a worktree, removing its folder. Once the archive hooks have run, the worktree is archived even when git
+   * can't remove the folder: the folder stays, and `folderKept` says why.
+   */
+  async archive(id: string, options: { force?: boolean; request?: Record<string, unknown> } = {}): Promise<ArchivedWorktree> {
     const request = options.request ?? {}
     const worktree = this.#worktrees.get(id)
     if (worktree.archivedAt != null) return worktree
@@ -273,6 +284,7 @@ export class WorktreeOps {
 
     for (const hook of this.#archiveHooks) await hook(worktree, request)
 
+    let folderKept: string | undefined
     if (present) {
       const custom = this.#settings.get().removeWorktreeCommand
       let removed = false
@@ -284,11 +296,12 @@ export class WorktreeOps {
         removed = (await this.#git.tryRun(project.repoPath, ['worktree', 'remove', ...(options.force ? ['--force'] : []), worktree.path])) != null
       }
       if (!removed && existsSync(worktree.path)) {
-        await this.#git.run(project.repoPath, ['worktree', 'remove', '--force', worktree.path])
+        folderKept = await this.#git.run(project.repoPath, ['worktree', 'remove', '--force', worktree.path]).then(() => undefined, keptBecause)
       }
     }
     await this.#git.tryRun(project.repoPath, ['worktree', 'prune'])
-    return this.#worktrees.update(id, { archivedAt: Date.now() })
+    const archived = this.#worktrees.update(id, { archivedAt: Date.now() })
+    return folderKept ? { ...archived, folderKept } : archived
   }
 
   async restore(id: string): Promise<Worktree> {
