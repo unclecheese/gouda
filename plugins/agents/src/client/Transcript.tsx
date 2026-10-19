@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Index, Match, on, onCleanup, Show, Switch } from 'solid-js'
 import type { Session } from '@gouda/protocol/domain.ts'
 import { Icon } from '@gouda/ui/kit.tsx'
 import { UsageLine } from '@gouda/ui/usage.tsx'
@@ -8,11 +8,13 @@ import { Markdown } from './markdown.tsx'
 import { isAbsolute } from './paths.ts'
 import type { PeekTarget } from './peek.ts'
 import { isImage } from './promptFiles.ts'
-import { currentActivity, formatDuration, lastPromptAt, pendingRequest, toBlocks, toolSubject, toolVerb, type AgentItem, type Block } from './model.ts'
+import { currentActivity, formatDuration, lastPromptAt, pendingRequest, reuseBlocks, toBlocks, toolSubject, toolVerb, type AgentItem, type Block } from './model.ts'
 import { RequestCard, resolutionLabel } from './RequestCard.tsx'
 import { ToolImages } from './ToolImages.tsx'
 
 type UserBlock = Extract<Block, { kind: 'user' }>
+
+const agentBlock = (block: Block) => (block.kind === 'agent' ? block : null)
 
 const clock = (at: number) => {
   const d = new Date(at)
@@ -37,7 +39,9 @@ export function Transcript(props: {
 }) {
   let scroller: HTMLDivElement | undefined
   let pinned = true
-  const blocks = createMemo(() => toBlocks(props.records))
+  // Each event redraws only the turns and items it changed: unchanged ones keep their objects, and turns and
+  // items are drawn by position, so a long session costs no more to update than a short one.
+  const blocks = createMemo<Block[]>((previous) => reuseBlocks(previous, toBlocks(props.records)), [])
   const live = createMemo(() => pendingRequest(props.records))
   const [now, setNow] = createSignal(Date.now())
   const tick = setInterval(() => setNow(Date.now()), 1000)
@@ -74,27 +78,27 @@ export function Transcript(props: {
     <div class="transcript" ref={scroller} onScroll={onScroll} onClick={onClick}>
       <div class="transcript-inner">
         <div class="session-line">session · {props.session.title} · started {clock(props.session.createdAt)}</div>
-        <For each={blocks()}>
+        <Index each={blocks()}>
           {(block) => (
             <div class="turn">
-              <span class="turn-time">{clock(block.at)}</span>
-              <div class="turn-body" style={block.kind === 'user' ? { gap: '6px' } : undefined}>
+              <span class="turn-time">{clock(block().at)}</span>
+              <div class="turn-body" style={block().kind === 'user' ? { gap: '6px' } : undefined}>
                 <Show
-                  when={block.kind === 'agent' && block}
+                  when={agentBlock(block())}
                   fallback={
                     <>
                       <span class="speaker">you</span>
-                      <Show when={(block as UserBlock).text}><div class="prompt-card"><span class="glyph">›</span><span class="text">{(block as UserBlock).text}</span></div></Show>
-                      <Show when={(block as UserBlock).files}>{(files) => <SentFiles api={props.api} files={files()} />}</Show>
+                      <Show when={(block() as UserBlock).text}><div class="prompt-card"><span class="glyph">›</span><span class="text">{(block() as UserBlock).text}</span></div></Show>
+                      <Show when={(block() as UserBlock).files}>{(files) => <SentFiles api={props.api} files={files()} />}</Show>
                     </>
                   }
                 >
                   {(agent) => (
                     <>
                       <span class="speaker" data-agent>claude</span>
-                      <For each={agent().items}>
-                        {(item) => <Item api={props.api} item={item} root={props.root} resolve={resolve} live={live()?.requestId} onAnswer={props.onAnswer} />}
-                      </For>
+                      <Index each={agent().items}>
+                        {(item) => <Item api={props.api} item={item()} root={props.root} resolve={resolve} live={live()?.requestId} onAnswer={props.onAnswer} />}
+                      </Index>
                       <UsageLine class="turn-usage" usage={agent().usage} />
                     </>
                   )}
@@ -102,7 +106,7 @@ export function Transcript(props: {
               </div>
             </div>
           )}
-        </For>
+        </Index>
         <Switch>
           <Match when={props.session.state === 'running'}>
             <div class="status-line">

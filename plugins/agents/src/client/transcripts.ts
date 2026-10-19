@@ -17,9 +17,10 @@ export function createTranscripts(api: AgentsApi) {
     if (!state[record.sessionId]) return
     setState(produce((all) => {
       const list = all[record.sessionId]!
-      const at = list.findIndex((r) => r.seq === record.seq)
+      if (!list.length || list[list.length - 1]!.seq < record.seq) return void list.push(record)
+      // An update is almost always to one of the latest records, so the search starts from the end.
+      const at = list.findLastIndex((r) => r.seq === record.seq)
       if (at >= 0) list[at] = record
-      else if (!list.length || list[list.length - 1]!.seq < record.seq) list.push(record)
       else {
         list.push(record)
         list.sort((a, b) => a.seq - b.seq)
