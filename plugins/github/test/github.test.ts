@@ -179,6 +179,37 @@ test('a worktree that had no pull request and gets an open one is announced once
   events.close()
 })
 
+test('a worktree’s open pull request is announced closed once it’s seen merged or closed, and one first seen that way is not', async () => {
+  await boot()
+  await connect()
+  const project = await projectWithRemote()
+  const merging = await createWorktree(svc, project, { name: 'merging' })
+  const dropped = await createWorktree(svc, project, { name: 'dropped' })
+  const shipped = await createWorktree(svc, project, { name: 'shipped' })
+  const merged = { merged_at: '2026-10-01T00:00:00Z' }
+  gh!.state.pulls.set('acme/widgets', [
+    { number: 11, title: 'Merging', state: 'open', head: merging.branch, labels: ['ui'] },
+    { number: 12, title: 'Dropped', state: 'open', draft: true, head: dropped.branch },
+    { number: 5, title: 'Shipped', state: 'closed', ...merged, head: shipped.branch },
+  ])
+  await svc.post('/v1/github/sync', {})
+  const events = await svc.events()
+  gh!.state.pulls.set('acme/widgets', [
+    { number: 11, title: 'Merging', state: 'closed', ...merged, head: merging.branch, labels: ['ui'] },
+    { number: 12, title: 'Dropped', state: 'closed', draft: true, head: dropped.branch },
+    { number: 5, title: 'Shipped', state: 'closed', ...merged, head: shipped.branch },
+  ])
+  await svc.post('/v1/github/sync', {})
+  await svc.post('/v1/github/sync', {})
+  const closed = () => events.received.filter((m) => m.channel === 'github:pr-closed').map((m) => m.payload)
+  await waitFor(async () => closed().length === 2)
+  expect(closed()).toEqual([
+    { worktreeId: merging.id, pr: expect.objectContaining({ number: 11, labels: ['ui'], draft: false }), merged: true },
+    { worktreeId: dropped.id, pr: expect.objectContaining({ number: 12, draft: false }), merged: false },
+  ])
+  events.close()
+})
+
 test('a worktree that switches branch drops its pull request at once, and links one already open on the new branch as come with the switch', async () => {
   await boot()
   await connect()

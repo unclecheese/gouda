@@ -1,7 +1,7 @@
 import { forkPullOn, type Project, type PullRequest, type Worktree } from '@gouda/protocol/domain.ts'
 import type { Git } from '@gouda/server/git.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
-import type { PrLinked, PrLinkVia, PullRequestRef } from '../contract.ts'
+import type { PrClosed, PrLinked, PrLinkVia, PullRequestRef } from '../contract.ts'
 import type { RepoPull } from './client.ts'
 import { openedBy } from './reviews.ts'
 
@@ -121,10 +121,15 @@ async function lookUpPull(worktree: Worktree, repo: string, head: string | null,
   return discoveredPull(await lookups.openFor(worktree.branch, head), repo, worktree.branch, head) ?? kept
 }
 
+/** A pull request as a trigger reads it. */
+const refOf = (pr: RepoPull): PullRequestRef => pullRequestRef({ ...pr, base: pr.baseBranch, head: pr.headBranch, draft: pr.state === 'draft' })
+
 /**
  * Holds the latest links, writes prNumber back to worktree rows, and announces changes. A worktree
  * whose row had no pull request and now has an open one is announced on its own, as `github:pr-linked`,
- * once for each pull request while the service runs, however often it is unlinked and linked again.
+ * once for each pull request while the service runs, however often it is unlinked and linked again. One
+ * whose open pull request is next seen merged or closed is announced as `github:pr-closed`; a pull request
+ * that closed while the service wasn't running is never seen open, so it isn't.
  */
 export class PrLinks {
   #links: Record<string, PullRequest> = {}
@@ -188,6 +193,7 @@ export class PrLinks {
   ): void {
     const pulls = { ...found }
     const opened: PrLinked[] = []
+    const closed: PrClosed[] = []
     for (const project of this.#ctx.projects.list()) {
       for (const worktree of this.#ctx.worktrees.list(project.id)) {
         const branch = looked.get(worktree.id)
@@ -196,6 +202,8 @@ export class PrLinks {
           else delete pulls[worktree.id]
         }
         const pr = pulls[worktree.id]
+        const before = this.#pulls[worktree.id]
+        if (pr && before?.number === pr.number && isOpen(before) && !isOpen(pr)) closed.push({ worktreeId: worktree.id, pr: refOf(pr), merged: pr.state === 'merged' })
         const followed = this.#followed.get(worktree.id)
         if (followed != null && branch === followed && followed === worktree.branch) this.#followed.delete(worktree.id)
         if (!pr && unknown.has(worktree.id)) continue
@@ -205,7 +213,7 @@ export class PrLinks {
         if (worktree.prNumber != null || !pr || !isOpen(pr) || this.#announced.get(worktree.id) === pr.number) continue
         this.#announced.set(worktree.id, pr.number)
         const how = via[worktree.id] ?? (followed === pr.headBranch ? 'follow' : 'found')
-        opened.push({ worktreeId: worktree.id, pr: pullRequestRef({ ...pr, base: pr.baseBranch, head: pr.headBranch, draft: pr.state === 'draft' }), via: how })
+        opened.push({ worktreeId: worktree.id, pr: refOf(pr), via: how })
       }
     }
     this.#pulls = pulls
@@ -215,5 +223,6 @@ export class PrLinks {
       this.#ctx.events.publish('github:prs', next)
     }
     for (const linked of opened) this.#ctx.events.publish('github:pr-linked', linked satisfies PrLinked)
+    for (const ended of closed) this.#ctx.events.publish('github:pr-closed', ended satisfies PrClosed)
   }
 }
