@@ -60,19 +60,20 @@ function mount(routes: Record<string, unknown>, tool = 'workflows') {
   return fake
 }
 
-const tool = () => document.querySelector<HTMLButtonElement>('.tool[title="Workflows"]')
+const tool = () => document.querySelector('.workflows-tool')
 const list = (label: string) => [...document.querySelectorAll<HTMLElement>(`[aria-label="${label}"] .workflows-row`)]
 const names = (label: string) => list(label).map((row) => row.querySelector('.workflows-row-name')!.textContent)
 const metas = (label: string) => list(label).map((row) => row.querySelector('.workflows-row-meta')!.textContent)
 
-test('the tool stays hidden until the worktree has a run', async () => {
+test('the tool stays hidden until the worktree has a run, and the rail has no button for it', async () => {
   const fake = mount({ '/v1/workflow-runs/worktrees': [], '/v1/worktrees/w1/workflow-runs': [run('r1', 'Build')], '/v1/workflow-runs/r1': detail(run('r1', 'Build'), []) })
   await screen.findByTitle('Agent')
   expect(tool()).toBeNull()
   expect(document.querySelector('.tool[title="Agent"]')!.hasAttribute('data-active')).toBe(true)
 
   fake.emit('workflows:run-changed', { worktreeId: 'w1', runId: 'r1', rootRunId: 'r1', status: 'running' })
-  await waitFor(() => expect(tool()?.hasAttribute('data-active')).toBe(true))
+  await waitFor(() => expect(tool()).toBeTruthy())
+  expect(document.querySelector('.tool[title="Workflows"]')).toBeNull()
 })
 
 test('runs list newest first, with the selected run’s steps and their status words', async () => {
@@ -493,7 +494,7 @@ test('a workflow session’s tab is badged, and the badge opens the run it belon
   expect(workflow!.querySelector('.tab-badge')!.textContent!.trim()).toBe('Workflow')
 
   fireEvent.click(workflow!.querySelector('.tab-badge')!)
-  await waitFor(() => expect(tool()?.hasAttribute('data-active')).toBe(true))
+  await waitFor(() => expect(tool()).toBeTruthy())
   await waitFor(() => expect(list('Workflow runs')[1]!.hasAttribute('data-selected')).toBe(true))
   await waitFor(() => expect(names('Workflow steps')).toEqual(['Step plan']))
   expect(document.querySelector('.tabstrip .tab[aria-selected="true"]')).toBeNull()

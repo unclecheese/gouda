@@ -122,7 +122,7 @@ test('Run… starts the workflow on the selected worktree and opens its run in t
   })
   await openWorkflows()
   await waitFor(() => expect(rows()).toHaveLength(1))
-  expect(document.querySelector('.tool[title="Workflows"]')).toBeNull()
+  expect(document.querySelector('.workflows-tool')).toBeNull()
 
   fireEvent.click(within(rows()[0]!).getByText('Run…'))
   const dialog = await screen.findByRole('dialog', { name: 'Run Review a PR' })
@@ -130,7 +130,7 @@ test('Run… starts the workflow on the selected worktree and opens its run in t
   fireEvent.click(within(dialog).getByText('Run'))
   await waitFor(() => expect(fake.calls).toContainEqual({ method: 'POST', path: '/v1/worktrees/w1/workflow-runs', body: { workflowId: 'repo:review' } }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-  await waitFor(() => expect(document.querySelector('.tool[title="Workflows"]')?.hasAttribute('data-active')).toBe(true))
+  await waitFor(() => expect(document.querySelector('.workflows-tool')).toBeTruthy())
   const selected = await waitFor(() => document.querySelector<HTMLElement>('[aria-label="Workflow runs"] [data-selected]')!)
   expect(selected.textContent).toContain('Review a PR')
 })
@@ -147,7 +147,7 @@ test('a refused start shows why and stays on the section', async () => {
   const dialog = screen.getByRole('dialog', { name: 'Run Review a PR' })
   expect(await within(dialog).findByText('That worktree is archived or still being created.')).toBeTruthy()
   expect(screen.getByText('A workflow is a list of steps Gouda runs for you in a worktree.')).toBeTruthy()
-  expect(document.querySelector('.tool[title="Workflows"]')).toBeNull()
+  expect(document.querySelector('.workflows-tool')).toBeNull()
 })
 
 const withInputs = (inputs: WorkflowInput[]): LoadedWorkflow => ({ ...workflow('fix', 'Fix a bug', 'repo'), inputs })
@@ -191,7 +191,7 @@ test('the start dialog draws a typed field per input, filled with its default, a
     path: '/v1/worktrees/w1/workflow-runs',
     body: { workflowId: 'repo:fix', inputs: { issue: 'It crashes', tries: 5, env: 'production', dry: true } },
   }))
-  await waitFor(() => expect(document.querySelector('.tool[title="Workflows"]')?.hasAttribute('data-active')).toBe(true))
+  await waitFor(() => expect(document.querySelector('.workflows-tool')).toBeTruthy())
 })
 
 test('the start dialog holds Run back until required inputs are filled and numbers parse', async () => {
@@ -257,7 +257,7 @@ test('recent runs across worktrees are listed, and one opens on its worktree', a
   expect(recent[1]!.querySelector('.workflows-row-meta')!.textContent).toBe('mainDone2m ago')
 
   fireEvent.click(recent[0]!)
-  await waitFor(() => expect(document.querySelector('.tool[title="Workflows"]')?.hasAttribute('data-active')).toBe(true))
+  await waitFor(() => expect(document.querySelector('.workflows-tool')).toBeTruthy())
   expect(document.querySelector('.main-title')!.textContent).toBe('feature')
   await waitFor(() => expect(fake.calls.some((call) => call.path === '/v1/workflow-runs/r2')).toBe(true))
 })
@@ -452,7 +452,7 @@ test('a schedule’s History lists its recent slots, and a started one opens its
   expect(within(slots[0]!).queryByText('Open run')).toBeNull()
 
   fireEvent.click(within(slots[2]!).getByText('Open run'))
-  await waitFor(() => expect(document.querySelector('.tool[title="Workflows"]')?.hasAttribute('data-active')).toBe(true))
+  await waitFor(() => expect(document.querySelector('.workflows-tool')).toBeTruthy())
   const selected = await waitFor(() => document.querySelector<HTMLElement>('[aria-label="Workflow runs"] [data-selected]')!)
   expect(selected.textContent).toContain('Nightly')
 })
