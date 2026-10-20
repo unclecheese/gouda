@@ -63,6 +63,7 @@ export class CodeDocument {
   #timer: ReturnType<typeof setTimeout> | undefined
   #pending: Promise<void> | null = null
   #reveal: number | null = null
+  #focus = false
   #grammar: Extension = []
   #grammarAsked = 0
   #forgotten = false
@@ -157,6 +158,12 @@ export class CodeDocument {
     this.#view.focus()
   }
 
+  /** Puts the reader in the editor showing this document, or in the next one to show it. */
+  focus(): void {
+    if (this.#view) this.#view.focus()
+    else this.#focus = true
+  }
+
   /** Puts the saved text back, dropping unsaved changes. */
   revert(): void {
     const saved = this.saved()
@@ -224,12 +231,14 @@ export class CodeDocument {
   attach(view: EditorView): EditorState {
     this.#view = view
     const at = this.#reveal
+    const focus = this.#focus
     this.#reveal = null
-    if (at !== null) {
+    this.#focus = false
+    if (at !== null || focus) {
       // The editor takes this state, and may restore an older selection, once attach returns, so the reveal waits for that.
       queueMicrotask(() => {
         if (this.#view !== view) return
-        view.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: 'center' }) })
+        if (at !== null) view.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: 'center' }) })
         view.focus()
       })
     }

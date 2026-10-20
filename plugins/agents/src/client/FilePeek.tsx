@@ -5,10 +5,12 @@ import { CodeDocument } from '@gouda/ui/code-editor/document.ts'
 import { lineRange } from '@gouda/ui/code-editor/line-range.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
 import { IconButton } from '@gouda/ui/kit.tsx'
-import type { Peek, PeekControls } from './peek.ts'
+import type { Peek, PeekControls, PeekTarget } from './peek.ts'
 
 const MIN_WIDTH = 280
 const KEY_STEP = 16
+/** How long a copy says it copied. */
+const COPIED_MS = 1500
 
 /**
  * A read-only view of one local file beside the transcript, with the lines Claude pointed at
@@ -80,6 +82,26 @@ export function FilePeek(props: {
     const { line, endLine } = target()
     return line ? lineRange(line, endLine) : []
   })
+  // Opening a file, or stepping to one, puts the reader in it, so ⌘A and ⌘C take the whole file. A reload leaves focus where it is.
+  let unfocused: PeekTarget | null = null
+  createEffect(on(target, (next) => (unfocused = next)))
+  createEffect(on(document, (shown) => {
+    if (!shown || unfocused !== target()) return
+    unfocused = null
+    shown.focus()
+  }))
+
+  const [copied, setCopied] = createSignal<'contents' | 'path' | null>(null)
+  let copiedTimer: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => clearTimeout(copiedTimer))
+  const copy = (what: 'contents' | 'path', text: string) => {
+    void navigator.clipboard?.writeText(text).then(() => {
+      setCopied(what)
+      clearTimeout(copiedTimer)
+      copiedTimer = setTimeout(() => setCopied(null), COPIED_MS)
+    }, () => {})
+  }
+
   const editable = () => {
     const shown = file()
     return shown?.inWorktree === props.worktreeId ? shown.relativePath : undefined
@@ -131,13 +153,15 @@ export function FilePeek(props: {
       <div class="file-peek-head">
         <IconButton icon="chevron-left" title="Back" size={13} disabled={!props.peek.canGoBack} onClick={() => props.controls.back()} />
         <IconButton icon="chevron-right" title="Forward" size={13} disabled={!props.peek.canGoForward} onClick={() => props.controls.forward()} />
-        <span class="file-peek-path" title={path()}>{path()}</span>
+        <button type="button" class="file-peek-path" title={path()} aria-label="Copy path" onClick={() => copy('path', path())}>
+          {copied() === 'path' ? 'Copied path' : path()}
+        </button>
         <Show when={editable()}>
           {(relative) => <IconButton icon="editor" title="Open in editor" size={13} onClick={() => props.controls.openInEditor(relative(), target().line)} />}
         </Show>
         <IconButton icon="refresh" title="Reload" size={13} onClick={() => props.controls.reload()} />
         <IconButton icon="folder" title="Reveal in Finder" size={13} disabled={!file()} onClick={() => props.controls.reveal(file()!.realPath)} />
-        <IconButton icon="copy" title="Copy path" size={13} onClick={() => void navigator.clipboard?.writeText(path()).catch(() => {})} />
+        <IconButton icon={copied() === 'contents' ? 'check' : 'copy'} title="Copy contents" size={13} disabled={!document()} onClick={() => copy('contents', file()!.text)} />
         <IconButton icon="x" title="Close" size={13} onClick={() => props.controls.close()} />
       </div>
       <Switch>

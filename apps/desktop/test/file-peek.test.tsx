@@ -105,15 +105,36 @@ test('clicking a path opens the peek beside the transcript, read-only and highli
   expect(prompt.disabled).toBe(false)
 })
 
-test('Copy path puts the full path on the clipboard', async () => {
+test('Copy contents puts the whole file on the clipboard, and clicking the path copies the path, each saying so', async () => {
   const writeText = vi.fn().mockResolvedValue(undefined)
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
   mount()
-  await waitFor(() => expect(fileLink('/private/tmp/scratch/query.sql')).toBeTruthy())
-  fireEvent.click(fileLink('/private/tmp/scratch/query.sql'))
-  await waitFor(() => expect(peek().getByTitle('Copy path')).toBeTruthy())
-  fireEvent.click(peek().getByTitle('Copy path'))
-  expect(writeText).toHaveBeenCalledWith('/private/tmp/scratch/query.sql')
+  await openPeek('/private/tmp/scratch/query.sql')
+  await waitFor(() => expect(peekText()).toBe('select 1;\n'))
+
+  fireEvent.click(peek().getByRole('button', { name: 'Copy contents' }))
+  expect(writeText).toHaveBeenLastCalledWith('select 1;\n')
+  await waitFor(() => expect(peek().getByRole('button', { name: 'Copy contents' }).querySelector('svg')!.innerHTML).toContain('M20 6'))
+
+  const pathButton = peek().getByRole('button', { name: 'Copy path' })
+  expect(pathButton.title).toBe('/private/tmp/scratch/query.sql')
+  fireEvent.click(pathButton)
+  expect(writeText).toHaveBeenLastCalledWith('/private/tmp/scratch/query.sql')
+  await waitFor(() => expect(pathButton.textContent).toBe('Copied path'))
+})
+
+test('opening a file puts focus in it, so ⌘A takes the whole file, and a reload leaves focus where it is', async () => {
+  const fake = mount()
+  await openPeek('/private/tmp/scratch/query.sql')
+  await waitFor(() => expect(peekPanel().querySelector('.cm-content')).toBe(document.activeElement))
+
+  const prompt = screen.getByLabelText('Prompt') as HTMLTextAreaElement
+  prompt.focus()
+  fake.routes[peekPath('/private/tmp/scratch/query.sql')] = file('/private/tmp/scratch/query.sql', 'select 2;\n')
+  fireEvent.click(peek().getByTitle('Reload'))
+  await waitFor(() => expect(peekText()).toBe('select 2;\n'))
+  await settle()
+  expect(document.activeElement).toBe(prompt)
 })
 
 test('clicking another path replaces the file in the peek', async () => {
