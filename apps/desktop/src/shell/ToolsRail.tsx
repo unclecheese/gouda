@@ -4,7 +4,16 @@ import { useApp, type App } from '../state/app.tsx'
 import { inTauri } from '../state/dialogs.ts'
 import type { ToolId } from '../state/ui.ts'
 
-type Tool = { id: ToolId; icon: IconName; label: string; ready: boolean; unavailable?(app: App, worktreeId: string | undefined): string | null; hidden?(app: App): boolean }
+type Tool = {
+  id: ToolId
+  icon: IconName
+  label: string
+  ready: boolean
+  unavailable?(app: App, worktreeId: string | undefined): string | null
+  hidden?(app: App): boolean
+  /** Opened from elsewhere, so the rail has no button for it. */
+  offRail?: boolean
+}
 
 export const TOOLS: Tool[] = [
   { id: 'agent', icon: 'agent', label: 'Agent', ready: true },
@@ -19,6 +28,7 @@ export const TOOLS: Tool[] = [
     icon: 'workflows',
     label: 'Workflows',
     ready: true,
+    offRail: true,
     hidden: (app) => !app.workflowRuns(app.worktree()?.id) && !app.workflowEditors.shown(app.worktree()?.id ?? ''),
   },
   { id: 'dev-server', icon: 'server', label: 'Dev server', ready: true, hidden: (app) => !app.devServer(app.worktree()?.projectId) },
@@ -42,7 +52,7 @@ export function ToolsRail() {
   const app = useApp()
   return (
     <nav class="tools" aria-label="Tools">
-      <For each={TOOLS.filter((tool) => !tool.hidden?.(app))}>
+      <For each={TOOLS.filter((tool) => !tool.offRail && !tool.hidden?.(app))}>
         {(tool) => (
           <button
             type="button"

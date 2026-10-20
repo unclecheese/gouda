@@ -83,7 +83,7 @@ test('picking a workflow opens its start dialog, and running it shows the run in
   fireEvent.click(within(dialog).getByRole('button', { name: 'Run' }))
   await waitFor(() => expect(fake.calls).toContainEqual({ method: 'POST', path: '/v1/worktrees/w1/workflow-runs', body: { workflowId: 'repo:tidy', inputs: { scope: 'src' } } }))
   await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Run Tidy up' })).toBeNull())
-  expect(shownTool()).toBe('Workflows')
+  expect(document.querySelector('.workflows-tool')).toBeTruthy()
 })
 
 const session = (id: string, extra: Partial<Session> = {}): Session => ({
