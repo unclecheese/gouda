@@ -99,7 +99,7 @@ ${TRIGGER_EVENTS.map((event) => `- ${event}: ${TRIGGER_EVENT_FIELDS[event].map((
 - timeout_ms: optional.
 A step whose kind runs an agent may also set inputs ("append" puts every output it waits on after its prompt, "template" expects the prompt to place them with \${steps.<id>.output}, "none" sends the prompt alone) and budget, an inline table of the same limits as [budget]. A kind that can run in its own worktree may set isolation = "worktree" to do so. A built-in kind's fields are keys of the step; a plugin's kind (its id has a colon) takes its fields in a [steps.with] table.
 
-Templates: a prompt, and any string in [steps.with], may hold \${inputs.<name>} for a declared input and \${steps.<id>.output} for the text of a step it waits on, directly or through others.
+Templates: a prompt, and any string in [steps.with], may hold \${inputs.<name>} for a declared input and \${steps.<id>.output} for the text of a step it waits on, directly or through others. \${steps.<id>.output.<field>} reads one field of such a step's structured output, as from its schema_json, and a dotted path reads deeper.
 
 Bindings read a typed value. A binding is an inline table with exactly one source:
 - { literal = <value> }

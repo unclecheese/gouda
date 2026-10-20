@@ -33,7 +33,7 @@ export function prepareStep(run: RunRecord, def: WorkflowStepDef, rows: readonly
     const row = rows.find((candidate) => candidate.stepId === id)
     return row && FINISHED_STEP.has(row.status) ? [{ id, name: row.name, output: stepOutput(row, defs.get(id)) }] : []
   })
-  const steps = rows.map((row) => ({ stepId: row.stepId, status: row.status, output: stepOutput(row, defs.get(row.stepId)) }))
+  const steps = rows.map((row) => ({ stepId: row.stepId, status: row.status, output: stepOutput(row, defs.get(row.stepId)), structured: row.structured as JsonValue | null }))
   const rendered = renderWith(def.with, steps, run.inputs)
   return {
     def: rendered ? { ...def, with: rendered } : def,

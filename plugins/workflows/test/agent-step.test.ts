@@ -245,6 +245,18 @@ test('an agent step with a schema outputs the value from Claude’s json block, 
   expect(run.steps[1]).toMatchObject({ status: 'done', result: '{"verdict":"ship"}' })
 })
 
+test('a later step reads one field of a structured output, and fails when the output has no such field', async () => {
+  const { write, start, settled } = await boot()
+  const reading = (field: string) => structured('json {"verdict":"ship","notes":{"count":3}}', ['[[steps]]', 'id = "next"', 'name = "Next"', `prompt = "echo \${steps.judge.output.${field}}"`, 'inputs = "template"'])
+  write('triage', reading('notes.count'))
+  expect((await settled(await start('repo:triage'))).steps[1]).toMatchObject({ status: 'done', result: '3' })
+
+  write('triage', reading('commit_count'))
+  const run = await settled(await start('repo:triage'))
+  expect(run.status).toBe('failed')
+  expect(run.steps[1]).toMatchObject({ status: 'failed', error: expect.stringContaining("'${steps.judge.output.commit_count}' reads nothing") })
+})
+
 test('an agent step still without its json block after two reminders is malformed, and fails the run', async () => {
   const { agentState, write, start, settled } = await boot()
   write('triage', structured('nojson'))

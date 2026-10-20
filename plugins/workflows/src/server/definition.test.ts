@@ -98,6 +98,22 @@ describe('template references follow the graph, not the list', () => {
     })).toEqual([])
   })
 
+  it('reads a field of a predecessor with structured output, and nothing deeper in one without', () => {
+    const steps = [
+      { name: 'count', schema: { type: 'object', properties: { commits: { type: 'object' } } } },
+      { name: 'plain', after: ['count'] },
+      { name: 'tell', kind: 'agent', after: ['plain'], with: { body: 'Added ${steps.count.output.commits.total}, ${steps.count.output.commits.0}' } },
+    ]
+    expect(check({ name: 'w', steps })).toEqual([])
+    expect(check({ name: 'w', steps: [...steps, { name: 'last', after: ['tell'], prompt: '${steps.plain.output.summary}' }] }))
+      .toEqual(["step 'last' reads a field of 'plain', which has no structured output"])
+    expect(check({ name: 'w', steps: [...steps, { name: 'last', after: ['tell'], prompt: '${steps.count.output.__proto__} ${steps.count.output.} ${steps.count.output..x}' }] })).toEqual([
+      "step 'last' has invalid template expression '${steps.count.output.}'",
+      "step 'last' has invalid template expression '${steps.count.output..x}'",
+      "step 'last' has invalid template expression '${steps.count.output.__proto__}'",
+    ])
+  })
+
   it('checks a with table one level deep', () => {
     const problems = check({ name: 'w', steps: [{ name: 'call', kind: 'agent', with: { url: '${steps.ghost.output}/x', retries: 3 } }] })
     expect(problems.join('\n')).toContain("invalid template reference 'ghost'")

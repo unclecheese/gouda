@@ -14,12 +14,12 @@ import { hasStructuredOutput } from '../binding-places.ts'
 import { BUDGET_LIMITS } from '../budget.ts'
 import { readStepField } from '../step-fields.ts'
 import { workflowEdges } from '../workflow-edges.ts'
-import { bindingProblems } from './bindings.ts'
+import { bindingProblems, parsePointer } from './bindings.ts'
 import { outputProblems } from './outputs.ts'
 import { triggerProblems } from './triggers/definition.ts'
 import { MAX_CHILDREN } from './tree.ts'
 
-export const TEMPLATE_RE = /\$\{steps\.([^}]+)\.output\}/g
+export const TEMPLATE_RE = /\$\{steps\.([^}.]+)\.output((?:\.[^}.]+)*)\}/g
 const STEP_TEMPLATE_TOKEN_RE = /\$\{steps\.[^}]*\}/g
 export const INPUT_RE = /\$\{inputs\.([^}]+)\}/g
 const INPUT_TOKEN_RE = /\$\{inputs\.[^}]*\}/g
@@ -73,10 +73,17 @@ export type WorkflowValidationCatalog = {
   validateStepKind?: (kind: string, step: WorkflowStepDef, context: StepValidationContext) => string[]
 }
 
-export function templateReferences(text: string | undefined): string[] {
+/** Each step a template reads, by id, with the path to the field it reads, empty for the whole output. */
+export function templateReferences(text: string | undefined): { id: string; path: string[]; expression: string }[] {
   if (!text) return []
-  return [...text.matchAll(TEMPLATE_RE)].map((match) => match[1]!)
+  return [...text.matchAll(TEMPLATE_RE)].map((match) => ({ id: match[1]!, path: templatePath(match[2]), expression: match[0] }))
 }
+
+/** `.a.b` after `output` as its keys. */
+export const templatePath = (fields: string | undefined): string[] => (fields ? fields.slice(1).split('.') : [])
+
+/** The JSON pointer a template's field path names. */
+export const fieldPointer = (path: readonly string[]): string => path.map((key) => `/${key.replace(/~/g, '~0').replace(/\//g, '~1')}`).join('')
 
 export function inputReferences(text: string | undefined): string[] {
   if (!text) return []
@@ -86,7 +93,7 @@ export function inputReferences(text: string | undefined): string[] {
 function invalidTemplateExpressions(text: string | undefined): string[] {
   if (!text) return []
   return [
-    ...(text.match(STEP_TEMPLATE_TOKEN_RE) ?? []).filter((token) => !/^\$\{steps\.[^}]+\.output\}$/.test(token)),
+    ...(text.match(STEP_TEMPLATE_TOKEN_RE) ?? []).filter((token) => !/^\$\{steps\.[^}.]+\.output(?:\.[^}.]+)*\}$/.test(token)),
     ...(text.match(INPUT_TOKEN_RE) ?? []).filter((token) => !/^\$\{inputs\.[^}]+\}$/.test(token)),
   ]
 }
@@ -285,11 +292,13 @@ export function workflowProblems(def: WorkflowDef, catalog: WorkflowValidationCa
     for (const expression of strings.flatMap(invalidTemplateExpressions)) {
       add(at(), `${label} has invalid template expression '${expression}'`)
     }
-    for (const reference of strings.flatMap(templateReferences)) {
+    for (const { id: reference, path, expression } of strings.flatMap(templateReferences)) {
       // A transitive predecessor, not "declared earlier": two roots are not ordered, so a step
       // beside this one may well have run first and still be the wrong thing to read.
       if (!indexes.has(reference)) add(at(), `${label} has invalid template reference '${reference}'`)
       else if (!precedes(reference, step.id)) add(at(), `${label} references '${reference}', which is not one of its predecessors`)
+      else if (path.length && !structured.get(reference)) add(at(), `${label} reads a field of '${reference}', which has no structured output`)
+      else if (path.length && !parsePointer(fieldPointer(path))) add(at(), `${label} has invalid template expression '${expression}'`)
     }
     for (const reference of strings.flatMap(inputReferences)) {
       if (!declaredInputs.has(reference)) add(at(), `${label} references undeclared input '${reference}'`)

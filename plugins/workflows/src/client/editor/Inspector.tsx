@@ -458,7 +458,7 @@ export function StepInspector(props: {
               <KindField
                 field={withOptions(field)}
                 value={readStepField(props.step, props.step.kind, field.id)}
-                references={references(props.def, id())}
+                references={references(props.def, id(), props.describe)}
                 error={at(field.id)}
                 onChange={(value) => props.edit(setStepField(props.def, id(), field.id, value), fold(field.id))}
               />

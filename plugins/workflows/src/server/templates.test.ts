@@ -26,6 +26,18 @@ describe('rendering a template', () => {
     expect(() => renderTemplate('${steps.route.output}', steps)).toThrow("template reference 'route' points to a skipped step")
   })
 
+  it('reads a field of a step’s structured output, a string as it is and anything else as JSON', () => {
+    const counted = [{ stepId: 'count', status: 'done' as const, output: '{}', structured: { commits: ['a1', 'b2'], total: 2, who: { name: 'Copilot' } } }]
+    expect(renderTemplate('${steps.count.output.total} by ${steps.count.output.who.name}: ${steps.count.output.commits} first ${steps.count.output.commits.0}', counted))
+      .toBe('2 by Copilot: ["a1","b2"] first a1')
+  })
+
+  it('refuses a field the output doesn’t have', () => {
+    const counted = [{ stepId: 'count', status: 'done' as const, output: '{}', structured: { total: 2 } }]
+    expect(() => renderTemplate('${steps.count.output.commit_count}', counted)).toThrow("'${steps.count.output.commit_count}' reads nothing: the output of 'count' has no such field")
+    expect(() => renderTemplate('${steps.plan.output.total}', steps)).toThrow('has no such field')
+  })
+
   it('leaves text without a template alone', () => {
     expect(renderTemplate('echo $HOME ${not.a.template}', steps)).toBe('echo $HOME ${not.a.template}')
     expect(renderTemplate(undefined, steps)).toBe('')

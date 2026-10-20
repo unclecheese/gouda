@@ -85,7 +85,7 @@ describe('renaming a step', () => {
         step('pick', { kind: 'decide', prompt: 'Given ${steps.plan.output}', branches: { yes: 'plan', no: 'done' } }),
         step('loop', { kind: 'for-each', workflow: 'fix', items: { step: 'plan', pointer: '/items' }, titleWith: { what: { step: 'plan', pointer: '/name' } } }),
         step('check', { kind: 'if', condition: { all: [{ left: { step: 'plan', pointer: '/ok' }, op: 'eq', right: { literal: true } }] } }),
-        step('cmd', { kind: 'terminal:command', after: ['plan'], with: { command: 'echo ${steps.plan.output} ${steps.planner.output}', step: 'plan' } }),
+        step('cmd', { kind: 'terminal:command', after: ['plan'], with: { command: 'echo ${steps.plan.output} ${steps.planner.output} ${steps.plan.output.items.0}', step: 'plan' } }),
         step('done'),
       ),
       outputs: [{ name: 'plan', schema: {}, from: { step: 'plan' } }],
@@ -95,7 +95,7 @@ describe('renaming a step', () => {
     expect(renamed.steps[1]).toMatchObject({ prompt: 'Given ${steps.outline.output}', branches: { yes: 'outline', no: 'done' } })
     expect(renamed.steps[2]).toMatchObject({ items: { step: 'outline', pointer: '/items' }, titleWith: { what: { step: 'outline', pointer: '/name' } } })
     expect(renamed.steps[3]!.condition).toEqual({ all: [{ left: { step: 'outline', pointer: '/ok' }, op: 'eq', right: { literal: true } }] })
-    expect(renamed.steps[4]).toMatchObject({ after: ['outline'], with: { command: 'echo ${steps.outline.output} ${steps.planner.output}', step: 'plan' } })
+    expect(renamed.steps[4]).toMatchObject({ after: ['outline'], with: { command: 'echo ${steps.outline.output} ${steps.planner.output} ${steps.outline.output.items.0}', step: 'plan' } })
     expect(renamed.outputs).toEqual([{ name: 'plan', schema: {}, from: { step: 'outline' } }])
     expect(edges(renamed)).toMatchObject({ pick: ['outline'], cmd: ['outline'] })
   })
@@ -141,6 +141,15 @@ it('references are the declared inputs and every step that runs before, in order
   }
   expect(references(def, 'd')).toEqual(['${inputs.issue}', '${steps.a.output}', '${steps.c.output}'])
   expect(references(def, 'a')).toEqual(['${inputs.issue}'])
+})
+
+it('references offer each field a step’s result schema, or its kind’s, names', () => {
+  const def = workflow(
+    step('count', { schema: { type: 'object', properties: { commit_count: { type: 'integer' }, 'a.b': { type: 'string' } } } }),
+    step('pick', { kind: 'decide' }),
+    step('tell'),
+  )
+  expect(references(def, 'tell', (kind) => BUILTIN_STEP_DESCRIPTIONS[kind])).toEqual(['${steps.count.output}', '${steps.count.output.commit_count}', '${steps.pick.output}', '${steps.pick.output.verdict}'])
 })
 
 describe('what a step may branch to and read', () => {
