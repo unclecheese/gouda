@@ -140,7 +140,7 @@ function retarget(value: unknown, token: (name: string) => string, key: string, 
 /** The step's id changed, with what waits on it, branches to it, and reads it following. */
 export function renameStep(def: WorkflowDef, from: string, to: string): WorkflowDef {
   if (from === to || stepIdProblem(def, from, to)) return def
-  const token = (id: string) => `\${steps.${id}.output}`
+  const token = (id: string) => `\${steps.${id}.output`
   const steps = def.steps.map((step) => {
     const { id, name, kind, after, branches, ...rest } = step
     return {
@@ -241,11 +241,23 @@ export function setStepField(def: WorkflowDef, id: string, fieldId: string, valu
   return updateStep(def, id, { with: Object.keys(table).length ? table : undefined })
 }
 
-/** What a template in the step may read: `${inputs.x}` for each declared input, and `${steps.id.output}` for each step it waits on, directly or not. */
-export function references(def: WorkflowDef, id: string): string[] {
+/**
+ * What a template in the step may read: `${inputs.x}` for each declared input, and `${steps.id.output}` for each step
+ * it waits on, directly or not, with `${steps.id.output.field}` for each field its result schema names.
+ */
+export function references(def: WorkflowDef, id: string, describe?: (kind: string) => StepKindDescription | undefined): string[] {
   const before = ancestors(def, id) ?? new Set<string>()
   return [
     ...(def.inputs ?? []).filter((input) => INPUT_NAME_RE.test(input.name)).map((input) => `\${inputs.${input.name}}`),
-    ...def.steps.filter((step) => before.has(step.id)).map((step) => `\${steps.${step.id}.output}`),
+    ...def.steps.filter((step) => before.has(step.id)).flatMap((step) => [
+      `\${steps.${step.id}.output}`,
+      ...schemaFields(step.schema ?? describe?.(step.kind)?.output.schema).map((field) => `\${steps.${step.id}.output.${field}}`),
+    ]),
   ]
+}
+
+/** The fields an object schema names that a template can spell. */
+const schemaFields = (schema: unknown): string[] => {
+  const properties = isTable(schema) ? schema.properties : undefined
+  return isTable(properties) ? Object.keys(properties).filter((field) => /^[^}.]+$/.test(field)) : []
 }
