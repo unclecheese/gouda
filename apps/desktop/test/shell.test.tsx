@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import type { Project, Session, Worktree } from '@gouda/protocol/domain.ts'
 import { StaticServiceProvider } from '../src/api/service.tsx'
@@ -43,6 +43,7 @@ function mount(sessions: Session[], routes: Record<string, unknown> = {}) {
   return fake
 }
 
+const tile = (name: string) => within(screen.getByRole('navigation', { name: 'Projects' })).getByRole('button', { name })
 const row = (name: string) => screen.getAllByRole('button').find((b) => b.classList.contains('wt-row') && b.querySelector('.wt-name')?.textContent === name)!
 
 test('rows group by lifecycle, leave out archived ones, and show their session state', async () => {
@@ -57,42 +58,54 @@ test('rows group by lifecycle, leave out archived ones, and show their session s
 
 test('the project tile and bell flag needs-input anywhere, and update live', async () => {
   const fake = mount([])
-  await waitFor(() => expect(screen.getByTitle('Beta')).toBeTruthy())
-  expect(screen.getByTitle('Beta').querySelector('.badge')).toBeNull()
+  await waitFor(() => expect(tile('Beta')).toBeTruthy())
+  expect(tile('Beta').querySelector('.badge')).toBeNull()
   fake.emit('agents:session', session('s9', 'b-wait', 'needs_input'))
-  await waitFor(() => expect(screen.getByTitle('Beta').querySelector('.badge')).not.toBeNull())
+  await waitFor(() => expect(tile('Beta').querySelector('.badge')).not.toBeNull())
   expect(document.querySelector('.bell-badge')!.textContent).toBe('1')
 })
 
 test('another project’s tile circles while one of its agents works, and stops when it’s the open project or done', async () => {
   const fake = mount([session('s1', 'busy', 'running'), session('s2', 'busy', 'idle')], { '/v1/sessions/s8/events': [], '/v1/sessions/s8/commands': [], '/v1/sessions/s8/queue': [] })
-  await waitFor(() => expect(screen.getByTitle('Beta')).toBeTruthy())
-  expect(screen.getByTitle('Alpha').querySelector('.g-orbit')).toBeNull()
-  expect(screen.getByTitle('Beta').querySelector('.g-orbit')).toBeNull()
+  await waitFor(() => expect(tile('Beta')).toBeTruthy())
+  expect(tile('Alpha').querySelector('.g-orbit')).toBeNull()
+  expect(tile('Beta').querySelector('.g-orbit')).toBeNull()
 
   fake.emit('agents:session', session('s9', 'b-wait', 'running'))
   fake.emit('agents:session', session('s8', 'b-main', 'needs_input'))
-  await waitFor(() => expect(screen.getByTitle('Beta').querySelector('.g-orbit')).not.toBeNull())
+  await waitFor(() => expect(tile('Beta').querySelector('.g-orbit')).not.toBeNull())
 
-  fireEvent.click(screen.getByTitle('Beta'))
-  await waitFor(() => expect(screen.getByTitle('Beta').querySelector('.g-orbit')).toBeNull())
-  expect(screen.getByTitle('Alpha').querySelector('.g-orbit')).not.toBeNull()
+  fireEvent.click(tile('Beta'))
+  await waitFor(() => expect(tile('Beta').querySelector('.g-orbit')).toBeNull())
+  expect(tile('Alpha').querySelector('.g-orbit')).not.toBeNull()
 
   fake.emit('agents:session', session('s1', 'busy', 'idle'))
-  await waitFor(() => expect(screen.getByTitle('Alpha').querySelector('.g-orbit')).toBeNull())
+  await waitFor(() => expect(tile('Alpha').querySelector('.g-orbit')).toBeNull())
 })
 
 test('another project’s tile has a dot while one of its sessions has a turn you haven’t seen, and needs input outranks it', async () => {
   const fake = mount([])
-  await waitFor(() => expect(screen.getByTitle('Beta')).toBeTruthy())
+  await waitFor(() => expect(tile('Beta')).toBeTruthy())
   fake.emit('agents:session', { ...session('s9', 'b-wait', 'idle'), unread: true })
   fake.emit('agents:session', { ...session('s1', 'busy', 'idle'), unread: true })
-  await waitFor(() => expect(screen.getByTitle('Beta').querySelector('.badge[data-unread]')).not.toBeNull())
-  expect(screen.getByTitle('Alpha').querySelector('.badge')).toBeNull()
+  await waitFor(() => expect(tile('Beta').querySelector('.badge[data-unread]')).not.toBeNull())
+  expect(tile('Alpha').querySelector('.badge')).toBeNull()
 
   fake.emit('agents:session', session('s8', 'b-main', 'needs_input'))
-  await waitFor(() => expect(screen.getByTitle('Beta').querySelector('.badge[data-unread]')).toBeNull())
-  expect(screen.getByTitle('Beta').querySelector('.badge')).not.toBeNull()
+  await waitFor(() => expect(tile('Beta').querySelector('.badge[data-unread]')).toBeNull())
+  expect(tile('Beta').querySelector('.badge')).not.toBeNull()
+})
+
+test('each project tile’s tip names it with the ⌘ number that goes to it, for the first nine', async () => {
+  mount([], { '/v1/projects': Array.from({ length: 10 }, (_, i) => project(`p${i + 1}`, `Project ${i + 1}`)) })
+  await waitFor(() => expect(tile('Project 10')).toBeTruthy())
+  const tip = (name: string) => tile(name).querySelector('.project-tip')!
+  expect(tip('Project 1').querySelector('.project-tip-name')!.textContent).toBe('Project 1')
+  expect([...tip('Project 1').querySelectorAll('kbd')].map((key) => key.textContent)).toEqual(['⌘', '1'])
+  expect([...tip('Project 9').querySelectorAll('kbd')].map((key) => key.textContent)).toEqual(['⌘', '9'])
+  expect(tip('Project 10').querySelector('kbd')).toBeNull()
+  expect(tile('Project 2').getAttribute('aria-keyshortcuts')).toBe('Meta+2')
+  expect(tile('Project 10').hasAttribute('aria-keyshortcuts')).toBe(false)
 })
 
 test('collapsing the rail moves the project into the sections rail with a hover menu', async () => {

@@ -1,4 +1,4 @@
-use tauri::menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::menu::{AboutMetadata, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Emitter, Runtime};
 
 /// The macOS menu bar. It replaces Tauri's default, whose Close Window item would take ⌘W from the
@@ -63,17 +63,47 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &MenuItem::with_id(app, "database", "Database", true, Some("CmdOrCtrl+Shift+J"))?,
         ],
     )?;
-    let window_menu = Submenu::with_items(
-        app,
-        "Window",
-        true,
-        &[&PredefinedMenuItem::minimize(app, None)?, &PredefinedMenuItem::maximize(app, None)?, &PredefinedMenuItem::fullscreen(app, None)?],
-    )?;
+    let minimize = PredefinedMenuItem::minimize(app, None)?;
+    let maximize = PredefinedMenuItem::maximize(app, None)?;
+    let fullscreen = PredefinedMenuItem::fullscreen(app, None)?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    // ⌘1 to ⌘9 go to the project at that place in the projects rail, top to bottom.
+    let projects = (1..=PROJECT_KEYS)
+        .map(|place| MenuItem::with_id(app, format!("project-{place}"), format!("Project {place}"), true, Some(format!("CmdOrCtrl+{place}"))))
+        .collect::<tauri::Result<Vec<_>>>()?;
+    let mut window_items: Vec<&dyn IsMenuItem<R>> = vec![&minimize, &maximize, &fullscreen, &separator];
+    window_items.extend(projects.iter().map(|item| item as &dyn IsMenuItem<R>));
+    let window_menu = Submenu::with_items(app, "Window", true, &window_items)?;
     Menu::with_items(app, &[&app_menu, &file_menu, &edit_menu, &view_menu, &window_menu])
 }
 
+/// How many projects, from the top of the rail, have a ⌘ number.
+const PROJECT_KEYS: u8 = 9;
+
 pub fn forward<R: Runtime>(app: &AppHandle<R>, id: &str) {
-    if matches!(id, "palette" | "settings" | "new-session" | "close-session" | "pull-request" | "context" | "editor" | "database" | "go-to-file" | "find-in-files") {
+    if forwarded(id) {
         let _ = app.emit("menu", id);
+    }
+}
+
+/// Whether a menu item's id is one the renderer runs.
+fn forwarded(id: &str) -> bool {
+    matches!(id, "palette" | "settings" | "new-session" | "close-session" | "pull-request" | "context" | "editor" | "database" | "go-to-file" | "find-in-files")
+        || id.strip_prefix("project-").and_then(|place| place.parse::<u8>().ok()).is_some_and(|place| (1..=PROJECT_KEYS).contains(&place))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::forwarded;
+
+    #[test]
+    fn the_renderer_hears_its_shortcuts_and_each_project_number() {
+        assert!(forwarded("palette"));
+        assert!(forwarded("project-1"));
+        assert!(forwarded("project-9"));
+        assert!(!forwarded("project-0"));
+        assert!(!forwarded("project-10"));
+        assert!(!forwarded("project-x"));
+        assert!(!forwarded("quit"));
     }
 }

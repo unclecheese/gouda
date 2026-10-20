@@ -1,7 +1,7 @@
 import { For } from 'solid-js'
 import { Kbd, Label } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
-import { shortcutList } from '../state/shortcuts.ts'
+import { PROJECT_SHORTCUT_KEYS, shortcutList } from '../state/shortcuts.ts'
 
 const IN_A_SESSION: Array<[keys: string, does: string]> = [
   ['⏎', 'Send the prompt, or queue it while Claude works'],
@@ -26,6 +26,10 @@ export function ShortcutsSettings() {
             </div>
           )}
         </For>
+        <div class="settings-row">
+          <span class="settings-row-name">Switch to a project, top to bottom in the rail</span>
+          <Kbd>{PROJECT_SHORTCUT_KEYS}</Kbd>
+        </div>
       </section>
       <Label>In a session</Label>
       <section class="settings-list" aria-label="In a session">
