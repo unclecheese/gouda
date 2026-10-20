@@ -8,7 +8,7 @@ import { Shell } from './shell/Shell.tsx'
 import { inTauri } from './state/dialogs.ts'
 import { findInFiles } from './state/editor.ts'
 import { runCommand } from './state/commands.ts'
-import { shortcutCommand, shortcutOf, type Shortcut } from './state/shortcuts.ts'
+import { projectPlace, shortcutCommand, shortcutOf, type Shortcut } from './state/shortcuts.ts'
 import { NotificationSync } from './state/notifications.ts'
 import { PreviewSync } from './state/preview.ts'
 import { TraySync } from './state/tray.ts'
@@ -49,7 +49,11 @@ function Shortcuts() {
   const app = useApp()
   const run = (shortcut: Shortcut) => {
     if (document.querySelector('.g-overlay')) return
-    if (shortcut === 'palette') app.setUi('palette', { at: null })
+    const place = projectPlace(shortcut)
+    if (place != null) {
+      const project = app.data.projects[place]
+      if (project) app.setUi({ projectId: project.id, section: null })
+    } else if (shortcut === 'palette') app.setUi('palette', { at: null })
     else if (shortcut === 'find-in-files') findInFiles(app)
     else if (shortcut === 'close-session' && app.ui.tool === 'editor') closeFocusedTab()
     else if (shortcut !== 'close-session' || app.ui.tool === 'agent') void runCommand(app, shortcutCommand(shortcut)!)

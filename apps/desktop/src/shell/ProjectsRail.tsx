@@ -2,6 +2,7 @@ import { createSignal, For, Show } from 'solid-js'
 import type { Project } from '@gouda/protocol/domain.ts'
 import { Icon, Menu, MenuItem, MenuSeparator } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
+import { projectKey } from '../state/shortcuts.ts'
 import { unreadProject } from '../state/unread.ts'
 import { ProjectBadge } from './ProjectBadge.tsx'
 
@@ -23,11 +24,12 @@ export function ProjectsRail(props: { onAdd(): void; onReorder(ids: string[]): v
   return (
     <nav class="rail" aria-label="Projects">
       <For each={app.data.projects}>
-        {(project) => (
+        {(project, place) => (
           <button
             type="button"
             class="project-tile"
-            title={project.name}
+            aria-label={project.name}
+            aria-keyshortcuts={projectKey(place()) ? `Meta+${projectKey(place())}` : undefined}
             draggable={true}
             data-active={app.project()?.id === project.id ? '' : undefined}
             data-dragging={dragging() === project.id ? '' : undefined}
@@ -48,6 +50,10 @@ export function ProjectsRail(props: { onAdd(): void; onReorder(ids: string[]): v
             >
               <span class="badge" title="A session needs input" />
             </Show>
+            <span class="project-tip" aria-hidden="true">
+              <span class="project-tip-name">{project.name}</span>
+              <Show when={projectKey(place())}>{(key) => <><kbd>⌘</kbd><kbd>{key()}</kbd></>}</Show>
+            </span>
           </button>
         )}
       </For>

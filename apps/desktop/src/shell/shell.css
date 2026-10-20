@@ -48,6 +48,22 @@
 .project-tile:not([data-active]) .project-badge { opacity: 0.85; }
 .project-tile .badge { position: absolute; top: 4px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
 .project-tile .badge[data-unread] { background: var(--ink-strong); }
+.project-tip {
+  display: none; position: absolute; left: calc(100% + 10px); top: 50%; transform: translateY(-50%); z-index: 60; pointer-events: none;
+  align-items: center; gap: 5px; padding: 6px 8px 6px 12px; white-space: nowrap; background: var(--surface-low); border: 1px solid var(--stroke);
+  border-radius: 8px; box-shadow: var(--menu-shadow); color: var(--ink-strong); font-size: 13px; font-weight: 600;
+}
+.project-tip::before {
+  content: ''; position: absolute; left: -5px; top: 50%; width: 8px; height: 8px; background: var(--surface-low);
+  border-left: 1px solid var(--stroke); border-bottom: 1px solid var(--stroke); transform: translateY(-50%) rotate(45deg);
+}
+.project-tip-name { margin-right: 7px; }
+.project-tip kbd {
+  min-width: 22px; height: 22px; padding: 0 5px; display: grid; place-items: center; border-radius: 5px; background: var(--surface-lowest);
+  border: 1px solid var(--stroke-soft); color: var(--ink); font: inherit; font-size: 12px; font-weight: 500;
+}
+.project-tile:hover .project-tip, .project-tile:focus-visible .project-tip { display: flex; }
+.project-tile[data-dragging] .project-tip, .rail:has([data-dragging]) .project-tip { display: none; }
 .add-tile {
   width: 54px; height: 36px; border-radius: 8px; border: 1px dashed var(--stroke); color: var(--faint);
   display: grid; place-items: center; margin-top: 6px; transition: color var(--ease);

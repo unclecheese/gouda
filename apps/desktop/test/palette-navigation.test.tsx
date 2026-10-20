@@ -29,6 +29,7 @@ test('Switch project… lists the projects, and picking one switches to it', asy
   type('switch project')
   key('Enter')
   expect(titles()).toEqual(['Alpha', 'Beta'])
+  expect(rows().map((row) => row.querySelector('.g-kbd')?.textContent)).toEqual(['⌘1', '⌘2'])
   type('bet')
   key('Enter')
   await waitFor(closed)
@@ -124,6 +125,19 @@ test('Archive worktree archives the selected worktree, and isn’t offered once 
   mountShell({ '/v1/worktrees': [worktree, { ...spike, archivedAt: 1 }] }, { app: true })
   await palette()
   expect(titles()).not.toContain('Archive worktree')
+})
+
+test('⌘1 to ⌘9 go to the project at that place in the rail, and a number past the last one, or one with Shift, does nothing', async () => {
+  mountShell({ '/v1/projects': [project, beta], '/v1/worktrees': [worktree, betaMain] }, { app: true })
+  await waitFor(() => expect(title()).toBe('checkout'))
+  fireEvent.keyDown(window, { key: '2', metaKey: true })
+  await waitFor(() => expect(title()).toBe('beta-main'))
+  fireEvent.keyDown(window, { key: '3', metaKey: true })
+  fireEvent.keyDown(window, { key: '1', metaKey: true, shiftKey: true })
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(title()).toBe('beta-main')
+  fireEvent.keyDown(window, { key: '1', metaKey: true })
+  await waitFor(() => expect(title()).toBe('checkout'))
 })
 
 test('⌘W runs Close session in the agent tool, and a failure shows as a toast', async () => {

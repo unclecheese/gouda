@@ -90,7 +90,8 @@ test('Keyboard shortcuts names each ⌘ shortcut by the command it runs, with it
   expect(read).toContainEqual(['Open settings', '⌘,'])
   expect(read).toContainEqual(['Open Context', '⌘⇧X'])
   expect(read).toContainEqual(['Find in files…', '⌘⇧F'])
-  expect(read).toHaveLength(10)
+  expect(read).toContainEqual(['Switch to a project, top to bottom in the rail', '⌘1–⌘9'])
+  expect(read).toHaveLength(11)
   expect(within(screen.getByRole('region', { name: 'In a session' })).getByText('Interrupt Claude')).toBeTruthy()
 })
 
