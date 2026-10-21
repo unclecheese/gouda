@@ -34,7 +34,8 @@ test('a decision runs its branch and skips the other, with everything only the o
   expect(statuses(run)).toEqual([['route', 'done'], ['ship', 'skipped'], ['ship-only', 'skipped'], ['fix', 'done'], ['either', 'done']])
   expect(run.steps[0]).toMatchObject({ structured: { verdict: 'fix' }, sessionId: expect.any(String) })
   expect(promptsReceived(agentState).map((p) => p.text.split('\n')[0])).toEqual(['json {"verdict":"fix"}', 'echo fix', 'echo either'])
-  expect(sessionStarts(agentState).map((start) => [start.meta?.claudeCode?.options?.tools, start.mcpServers.length])).toEqual([[[], 0], [undefined, 1], [undefined, 1]])
+  const looks = sessionStarts(agentState).map((start) => [start.meta?.claudeCode?.options?.tools, start.meta?.claudeCode?.options?.strictMcpConfig, start.mcpServers.length])
+  expect(looks).toEqual([[['Read', 'Grep', 'Glob'], true, 1], [undefined, undefined, 1], [undefined, undefined, 1]])
 })
 
 test('a decision asks for a verdict and reads the output it decides on', async () => {

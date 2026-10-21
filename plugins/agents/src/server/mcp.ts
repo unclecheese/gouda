@@ -40,7 +40,7 @@ export class McpEndpoint {
   readonly #tools: AgentTools
   readonly #baseUrl: () => string
   readonly #approve: Approve
-  readonly #callers = new Map<string, AgentToolCaller>()
+  readonly #callers = new Map<string, { caller: AgentToolCaller; readOnly: boolean }>()
 
   constructor(tools: AgentTools, baseUrl: () => string, approve: Approve) {
     this.#tools = tools
@@ -48,23 +48,23 @@ export class McpEndpoint {
     this.#approve = approve
   }
 
-  /** Mints a token for a session's Claude, and the MCP server entry that carries it. */
-  grant(caller: AgentToolCaller): ToolAccess {
+  /** Mints a token for a session's Claude, and the MCP server entry that carries it. With `readOnly` it reaches only the tools that read. */
+  grant(caller: AgentToolCaller, readOnly = false): ToolAccess {
     const token = randomBytes(32).toString('hex')
-    this.#callers.set(token, caller)
+    this.#callers.set(token, { caller, readOnly })
     return {
       mcpServers: [{ type: 'http', name: GOUDA_SERVER, url: `${this.#baseUrl()}${MCP_PATH}`, headers: [{ name: 'Authorization', value: `Bearer ${token}` }] }],
-      allowedTools: this.#tools.allowed(),
+      allowedTools: this.#tools.allowed(readOnly),
       revoke: () => void this.#callers.delete(token),
     }
   }
 
   async handle(request: Request): Promise<Response> {
-    const caller = this.#caller(request.headers.get('authorization') ?? '')
-    if (!caller) return unauthorized()
+    const granted = this.#granted(request.headers.get('authorization') ?? '')
+    if (!granted) return unauthorized()
     // Stateless: there is no stream to resume and nothing to end.
     if (request.method !== 'POST') return Response.json({ error: 'method_not_allowed' }, { status: 405, headers: { allow: 'POST' } })
-    const server = this.#server(caller, request.signal)
+    const server = this.#server(granted.caller, granted.readOnly, request.signal)
     const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true })
     try {
       await server.connect(transport)
@@ -74,20 +74,20 @@ export class McpEndpoint {
     }
   }
 
-  #caller(header: string): AgentToolCaller | null {
+  #granted(header: string): { caller: AgentToolCaller; readOnly: boolean } | null {
     const presented = Buffer.from(header.startsWith('Bearer ') ? header.slice(7) : '')
-    for (const [token, caller] of this.#callers) {
+    for (const [token, granted] of this.#callers) {
       const known = Buffer.from(token)
-      if (known.length === presented.length && timingSafeEqual(known, presented)) return caller
+      if (known.length === presented.length && timingSafeEqual(known, presented)) return granted
     }
     return null
   }
 
   /** `dropped` aborts when Claude stops waiting for the response, which stops the call and takes back any card it raised. */
-  #server(caller: AgentToolCaller, dropped: AbortSignal): Server {
+  #server(caller: AgentToolCaller, readOnly: boolean, dropped: AbortSignal): Server {
     const server = new Server({ name: GOUDA_SERVER, version: '0.1.0' }, { capabilities: { tools: {} } })
     server.setRequestHandler(ListToolsRequestSchema, () => ({
-      tools: this.#tools.list().map((tool) => {
+      tools: this.#tools.list(readOnly).map((tool) => {
         const { $schema: _, ...inputSchema } = z.toJSONSchema(tool.input, { io: 'input' }) as { $schema?: string; type: 'object' }
         return { name: tool.name, description: tool.description, inputSchema, annotations: { readOnlyHint: tool.risk === 'read' } }
       }),
@@ -95,6 +95,7 @@ export class McpEndpoint {
     server.setRequestHandler(CallToolRequestSchema, async (request, extra): Promise<CallToolResult> => {
       const tool = this.#tools.get(request.params.name)
       if (!tool) return failed(`Gouda has no tool named ${request.params.name}.`)
+      if (readOnly && tool.risk !== 'read') return failed(`${tool.name} changes things, and this session may only look.`)
       const input = tool.input.safeParse(request.params.arguments ?? {})
       if (!input.success) return failed(z.prettifyError(input.error))
       const signal = AbortSignal.any([extra.signal, dropped])

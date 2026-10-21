@@ -40,6 +40,8 @@ export type DriverOptions = {
   /** The built-in tools the session may use. Absent means Claude's usual set. */
   tools?: string[]
   mcpServers?: McpServer[]
+  /** Leaves out the MCP servers in the user's Claude settings, so Claude has only `mcpServers`. */
+  ownServersOnly?: boolean
   /** Tools Claude may use without asking, such as `mcp__gouda__*`. */
   allowedTools?: string[]
   /** The permission mode to run the session in, when Claude offers it. Absent keeps the one Claude starts it in. */
@@ -203,6 +205,7 @@ export async function startAcpSession(launch: AcpLaunch, options: DriverOptions)
     const claudeOptions = {
       ...(options.tools ? { tools: options.tools } : {}),
       ...(options.allowedTools?.length ? { allowedTools: options.allowedTools } : {}),
+      ...(options.ownServersOnly ? { strictMcpConfig: true } : {}),
     }
     const meta = {
       _meta: {

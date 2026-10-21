@@ -93,8 +93,10 @@ export class AgentTools {
     }
   }
 
-  list(): AgentTool[] {
-    return [...this.#tools.values()]
+  /** Every tool, or with `readOnly` only those that read. */
+  list(readOnly = false): AgentTool[] {
+    const tools = [...this.#tools.values()]
+    return readOnly ? tools.filter((tool) => tool.risk === 'read') : tools
   }
 
   get(name: string): AgentTool | undefined {
@@ -105,8 +107,8 @@ export class AgentTools {
    * Every tool, by the name Claude knows it by, for Claude to call without asking: Gouda asks the user
    * itself about a tool that asks, so the card is the same whatever Claude's permission mode.
    */
-  allowed(): string[] {
-    return this.list().map((tool) => `${PREFIX}${tool.name}`)
+  allowed(readOnly = false): string[] {
+    return this.list(readOnly).map((tool) => `${PREFIX}${tool.name}`)
   }
 
   /** A transcript row for one of Gouda's tools, reading like "read note plan" rather than the MCP name. */

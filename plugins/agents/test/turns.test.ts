@@ -103,10 +103,10 @@ test('a turn resolves even when its listener throws', async () => {
   expect(result).toMatchObject({ status: 'error', error: 'listener broke' })
 })
 
-test('a turn can be held to a set of tools, which the session starts with', async () => {
+test('a turn can be held to looking, which the session starts with', async () => {
   const { agents, agentState, request } = await boot()
-  await agents.executeTurn(request('echo hi', { tools: [] }))
-  expect(sessionStarts(agentState).map((start) => start.meta)).toEqual([{ claudeCode: { options: { tools: [] }, emitRawSDKMessages: [{ type: 'system', subtype: 'bridge_state' }] } }])
+  await agents.executeTurn(request('echo hi', { readOnly: true }))
+  expect(sessionStarts(agentState).map((start) => start.meta?.claudeCode?.options)).toEqual([{ tools: ['Read', 'Grep', 'Glob'], allowedTools: expect.any(Array), strictMcpConfig: true }])
 })
 
 test('stopping a run’s sessions ends their Claude processes, and the next turn picks the session back up', async () => {
