@@ -5,6 +5,7 @@ import type {
   StepKindDescription,
   StepValidationContext,
   WorkflowDef,
+  WorkflowInputFor,
   WorkflowInputSchema,
   WorkflowProblem,
   WorkflowStepDef,
@@ -24,6 +25,12 @@ const STEP_TEMPLATE_TOKEN_RE = /\$\{steps\.[^}]*\}/g
 export const INPUT_RE = /\$\{inputs\.([^}]+)\}/g
 const INPUT_TOKEN_RE = /\$\{inputs\.[^}]*\}/g
 const INPUT_NAME_RE = /^[A-Za-z][A-Za-z0-9_]*$/
+
+/** What an input `for` an item takes, in words, and the schema types that can hold it. */
+const INPUT_FOR: Record<WorkflowInputFor, { what: string; types: readonly WorkflowInputSchema['type'][] }> = {
+  pr: { what: 'a pull request', types: ['number', 'string'] },
+  issue: { what: 'an issue', types: ['string'] },
+}
 const STEP_ID_RE = /^[A-Za-z0-9][A-Za-z0-9:_-]*$/
 const INPUT_TYPES: Record<WorkflowInputSchema['type'], true> = { string: true, number: true, boolean: true }
 
@@ -227,6 +234,7 @@ export function workflowProblems(def: WorkflowDef, catalog: WorkflowValidationCa
   }
 
   const declaredInputs = new Set<string>()
+  const filled = new Map<WorkflowInputFor, string>()
   for (const [index, input] of (def.inputs ?? []).entries()) {
     const name = input?.name ?? ''
     const at = { input: index }
@@ -243,6 +251,13 @@ export function workflowProblems(def: WorkflowDef, catalog: WorkflowValidationCa
         if (invalid) add(at, `input '${name}' default ${invalid}`)
       }
     } else if (input.default != null && typeof input.default !== 'string') add(at, `input '${name}' default must be a string`)
+    if (input.for !== undefined) {
+      const takes = INPUT_FOR[input.for as WorkflowInputFor]
+      if (!takes) add(at, `input '${name}' for must be "pr" or "issue"`)
+      else if (input.schema && !takes.types.includes(input.schema.type)) add(at, `input '${name}' is for ${takes.what}, so it must be ${takes.types.join(' or ')}`)
+      else if (filled.has(input.for)) add(at, `input '${name}' is for ${takes.what}, as input '${filled.get(input.for)}' is`)
+      else filled.set(input.for, name)
+    }
   }
 
   // The graph. `after` is checked before the cycle walk, because a dangling id would send the walk

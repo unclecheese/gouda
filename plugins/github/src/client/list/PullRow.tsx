@@ -12,12 +12,19 @@ export function PullRow(props: {
   compact?: boolean
   onSelect(): void
   onGoToWorktree(worktreeId: string): void
+  onContextMenu?(event: MouseEvent): void
   actions?: JSX.Element
 }) {
   const dot = () => checksDot(props.pull.checks)
   const review = () => reviewBadge(props.pull.reviewDecision)
   return (
-    <div class="gh-pull" role="listitem" data-selected={props.selected ? '' : undefined} data-compact={props.compact ? '' : undefined}>
+    <div
+      class="gh-pull"
+      role="listitem"
+      data-selected={props.selected ? '' : undefined}
+      data-compact={props.compact ? '' : undefined}
+      onContextMenu={(event) => props.onContextMenu?.(event)}
+    >
       <button type="button" class="gh-pull-main" onClick={() => props.onSelect()}>
         <span class="gh-pull-line">
           <Show when={dot()}>{(d) => <StatusDot tone={d().tone} title={d().title} />}</Show>

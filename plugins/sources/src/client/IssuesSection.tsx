@@ -28,6 +28,8 @@ export type IssuesSectionProps = {
   onStarted(worktree: Worktree, prompt: string | null): void
   onGoToWorktree(worktreeId: string): void
   onFail(error: unknown): void
+  /** An item in the list was right-clicked. */
+  onItemContextMenu?(item: SourceItemKey, event: MouseEvent): void
 }
 
 /** The Issues section: a switch between the providers the project maps, the chosen one's items, and the one picked from them. */
@@ -187,6 +189,7 @@ function IssueList(
                     onSelect={props.onSelect}
                     onOpen={props.onOpen}
                     onStart={props.onStart}
+                    onContextMenu={props.onItemContextMenu}
                   />
                 )}
               </For>
@@ -232,10 +235,11 @@ export function IssueRow(props: {
   onSelect(item: SourceItemKey): void
   onOpen?(url: string): void
   onStart?(item: SourceItemKey): void
+  onContextMenu?(item: SourceItemKey, event: MouseEvent): void
 }) {
   const ref = (): SourceItemKey => ({ provider: props.item.provider, connectionId: props.item.connectionId, identifier: props.item.identifier })
   return (
-    <div class="src-item" role="listitem" data-selected={props.selected ? '' : undefined}>
+    <div class="src-item" role="listitem" data-selected={props.selected ? '' : undefined} onContextMenu={(event) => props.onContextMenu?.(ref(), event)}>
       <button type="button" class="src-item-main" onClick={() => props.onSelect(ref())}>
         <props.view.Row item={props.item} workspace={props.workspace} />
       </button>

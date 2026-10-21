@@ -9,6 +9,7 @@ import { openExternal } from '../state/dialogs.ts'
 import { openInEditor } from '../state/editor.ts'
 import { archiveWorktree, resolveInWorktree } from '../state/worktrees.ts'
 import { PullLinkedIssues } from './Issues.tsx'
+import { createWorkflowMenu } from './WorkflowMenu.tsx'
 
 /** Takes you to a pull request's worktree, with its Pull request tool in front. */
 function goToWorktree(app: App, worktreeId: string): void {
@@ -45,35 +46,40 @@ const githubProject = (app: App) => {
 /** The GitHub section, on the selected project. */
 export function GitHub() {
   const app = useApp()
+  const workflows = createWorkflowMenu(app)
   return (
     <Show when={githubProject(app)} keyed fallback={<EmptyState icon="github" title="Not on GitHub" body="This project's origin isn't a GitHub repository." />}>
       {(project) => (
-        <GitHubSection
-          api={app.api}
-          projectId={project.id}
-          repo={project.repo}
-          selected={app.ui.pullByProject[project.id] ?? null}
-          onSelect={(number) => app.setUi('pullByProject', project.id, number)}
-          onGoToWorktree={(id) => goToWorktree(app, id)}
-          archiveFor={(number) => archiveFor(app, project.id, number)}
-          resolveFor={(number) => resolveFor(app, project.id, number)}
-          linkedIssues={(number, body) => <PullLinkedIssues projectId={project.id} worktreeId={worktreeFor(app, project.id, number)} body={body()} />}
-          rowActions={(pull) => (
-            <CheckoutAction
-              api={app.api}
-              projectId={project.id}
-              pull={pull}
-              onCheckedOut={(worktree) => {
-                app.setUi('worktreeByProject', project.id, worktree.id)
-                app.setUi({ tool: 'pr', section: null })
-              }}
-              onFail={(failure) => app.fail(new Error(failure.text))}
-            />
-          )}
-          onReconnect={() => app.setUi('settingsOpen', true)}
-          onOpen={(url) => void openExternal(url).catch(app.fail)}
-          onOpenInEditor={(path, line, from) => openInEditor(app, { path, line }, from)}
-        />
+        <>
+          <GitHubSection
+            api={app.api}
+            projectId={project.id}
+            repo={project.repo}
+            selected={app.ui.pullByProject[project.id] ?? null}
+            onSelect={(number) => app.setUi('pullByProject', project.id, number)}
+            onGoToWorktree={(id) => goToWorktree(app, id)}
+            archiveFor={(number) => archiveFor(app, project.id, number)}
+            resolveFor={(number) => resolveFor(app, project.id, number)}
+            linkedIssues={(number, body) => <PullLinkedIssues projectId={project.id} worktreeId={worktreeFor(app, project.id, number)} body={body()} />}
+            rowActions={(pull) => (
+              <CheckoutAction
+                api={app.api}
+                projectId={project.id}
+                pull={pull}
+                onCheckedOut={(worktree) => {
+                  app.setUi('worktreeByProject', project.id, worktree.id)
+                  app.setUi({ tool: 'pr', section: null })
+                }}
+                onFail={(failure) => app.fail(new Error(failure.text))}
+              />
+            )}
+            onReconnect={() => app.setUi('settingsOpen', true)}
+            onOpen={(url) => void openExternal(url).catch(app.fail)}
+            onOpenInEditor={(path, line, from) => openInEditor(app, { path, line }, from)}
+            onRowContextMenu={(pull, event) => void workflows.open({ for: 'pr', projectId: project.id, number: pull.number }, event)}
+          />
+          {workflows.view()}
+        </>
       )}
     </Show>
   )

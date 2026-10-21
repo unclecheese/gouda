@@ -340,6 +340,11 @@ export function InputsInspector(props: { def: WorkflowDef; edit: Edit }) {
                 <input type="checkbox" checked={input().required === true} onChange={(event) => patch(index, { required: event.currentTarget.checked || undefined })} />
                 Required
               </label>
+              <Field label="Run from" hint="Offers the workflow when you right-click a pull request or an issue, with this input filled in.">
+                <select class="g-input" value={input().for ?? ''} onChange={(event) => patch(index, { for: (event.currentTarget.value || undefined) as WorkflowInput['for'] })}>
+                  <For each={INPUT_FOR_OPTIONS}>{(option) => <option value={option.value}>{option.label}</option>}</For>
+                </select>
+              </Field>
             </section>
           )
         }}
@@ -356,6 +361,12 @@ const CHILD_KINDS: ReadonlySet<string> = new Set(['workflow', 'for-each'])
 
 /** Choices a built-in kind's select takes from Gouda rather than its description. */
 const FIELD_OPTIONS: Record<string, readonly StepFieldOption[]> = { 'gate-policy.policy': POLICY_OPTIONS }
+
+const INPUT_FOR_OPTIONS = [
+  { value: '', label: 'Nowhere' },
+  { value: 'pr', label: 'A pull request, taking its number' },
+  { value: 'issue', label: 'An issue, taking its identifier' },
+]
 
 const INPUT_MODES: { value: NonNullable<WorkflowStepDef['inputs']>; label: string }[] = [
   { value: 'append', label: 'After the prompt' },

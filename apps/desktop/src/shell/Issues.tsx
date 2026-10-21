@@ -9,6 +9,7 @@ import { useApp, type App } from '../state/app.tsx'
 import { openExternal } from '../state/dialogs.ts'
 import { startWhenReady } from '../state/sessions.ts'
 import { openNewWorktree } from '../state/worktrees.ts'
+import { createWorkflowMenu } from './WorkflowMenu.tsx'
 import { openWorktree } from './Workflows.tsx'
 
 const VIEWS = [linearView, rollbarView]
@@ -25,25 +26,30 @@ const opener = (app: App) => (url: string) => void openExternal(url).catch(app.f
 /** The Issues section, on the selected project. */
 export function Issues() {
   const app = useApp()
+  const workflows = createWorkflowMenu(app)
   return (
     <Show when={app.project()} keyed fallback={<EmptyState icon="circle-dot" title="No project selected" body="Pick a project to see its issues." />}>
       {(project) => (
-        <IssuesSection
-          api={app.api}
-          projectId={project.id}
-          views={VIEWS}
-          selected={app.ui.issueByProject[project.id] ?? null}
-          onSelect={(item) => app.setUi('issueByProject', project.id, item)}
-          {...settingsLinks(app, project.id)}
-          onOpen={opener(app)}
-          worktree={linkable(app)}
-          onStarted={(worktree, prompt) => {
-            openNewWorktree(app, worktree)
-            if (prompt) startWhenReady(app, worktree.id, prompt)
-          }}
-          onGoToWorktree={(id) => openWorktree(app, id)}
-          onFail={app.fail}
-        />
+        <>
+          <IssuesSection
+            api={app.api}
+            projectId={project.id}
+            views={VIEWS}
+            selected={app.ui.issueByProject[project.id] ?? null}
+            onSelect={(item) => app.setUi('issueByProject', project.id, item)}
+            {...settingsLinks(app, project.id)}
+            onOpen={opener(app)}
+            worktree={linkable(app)}
+            onStarted={(worktree, prompt) => {
+              openNewWorktree(app, worktree)
+              if (prompt) startWhenReady(app, worktree.id, prompt)
+            }}
+            onGoToWorktree={(id) => openWorktree(app, id)}
+            onFail={app.fail}
+            onItemContextMenu={(item, event) => void workflows.open({ for: 'issue', projectId: project.id, item }, event)}
+          />
+          {workflows.view()}
+        </>
       )}
     </Show>
   )

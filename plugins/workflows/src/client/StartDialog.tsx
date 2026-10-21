@@ -7,10 +7,11 @@ import { dialogSubmit } from './dialog-submit.ts'
 // ('' for none), or whether a checkbox is ticked.
 type Draft = string | boolean
 
-const initialDraft = (input: WorkflowInput): Draft => {
-  if (input.schema?.type === 'boolean') return input.default === true
-  if (input.schema?.enum) return input.default == null ? '' : String(input.schema.enum.indexOf(input.default as string | number | boolean))
-  return input.default == null ? '' : String(input.default)
+/** A field's draft, from the value it starts with: the one given, else the input's default. */
+const initialDraft = (input: WorkflowInput, value = input.default): Draft => {
+  if (input.schema?.type === 'boolean') return value === true
+  if (input.schema?.enum) return value == null ? '' : String(input.schema.enum.indexOf(value as string | number | boolean))
+  return value == null ? '' : String(value)
 }
 
 /** The value a draft stands for, `undefined` when it is left empty, or the reason it can't be used. */
@@ -23,14 +24,21 @@ function parseDraft(input: WorkflowInput, draft: Draft): { value?: WorkflowValue
   return Number.isFinite(number) ? { value: number } : { error: 'Enter a number.' }
 }
 
-/** "Run <workflow>": one field per declared input, typed by its schema. */
+/**
+ * "Run <workflow>": one field per declared input, typed by its schema, starting from `values` where it gives one.
+ * `where` says which worktree the run goes in, when that isn't the one on screen.
+ */
 export function StartDialog(props: {
   workflow: LoadedWorkflow
+  values?: Record<string, WorkflowValue>
+  where?: string
   start(inputs: Record<string, WorkflowValue>): Promise<void>
   onClose(): void
 }) {
   const inputs = () => props.workflow.inputs ?? []
-  const [drafts, setDrafts] = createSignal<Record<string, Draft>>(Object.fromEntries(inputs().map((input) => [input.name, initialDraft(input)])))
+  const [drafts, setDrafts] = createSignal<Record<string, Draft>>(
+    Object.fromEntries(inputs().map((input) => [input.name, initialDraft(input, props.values?.[input.name] ?? input.default)])),
+  )
   const [touched, setTouched] = createSignal<ReadonlySet<string>>(new Set())
   const { busy, error, submit: run } = dialogSubmit(() => props.onClose())
 
@@ -69,6 +77,7 @@ export function StartDialog(props: {
       }
     >
       <div class="workflows-start">
+        <Show when={props.where}>{(where) => <p class="workflows-start-where">Runs in {where()}.</p>}</Show>
         <For each={inputs()} fallback={<p class="workflows-start-empty">This workflow needs no inputs.</p>}>
           {(input, index) => (
             <Switch>

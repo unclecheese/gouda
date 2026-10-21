@@ -118,7 +118,7 @@
 .workflows-condition-outcome { margin: 0; color: var(--muted); }
 
 .workflows-start { display: flex; flex-direction: column; gap: 14px; }
-.workflows-start-empty { margin: 0; font-size: 12px; color: var(--muted); }
+.workflows-start-empty, .workflows-start-where { margin: 0; font-size: 12px; color: var(--muted); }
 .workflows-new-description { height: auto; padding: 8px 10px; line-height: 1.5; resize: vertical; }
 .workflows-retry-prompt { height: auto; padding: 8px 10px; font-family: var(--font-mono); line-height: 1.5; resize: vertical; }
 .workflows-agent { height: 100%; min-height: 0; display: flex; flex-direction: column; }
