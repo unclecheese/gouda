@@ -1,19 +1,17 @@
 import { disable, enable, isEnabled } from '@tauri-apps/plugin-autostart'
 import { createResource, createSignal, For, Match, Show, Switch, type JSX } from 'solid-js'
 import { BYPASS_PERMISSIONS, BYPASS_WARNING, PERMISSION_MODES, permissionModeLabel, type Settings } from '@gouda/protocol/domain.ts'
-import type { IconName } from '@gouda/ui/icons.tsx'
-import { Button, Dialog, Field, Icon, Label, TextInput } from '@gouda/ui/kit.tsx'
+import { Button, Dialog, Field, TextInput } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
 import { inTauri } from '../state/dialogs.ts'
 import type { SettingsPageId } from '../state/ui.ts'
 import { McpSettings } from './McpSettings.tsx'
 import { NotificationSettings } from './NotificationSettings.tsx'
+import { SettingsRail, type SettingsGroup } from './SettingsRail.tsx'
 import { ShortcutsSettings } from './ShortcutsSettings.tsx'
 
-export type SettingsPage = { id: SettingsPageId; title: string; icon: IconName; lede?: string }
-
 /** Settings' pages, in the groups the rail lists them under. */
-export const SETTINGS_GROUPS: Array<{ label: string; pages: SettingsPage[] }> = [
+export const SETTINGS_GROUPS: SettingsGroup<SettingsPageId>[] = [
   {
     label: 'General',
     pages: [
@@ -77,23 +75,7 @@ export function SettingsDialog(props: { github: () => JSX.Element; services: () 
 
   return (
     <Dialog title="Settings" onClose={close} class="settings-dialog" footer={<Button variant="filled" onClick={close}>done</Button>}>
-      <nav class="settings-rail" aria-label="Settings pages">
-        <For each={SETTINGS_GROUPS}>
-          {(group) => (
-            <div class="settings-group">
-              <Label>{group.label}</Label>
-              <For each={group.pages}>
-                {(p) => (
-                  <button type="button" class="settings-nav" aria-current={page().id === p.id ? 'page' : undefined} onClick={() => open(p.id)}>
-                    <Icon name={p.icon} size={14} />
-                    {p.title}
-                  </button>
-                )}
-              </For>
-            </div>
-          )}
-        </For>
-      </nav>
+      <SettingsRail label="Settings pages" groups={SETTINGS_GROUPS} current={page().id} onOpen={open} />
       <section class="settings-page" aria-label={page().title}>
         <h2 class="settings-page-title">{page().title}</h2>
         <Show when={page().lede}><p class="settings-page-lede">{page().lede}</p></Show>

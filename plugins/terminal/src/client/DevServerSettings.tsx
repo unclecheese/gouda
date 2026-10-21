@@ -38,7 +38,6 @@ export function DevServerSettings(props: { api: DevServerSettingsApi; projectId:
 
   return (
     <section style={{ display: 'flex', 'flex-direction': 'column', gap: '10px' }}>
-      <Label>Dev server</Label>
       <Show when={error()}><span class="g-field-error">{error()}</span></Show>
       <Show when={stored()}>
         <Field

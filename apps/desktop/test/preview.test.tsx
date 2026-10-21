@@ -309,7 +309,8 @@ test('Project settings says where the project’s previews open', async () => {
   const fake = mountShell({})
   fireEvent.contextMenu(await find(() => document.querySelector<HTMLElement>('.project-tile')))
   fireEvent.click(await screen.findByText('Project settings…'))
-  const section = await find(() => [...document.querySelectorAll('section')].find((s) => s.querySelector('.g-label')?.textContent === 'Preview'))
+  fireEvent.click(within(await screen.findByRole('navigation', { name: 'Project settings pages' })).getByRole('button', { name: 'Preview' }))
+  const section = await screen.findByRole('region', { name: 'Preview' })
   await waitFor(() => expect(within(section).getByText("The dev server's URL, once it's running.")).toBeTruthy())
 
   fireEvent.click(within(section).getByText('command'))

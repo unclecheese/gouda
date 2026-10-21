@@ -80,6 +80,34 @@ test('an icon can be given a background colour', async () => {
   })))
 })
 
+test('settings are split into pages, and a refused save goes back to the page that refused', async () => {
+  const closed = vi.fn()
+  const fake = mount(() => (
+    <ProjectSettingsDialog
+      project={project()}
+      page="database"
+      onClose={closed}
+      database={(register) => {
+        register(async () => false)
+        return <p>Database settings</p>
+      }}
+    />
+  ), { '/v1/projects/p1/icon-suggestion': { path: null } })
+  const pages = within(screen.getByRole('navigation', { name: 'Project settings pages' }))
+  expect(pages.getAllByRole('button').map((button) => button.textContent)).toEqual(['General', 'Worktrees', 'Remotes', 'Database'])
+  expect(screen.getByRole('region', { name: 'Database' }).textContent).toContain('Database settings')
+
+  fireEvent.click(pages.getByRole('button', { name: 'Worktrees' }))
+  expect(screen.getByText('Database settings').closest('[hidden]')).toBeTruthy()
+  fireEvent.input(screen.getByPlaceholderText('pnpm install'), { target: { value: 'pnpm i' } })
+  fireEvent.click(screen.getByText('save'))
+
+  await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'PATCH', path: '/v1/projects/p1', body: expect.objectContaining({ postCreateCommand: 'pnpm i' }) })))
+  await waitFor(() => expect(pages.getByRole('button', { name: 'Database' }).getAttribute('aria-current')).toBe('page'))
+  expect(screen.getByText('Database settings').closest('[hidden]')).toBeNull()
+  expect(closed).not.toHaveBeenCalled()
+})
+
 const forkRemotes: ProjectRemotes = {
   base: 'origin',
   remotes: [
@@ -88,13 +116,16 @@ const forkRemotes: ProjectRemotes = {
   ],
 }
 
-const settings = (routes: Record<string, unknown> = {}) =>
-  mount(() => <ProjectSettingsDialog project={project()} onClose={() => {}} />, {
+const settings = (routes: Record<string, unknown> = {}) => {
+  const fake = mount(() => <ProjectSettingsDialog project={project()} onClose={() => {}} />, {
     '/v1/projects/p1/icon-suggestion': { path: null },
     '/v1/projects/p1/remotes': forkRemotes,
     'POST /v1/projects/p1/remotes/refresh': forkRemotes,
     ...routes,
   })
+  fireEvent.click(within(screen.getByRole('navigation', { name: 'Project settings pages' })).getByRole('button', { name: 'Remotes' }))
+  return fake
+}
 
 const rowOf = (name: string) => screen.getByText(name, { selector: '.project-remote-name' }).closest('.project-remote') as HTMLElement
 

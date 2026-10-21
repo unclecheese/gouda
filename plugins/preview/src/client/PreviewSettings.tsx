@@ -38,7 +38,6 @@ export function PreviewSettings(props: { api: PreviewSettingsApi; projectId: str
 
   return (
     <section style={{ display: 'flex', 'flex-direction': 'column', gap: '10px' }}>
-      <Label>Preview</Label>
       <Show when={error()}><span class="g-field-error">{error()}</span></Show>
       <Show when={stored()}>
         <div class="g-field">

@@ -5,6 +5,7 @@ export type ToolId = 'agent' | 'pr' | 'changes' | 'context' | 'editor' | 'databa
 export type SectionId = 'github' | 'issues' | 'docker' | 'workflows' | 'archive'
 export type SidebarMode = 'mine' | 'reviews'
 export type SettingsPageId = 'general' | 'notifications' | 'shortcuts' | 'claude' | 'context' | 'mcp' | 'github' | 'services' | 'worktrees' | 'docker'
+export type ProjectSettingsPageId = 'general' | 'worktrees' | 'remotes' | 'issues' | 'title-bar' | 'dev-server' | 'preview' | 'database'
 
 export type UiState = {
   projectId: string | null
@@ -27,8 +28,8 @@ export type UiState = {
   palette: { at: string | null } | null
   /** The project whose settings dialog is open. */
   projectSettingsId: string | null
-  /** The section that dialog opened at. */
-  projectSettingsSection: 'database' | null
+  /** The page that dialog opened at. Null opens General. */
+  projectSettingsPage: ProjectSettingsPageId | null
   /** The project the new-worktree dialog is open for. */
   newWorktreeProjectId: string | null
   /** The worktree the resume-session dialog is open for. */
@@ -61,7 +62,7 @@ const DEFAULTS: UiState = {
   settingsPage: 'general',
   palette: null,
   projectSettingsId: null,
-  projectSettingsSection: null,
+  projectSettingsPage: null,
   newWorktreeProjectId: null,
   resumeWorktreeId: null,
   createPullWorktreeId: null,
@@ -77,7 +78,7 @@ function load(): UiState {
     // The terminal was a tool before it was a panel, and notes were a tool before they were part of Context.
     const terminal = saved.tool === 'terminal'
     const notes = (saved.tool as string) === 'notes'
-    return { ...DEFAULTS, ...saved, ...(terminal ? { tool: 'agent', terminalOpen: true } : {}), ...(notes ? { tool: 'context' } : {}), mode: saved.mode === 'reviews' ? 'reviews' : 'mine', settingsOpen: false, palette: null, projectSettingsId: null, projectSettingsSection: null, newWorktreeProjectId: null, resumeWorktreeId: null, createPullWorktreeId: null, branchPickerWorktreeId: null }
+    return { ...DEFAULTS, ...saved, ...(terminal ? { tool: 'agent', terminalOpen: true } : {}), ...(notes ? { tool: 'context' } : {}), mode: saved.mode === 'reviews' ? 'reviews' : 'mine', settingsOpen: false, palette: null, projectSettingsId: null, projectSettingsPage: null, newWorktreeProjectId: null, resumeWorktreeId: null, createPullWorktreeId: null, branchPickerWorktreeId: null }
   } catch {
     return { ...DEFAULTS }
   }

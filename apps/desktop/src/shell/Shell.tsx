@@ -112,10 +112,11 @@ export function Shell() {
         {(project) => (
           <ProjectSettingsDialog
             project={project()}
-            onClose={() => app.setUi({ projectSettingsId: null, projectSettingsSection: null })}
+            page={app.ui.projectSettingsPage}
+            onClose={() => app.setUi({ projectSettingsId: null, projectSettingsPage: null })}
             devServer={(register) => <DevServerSettings api={app.api} projectId={project().id} register={register} />}
             preview={(register) => <PreviewSettings api={app.api} projectId={project().id} register={register} />}
-            database={(register) => <DatabaseSettings api={app.api} projectId={project().id} register={register} focus={app.ui.projectSettingsSection === 'database'} />}
+            database={(register) => <DatabaseSettings api={app.api} projectId={project().id} register={register} focus={app.ui.projectSettingsPage === 'database'} />}
             sources={(register) => <SourcesSettings api={app.api} projectId={project().id} register={register} />}
           />
         )}

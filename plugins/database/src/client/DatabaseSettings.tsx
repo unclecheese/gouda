@@ -40,7 +40,6 @@ export function DatabaseSettings(props: { api: DatabaseSettingsApi; projectId: s
 
   return (
     <section style={{ display: 'flex', 'flex-direction': 'column', gap: '10px' }}>
-      <Label>Database</Label>
       <Show when={error()}><span class="g-field-error">{error()}</span></Show>
       <Show when={stored()}>
         <Field label="Connection URL command" hint="Leave blank to use DATABASE_URL from the worktree's .env or the environment.">
