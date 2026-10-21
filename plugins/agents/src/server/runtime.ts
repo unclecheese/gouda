@@ -62,6 +62,8 @@ type Live = {
   remote: boolean
   /** The state Remote Control's connection was last reported in, while the driver runs. */
   bridge: string | null
+  /** Told to Claude with the session's next prompt: that it branched off a session still working. */
+  note: string | null
 }
 
 export type RuntimeDeps = {
@@ -194,13 +196,39 @@ export class AgentRuntime {
     const queued = live?.queue.find((q) => q.id === promptId)
     if (!live || !queued) throw conflict('prompt_gone', 'That prompt is no longer queued.')
     if (!source.acpSessionId) throw conflict('nothing_to_fork', 'Claude is still starting. Branch once it’s under way.')
-    const session = this.#deps.store.fork(source, 'branch')
-    this.#write(session.id, { type: 'diagnostic', level: 'info', message: `Branched from ${source.title} while Claude was still working there.` })
+    const session = this.#branchOff(source, queued.text, queued.attached)
+    this.#setQueue(sessionId, live, live.queue.filter((q) => q.id !== promptId))
+    return session
+  }
+
+  /**
+   * Starts `text` in a session that carries on from this one's conversation as it stands, turn under way and all, or
+   * with nothing written, a session ready for its first prompt. A turn under way carries on here.
+   */
+  branchFrom(sessionId: string, text: string, files?: PromptFiles): Session {
+    const source = this.#session(sessionId)
+    if (source.closedAt != null) throw conflict('session_closed', 'That session is closed.')
+    if (!source.acpSessionId || !this.#deps.store.prompted(sessionId)) throw conflict('nothing_to_fork', 'There’s no conversation to branch yet. Send it here instead.')
+    return this.#branchOff(source, text, files)
+  }
+
+  /**
+   * A session carrying on from `source`'s conversation, sent `text` as its first prompt when there is some. While
+   * Claude is still working in `source`, the new session's first prompt says so.
+   */
+  #branchOff(source: Session, text: string, files?: PromptFiles): Session {
+    const working = this.#live.get(source.id)?.turn === true
+    const session = this.#deps.store.fork(source, working ? 'branch' : 'fork')
+    this.#write(session.id, { type: 'diagnostic', level: 'info', message: working ? `Branched from ${source.title} while Claude was still working there.` : `Forked from ${source.title}.` })
     this.#publishSession(session)
     void this.#ensureDriver(session.id).catch(() => undefined)
-    void this.#start(session.id, queued.text, undefined, queued.attached, branchNote(source.title))
-    this.#titles?.start(session.id, queued.text, this.#deps.cwdFor(session.worktreeId))
-    this.#setQueue(sessionId, live, live.queue.filter((q) => q.id !== promptId))
+    const note = working ? branchNote(source.title) : undefined
+    if (text.trim() || files?.blocks.length) {
+      void this.#start(session.id, text, undefined, files, note)
+      this.#titles?.start(session.id, text, this.#deps.cwdFor(session.worktreeId))
+    } else if (note) {
+      this.#liveFor(session.id).note = note
+    }
     return this.#session(session.id)
   }
 
@@ -302,7 +330,10 @@ export class AgentRuntime {
   /** Starts a turn and returns once it's under way; the reply streams over events. A session's first prompt titles it. */
   prompt(sessionId: string, text: string, files?: PromptFiles): void {
     const untitled = this.#titles != null && this.#deps.store.untitled(sessionId)
-    void this.#start(sessionId, text, undefined, files)
+    const live = this.#live.get(sessionId)
+    const note = live?.note ?? undefined
+    void this.#start(sessionId, text, undefined, files, note)
+    if (live) live.note = null
     if (untitled) this.#titles!.start(sessionId, text, this.#deps.cwdFor(this.#session(sessionId).worktreeId))
   }
 
@@ -560,7 +591,7 @@ export class AgentRuntime {
   #liveFor(sessionId: string): Live {
     let live = this.#live.get(sessionId)
     if (!live) {
-      live = { driver: null, access: null, stopped: false, starting: null, releasing: null, turn: false, ending: null, spent: NO_USAGE, late: null, completed: null, cancelled: false, pending: new Map(), asks: new Map(), queue: [], error: false, message: null, tools: new Map(), changes: new Map(), planSeq: null, remote: false, bridge: null }
+      live = { driver: null, access: null, stopped: false, starting: null, releasing: null, turn: false, ending: null, spent: NO_USAGE, late: null, completed: null, cancelled: false, pending: new Map(), asks: new Map(), queue: [], error: false, message: null, tools: new Map(), changes: new Map(), planSeq: null, remote: false, bridge: null, note: null }
       this.#live.set(sessionId, live)
     }
     return live

@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js'
 import type { Session } from '@gouda/protocol/domain.ts'
 import { EmptyState, Icon } from '@gouda/ui/kit.tsx'
-import type { AgentCommand, AgentEventRecord, RequestResolution } from '../contract/events.ts'
+import type { AgentCommand, AgentEventRecord, PromptFileInput, RequestResolution } from '../contract/events.ts'
 import { answerRequest, type AgentsApi } from './api.ts'
 import { Composer } from './Composer.tsx'
 import type { Drafts } from './drafts.ts'
@@ -34,6 +34,8 @@ export function AgentView(props: {
   onFork?(id: string): void
   /** Starts a session's queued prompt now, in a new session carrying on from its conversation. */
   onBranch?(sessionId: string, promptId: string): void
+  /** Starts what's written, or nothing yet, in a new session carrying on from a session's conversation, and shows it. */
+  onBranchPrompt?(sessionId: string, text: string, files: PromptFileInput[]): Promise<void>
   onOpenOrigin?(session: Session): void
   onError(error: unknown): void
   /** The worktree's File peek. */
@@ -108,6 +110,20 @@ export function AgentView(props: {
       props.onError(error)
       return false
     })
+
+  const branchPrompt = async (text: string, files: DraftFile[]) => {
+    const session = active()
+    if (!session || !props.onBranchPrompt) return false
+    try {
+      await props.onBranchPrompt(session.id, text, files.map(toInput))
+      return true
+    } catch (error) {
+      props.onError(error)
+      return false
+    }
+  }
+  /** Whether the session has a conversation to branch from. */
+  const conversed = (sessionId: string) => props.transcripts.records(sessionId).some((record) => record.event.type === 'user_message')
 
   const setRemote = (id: string, enabled: boolean): Promise<void> =>
     props.api.put(`/v1/sessions/${id}/remote`, { enabled }).then(() => undefined, props.onError)
@@ -241,6 +257,7 @@ export function AgentView(props: {
               remote={session.remote}
               onRemote={session.origin ? undefined : (enabled) => setRemote(session.id, enabled)}
               onOpenRemote={props.onOpenUrl}
+              onBranch={props.onBranchPrompt && !session.origin && conversed(session.id) ? branchPrompt : undefined}
               onSend={send}
               onInterrupt={interrupt}
             />

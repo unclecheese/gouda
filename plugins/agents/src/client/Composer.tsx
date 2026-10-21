@@ -38,6 +38,8 @@ export function Composer(props: {
   /** Absent shows the settings without letting them change; false when one didn't change, which puts it back. */
   onSetting?(key: SettingKey, value: string): Promise<boolean> | boolean
   onSend(text: string, files: DraftFile[]): Promise<boolean> | boolean
+  /** Starts what's written in a new session carrying on from this one, resolving true once it's taken. Absent leaves branching out. */
+  onBranch?(text: string, files: DraftFile[]): Promise<boolean>
   onInterrupt(): void
   ref?: (handle: ComposerHandle) => void
   /** Takes focus when it appears, unless a dialog is open. */
@@ -125,16 +127,30 @@ export function Composer(props: {
   const effort = setting('effort', () => props.effort)
   const fixed = () => (props.closed ? 'This session is closed' : props.onSetting ? undefined : STEP_SETTINGS_FIXED)
 
-  const send = async () => {
-    if (blocked()) return
+  /** Hands what's written to `take`, and clears it once taken. */
+  const handOver = async (take: (text: string, files: DraftFile[]) => Promise<boolean> | boolean) => {
     const text = draft().trim()
     const sending = files()
     const settling = [model, effort, mode].filter((s) => s.pending())
     if (settling.length) await Promise.all(settling.map((s) => s.flush()))
-    if (!(await props.onSend(text, sending))) return
+    if (!(await take(text, sending))) return
     setDraft('')
     const sent = new Set(sending.map((f) => f.key))
     setFiles(files().filter((f) => !sent.has(f.key)))
+  }
+  const send = async () => {
+    if (blocked()) return
+    await handOver(props.onSend)
+  }
+  const [branching, setBranching] = createSignal(false)
+  const branch = async () => {
+    if (branching() || !props.onBranch) return
+    setBranching(true)
+    try {
+      await handOver(props.onBranch)
+    } finally {
+      setBranching(false)
+    }
   }
 
   const onKey = (event: KeyboardEvent) => {
@@ -255,6 +271,18 @@ export function Composer(props: {
               />
             </Show>
           </div>
+          <Show when={props.onBranch}>
+            <button
+              type="button"
+              class="g-button branch"
+              data-variant="quiet"
+              disabled={props.closed || branching()}
+              title={draft().trim() || files().length ? 'Send this to a new session that carries on from this one' : 'Open a new session that carries on from this one'}
+              onClick={() => void branch()}
+            >
+              <Icon name="git-branch" size={12} stroke={2.2} />branch
+            </button>
+          </Show>
           <button
             type="button"
             class="g-button send"
