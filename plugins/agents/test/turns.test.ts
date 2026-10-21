@@ -218,11 +218,13 @@ test('a turn still without its block after two reminders is malformed', async ()
   expect(promptsReceived(agentState)).toHaveLength(3)
 })
 
-test('a block that doesn’t match the schema counts as missing', async () => {
+test('a block that doesn’t match the schema counts as missing, and Claude is told why', async () => {
   const { agents, agentState, request } = await boot()
   const result = await agents.executeTurn(request('json {"verdict":3}', { schema: verdict }))
   expect(result.status).toBe('malformed')
-  expect(promptsReceived(agentState)).toHaveLength(3)
+  const prompts = promptsReceived(agentState)
+  expect(prompts).toHaveLength(3)
+  expect(prompts[1]!.text).toMatch(/^Your turn ended with a fenced `json` block that doesn't match the result schema:\n\n.*expected string.*\n.*verdict/)
 })
 
 test('a turn that ends without a reply is told to carry on', async () => {

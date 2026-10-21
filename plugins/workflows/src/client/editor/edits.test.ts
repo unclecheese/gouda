@@ -149,7 +149,7 @@ it('references offer each field a step’s result schema, or its kind’s, names
     step('pick', { kind: 'decide' }),
     step('tell'),
   )
-  expect(references(def, 'tell', (kind) => BUILTIN_STEP_DESCRIPTIONS[kind])).toEqual(['${steps.count.output}', '${steps.count.output.commit_count}', '${steps.pick.output}', '${steps.pick.output.verdict}'])
+  expect(references(def, 'tell', (kind) => BUILTIN_STEP_DESCRIPTIONS[kind])).toEqual(['${steps.count.output}', '${steps.count.output.commit_count}', '${steps.pick.output}', '${steps.pick.output.verdict}', '${steps.pick.output.reason}'])
 })
 
 describe('what a step may branch to and read', () => {

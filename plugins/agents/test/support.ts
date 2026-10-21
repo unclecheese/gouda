@@ -60,7 +60,7 @@ export const noClaude: ClaudeGenerator = async () => {
 
 export type SessionStart = {
   method: 'new' | 'load' | 'fork'
-  meta: { systemPrompt?: { append?: string }; claudeCode?: { options?: { tools?: string[]; allowedTools?: string[] } } } | null
+  meta: { systemPrompt?: { append?: string }; claudeCode?: { options?: { tools?: string[]; allowedTools?: string[]; strictMcpConfig?: boolean } } } | null
   mcpServers: McpServer[]
 }
 

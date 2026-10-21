@@ -27,9 +27,16 @@ export const POLICY_OPTIONS: readonly StepFieldOption[] = [
 /** What `decide` asks for when its step declares no schema of its own. */
 export const VERDICT_SCHEMA = {
   type: 'object',
-  properties: { verdict: { type: 'string' } },
+  properties: { verdict: { type: 'string' }, reason: { type: 'string' } },
   required: ['verdict'],
   additionalProperties: true,
+}
+
+/** What a decision without a schema of its own asks for: one of its branches' names as the verdict, and why. */
+export function verdictSchema(branches: Record<string, string>) {
+  const names = Object.keys(branches)
+  if (!names.length) return VERDICT_SCHEMA
+  return { ...VERDICT_SCHEMA, properties: { verdict: { type: 'string', enum: names }, reason: { type: 'string', description: 'Why, in a sentence or two.' } } }
 }
 
 /** What `if` answers: whether its condition held, the branch that took, and the comparisons it made. */

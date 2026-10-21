@@ -40,9 +40,29 @@ export function turnText(prompt: string, schema: object | undefined, context: re
  * Sent when a turn ended without what its caller needs. Claude can end a turn on a progress report,
  * and a caller with nothing to read would otherwise fail on work that was still going.
  */
-export const continuationPrompt = (schema: object | undefined): string => schema
-  ? 'Your turn ended before the fenced `json` result block this step needs. If the work is finished, reply with that block. If it is not, carry on and end with the block. If something is blocking you, say what it is.'
-  : 'Your turn ended without a final message. If the work is finished, reply with the result. If it is not, carry on. If something is blocking you, say what it is.'
+export function continuationPrompt(schema: object | undefined, mismatch: string | null = null): string {
+  if (mismatch) return `Your turn ended with a fenced \`json\` block that doesn't match the result schema:\n\n${mismatch}\n\nReply with one that does.`
+  if (schema) return 'Your turn ended before the fenced `json` result block this step needs. If the work is finished, reply with that block. If it is not, carry on and end with the block. If something is blocking you, say what it is.'
+  return 'Your turn ended without a final message. If the work is finished, reply with the result. If it is not, carry on. If something is blocking you, say what it is.'
+}
+
+/** Why the reply's last fenced `json` block isn't the result: it isn't JSON, or the schema refuses it. Null when there's no block, or it's fine. */
+export function blockMismatch(text: string, schema: object | undefined): string | null {
+  const block = [...text.matchAll(/```json\s*([\s\S]*?)```/gi)].at(-1)?.[1]?.trim()
+  if (!schema || block == null) return null
+  let value: unknown
+  try {
+    value = JSON.parse(block)
+  } catch {
+    return "It isn't valid JSON."
+  }
+  try {
+    const result = z.fromJSONSchema(schema as JsonSchema).safeParse(value)
+    return result.success ? null : z.prettifyError(result.error)
+  } catch {
+    return null
+  }
+}
 
 /** The first value in the reply the schema accepts: a fenced `json` block, the whole reply, or the outermost braces or brackets. */
 export function parseStructuredResult(text: string, schema: object | undefined): unknown | null {

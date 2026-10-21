@@ -1,10 +1,10 @@
 import type { StepHandler, WorkflowStepDef } from '../../contract.ts'
-import { VERDICT_SCHEMA } from '../../step-fields.ts'
+import { verdictSchema } from '../../step-fields.ts'
 import { upstreamMaterial } from './agent.ts'
 import { failedTurn, takeTurn, type StepTurns } from './turns.ts'
 
 /**
- * `decide`: one Claude turn asked for a verdict, by default `{verdict: string}`, in the step's own
+ * `decide`: one Claude turn asked for a verdict, by default one of its branches' names, in the step's own
  * session and with only tools that read, so deciding can look things up but can't change anything.
  * Which branch the verdict picks is the runner's business, once the step is done.
  */
@@ -13,7 +13,7 @@ export function decideStep(agents: StepTurns): StepHandler {
     if (!ctx.renderedPrompt.trim()) return { status: 'failed', error: 'The step has no prompt to send.' }
     const turn = await takeTurn(agents, ctx, {
       prompt: ctx.renderedPrompt,
-      schema: ctx.def.schema ?? VERDICT_SCHEMA,
+      schema: ctx.def.schema ?? verdictSchema(ctx.def.branches ?? {}),
       context: upstreamMaterial(ctx),
       sessionId: ctx.step.sessionId ?? undefined,
       readOnly: true,
