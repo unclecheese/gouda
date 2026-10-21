@@ -731,3 +731,51 @@ test('the remote pill shares the session through Remote Control, links to it on 
   setActive('s2')
   await waitFor(() => expect(screen.queryByRole('button', { name: 'remote' })).toBeNull())
 })
+
+test('branch starts what’s written in a new session carrying on from this one, once there’s a conversation to branch from', async () => {
+  const { api } = fakeApi()
+  const conversation: AgentEventRecord[] = [{ sessionId: 's1', seq: 1, at: 0, event: { type: 'user_message', text: 'echo one' } }]
+  api.get.mockImplementation(async (path: string) => (path === '/v1/sessions/s1/events' ? conversation : []))
+  const onBranchPrompt = vi.fn().mockRejectedValueOnce(new Error('Claude is busy')).mockResolvedValue(undefined)
+  const onError = vi.fn()
+  const [active, setActive] = createSignal('s1')
+  const transcripts = createTranscripts(api)
+  const drafts = createDrafts()
+  render(() => (
+    <AgentView
+      api={api}
+      transcripts={transcripts}
+      drafts={drafts}
+      worktreeId="w"
+      worktreeName="main"
+      worktreePath="/w"
+      sessions={[session('s1', 'running'), session('s2', 'idle')]}
+      activeId={active()}
+      onSelect={() => {}}
+      onNew={() => {}}
+      onClose={() => {}}
+      onBranchPrompt={onBranchPrompt}
+      onError={onError}
+      peek={noPeek}
+      onOpenUrl={() => {}}
+    />
+  ))
+  const branch = await screen.findByRole('button', { name: 'branch' })
+  expect(branch.title).toBe('Open a new session that carries on from this one')
+  const input = screen.getByLabelText('Prompt') as HTMLTextAreaElement
+  fireEvent.input(input, { target: { value: 'try it the other way' } })
+  expect(branch.title).toBe('Send this to a new session that carries on from this one')
+
+  fireEvent.click(branch)
+  await waitFor(() => expect(onError).toHaveBeenCalledWith(new Error('Claude is busy')))
+  expect(input.value).toBe('try it the other way')
+  fireEvent.click(branch)
+  await waitFor(() => expect(input.value).toBe(''))
+  expect(onBranchPrompt.mock.calls).toEqual([['s1', 'try it the other way', []], ['s1', 'try it the other way', []]])
+
+  fireEvent.click(branch)
+  await waitFor(() => expect(onBranchPrompt).toHaveBeenLastCalledWith('s1', '', []))
+
+  setActive('s2')
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'branch' })).toBeNull())
+})

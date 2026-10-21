@@ -7,7 +7,7 @@ import { useApp } from '../state/app.tsx'
 import { attachSource } from '../state/attach.ts'
 import { openExternal, revealFile } from '../state/dialogs.ts'
 import { openInEditor } from '../state/editor.ts'
-import { branchQueued, canStartSession, closeSession, forkSession, newSession, startFirstSession } from '../state/sessions.ts'
+import { branchPrompt, branchQueued, canStartSession, closeSession, forkSession, newSession, startFirstSession } from '../state/sessions.ts'
 import { createWorktreeFiles } from '../state/worktree-files.ts'
 import { openWorkflowRun } from './Workflows.tsx'
 
@@ -52,6 +52,7 @@ export function Agent(props: { transcripts: ReturnType<typeof createTranscripts>
           onClose={(id) => void closeSession(app, id)}
           onFork={(id) => void forkSession(app, id).catch(app.fail)}
           onBranch={(id, promptId) => void branchQueued(app, id, promptId).catch(app.fail)}
+          onBranchPrompt={(id, text, files) => branchPrompt(app, id, text, files)}
           onOpenOrigin={(session) => session.origin && openWorkflowRun(app, session.worktreeId, session.origin.runId)}
           onError={app.fail}
           peek={peek}

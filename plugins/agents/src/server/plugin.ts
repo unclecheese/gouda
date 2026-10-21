@@ -211,6 +211,14 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
         if (ctx.worktrees.get(session.worktreeId).archivedAt != null) throw conflict('worktree_unavailable', 'That worktree is archived.')
         return c.json(runtime.branch(session.id, c.req.param('promptId')), 201)
       })
+      app.post('/v1/sessions/:id/branch', async (c) => {
+        const { text, files } = await c.req.json().catch(() => ({}))
+        const session = store.get(c.req.param('id'))
+        if (!session) throw notFound('Session')
+        if (ctx.worktrees.get(session.worktreeId).archivedAt != null) throw conflict('worktree_unavailable', 'That worktree is archived.')
+        const attached = files == null ? undefined : await promptFiles(files, (image) => attachments.save(session.worktreeId, image))
+        return c.json(runtime.branchFrom(session.id, typeof text === 'string' ? text : '', attached), 201)
+      })
       app.post('/v1/sessions/:id/context', async (c) => {
         const session = store.get(c.req.param('id'))
         if (!session) throw notFound('Session')

@@ -215,3 +215,5 @@
 .prompt-card .unqueue:hover { color: var(--ink); background: var(--surface-high); }
 .prompt-card .unqueue + .unqueue { margin-left: -6px; }
 .send[aria-disabled='true'] { opacity: 0.5; cursor: default; }
+.composer-bar .branch { color: var(--muted); }
+.composer-bar .branch:not(:disabled):hover { color: var(--ink); }

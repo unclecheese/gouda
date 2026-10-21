@@ -166,3 +166,61 @@ test('only a prompt still queued branches', async () => {
   expect(((await svc.get('/v1/sessions')).body as Session[]).map((s) => s.id)).toEqual([source.id])
   await svc.post(`/v1/sessions/${source.id}/cancel`)
 })
+
+const branchFrom = (svc: TestService, sessionId: string, text = '') => svc.post(`/v1/sessions/${sessionId}/branch`, { text })
+
+test('what’s written branches into a session carrying on from the conversation, as a fork while Claude isn’t working', async () => {
+  const { svc, agentState } = await boot()
+  const worktree = await primaryWorktree(svc)
+  const source = await newSession(svc, worktree)
+  await turn(svc, source.id, 'echo one')
+
+  const res = await branchFrom(svc, source.id, 'history')
+  expect(res.status, JSON.stringify(res.body)).toBe(201)
+  const branched = res.body as Session
+  expect(branched).toMatchObject({ worktreeId: worktree.id, title: 'session 1 (fork)', closedAt: null })
+  await waitFor(async () => (await transcript(svc, branched.id)).some((e) => e.type === 'assistant_message' && e.text === 'seen 2'))
+  const events = await transcript(svc, branched.id)
+  expect(events).toContainEqual({ type: 'diagnostic', level: 'info', message: 'Forked from session 1.' })
+  expect(events.filter((e) => e.type === 'user_message').map((e) => e.text)).toEqual(['echo one', 'history'])
+  expect(promptsReceived(agentState).at(-1)!.text).toBe('history')
+  expect(sessionStarts(agentState).map((s) => s.method)).toEqual(['new', 'fork'])
+  expect((await transcript(svc, source.id)).filter((e) => e.type === 'user_message').map((e) => e.text)).toEqual(['echo one'])
+})
+
+test('branching with nothing written mid-turn opens a session whose first prompt hears the work carries on elsewhere', async () => {
+  const { svc, agentState } = await boot()
+  const source = await newSession(svc, await primaryWorktree(svc))
+  await turn(svc, source.id, 'echo one')
+  await prompt(svc, source.id, 'wait')
+  await waitForState(svc, source.id, 'running')
+
+  const res = await branchFrom(svc, source.id)
+  expect(res.status, JSON.stringify(res.body)).toBe(201)
+  const branched = res.body as Session
+  expect(branched.title).toBe('session 1 (branch)')
+  expect(await transcript(svc, branched.id)).toContainEqual({ type: 'diagnostic', level: 'info', message: 'Branched from session 1 while Claude was still working there.' })
+  expect(await sessionState(svc, branched.id)).toBe('idle')
+
+  await turn(svc, branched.id, 'echo first')
+  expect(promptsReceived(agentState).at(-1)!.text).toMatch(/^echo first\n\nGouda branched this session off "session 1" while you were still working/)
+  await turn(svc, branched.id, 'echo second')
+  expect(promptsReceived(agentState).at(-1)!.text).toBe('echo second')
+  expect(await sessionState(svc, source.id)).toBe('running')
+  await svc.post(`/v1/sessions/${source.id}/cancel`)
+})
+
+test('a session with no conversation yet, or closed, doesn’t branch', async () => {
+  const { svc } = await boot()
+  const worktree = await primaryWorktree(svc)
+  const fresh = await newSession(svc, worktree)
+  await waitFor(async () => ((await svc.get('/v1/sessions')).body as Session[]).find((s) => s.id === fresh.id)?.acpSessionId != null)
+  expect(await branchFrom(svc, fresh.id, 'echo hi')).toMatchObject({ status: 409, body: { error: 'nothing_to_fork', message: 'There’s no conversation to branch yet. Send it here instead.' } })
+
+  const closed = await newSession(svc, worktree)
+  await turn(svc, closed.id, 'echo one')
+  await svc.post(`/v1/sessions/${closed.id}/close`)
+  expect(await branchFrom(svc, closed.id, 'echo hi')).toMatchObject({ status: 409, body: { error: 'session_closed' } })
+  expect((await branchFrom(svc, 'nope')).status).toBe(404)
+  expect(((await svc.get('/v1/sessions')).body as Session[]).map((s) => s.id).sort()).toEqual([fresh.id, closed.id].sort())
+})

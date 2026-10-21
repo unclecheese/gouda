@@ -1,5 +1,6 @@
 import { createEffect, createRoot, onCleanup } from 'solid-js'
 import type { Session, Worktree } from '@gouda/protocol/domain.ts'
+import type { PromptFileInput } from '@gouda/plugin-agents/contract/events.ts'
 import type { App } from './app.tsx'
 
 export async function newSession(app: App, worktree: Worktree | null = app.worktree()): Promise<void> {
@@ -43,6 +44,16 @@ export async function forkSession(app: App, sessionId: string): Promise<void> {
  */
 export async function branchQueued(app: App, sessionId: string, promptId: string): Promise<void> {
   const session = await app.api.post<Session>(`/v1/sessions/${sessionId}/queue/${promptId}/branch`)
+  const worktree = app.data.worktrees.find((w) => w.id === session.worktreeId)
+  if (worktree) show(app, worktree, session)
+}
+
+/**
+ * Starts `text`, or nothing yet, in a new session in the same worktree carrying on from the session's conversation,
+ * and shows it. Throws, so the caller can say why it failed.
+ */
+export async function branchPrompt(app: App, sessionId: string, text: string, files: PromptFileInput[]): Promise<void> {
+  const session = await app.api.post<Session>(`/v1/sessions/${sessionId}/branch`, files.length ? { text, files } : { text })
   const worktree = app.data.worktrees.find((w) => w.id === session.worktreeId)
   if (worktree) show(app, worktree, session)
 }
