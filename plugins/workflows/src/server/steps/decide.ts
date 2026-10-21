@@ -5,8 +5,8 @@ import { failedTurn, takeTurn, type StepTurns } from './turns.ts'
 
 /**
  * `decide`: one Claude turn asked for a verdict, by default `{verdict: string}`, in the step's own
- * session and with no tools, so deciding can't change anything. Which branch the verdict picks is the
- * runner's business, once the step is done.
+ * session and with only tools that read, so deciding can look things up but can't change anything.
+ * Which branch the verdict picks is the runner's business, once the step is done.
  */
 export function decideStep(agents: StepTurns): StepHandler {
   return async (ctx) => {
@@ -16,7 +16,7 @@ export function decideStep(agents: StepTurns): StepHandler {
       schema: ctx.def.schema ?? VERDICT_SCHEMA,
       context: upstreamMaterial(ctx),
       sessionId: ctx.step.sessionId ?? undefined,
-      tools: [],
+      readOnly: true,
     })
     if (turn.status !== 'ok') return failedTurn(turn)
     const data = { result: turn.text, structured: turn.structured, sessionId: turn.sessionId }

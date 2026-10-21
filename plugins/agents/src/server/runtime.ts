@@ -39,8 +39,8 @@ type Live = {
   late: ((usage: Partial<Usage>) => void) | null
   /** The row that ended the session's last turn, which carries what that turn spent. */
   completed: number | null
-  /** The built-in tools the next driver starts the session with. A restriction also withholds Gouda's tools. */
-  toolset?: string[]
+  /** The next driver starts the session with only tools that read. */
+  readOnly?: boolean
   /** The running driver's way to Gouda's tools, revoked when it stops. */
   access: ToolAccess | null
   /** Set once the session is stopping: no driver starts for it, and one already starting is stopped rather than handed out. */
@@ -85,7 +85,7 @@ export type RuntimeDeps = {
    */
   defaultMode?(): string | undefined
   /** Opens Gouda's tools to a session's Claude while its driver runs. */
-  grantTools?(caller: AgentToolCaller): ToolAccess
+  grantTools?(caller: AgentToolCaller, readOnly: boolean): ToolAccess
   /** How a tool call reads in the transcript, for calls to Gouda's own tools. */
   labelTool?(tool: AgentToolCall): AgentToolCall
   /** How a permission request reads, for calls to Gouda's own tools. */
@@ -110,6 +110,8 @@ const branchNote = (title: string) =>
   `Gouda branched this session off "${title}" while you were still working on the request before this one. That work carries on there, in this same worktree, so expect its changes and leave it to that session. Do only what this message asks.`
 /** How often, at most, a session is republished for what it spends alone. */
 const USAGE_INTERVAL_MS = 1000
+/** The built-in tools a session held to looking may use. */
+const READ_TOOLS = ['Read', 'Grep', 'Glob']
 
 const ended = (sessionId: string, status: TurnStatus, fields: Partial<Omit<TurnResult, 'status' | 'sessionId'>> = {}): TurnResult =>
   ({ status, text: '', structured: null, sessionId, usage: NO_USAGE, ...fields })
@@ -357,7 +359,7 @@ export class AgentRuntime {
       this.#observers.set(sessionId, request.onEvent ?? (() => undefined))
       claimed = true
       from = this.#lastSeq(sessionId)
-      if (request.tools) this.#liveFor(sessionId).toolset = request.tools
+      if (request.readOnly) this.#liveFor(sessionId).readOnly = true
       turn = this.#start(sessionId, turnText(request.prompt, request.schema, request.context ?? [], block), request.onLateUsage)
     } catch (error) {
       if (claimed) this.#observers.delete(sessionId)
@@ -700,7 +702,7 @@ export class AgentRuntime {
       const systemPrompt = session.origin ? null : await this.#deps.contextFor(session.worktreeId)
       if (live.stopped) throw new Error(STOPPED)
       const caller: AgentToolCaller = { sessionId, worktreeId: session.worktreeId, origin: session.origin ?? null }
-      const access = live.toolset ? null : (this.#deps.grantTools?.(caller) ?? null)
+      const access = this.#deps.grantTools?.(caller, live.readOnly === true) ?? null
       live.access = access
       const { mode, model, effort } = session.origin ? {} : this.#session(sessionId)
       let driver: DriverSession
@@ -711,7 +713,8 @@ export class AgentRuntime {
           acpSessionId: session.acpSessionId,
           forkFrom: this.#deps.store.forkOf(sessionId),
           systemPrompt,
-          tools: live.toolset,
+          tools: live.readOnly ? READ_TOOLS : undefined,
+          ownServersOnly: live.readOnly,
           mcpServers: access?.mcpServers,
           allowedTools: access?.allowedTools,
           mode,

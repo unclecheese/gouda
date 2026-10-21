@@ -298,14 +298,27 @@ test('a turn that starts while its session is stopping never runs Claude with a 
   expect(sessionStarts(agentState)).toHaveLength(1)
 })
 
-test('a turn held to a set of tools gets none of Gouda’s', async () => {
+test('a read-only turn gets the built-in tools that read, Gouda’s tools that read, and none of the user’s MCP servers', async () => {
   const { agents, agentState, svc, worktree } = await boot()
   const { sessionId } = await agents.executeTurn({
-    worktreeId: worktree.id, prompt: 'mcp:lookup {"word":"x"}', tools: [], title: 'Decide', origin: { kind: 'workflow', runId: 'r', stepId: 's' }, signal: new AbortController().signal,
+    worktreeId: worktree.id, prompt: 'mcp:lookup {"word":"x"}', readOnly: true, title: 'Decide', origin: { kind: 'workflow', runId: 'r', stepId: 's' }, signal: new AbortController().signal,
   })
 
-  expect(sessionStarts(agentState)).toEqual([{ method: 'new', meta: { claudeCode: { options: { tools: [] }, emitRawSDKMessages: [{ type: 'system', subtype: 'bridge_state' }] } }, mcpServers: [] }])
-  expect((await transcript(svc, sessionId)).find((e) => e.type === 'tool')).toMatchObject({ tool: { status: 'failed', output: 'No gouda MCP server.' } })
+  const [start] = sessionStarts(agentState)
+  expect(start!.meta?.claudeCode?.options).toEqual({ tools: ['Read', 'Grep', 'Glob'], allowedTools: ['mcp__gouda__worktree_context', 'mcp__gouda__lookup'], strictMcpConfig: true })
+  expect((await transcript(svc, sessionId)).find((e) => e.type === 'tool')).toMatchObject({ tool: { status: 'completed' } })
+
+  const { url, authorization } = goudaServer(agentState)
+  const rpc = async (method: string, params: object) => {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    })
+    return ((await res.json()) as { result: { tools?: { name: string }[]; isError?: boolean; content?: { text: string }[] } }).result
+  }
+  expect((await rpc('tools/list', {})).tools!.map((tool) => tool.name)).toEqual(['worktree_context', 'lookup'])
+  expect(await rpc('tools/call', { name: 'broken', arguments: {} })).toEqual({ isError: true, content: [{ type: 'text', text: 'broken changes things, and this session may only look.' }] })
 })
 
 test('two tools can’t share a name', () => {

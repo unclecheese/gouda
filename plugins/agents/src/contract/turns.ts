@@ -18,10 +18,10 @@ export type TurnRequest = {
   /** Continues this session rather than starting one, as a retry or the next round of a loop does. */
   sessionId?: string
   /**
-   * The built-in tools Claude may use in the session, none for an empty list. A list also withholds Gouda's
-   * own tools. Absent means Claude's usual set, and Gouda's tools.
+   * Holds Claude to looking: the built-in tools that read files and Gouda's tools that only read, and none
+   * of the MCP servers in the user's own Claude settings. Absent means Claude's usual set, and all of Gouda's.
    */
-  tools?: string[]
+  readOnly?: boolean
   /** A new session's title. Claude's own titles don't replace it. */
   title: string
   origin: SessionOrigin
