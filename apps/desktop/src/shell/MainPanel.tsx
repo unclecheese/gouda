@@ -22,6 +22,7 @@ export type MainSlots = {
   database: () => JSX.Element
   devServer: () => JSX.Element
   devServerPill: () => JSX.Element
+  badges: () => JSX.Element
   preview: () => JSX.Element
   workflows: () => JSX.Element
   workflowsTool: () => JSX.Element
@@ -86,6 +87,7 @@ export function MainPanel(props: MainSlots) {
                   )}
                 </Show>
                 <div class="main-header-right">
+                  <Show when={isLive(worktree())}>{props.badges()}</Show>
                   <Show when={app.devServer(worktree().projectId) && isLive(worktree())}>
                     {props.devServerPill()}
                   </Show>

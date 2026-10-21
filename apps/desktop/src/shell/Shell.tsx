@@ -14,6 +14,7 @@ import { showCreatedPull } from '../state/pulls.ts'
 import { UnreadSync } from '../state/unread.ts'
 import { worktreeMenu } from '../state/worktrees.ts'
 import { Agent, createAgentTranscripts } from './Agent.tsx'
+import { TitleBarBadges } from './Badges.tsx'
 import { Changes } from './Changes.tsx'
 import { Context } from './Context.tsx'
 import { Database } from './Database.tsx'
@@ -34,6 +35,7 @@ import { DockerStatus } from '@gouda/plugin-docker/client/DockerStatus.tsx'
 import { DatabaseSettings } from '@gouda/plugin-database/client/DatabaseSettings.tsx'
 import { DevServerSettings } from '@gouda/plugin-terminal/client/DevServerSettings.tsx'
 import { PreviewSettings } from '@gouda/plugin-preview/client/PreviewSettings.tsx'
+import { BadgeSettings } from '@gouda/plugin-badges/client/BadgeSettings.tsx'
 import { openExternal } from '../state/dialogs.ts'
 import { Footer } from './Footer.tsx'
 import { MainPanel } from './MainPanel.tsx'
@@ -88,6 +90,7 @@ export function Shell() {
           database={() => <Database />}
           devServer={() => <DevServer />}
           devServerPill={() => <DevServerHeaderPill />}
+          badges={() => <TitleBarBadges />}
           preview={() => <Preview />}
           workflows={() => <Workflows />}
           workflowsTool={() => <WorkflowsTool transcripts={transcripts} />}
@@ -118,6 +121,7 @@ export function Shell() {
             preview={(register) => <PreviewSettings api={app.api} projectId={project().id} register={register} />}
             database={(register) => <DatabaseSettings api={app.api} projectId={project().id} register={register} focus={app.ui.projectSettingsPage === 'database'} />}
             sources={(register) => <SourcesSettings api={app.api} projectId={project().id} register={register} />}
+            badges={(register) => <BadgeSettings api={app.api} projectId={project().id} register={register} />}
           />
         )}
       </Show>
