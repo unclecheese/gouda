@@ -1,0 +1,119 @@
+import { createSignal, For, onCleanup, onMount, Show } from 'solid-js'
+import { messageOf } from '@gouda/ui/errors.ts'
+import { ContextMenu, Pill, PillAction, PillSegment, StatusDot, type ContextMenuItem, type Tone } from '@gouda/ui/kit.tsx'
+import { BADGE_CHECK_EVERY_MS, type Badge, type BadgeAction, type BadgeActionResult, type BadgesChanged, type BadgeState, type ProjectBadges } from '../contract.ts'
+import type { BadgesApi } from './api.ts'
+import './badges.css'
+
+/** After an action, how often a badge checks until it's up, and for how long. */
+const HURRY_EVERY_MS = 15_000
+const HURRY_FOR_MS = 3 * 60_000
+
+type PillProps = { api: BadgesApi; worktreeId: string; onOpen(url: string): void; onError(error: unknown): void }
+
+/** The project's badges in a worktree's title bar, leaving out those for pull requests while it has none. */
+export function BadgePills(props: PillProps & { projectId: string; hasPullRequest: boolean }) {
+  const [badges, setBadges] = createSignal<Badge[]>([])
+  const load = () => props.api.get<ProjectBadges>(`/v1/projects/${props.projectId}/badges`).then((r) => setBadges(r.badges), props.onError)
+  void load()
+  onCleanup(props.api.on('badges:changed', (payload: BadgesChanged) => payload.projectId === props.projectId && void load()))
+  const shown = () => badges().filter((badge) => badge.shows === 'all' || props.hasPullRequest)
+  return <For each={shown()}>{(badge) => <BadgePill {...props} badge={badge} />}</For>
+}
+
+/**
+ * One badge: its label and whether it's up, opening its link, with a menu of its actions. It checks when it's
+ * drawn, then every few minutes, and every few seconds for a while after an action until it's up.
+ */
+function BadgePill(props: PillProps & { badge: Badge }) {
+  const base = () => `/v1/worktrees/${props.worktreeId}/badges/${props.badge.id}`
+  const [state, setState] = createSignal<BadgeState | null>(null)
+  const [running, setRunning] = createSignal<BadgeAction | null>(null)
+  const [menu, setMenu] = createSignal<{ x: number; y: number } | null>(null)
+  const checks = () => props.badge.check !== 'none'
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let hurryUntil = 0
+  let gone = false
+
+  const check = async () => {
+    clearTimeout(timer)
+    try {
+      setState(await props.api.get<BadgeState>(`${base()}/state`))
+    } catch (error) {
+      setState({ url: state()?.url ?? null, up: checks() ? false : null, detail: messageOf(error) })
+    }
+    if (gone || (!checks() && props.badge.linkKind !== 'command')) return
+    const hurry = Date.now() < hurryUntil && state()?.up !== true
+    timer = setTimeout(() => void check(), hurry ? HURRY_EVERY_MS : BADGE_CHECK_EVERY_MS)
+  }
+  onMount(() => void check())
+  onCleanup(() => {
+    gone = true
+    clearTimeout(timer)
+  })
+
+  const act = async (action: BadgeAction) => {
+    setRunning(action)
+    try {
+      const result = await props.api.post<BadgeActionResult>(`${base()}/actions/${action.id}`)
+      if (result.ok) hurryUntil = Date.now() + HURRY_FOR_MS
+      else props.onError(new Error(result.error ?? `${action.label} failed.`))
+    } catch (error) {
+      props.onError(error)
+    } finally {
+      setRunning(null)
+    }
+    if (!gone) void check()
+  }
+
+  const tone = (): Tone => {
+    if (running()) return 'accent'
+    const up = state()?.up
+    return up == null ? 'muted' : up ? 'ok' : 'danger'
+  }
+  const word = () => {
+    const action = running()
+    if (action) return `${action.label}…`
+    if (!checks()) return null
+    const up = state()?.up
+    return up == null ? 'checking' : up ? 'up' : 'down'
+  }
+  const items = (): ContextMenuItem[] => {
+    const actions = props.badge.actions.map((action): ContextMenuItem => ({ label: action.label, icon: 'play', disabled: running() != null, onSelect: () => void act(action) }))
+    const again: ContextMenuItem[] = checks() || props.badge.linkKind === 'command' ? [{ label: 'Check now', icon: 'refresh', onSelect: () => void check() }] : []
+    return actions.length && again.length ? [...actions, 'separator', ...again] : [...actions, ...again]
+  }
+  const openMenu = (event: MouseEvent) => {
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+    setMenu({ x: rect.left, y: rect.bottom + 4 })
+  }
+
+  return (
+    <>
+      <Pill title={[state()?.url, state()?.detail].filter(Boolean).join('\n') || props.badge.label}>
+        <PillSegment>
+          <button
+            type="button"
+            class="badge-pill"
+            aria-label={word() ? `${props.badge.label}: ${word()}` : props.badge.label}
+            onClick={() => {
+              const url = state()?.url
+              if (url) props.onOpen(url)
+              else void check()
+            }}
+          >
+            <Show when={checks() || running()}><StatusDot tone={tone()} /></Show>
+            <Show when={word()} fallback={<span class="strong">{props.badge.label}</span>}>
+              <span class="muted">{props.badge.label}</span>
+              <span class="strong">{word()}</span>
+            </Show>
+          </button>
+        </PillSegment>
+        <Show when={items().length}>
+          <PillAction icon="ellipsis" title={`${props.badge.label} actions`} onClick={openMenu} />
+        </Show>
+      </Pill>
+      <Show when={menu()}>{(at) => <ContextMenu x={at().x} y={at().y} items={items()} onClose={() => setMenu(null)} />}</Show>
+    </>
+  )
+}

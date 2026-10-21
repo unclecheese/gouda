@@ -2,7 +2,7 @@ import { createSignal, For, onCleanup, Show } from 'solid-js'
 import type { Project, ProjectRemotes, RemotesChanged } from '@gouda/protocol/domain.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
 import { Icon } from '@gouda/ui/icons.tsx'
-import { Button, Chip, ConfirmButton, Label, TextInput } from '@gouda/ui/kit.tsx'
+import { Button, Chip, ConfirmButton, TextInput } from '@gouda/ui/kit.tsx'
 import type { ParentRemote } from '@gouda/plugin-github/contract.ts'
 import { useApp } from '../state/app.tsx'
 
@@ -59,7 +59,6 @@ export function RemotesSection(props: { project: Project }) {
 
   return (
     <section class="project-remotes">
-      <Label>Remotes</Label>
       <For each={remotes()?.remotes}>
         {(remote) => (
           <div class="project-remote">

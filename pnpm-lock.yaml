@@ -71,6 +71,9 @@ importers:
       '@gouda/plugin-agents':
         specifier: workspace:*
         version: link:../../plugins/agents
+      '@gouda/plugin-badges':
+        specifier: workspace:*
+        version: link:../../plugins/badges
       '@gouda/plugin-changes':
         specifier: workspace:*
         version: link:../../plugins/changes
@@ -159,6 +162,9 @@ importers:
       '@gouda/plugin-agents':
         specifier: workspace:*
         version: link:../../plugins/agents
+      '@gouda/plugin-badges':
+        specifier: workspace:*
+        version: link:../../plugins/badges
       '@gouda/plugin-browser':
         specifier: workspace:*
         version: link:../../plugins/browser
@@ -322,6 +328,27 @@ importers:
       '@types/diff':
         specifier: ^8.0.0
         version: 8.0.0
+
+  plugins/badges:
+    dependencies:
+      '@gouda/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@gouda/plugin-preview':
+        specifier: workspace:*
+        version: link:../preview
+      '@gouda/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+      '@gouda/server':
+        specifier: workspace:*
+        version: link:../../packages/server
+      '@gouda/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      solid-js:
+        specifier: 'catalog:'
+        version: 1.9.15
 
   plugins/browser:
     dependencies:

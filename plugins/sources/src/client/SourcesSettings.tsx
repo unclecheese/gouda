@@ -1,6 +1,6 @@
 import { createResource, createSignal, For, Show } from 'solid-js'
 import { messageOf } from '@gouda/ui/errors.ts'
-import { Label, Spinner } from '@gouda/ui/kit.tsx'
+import { Spinner } from '@gouda/ui/kit.tsx'
 import type { ProjectSource, SourceConnection, SourceProviderInfo, SourceScope } from '../contract.ts'
 import type { SourcesApi } from './api.ts'
 import './sources.css'
@@ -52,11 +52,9 @@ export function SourcesSettings(props: { api: SourcesApi; projectId: string; reg
 
   return (
     <section class="src-mapping">
-      <Label>Sources</Label>
       <Show when={error()}><span class="g-field-error">{error()}</span></Show>
       <Show when={connections() && stored() && providers()} fallback={<Show when={!error()}><Spinner /></Show>}>
         <Show when={connections()!.length} fallback={<span class="g-field-hint">Connect Linear or Rollbar in Settings to show issues here.</span>}>
-          <span class="g-field-hint">The Issues section shows only what's picked here.</span>
           <For each={connections()}>
             {(connection) => (
               <ConnectionScopes

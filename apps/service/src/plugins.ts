@@ -1,6 +1,7 @@
 import { claudeUsageReader } from '@gouda/server/claude.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import { agentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
+import { badgesPlugin } from '@gouda/plugin-badges/server/plugin.ts'
 import { browserPlugin } from '@gouda/plugin-browser/server/plugin.ts'
 import { changesPlugin } from '@gouda/plugin-changes/server/plugin.ts'
 import { databasePlugin } from '@gouda/plugin-database/server/plugin.ts'
@@ -28,5 +29,5 @@ export const plugins = (): ServerPlugin[] => {
   })
   const workflows = workflowsPlugin({ github, agents, notes })
   terminal.offerSteps(workflows)
-  return [agents, changesPlugin({ busy: [agents.busy, workflows.busy] }), terminal, browser, github, notes, sources, dockerPlugin(), editorPlugin({ markers: [github.lineMarkers], terminals: terminal.terminals }), databasePlugin({ workflows }), previewPlugin(), workflows]
+  return [agents, changesPlugin({ busy: [agents.busy, workflows.busy] }), terminal, browser, github, notes, sources, dockerPlugin(), editorPlugin({ markers: [github.lineMarkers], terminals: terminal.terminals }), databasePlugin({ workflows }), previewPlugin(), badgesPlugin(), workflows]
 }

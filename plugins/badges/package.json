@@ -1,0 +1,21 @@
+{
+  "name": "@gouda/plugin-badges",
+  "private": true,
+  "type": "module",
+  "description": "Badges in a worktree's title bar, set per project: a link, whether it's up, and commands to run.",
+  "exports": {
+    "./*": "./src/*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@gouda/core": "workspace:*",
+    "@gouda/plugin-preview": "workspace:*",
+    "@gouda/protocol": "workspace:*",
+    "@gouda/server": "workspace:*",
+    "@gouda/ui": "workspace:*",
+    "solid-js": "catalog:"
+  }
+}

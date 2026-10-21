@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@gouda/plugin-agents": "workspace:*",
+    "@gouda/plugin-badges": "workspace:*",
     "@gouda/plugin-browser": "workspace:*",
     "@gouda/plugin-changes": "workspace:*",
     "@gouda/plugin-database": "workspace:*",

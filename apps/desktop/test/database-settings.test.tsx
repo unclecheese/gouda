@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import type { Project } from '@gouda/protocol/domain.ts'
 import { DEFAULT_DATABASE_SETTINGS, type DatabaseSettings } from '@gouda/plugin-database/contract.ts'
@@ -39,6 +39,7 @@ async function openSettings() {
   })
   fireEvent.contextMenu(tile)
   fireEvent.click(await screen.findByText('Project settings…'))
+  fireEvent.click(within(await screen.findByRole('navigation', { name: 'Project settings pages' })).getByRole('button', { name: 'Database' }))
 }
 
 const command = () => screen.getByPlaceholderText('./scripts/db-url.sh') as HTMLInputElement

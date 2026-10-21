@@ -26,7 +26,7 @@ export function Database() {
           worktreeId={worktreeId}
           projectId={app.worktree()?.projectId ?? ''}
           containers={containers(app, worktreeId)}
-          onOpenSettings={() => app.setUi({ projectSettingsId: app.worktree()?.projectId ?? null, projectSettingsSection: 'database' })}
+          onOpenSettings={() => app.setUi({ projectSettingsId: app.worktree()?.projectId ?? null, projectSettingsPage: 'database' })}
           onAskClaude={(text) => addToMessage(app, worktreeId, text)}
         />
       )}

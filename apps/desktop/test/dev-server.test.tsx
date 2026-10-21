@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { Project, Worktree } from '@gouda/protocol/domain.ts'
 import { DEFAULT_DEV_SERVER_SETTINGS, type DevServerSettings, type DevServerStatus } from '@gouda/plugin-terminal/contract.ts'
@@ -67,6 +67,7 @@ async function openTool(fake: ReturnType<typeof fakeApi>) {
 async function openSettings() {
   fireEvent.contextMenu(await find(() => document.querySelector<HTMLElement>('.project-tile')))
   fireEvent.click(await screen.findByText('Project settings…'))
+  fireEvent.click(within(await screen.findByRole('navigation', { name: 'Project settings pages' })).getByRole('button', { name: 'Dev server' }))
 }
 
 test('the Dev server tool shows only for a project with a command', async () => {
