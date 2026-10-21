@@ -44,6 +44,7 @@ function parseInputs(value: unknown): WorkflowInput[] | undefined {
         : { default: str(raw.default) }),
       description: str(raw.description),
       ...(raw.required === true ? { required: true } : {}),
+      ...(raw.for === undefined ? {} : { for: raw.for as WorkflowInput['for'] }),
     }]
   })
   return inputs.length ? inputs : undefined
@@ -257,6 +258,7 @@ const tomlInput = (input: WorkflowInput): Fields => ({
   label: input.label,
   description: input.description,
   required: input.required === true ? true : undefined,
+  for: input.for,
   ...(input.schema ? { schema_json: asJson(input.schema), default_json: asJson(input.default) } : { default: input.default }),
 })
 

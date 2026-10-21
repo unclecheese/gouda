@@ -18,6 +18,8 @@ export type PullListProps = {
   onReconnect(): void
   /** More actions at the end of a row. */
   rowActions?(pull: ListedPull): JSX.Element
+  /** A row was right-clicked. */
+  onRowContextMenu?(pull: ListedPull, event: MouseEvent): void
 }
 
 /** The project's pull requests: Open, Closed and Merged tabs, the filters, a search box, and Load more for older pages. */
@@ -62,6 +64,7 @@ export function PullList(props: PullListProps) {
                   onSelect={() => props.onSelect(pull.number)}
                   onGoToWorktree={props.onGoToWorktree}
                   actions={props.rowActions?.(pull)}
+                  onContextMenu={(event) => props.onRowContextMenu?.(pull, event)}
                 />
               )}
             </For>

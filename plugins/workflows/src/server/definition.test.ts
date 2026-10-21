@@ -26,6 +26,20 @@ describe('a definition', () => {
     ])
   })
 
+  it('takes one input for a pull request, as a number or text, and one for an issue, as text', () => {
+    const inputs = [
+      { name: 'pr', for: 'pr' as const, schema: { type: 'number' as const } },
+      { name: 'again', for: 'pr' as const },
+      { name: 'issue', for: 'issue' as const, schema: { type: 'number' as const } },
+      { name: 'odd', for: 'branch' as never },
+    ]
+    expect(check({ name: 'w', inputs, steps: [{ name: 'a' }] })).toEqual([
+      "input 'again' is for a pull request, as input 'pr' is",
+      "input 'issue' is for an issue, so it must be string",
+      'input \'odd\' for must be "pr" or "issue"',
+    ])
+  })
+
   it('reports a definition with no steps', () => {
     expect(check({ name: 'Untitled workflow', steps: [] })).toEqual(['workflow has no steps'])
   })

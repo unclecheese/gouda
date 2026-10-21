@@ -106,6 +106,9 @@ export type WorkflowTrigger = {
 }
 
 // `${inputs.<name>}` reaches it from a prompt and from any string inside `with`.
+/** What a workflow can be run on from its menu: a pull request, which fills an input with its number, or an issue, with its identifier. */
+export type WorkflowInputFor = 'pr' | 'issue'
+
 export type WorkflowInput = {
   name: string
   label?: string
@@ -113,6 +116,8 @@ export type WorkflowInput = {
   description?: string
   required?: boolean
   default?: WorkflowValue
+  /** Fills the input with what the workflow is run on from a pull request's or an issue's menu, which offers only workflows with such an input. */
+  for?: WorkflowInputFor
 }
 
 export type WorkflowStepDef = {

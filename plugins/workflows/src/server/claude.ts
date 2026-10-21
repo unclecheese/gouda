@@ -84,7 +84,7 @@ Top level:
 - max_concurrency, max_wall_time_ms, max_children (child runs its whole tree may start): optional numbers.
 - [budget]: optional limits on what its Claude turns spend: max_cost_usd, max_turns, max_input_tokens, max_output_tokens.
 
-[[inputs]]: what a run asks for. name (required), label, description, required = true, and a string default. A typed input sets schema_json instead, such as '{"type":"number"}' or '{"type":"string","enum":["a","b"]}' (type is string, number or boolean), and default_json for its default.
+[[inputs]]: what a run asks for. name (required), label, description, required = true, and a string default. A typed input sets schema_json instead, such as '{"type":"number"}' or '{"type":"string","enum":["a","b"]}' (type is string, number or boolean), and default_json for its default. for = "pr" offers the workflow when a pull request is right-clicked, filling the input with its number; for = "issue" does the same for an issue, with its identifier such as "RUN-123". Only one input may be for each.
 
 [[outputs]]: values the run promises when it ends. name, schema_json, from (a binding), and required = false when it may be missing.
 

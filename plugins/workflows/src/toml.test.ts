@@ -50,6 +50,7 @@ name = "issue"
 schema_json = '{"type":"string"}'
 description = "The bug report"
 required = true
+for = "issue"
 
 [[inputs]]
 name = "focus"
@@ -117,7 +118,7 @@ max_iterations = 4
 `, 'fixture')
     expect(parsed).toMatchObject({ name: 'everything', posture: 'autonomous', maxConcurrency: 2, maxWallTimeMs: 600000, maxChildren: 120 })
     expect(parsed.inputs).toEqual([
-      { name: 'issue', label: undefined, schema: { type: 'string' }, description: 'The bug report', required: true },
+      { name: 'issue', label: undefined, schema: { type: 'string' }, description: 'The bug report', required: true, for: 'issue' },
       { name: 'focus', label: undefined, schema: { type: 'string' }, default: 'the parser', description: undefined },
       { name: 'note', label: 'Note', default: 'none', description: undefined },
     ])

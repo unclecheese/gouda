@@ -261,7 +261,7 @@ test('waits on only offers steps that wouldn’t close a loop, and a new id carr
   expect(stepOf(def, 'test').after).toEqual(['outline'])
 })
 
-test('inputs are added and edited by name, type, choices, default and required, and a rename carries prompts along', async () => {
+test('inputs are added and edited by name, type, choices, default, required and where they run from, and a rename carries prompts along', async () => {
   await openShip()
   fireEvent.click(screen.getByRole('option', { name: /^Inputs/ }))
   fireEvent.click(button('Add input'))
@@ -273,11 +273,12 @@ test('inputs are added and edited by name, type, choices, default and required, 
   fireEvent.input(card.getByRole('textbox', { name: 'Label' }), { target: { value: 'Attempts' } })
 
   const issue = within(screen.getByRole('region', { name: 'Input issue' }))
+  fireEvent.change(issue.getByRole('combobox', { name: /^Run from/ }), { target: { value: 'issue' } })
   fireEvent.change(issue.getByRole('textbox', { name: 'Name' }), { target: { value: 'ticket' } })
 
   const def = written()
   expect(def.inputs).toEqual([
-    { name: 'ticket' },
+    { name: 'ticket', for: 'issue' },
     { name: 'input', label: 'Attempts', schema: { type: 'number', enum: [1, 2] }, default: 2, required: true },
   ])
   expect(stepOf(def, 'plan').prompt).toBe('Plan ${inputs.ticket}')
