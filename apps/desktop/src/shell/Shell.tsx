@@ -106,7 +106,16 @@ export function Shell() {
       <WorkflowsCommands />
       <Show when={app.data.projects.find((p) => p.id === app.ui.newWorktreeProjectId)}>
         {(project) => (
-          <Show when={sidebarMode(app, project()) === 'reviews'} fallback={<NewWorktreeDialog project={project()} onClose={() => app.setUi('newWorktreeProjectId', null)} />}>
+          <Show
+            when={sidebarMode(app, project()) === 'reviews' && !app.ui.newWorktreeFrom}
+            fallback={
+              <NewWorktreeDialog
+                project={project()}
+                from={app.data.worktrees.find((w) => w.id === app.ui.newWorktreeFrom && w.projectId === project().id)}
+                onClose={() => app.setUi({ newWorktreeProjectId: null, newWorktreeFrom: null })}
+              />
+            }
+          >
             <ReviewWorktreeDialog project={project()} onClose={() => app.setUi('newWorktreeProjectId', null)} />
           </Show>
         )}

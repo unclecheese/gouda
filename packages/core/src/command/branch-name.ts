@@ -51,3 +51,18 @@ export function branchFromName(name: string): string {
     .replace(/[-/]+$/, '');
   return slug;
 }
+
+/**
+ * The name for a worktree branched off one named `base`: `base-2`, or the next number that neither names a worktree
+ * nor derives a branch in `taken`, which holds the project's worktree names and branches. A base numbered off another
+ * in `taken`, as `feat-2` is off `feat`, counts on from that one, so branching it gives `feat-3`.
+ */
+export function branchedName(base: string, taken: Iterable<string>): string {
+  const used = new Set(taken);
+  const numbered = /^(.+)-(\d+)$/.exec(base);
+  const root = numbered && used.has(numbered[1]!) ? numbered[1]! : base;
+  for (let n = 2; ; n++) {
+    const name = `${root}-${n}`;
+    if (!used.has(name) && !used.has(branchFromName(name))) return name;
+  }
+}
