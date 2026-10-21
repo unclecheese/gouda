@@ -111,5 +111,8 @@ export function worktreeMenu(app: App, worktree: Worktree): ContextMenuItem[] {
       { label: 'Delete', icon: 'trash', danger: true, onSelect: () => void deleteWorktree(app, worktree) },
     ]
   }
-  return [{ label: 'Archive', icon: 'archive', onSelect: () => void archiveWorktree(app, worktree) }]
+  return [
+    { label: 'Branch', icon: 'git-branch', onSelect: () => app.setUi({ newWorktreeProjectId: worktree.projectId, newWorktreeFrom: worktree.id }) },
+    { label: 'Archive', icon: 'archive', onSelect: () => void archiveWorktree(app, worktree) },
+  ]
 }

@@ -32,6 +32,8 @@ export type UiState = {
   projectSettingsPage: ProjectSettingsPageId | null
   /** The project the new-worktree dialog is open for. */
   newWorktreeProjectId: string | null
+  /** The worktree that dialog branches off, which gives it its base and name. */
+  newWorktreeFrom: string | null
   /** The worktree the resume-session dialog is open for. */
   resumeWorktreeId: string | null
   /** The worktree the create-pull-request dialog is open for. */
@@ -64,6 +66,7 @@ const DEFAULTS: UiState = {
   projectSettingsId: null,
   projectSettingsPage: null,
   newWorktreeProjectId: null,
+  newWorktreeFrom: null,
   resumeWorktreeId: null,
   createPullWorktreeId: null,
   branchPickerWorktreeId: null,
@@ -78,7 +81,7 @@ function load(): UiState {
     // The terminal was a tool before it was a panel, and notes were a tool before they were part of Context.
     const terminal = saved.tool === 'terminal'
     const notes = (saved.tool as string) === 'notes'
-    return { ...DEFAULTS, ...saved, ...(terminal ? { tool: 'agent', terminalOpen: true } : {}), ...(notes ? { tool: 'context' } : {}), mode: saved.mode === 'reviews' ? 'reviews' : 'mine', settingsOpen: false, palette: null, projectSettingsId: null, projectSettingsPage: null, newWorktreeProjectId: null, resumeWorktreeId: null, createPullWorktreeId: null, branchPickerWorktreeId: null }
+    return { ...DEFAULTS, ...saved, ...(terminal ? { tool: 'agent', terminalOpen: true } : {}), ...(notes ? { tool: 'context' } : {}), mode: saved.mode === 'reviews' ? 'reviews' : 'mine', settingsOpen: false, palette: null, projectSettingsId: null, projectSettingsPage: null, newWorktreeProjectId: null, newWorktreeFrom: null, resumeWorktreeId: null, createPullWorktreeId: null, branchPickerWorktreeId: null }
   } catch {
     return { ...DEFAULTS }
   }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { isSafeBranchName } from './ref-safety.ts';
-import { branchFromName } from './branch-name.ts';
+import { branchedName, branchFromName } from './branch-name.ts';
 
 describe('branchFromName', () => {
   it('slugifies the design’s own example', () => {
@@ -57,5 +57,21 @@ describe('branchFromName', () => {
       const branch = branchFromName(name);
       if (branch !== '') expect(isSafeBranchName(branch)).toBe(true);
     }
+  });
+});
+
+describe('branchedName', () => {
+  it('numbers a branch off a worktree from 2, past names and branches already taken', () => {
+    expect(branchedName('aaron/some-feature', ['aaron/some-feature'])).toBe('aaron/some-feature-2');
+    expect(branchedName('aaron/some-feature', ['aaron/some-feature', 'aaron/some-feature-2'])).toBe('aaron/some-feature-3');
+    expect(branchedName('Fix login', ['Fix login', 'fix-login-2'])).toBe('Fix login-3');
+  });
+
+  it('counts on from the worktree a numbered one was branched off', () => {
+    expect(branchedName('aaron/some-feature-2', ['aaron/some-feature', 'aaron/some-feature-2'])).toBe('aaron/some-feature-3');
+  });
+
+  it('leaves a number that is part of the name alone', () => {
+    expect(branchedName('fix-issue-123', ['fix-issue-123'])).toBe('fix-issue-123-2');
   });
 });

@@ -1,7 +1,7 @@
-import { createResource, createSignal, For, Match, Show, Switch } from 'solid-js'
+import { createEffect, createResource, createSignal, For, Match, on, Show, Switch } from 'solid-js'
 import type { Project, Worktree } from '@gouda/protocol/domain.ts'
 import type { PullListPage } from '@gouda/plugin-github/contract.ts'
-import { branchFromName } from '@gouda/core/command/branch-name.ts'
+import { branchedName, branchFromName } from '@gouda/core/command/branch-name.ts'
 import { Button, Dialog, Field, Label, SegmentedControl, TextInput } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
 import { openNewWorktree } from '../state/worktrees.ts'
@@ -21,12 +21,18 @@ const KINDS: Array<{ value: Kind; label: string }> = [
   { value: 'existing', label: 'existing' },
 ]
 
-export function NewWorktreeDialog(props: { project: Project; onClose(): void }) {
+/**
+ * The New worktree dialog. Branching off `from`, it starts from `from`'s branch, named after it with the next free
+ * number, as `feature-2`.
+ */
+export function NewWorktreeDialog(props: { project: Project; from?: Worktree; onClose(): void }) {
   const app = useApp()
   const [kind, setKind] = createSignal<Kind>('new')
-  const [name, setName] = createSignal('')
+  const projectWorktrees = () => app.data.worktrees.filter((w) => w.projectId === props.project.id)
+  const branchedOff = (from: Worktree, branches: string[] = []) => branchedName(from.name, [...projectWorktrees().flatMap((w) => [w.name, w.branch]), ...branches])
+  const [name, setName] = createSignal(props.from ? branchedOff(props.from) : '')
   const [branch, setBranch] = createSignal<string | null>(null)
-  const [base, setBase] = createSignal<string | null>(null)
+  const [base, setBase] = createSignal<string | null>(props.from?.branch ?? null)
   const [picked, setPicked] = createSignal<Pick | null>(null)
   const [error, setError] = createSignal<string | null>(null)
   const [busy, setBusy] = createSignal(false)
@@ -38,6 +44,16 @@ export function NewWorktreeDialog(props: { project: Project; onClose(): void }) 
     () => app.api.get<PullListPage>(`/v1/projects/${props.project.id}/pulls?state=open`)
       .then(({ pulls }) => new Map(pulls.filter((p) => !p.fork).map((p) => [p.headRef, p.number])), () => undefined),
   )
+  const offered = () => {
+    const branches = choices()?.branches ?? []
+    return props.from && !branches.includes(props.from.branch) ? [props.from.branch, ...branches] : branches
+  }
+  // Branches the worktrees don't hold can take a name too, so the name moves past them once they're known, unless it's been edited.
+  createEffect(on(choices, (loaded) => {
+    const from = props.from
+    if (!from || !loaded || name() !== branchedOff(from)) return
+    setName(branchedOff(from, loaded.branches))
+  }))
   const loadError = () => (loaded.error ? `Couldn't load branches and worktrees: ${loaded.error instanceof Error ? loaded.error.message : loaded.error}` : null)
 
   const derived = () => branch() ?? branchFromName(name())
@@ -97,10 +113,13 @@ export function NewWorktreeDialog(props: { project: Project; onClose(): void }) 
               <TextInput value={derived()} placeholder="feat/thing" onInput={(e) => setBranch(e.currentTarget.value || null)} />
             </Field>
             <Field label="Base">
-              <select class="g-input" value={base() ?? choices()?.defaultBranch ?? ''} onChange={(e) => setBase(e.currentTarget.value)}>
-                <For each={choices()?.branches ?? []}>{(b) => <option value={b}>{b}</option>}</For>
+              <select class="g-input" onChange={(e) => setBase(e.currentTarget.value)}>
+                <For each={offered()}>{(b) => <option value={b} selected={b === (base() ?? choices()?.defaultBranch)}>{b}</option>}</For>
               </select>
             </Field>
+            <Show when={props.from}>
+              {(from) => <span class="g-field-hint">Starts from {from().name}’s last commit. Changes it hasn’t committed stay there.</span>}
+            </Show>
             <Show when={props.project.postCreateCommand}>
               {(cmd) => <span class="g-field-hint">Runs <code>{cmd()}</code> after creating.</span>}
             </Show>
