@@ -11,9 +11,9 @@ async function boot(agentEnv?: Record<string, string>) {
 const step = (id: string, after: string[] | null, prompt = `echo ${id}`) =>
   ['[[steps]]', `id = "${id}"`, `name = "${id}"`, `prompt = '${prompt}'`, ...(after ? [`after = [${after.map((a) => `"${a}"`).join(', ')}]`] : [])]
 
-const route = (verdict: string, branches: Record<string, string>, after: string[] = []) => [
+const route = (verdict: string, branches: Record<string, string>, after: string[] = [], schema?: object) => [
   '[[steps]]', 'id = "route"', 'name = "Route"', 'kind = "decide"', `prompt = 'json {"verdict":"${verdict}"}'`,
-  `after = [${after.map((a) => `"${a}"`).join(', ')}]`,
+  `after = [${after.map((a) => `"${a}"`).join(', ')}]`, ...(schema ? [`schema_json = '${JSON.stringify(schema)}'`] : []),
   '[steps.branches]', ...Object.entries(branches).map(([key, target]) => `${key} = "${target}"`),
 ]
 
@@ -51,9 +51,24 @@ test('a decision asks for a verdict and reads the output it decides on', async (
   expect(asked).toMatch(/## Output of plan\n<pasted_content id="\w+">\nplan\n/)
 })
 
+test('a decision asks for one of its branches, and a verdict that isn’t one is sent back', async () => {
+  const { agentState, write, start, settled } = await boot()
+  write('loose', ['format_version = 1', 'name = "Loose"', ...route('Yes, two of them', { yes: 'yes', no: 'no' }), ...step('yes', ['route']), ...step('no', ['route'])])
+
+  const run = await settled(await start('repo:loose'))
+
+  expect(run.status).toBe('failed')
+  expect(statuses(run)).toEqual([['route', 'failed'], ['yes', 'pending'], ['no', 'pending']])
+  const [asked, reminded] = promptsReceived(agentState).map((p) => p.text)
+  expect(asked).toContain('"verdict":{"type":"string","enum":["yes","no"]}')
+  expect(reminded).toMatch(/^Your turn ended with a fenced `json` block that doesn't match the result schema:\n\n.*"yes"\|"no"/)
+})
+
+const looseVerdict = { type: 'object', properties: { verdict: { type: 'string' } }, required: ['verdict'] }
+
 test('an unmatched verdict fails the decision and the run, and no branch runs', async () => {
   const { agentState, write, start, settled } = await boot()
-  write('unmatched', ['format_version = 1', 'name = "Unmatched"', ...route('maybe', { yes: 'yes' }), ...step('yes', ['route'])])
+  write('unmatched', ['format_version = 1', 'name = "Unmatched"', ...route('maybe', { yes: 'yes' }, [], looseVerdict), ...step('yes', ['route'])])
 
   const run = await settled(await start('repo:unmatched'))
 
@@ -68,7 +83,7 @@ test('an unmatched verdict takes the default branch when there is one', async ()
   const { write, start, settled } = await boot()
   write('fallback', [
     'format_version = 1', 'name = "Fallback"',
-    ...route('maybe', { yes: 'yes', default: 'no' }),
+    ...route('maybe', { yes: 'yes', default: 'no' }, [], looseVerdict),
     ...step('yes', ['route']),
     ...step('no', ['route']),
   ])

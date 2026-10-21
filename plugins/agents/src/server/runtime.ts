@@ -14,7 +14,7 @@ import { HarnessUnavailable } from './harness.ts'
 import type { PromptFiles } from './prompt-files.ts'
 import type { ToolAccess } from './mcp.ts'
 import { ASK_OPTIONS, type AgentToolAsk, type AgentToolCaller } from './tools.ts'
-import { continuationPrompt, MAX_CONTINUATIONS, parseStructuredResult, turnText, validResultSchema } from './result-contract.ts'
+import { blockMismatch, continuationPrompt, MAX_CONTINUATIONS, parseStructuredResult, turnText, validResultSchema } from './result-contract.ts'
 import { Eviction } from './eviction.ts'
 import type { NewSession, SessionStore } from './store.ts'
 import { SessionTitles } from './titles.ts'
@@ -103,6 +103,7 @@ export type RuntimeDeps = {
 const REFUSED = "Claude declined this request. Rephrase the step's prompt."
 const NO_REPLY = 'Claude ended its turn without a reply.'
 const NO_RESULT = 'Claude ended its turn without a fenced `json` block matching the schema.'
+const MISMATCH = "Claude's fenced `json` block doesn't match the schema."
 const BAD_SCHEMA = "The schema isn't one Claude's reply can be checked against."
 const CLAIMED = 'Another caller is already waiting on a turn in that session.'
 const STOPPED = 'The session stopped before Claude started.'
@@ -377,7 +378,7 @@ export class AgentRuntime {
         if (result.status !== 'malformed' || reminders === MAX_CONTINUATIONS || request.signal.aborted) return result
         from = this.#lastSeq(sessionId)
         try {
-          turn = this.#start(sessionId, continuationPrompt(request.schema), request.onLateUsage)
+          turn = this.#start(sessionId, continuationPrompt(request.schema, blockMismatch(result.text, request.schema)), request.onLateUsage)
         } catch {
           // A prompt someone queued in the session took the turn first.
           return result
@@ -416,7 +417,10 @@ export class AgentRuntime {
     text = text.trim()
     if (!text) return ended(sessionId, 'malformed', { error: NO_REPLY })
     const structured = parseStructuredResult(text, request.schema)
-    if (request.schema && structured == null) return ended(sessionId, 'malformed', { text, error: NO_RESULT })
+    if (request.schema && structured == null) {
+      const mismatch = blockMismatch(text, request.schema)
+      return ended(sessionId, 'malformed', { text, error: mismatch ? `${MISMATCH}\n${mismatch}` : NO_RESULT })
+    }
     return ended(sessionId, 'ok', { text, structured })
   }
 

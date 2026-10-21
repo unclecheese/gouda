@@ -209,7 +209,7 @@ id = "judge"
 name = "Judge"
 kind = "decide"
 prompt = 'json {"verdict":"ship"}'
-branches = { default = "ship" }
+branches = { ship = "ship" }
 budget = { max_output_tokens = 100 }
 ${agentStep('ship', 'echo shipped')}`))
 
