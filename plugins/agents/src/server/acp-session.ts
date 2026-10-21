@@ -15,6 +15,11 @@ import { acpConfigModes, acpElicitationResponse, configChoices, normalizeAcpConf
 // from an agent that never stored it. Either one falls back to a fresh session.
 const ACP_RESOURCE_NOT_FOUND = -32002
 const ACP_INVALID_PARAMS = -32602
+const ACP_METHOD_NOT_FOUND = -32601
+/** Gouda's request to Claude's ACP adapter, which its patch adds, turning Remote Control on or off for a session. */
+const REMOTE_CONTROL = '_gouda/remote_control'
+/** The raw messages the adapter passes on: Remote Control's connection state. */
+const RAW_MESSAGES = [{ type: 'system', subtype: 'bridge_state' }]
 const EXIT_GRACE_MS = 5000
 // How long a stopping agent gets to leave on its stdin closing before its group is signalled.
 const STDIN_GRACE_MS = 500
@@ -67,8 +72,15 @@ export type DriverSession = {
   setMode(modeId: string): Promise<void>
   /** Changes one of the session's settings, such as its model or effort, and reports what its settings are then. */
   setConfig(configId: 'model' | 'effort', value: string): Promise<void>
+  /**
+   * Shares the session to claude.ai through Remote Control, under `name`, and resolves with its address there, or
+   * stops sharing it and resolves with null. Rejects with {@link RemoteControlUnsupported} when Claude's adapter can't.
+   */
+  remoteControl(enabled: boolean, name?: string): Promise<{ url: string } | null>
   stop(): Promise<void>
 }
+
+export class RemoteControlUnsupported extends Error {}
 
 export async function startAcpSession(launch: AcpLaunch, options: DriverOptions): Promise<DriverSession> {
   const { ClientSideConnection, ndJsonStream, RequestError } = await import('@agentclientprotocol/sdk')
@@ -138,6 +150,12 @@ export async function startAcpSession(launch: AcpLaunch, options: DriverOptions)
       if (replaying) return
       for (const event of normalizeAcpUpdate(params.update, options.saveImage)) await options.onEvent(event)
     },
+    async extNotification(method: string, params: Record<string, unknown>) {
+      const message = method === '_claude/sdkMessage' ? (params.message as { type?: unknown; subtype?: unknown; state?: unknown } | undefined) : undefined
+      if (message?.type === 'system' && message.subtype === 'bridge_state' && typeof message.state === 'string') {
+        await options.onEvent({ type: 'remote_state', state: message.state })
+      }
+    },
   }
   // Claude Code's AskUserQuestion arrives as a form elicitation. Older SDKs name the hook unstable_.
   const createElicitation = async (params: CreateElicitationRequest): Promise<CreateElicitationResponse> => {
@@ -186,11 +204,12 @@ export async function startAcpSession(launch: AcpLaunch, options: DriverOptions)
       ...(options.tools ? { tools: options.tools } : {}),
       ...(options.allowedTools?.length ? { allowedTools: options.allowedTools } : {}),
     }
-    const fields = {
-      ...(options.systemPrompt ? { systemPrompt: { append: options.systemPrompt } } : {}),
-      ...(Object.keys(claudeOptions).length ? { claudeCode: { options: claudeOptions } } : {}),
+    const meta = {
+      _meta: {
+        ...(options.systemPrompt ? { systemPrompt: { append: options.systemPrompt } } : {}),
+        claudeCode: { ...(Object.keys(claudeOptions).length ? { options: claudeOptions } : {}), emitRawSDKMessages: RAW_MESSAGES },
+      },
     }
-    const meta = Object.keys(fields).length ? { _meta: fields } : {}
     const mcpServers = options.mcpServers ?? []
     let modes: SessionModeState | null | undefined
     let config: SessionConfigOption[] | null | undefined
@@ -326,6 +345,19 @@ export async function startAcpSession(launch: AcpLaunch, options: DriverOptions)
       if (!request) throw new Error('That request is no longer pending.')
       pending.delete(requestId)
       request.resolve(resolution)
+    },
+    async remoteControl(enabled, name) {
+      let response: Record<string, unknown>
+      try {
+        response = await connection.extMethod(REMOTE_CONTROL, { sessionId: acpSessionId!, enabled, ...(name ? { name } : {}) })
+      } catch (error) {
+        if (error instanceof RequestError && error.code === ACP_METHOD_NOT_FOUND) throw new RemoteControlUnsupported('This Claude’s adapter can’t share sessions with Remote Control.')
+        throw error
+      }
+      if (!enabled) return null
+      const url = (response.remoteControl as { session_url?: unknown } | null | undefined)?.session_url
+      if (typeof url !== 'string') throw new Error('Claude didn’t say where claude.ai has the session.')
+      return { url }
     },
     async setMode(modeId) {
       await agent.setSessionMode!({ sessionId: acpSessionId!, modeId })

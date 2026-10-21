@@ -66,6 +66,12 @@
 //
 // FAKE_AGENT_STUBBORN=1 makes the agent ignore its stdin closing and SIGTERM, staying up until SIGKILL.
 //
+// `_gouda/remote_control`, the request Gouda's patch adds to Claude's adapter, shares a session to a made-up claude.ai
+// address and reports Remote Control's connection `ready`, then `connected`, as raw SDK messages, the way Claude does.
+// Each call is appended to remote.jsonl in FAKE_AGENT_STATE. FAKE_AGENT_REMOTE=missing leaves the request out, as an
+// unpatched adapter does, and FAKE_AGENT_REMOTE=fail fails it, as Claude does for an account without Remote Control.
+// `bridge <state>` reports the connection in <state>.
+//
 // FAKE_AGENT_LATE_COST adds that much more to the running total in a usage update a moment after each such
 // turn's response, the way a background task Claude left running reports its cost once the turn has ended.
 import { spawn } from 'node:child_process'
@@ -97,6 +103,9 @@ const recordPrompt = (sessionId: string, text: string, blocks: acp.ContentBlock[
 }
 const recordMode = (sessionId: string, modeId: string) =>
   stateDir && appendFileSync(join(stateDir, 'modes.jsonl'), `${JSON.stringify({ sessionId, modeId })}\n`)
+
+const recordRemote = (params: Record<string, unknown>) =>
+  stateDir && appendFileSync(join(stateDir, 'remote.jsonl'), `${JSON.stringify(params)}\n`)
 
 const recordConfig = (sessionId: string, configId: string, value: string) =>
   stateDir && appendFileSync(join(stateDir, 'config.jsonl'), `${JSON.stringify({ sessionId, configId, value })}\n`)
@@ -157,6 +166,20 @@ class FakeAgent implements acp.Agent {
 
   async authenticate(): Promise<acp.AuthenticateResponse> {
     return {}
+  }
+
+  async extMethod(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    if (method !== '_gouda/remote_control' || process.env.FAKE_AGENT_REMOTE === 'missing') throw acp.RequestError.methodNotFound(method)
+    recordRemote(params)
+    if (process.env.FAKE_AGENT_REMOTE === 'fail') throw acp.RequestError.internalError(undefined, 'Remote Control needs a claude.ai subscription.')
+    const sessionId = params.sessionId as string
+    if (params.enabled !== true) return { remoteControl: null }
+    setTimeout(() => void this.#bridge(sessionId, 'ready').then(() => this.#bridge(sessionId, 'connected')), 20)
+    return { remoteControl: { session_url: `https://claude.ai/code/session_${sessionId}`, bridge_session_id: `cse_${sessionId}` } }
+  }
+
+  #bridge(sessionId: string, state: string): Promise<void> {
+    return this.#conn.extNotification('_claude/sdkMessage', { sessionId, message: { type: 'system', subtype: 'bridge_state', state } }).catch(() => undefined)
   }
 
   async newSession(params: acp.NewSessionRequest): Promise<acp.NewSessionResponse> {
@@ -428,6 +451,9 @@ class FakeAgent implements acp.Agent {
           process.exit(3)
         case 'title':
           await this.#update(sessionId, { sessionUpdate: 'session_info_update', title: arg })
+          break
+        case 'bridge':
+          await this.#bridge(sessionId, arg)
           break
         case 'crash':
           process.stdout.end(() => {

@@ -304,7 +304,7 @@ test('a turn held to a set of tools gets none of Gouda’s', async () => {
     worktreeId: worktree.id, prompt: 'mcp:lookup {"word":"x"}', tools: [], title: 'Decide', origin: { kind: 'workflow', runId: 'r', stepId: 's' }, signal: new AbortController().signal,
   })
 
-  expect(sessionStarts(agentState)).toEqual([{ method: 'new', meta: { claudeCode: { options: { tools: [] } } }, mcpServers: [] }])
+  expect(sessionStarts(agentState)).toEqual([{ method: 'new', meta: { claudeCode: { options: { tools: [] }, emitRawSDKMessages: [{ type: 'system', subtype: 'bridge_state' }] } }, mcpServers: [] }])
   expect((await transcript(svc, sessionId)).find((e) => e.type === 'tool')).toMatchObject({ tool: { status: 'failed', output: 'No gouda MCP server.' } })
 })
 

@@ -1,8 +1,9 @@
 import { createEffect, createMemo, createSignal, For, onMount, Show } from 'solid-js'
-import { BYPASS_PERMISSIONS, BYPASS_WARNING, permissionModeName, STEP_SETTINGS_FIXED, type PermissionMode, type SessionChoice } from '@gouda/protocol/domain.ts'
+import { BYPASS_PERMISSIONS, BYPASS_WARNING, permissionModeName, STEP_SETTINGS_FIXED, type PermissionMode, type RemoteControl, type SessionChoice } from '@gouda/protocol/domain.ts'
 import { Icon } from '@gouda/ui/kit.tsx'
 import type { AgentCommand } from '../contract/events.ts'
 import { fromBlob, fromPath, isImage, withFiles, type DraftFile } from './promptFiles.ts'
+import { RemotePill } from './RemotePill.tsx'
 import { createSetting, CyclePill, MenuPill, type SettingKey } from './SessionSettings.tsx'
 
 export type ComposerHandle = { focus(): void }
@@ -29,6 +30,11 @@ export function Composer(props: {
   /** The effort Claude puts into a turn, and the levels the model offers. */
   effort?: string
   efforts?: SessionChoice[]
+  /** Where claude.ai has the session while Remote Control shares it. */
+  remote?: RemoteControl
+  /** Shares the session through Remote Control, or stops. Absent leaves Remote Control out. */
+  onRemote?(enabled: boolean): Promise<void>
+  onOpenRemote?(url: string): void
   /** Absent shows the settings without letting them change; false when one didn't change, which puts it back. */
   onSetting?(key: SettingKey, value: string): Promise<boolean> | boolean
   onSend(text: string, files: DraftFile[]): Promise<boolean> | boolean
@@ -226,6 +232,9 @@ export function Composer(props: {
               void attachBlobs(list)
             }}
           />
+          <Show when={props.onRemote != null}>
+            <RemotePill remote={props.remote} disabled={props.closed} onToggle={(enabled) => props.onRemote!(enabled)} onOpen={(url) => props.onOpenRemote?.(url)} />
+          </Show>
           <Show when={props.closed}><span class="composer-hint">This session is closed</span></Show>
           <div class="composer-settings">
             <Show when={props.model && props.models?.length}>

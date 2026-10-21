@@ -239,6 +239,10 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
         const { effort } = await c.req.json().catch(() => ({}))
         return c.json(await runtime.setConfig(c.req.param('id'), 'effort', typeof effort === 'string' ? effort : ''))
       })
+      app.put('/v1/sessions/:id/remote', async (c) => {
+        const { enabled } = await c.req.json().catch(() => ({}))
+        return c.json(await runtime.setRemote(c.req.param('id'), enabled === true))
+      })
       app.patch('/v1/sessions/:id', async (c) => c.json(runtime.rename(c.req.param('id'), String((await c.req.json()).title ?? ''))))
       app.post('/v1/sessions/:id/close', async (c) => c.json(await runtime.close(c.req.param('id'))))
       app.post('/v1/sessions/:id/seen', (c) => c.json(runtime.seen(c.req.param('id'))))
