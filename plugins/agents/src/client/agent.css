@@ -124,6 +124,9 @@
 }
 .attach-pill:not(:disabled):hover { color: var(--ink); border-color: var(--faint); }
 .attach-pill:disabled { opacity: 0.5; cursor: default; }
+.remote-pill[aria-pressed='true'] { color: var(--ink); border-color: var(--faint); }
+.remote-open { display: grid; place-items: center; width: 22px; height: 22px; margin-left: -6px; border-radius: 6px; color: var(--faint); transition: all var(--ease); }
+.remote-open:hover { color: var(--ink); background: var(--surface-high); }
 .composer-files { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 12px 0; }
 .file-chip {
   height: 26px; max-width: 240px; display: flex; align-items: center; gap: 6px; padding: 0 4px 0 8px; border-radius: 6px;

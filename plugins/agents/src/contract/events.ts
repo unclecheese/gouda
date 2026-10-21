@@ -80,6 +80,8 @@ export type AgentEvent =
   | { type: 'permission_mode'; mode: string; available?: PermissionMode[] }
   /** The model and effort the session runs with, and the ones Claude offers. Efforts are empty while the model has none. */
   | { type: 'session_config'; model: string; models: SessionChoice[]; effort: string | null; efforts: SessionChoice[] }
+  /** The state Remote Control's connection to claude.ai is in, as Claude reports it. */
+  | { type: 'remote_state'; state: string }
   /** `usage` is what the turn spent, a cost Claude reports after it ended included. */
   | { type: 'turn_completed'; stopReason?: string; usage?: Usage }
   | { type: 'error'; code: string; message: string }

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { PermissionMode, Session, SessionChoice, SessionOrigin, SessionState, Usage } from '@gouda/protocol/domain.ts'
+import type { PermissionMode, RemoteControl, Session, SessionChoice, SessionOrigin, SessionState, Usage } from '@gouda/protocol/domain.ts'
 import { openDatabase, type Database, type Row } from '@gouda/server/db.ts'
 import type { AgentCommand, AgentEvent, AgentEventRecord } from '../contract/events.ts'
 import type { PlanLimit } from '../contract/limits.ts'
@@ -54,6 +54,7 @@ const MIGRATIONS = [
   `ALTER TABLE sessions ADD COLUMN title_generated INTEGER NOT NULL DEFAULT 0;`,
   `ALTER TABLE sessions ADD COLUMN fork_of TEXT;`,
   `ALTER TABLE sessions ADD COLUMN unread INTEGER NOT NULL DEFAULT 0;`,
+  `ALTER TABLE sessions ADD COLUMN remote TEXT;`,
 ]
 
 /**
@@ -90,6 +91,7 @@ const toSession = (row: Row): Session => ({
   ...(row.effort ? { effort: row.effort as string } : {}),
   ...(row.efforts ? { efforts: JSON.parse(row.efforts as string) as SessionChoice[] } : {}),
   ...(row.unread ? { unread: true } : {}),
+  ...(row.remote ? { remote: JSON.parse(row.remote as string) as RemoteControl } : {}),
 })
 
 export class SessionStore {
@@ -284,9 +286,15 @@ export class SessionStore {
     return row != null && !this.prompted(id)
   }
 
-  /** Nothing is live after a restart, so whatever a session was doing, it's idle now. */
+  /** Nothing is live after a restart, so whatever a session was doing, it's idle now, and none is shared. */
   resetStates(): void {
     this.db.run("UPDATE sessions SET state = 'idle' WHERE state != 'idle'")
+    this.db.run('UPDATE sessions SET remote = NULL WHERE remote IS NOT NULL')
+  }
+
+  setRemote(id: string, remote: RemoteControl | null): Session {
+    this.db.run('UPDATE sessions SET remote = ? WHERE id = ?', remote ? JSON.stringify(remote) : null, id)
+    return this.get(id)!
   }
 
   deleteForWorktree(worktreeId: string): void {

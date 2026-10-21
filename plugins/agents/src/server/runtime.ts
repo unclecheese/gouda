@@ -2,12 +2,12 @@ import type { ContentBlock } from '@agentclientprotocol/sdk'
 import { randomUUID } from 'node:crypto'
 import { roundCost, startedByPerson, STEP_SETTINGS_FIXED, type Session, type SessionState, type Usage } from '@gouda/protocol/domain.ts'
 import type { EventBus } from '@gouda/server/events.ts'
-import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
+import { badRequest, conflict, HttpError, notFound } from '@gouda/server/http.ts'
 import type { ProcessRegistry } from '@gouda/server/processes.ts'
 import type { ClaudeGenerator } from '@gouda/server/claude.ts'
 import type { AgentCommand, AgentEvent, AgentEventRecord, AgentToolCall, AgentToolImage, QueueChanged, QueuedPrompt } from '../contract/events.ts'
 import { addUsage, NO_USAGE, type TurnRequest, type TurnResult, type TurnStatus } from '../contract/turns.ts'
-import { startAcpSession, type DriverSession } from './acp-session.ts'
+import { RemoteControlUnsupported, startAcpSession, type DriverSession } from './acp-session.ts'
 import type { ImageBlock } from './attachments.ts'
 import type { AcpLaunch } from './harness.ts'
 import { HarnessUnavailable } from './harness.ts'
@@ -58,6 +58,10 @@ type Live = {
   tools: Map<string, { seq: number } & Pick<AgentToolCall, 'title' | 'input' | 'status' | 'output'>>
   changes: Map<string, number>
   planSeq: number | null
+  /** Remote Control shares the session, which keeps its driver running. */
+  remote: boolean
+  /** The state Remote Control's connection was last reported in, while the driver runs. */
+  bridge: string | null
 }
 
 export type RuntimeDeps = {
@@ -255,6 +259,44 @@ export class AgentRuntime {
     if (driver) await driver.setConfig(key, value)
     else this.#publishSession(this.#deps.store.setConfig(sessionId, { [key]: value }))
     return this.#session(sessionId)
+  }
+
+  /**
+   * Shares the session to claude.ai through Remote Control, starting Claude for it when it isn't running, or stops
+   * sharing it. While it's shared, its Claude keeps running however long it sits idle.
+   */
+  async setRemote(sessionId: string, enabled: boolean): Promise<Session> {
+    const session = this.#session(sessionId)
+    if (session.origin) throw conflict('remote_fixed', 'A workflow step’s session can’t be shared.')
+    if (session.closedAt != null) throw conflict('session_closed', 'That session is closed.')
+    const live = this.#liveFor(sessionId)
+    if (!enabled) {
+      const driver = live.driver ?? (await live.starting?.catch(() => null))
+      if (driver && live.remote) await driver.remoteControl(false).catch(() => null)
+      this.#unshare(sessionId, live)
+      if (live.driver) this.#eviction.idleLater(sessionId)
+      return this.#session(sessionId)
+    }
+    const driver = await this.#ensureDriver(sessionId)
+    let shared: { url: string } | null
+    try {
+      shared = await driver.remoteControl(true, session.title)
+    } catch (error) {
+      if (error instanceof RemoteControlUnsupported) throw conflict('remote_unsupported', error.message)
+      throw new HttpError(502, 'remote_failed', `Remote Control didn’t start. ${errorText(error)}`)
+    }
+    live.remote = true
+    this.#eviction.cancel(sessionId)
+    const updated = this.#deps.store.setRemote(sessionId, { url: shared!.url, state: live.bridge ?? 'connecting' })
+    this.#publishSession(updated)
+    return updated
+  }
+
+  /** Forgets that the session is shared, as it isn't once its driver stops. */
+  #unshare(sessionId: string, live: Live): void {
+    live.remote = false
+    live.bridge = null
+    if (this.#deps.store.get(sessionId)?.remote) this.#publishSession(this.#deps.store.setRemote(sessionId, null))
   }
 
   /** Starts a turn and returns once it's under way; the reply streams over events. A session's first prompt titles it. */
@@ -518,7 +560,7 @@ export class AgentRuntime {
   #liveFor(sessionId: string): Live {
     let live = this.#live.get(sessionId)
     if (!live) {
-      live = { driver: null, access: null, stopped: false, starting: null, releasing: null, turn: false, ending: null, spent: NO_USAGE, late: null, completed: null, cancelled: false, pending: new Map(), asks: new Map(), queue: [], error: false, message: null, tools: new Map(), changes: new Map(), planSeq: null }
+      live = { driver: null, access: null, stopped: false, starting: null, releasing: null, turn: false, ending: null, spent: NO_USAGE, late: null, completed: null, cancelled: false, pending: new Map(), asks: new Map(), queue: [], error: false, message: null, tools: new Map(), changes: new Map(), planSeq: null, remote: false, bridge: null }
       this.#live.set(sessionId, live)
     }
     return live
@@ -651,6 +693,7 @@ export class AgentRuntime {
           onEvent: (event) => this.#onEvent(sessionId, event),
           onClosed: (error) => {
             live.driver = null
+            this.#unshare(sessionId, live)
             this.#withdraw(sessionId, live)
             live.pending.clear()
             this.#revoke(live)
@@ -699,13 +742,14 @@ export class AgentRuntime {
     this.#setQueue(sessionId, live, [])
     live.turn = false
     await driver?.stop()
+    this.#unshare(sessionId, live)
     this.#revoke(live)
     this.#live.delete(sessionId)
   }
 
-  /** Nothing the driver is doing or waiting on: no turn, no prompt queued and no request or card open. */
+  /** Nothing the driver is doing or waiting on: not shared, no turn, no prompt queued and no request or card open. */
   #idle(live: Live | undefined): boolean {
-    return live?.driver != null && !live.stopped && !live.turn && !live.queue.length && !live.pending.size && !live.asks.size
+    return live?.driver != null && !live.stopped && !live.remote && !live.turn && !live.queue.length && !live.pending.size && !live.asks.size
   }
 
   /**
@@ -750,6 +794,12 @@ export class AgentRuntime {
       case 'permission_mode':
         this.#publishSession(this.#deps.store.setMode(sessionId, event.mode, event.available))
         return
+      case 'remote_state': {
+        live.bridge = event.state
+        const remote = live.remote ? this.#session(sessionId).remote : undefined
+        if (remote && remote.state !== event.state) this.#publishSession(this.#deps.store.setRemote(sessionId, { ...remote, state: event.state }))
+        return
+      }
       case 'session_config':
         this.#publishSession(this.#deps.store.setConfig(sessionId, {
           model: event.model, models: event.models, effort: event.effort, efforts: event.efforts.length ? event.efforts : null,

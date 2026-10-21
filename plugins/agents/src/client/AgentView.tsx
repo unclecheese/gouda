@@ -109,6 +109,9 @@ export function AgentView(props: {
       return false
     })
 
+  const setRemote = (id: string, enabled: boolean): Promise<void> =>
+    props.api.put(`/v1/sessions/${id}/remote`, { enabled }).then(() => undefined, props.onError)
+
   const pickFiles = () => props.files && (() => props.files!.pick().catch((error) => {
     props.onError(error)
     return null
@@ -235,6 +238,9 @@ export function AgentView(props: {
               effort={session.effort}
               efforts={session.efforts}
               onSetting={session.origin ? undefined : (key, value) => setSetting(session.id, key, value)}
+              remote={session.remote}
+              onRemote={session.origin ? undefined : (enabled) => setRemote(session.id, enabled)}
+              onOpenRemote={props.onOpenUrl}
               onSend={send}
               onInterrupt={interrupt}
             />

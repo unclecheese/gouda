@@ -169,7 +169,15 @@ export type Session = {
   effort?: string
   /** The effort levels the session's model offers. Absent while it has none. */
   efforts?: SessionChoice[]
+  /** Where claude.ai has the session while Remote Control shares it. Absent while it isn't shared. */
+  remote?: RemoteControl
 }
+
+/**
+ * A session Remote Control shares to claude.ai and the Claude app: its address there, and the state Claude last
+ * reported its connection in, such as `ready` while it waits for claude.ai and `connected` once it's there.
+ */
+export type RemoteControl = { url: string; state: string }
 
 /** A session a person started, rather than one a workflow step did. */
 export const startedByPerson = (session: Session): boolean => !session.origin

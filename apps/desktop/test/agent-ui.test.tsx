@@ -683,3 +683,51 @@ test('a first message whose session won’t start keeps its text and says why', 
   await waitFor(() => expect(onError).toHaveBeenCalledWith(new Error('Claude is not installed')))
   expect(input.value).toBe('fix the header')
 })
+
+test('the remote pill shares the session through Remote Control, links to it on claude.ai, and stops sharing it', async () => {
+  const { api } = fakeApi()
+  const onOpenUrl = vi.fn()
+  const remote = (state: string): Session => ({ ...session('s1', 'idle'), remote: { url: 'https://claude.ai/code/session_1', state } })
+  const [sessions, setSessions] = createSignal<Session[]>([session('s1', 'idle'), { ...session('s2', 'idle'), origin: { kind: 'workflow', runId: 'r1', stepId: 'a' } as Session['origin'] }])
+  const [active, setActive] = createSignal('s1')
+  const transcripts = createTranscripts(api)
+  const drafts = createDrafts()
+  render(() => (
+    <AgentView
+      api={api}
+      transcripts={transcripts}
+      drafts={drafts}
+      worktreeId="w"
+      worktreeName="main"
+      worktreePath="/w"
+      sessions={sessions()}
+      activeId={active()}
+      onSelect={() => {}}
+      onNew={() => {}}
+      onClose={() => {}}
+      onError={vi.fn()}
+      peek={noPeek}
+      onOpenUrl={onOpenUrl}
+    />
+  ))
+  const pill = () => screen.getByRole('button', { name: 'remote' })
+  expect(pill().getAttribute('aria-pressed')).toBe('false')
+  expect(pill().title).toBe('Remote Control: carry on this session from claude.ai or the Claude app')
+  expect(screen.queryByRole('button', { name: 'Open on claude.ai' })).toBeNull()
+
+  fireEvent.click(pill())
+  await waitFor(() => expect(api.put).toHaveBeenCalledWith('/v1/sessions/s1/remote', { enabled: true }))
+  setSessions([remote('ready'), sessions()[1]!])
+  await waitFor(() => expect(pill().getAttribute('aria-pressed')).toBe('true'))
+  expect(pill().title).toBe('Remote Control is ready. Click to stop sharing.')
+  setSessions([remote('connected'), sessions()[1]!])
+  expect(pill().title).toBe('Shared to claude.ai. Click to stop sharing.')
+  fireEvent.click(screen.getByRole('button', { name: 'Open on claude.ai' }))
+  expect(onOpenUrl).toHaveBeenCalledWith('https://claude.ai/code/session_1')
+
+  fireEvent.click(pill())
+  await waitFor(() => expect(api.put).toHaveBeenCalledWith('/v1/sessions/s1/remote', { enabled: false }))
+
+  setActive('s2')
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'remote' })).toBeNull())
+})
