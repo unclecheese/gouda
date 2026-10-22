@@ -1,6 +1,5 @@
 import { Show } from 'solid-js'
 import type { TestFilter } from '@gouda/core/test-files.ts'
-import { Chip } from '@gouda/ui/kit.tsx'
 import './changes.css'
 
 const counted = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
@@ -27,8 +26,9 @@ export function FileCount(props: { shown: number; hidden: number }) {
 /** Shows or hides test files, in every diff at once. */
 export function TestsToggle(props: { tests: TestFilter }) {
   return (
-    <Chip selected={props.tests.shown()} title={props.tests.shown() ? 'Hide test files' : 'Show test files'} onClick={() => props.tests.show(!props.tests.shown())}>
-      tests
-    </Chip>
+    <label class="g-check diff-tests-toggle">
+      <input type="checkbox" role="switch" checked={props.tests.shown()} onChange={(e) => props.tests.show(e.currentTarget.checked)} />
+      Show tests
+    </label>
   )
 }
