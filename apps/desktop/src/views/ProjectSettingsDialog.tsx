@@ -214,7 +214,7 @@ export function ProjectSettingsDialog(props: Sections & { project: Project; page
           {page('diffs', () => (
             <Field
               label="Test files"
-              hint={<>One per line: a glob such as <code>*.test.*</code>, a folder such as <code>e2e/</code>, or a <code>/regular expression/</code> for the path. Empty uses the defaults shown. The <b>tests</b> toggle on a diff hides what these match.</>}
+              hint={<>One per line: a glob such as <code>*.test.*</code>, a folder such as <code>e2e/</code>, or a <code>/regular expression/</code> for the path. Empty uses the defaults shown. Turning off <b>Show tests</b> on a diff hides what these match.</>}
               error={testsError()}
             >
               <textarea

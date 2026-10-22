@@ -160,6 +160,11 @@
 .diff-file-hidden {
   color: var(--faint);
 }
+.diff-tests-toggle {
+  flex: none;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
 .changes-totals {
   margin-left: auto;
 }

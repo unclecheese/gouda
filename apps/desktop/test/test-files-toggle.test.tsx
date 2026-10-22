@@ -44,19 +44,19 @@ test('the branch’s changes say how many files they hold, and hiding tests leav
   await screen.findByText('+it works')
   expect(counts()).toEqual(['3 files'])
 
-  fireEvent.click(screen.getByRole('button', { name: 'tests' }))
+  fireEvent.click(screen.getByRole('switch', { name: 'Show tests' }))
   await waitFor(() => expect(rows()).toEqual(['src/a.ts']))
   expect(counts()).toEqual(['1 file · 2 tests hidden'])
   expect(document.querySelector('.changes-totals')!.textContent).toBe('+2 −0')
   await screen.findByText('+export const a = 1')
-  expect(screen.getByRole('button', { name: 'tests' }).getAttribute('aria-pressed')).toBe('false')
+  expect((screen.getByRole('switch', { name: 'Show tests' }) as HTMLInputElement).checked).toBe(false)
 })
 
 test('the uncommitted changes leave tests out of their lists while hidden, but Stage all still takes them in', async () => {
   const fake = changes()
   await screen.findByText('Against origin/main')
   fireEvent.click(screen.getByRole('tab', { name: 'Unstaged' }))
-  fireEvent.click(screen.getByRole('button', { name: 'tests' }))
+  fireEvent.click(screen.getByRole('switch', { name: 'Show tests' }))
   await waitFor(() => expect(counts()).toEqual(['1 file', '1 file · 1 test hidden']))
 
   fireEvent.click(screen.getByTitle('Stage all'))
@@ -68,12 +68,12 @@ test('the pull request’s diff says how many files it holds, and hiding tests l
   const bar = await waitFor(() => document.querySelector('.pr-diff-bar') as HTMLElement)
   await waitFor(() => expect(within(bar).getByText('3 files')).toBeTruthy())
 
-  fireEvent.click(within(bar).getByRole('button', { name: 'tests' }))
+  fireEvent.click(within(bar).getByRole('switch', { name: 'Show tests' }))
   expect(bar.querySelector('.diff-file-count')!.textContent).toBe('1 file · 2 tests hidden')
   expect([...document.querySelectorAll('.pr-diff section')].map((file) => file.getAttribute('aria-label'))).toEqual(['src/a.ts'])
   expect(section('Files')!.querySelector('.g-fold-count')!.textContent).toBe('1')
 
-  fireEvent.click(within(bar).getByRole('button', { name: 'tests' }))
+  fireEvent.click(within(bar).getByRole('switch', { name: 'Show tests' }))
   await waitFor(() => expect(document.querySelectorAll('.pr-diff section')).toHaveLength(3))
   expect(JSON.parse(localStorage.getItem('gouda.ui')!).showTests).toBe(true)
 })
