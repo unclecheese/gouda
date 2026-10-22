@@ -9,6 +9,7 @@ import type { DatabaseAvailability } from '@gouda/plugin-database/contract.ts'
 import type { DockerWorktreeSummary } from '@gouda/plugin-docker/contract.ts'
 import type { DevServerConfigured } from '@gouda/plugin-terminal/contract.ts'
 import type { WorkflowNotice, WorkflowRunChanged } from '@gouda/plugin-workflows/contract.ts'
+import type { PrStack, ProjectStacks } from '@gouda/plugin-github/contract.ts'
 import { createWorkflowEditors } from '@gouda/plugin-workflows/client/editor/model.ts'
 import type { Toast } from '@gouda/ui/kit.tsx'
 import { createCommandRegistry, type CommandContext, type CommandRegistry } from '@gouda/ui/palette/commands.ts'
@@ -100,6 +101,10 @@ function createApp(api: ApiClient) {
   api.get<DevServerConfigured>('/v1/dev-server/configured').then(setDevServerProjects, () => {})
   /** Whether the project has a dev server command, which is when its worktrees' Dev server tool shows. */
   const devServer = (projectId: string | undefined) => (projectId ? devServerProjects().includes(projectId) : false)
+  const [stackLists, setStackLists] = createSignal<ProjectStacks>({})
+  api.get<ProjectStacks>('/v1/github/stacks').then(setStackLists, () => {})
+  /** The project's stacks, as `gh stack` keeps them. */
+  const stacks = (projectId: string | undefined): PrStack[] => (projectId ? stackLists()[projectId] ?? [] : [])
   const [runWorktrees, setRunWorktrees] = createSignal<ReadonlySet<string>>(new Set())
   const noteWorkflowRun = (worktreeId: string) => {
     if (!runWorktrees().has(worktreeId)) setRunWorktrees(new Set([...runWorktrees(), worktreeId]))
@@ -125,6 +130,7 @@ function createApp(api: ApiClient) {
     api.on('docker:summaries', (next: DockerWorktreeSummary[]) => setDockerSummaries(next)),
     api.on('database:available', (next: DatabaseAvailability) => setDatabases(next)),
     api.on('dev-server:configured', (next: DevServerConfigured) => setDevServerProjects(next)),
+    api.on('github:stacks', (next: ProjectStacks) => setStackLists(next)),
     api.on('workflows:run-changed', (payload: WorkflowRunChanged) => noteWorkflowRun(payload.worktreeId)),
     api.on('workflows:notice', (notice: WorkflowNotice) => {
       const message = notice.kind === 'notify' ? [notice.title, notice.message].filter(Boolean).join(': ') : notice.message
@@ -160,6 +166,7 @@ function createApp(api: ApiClient) {
     docker,
     database,
     devServer,
+    stacks,
     workflowRuns,
     noteWorkflowRun,
     workflowEditors,

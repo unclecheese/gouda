@@ -136,6 +136,16 @@
 .wt-operation { color: var(--warn-ink); background: var(--warn-soft); }
 .wt-indicator { align-self: center; display: grid; place-items: center; width: 10px; }
 .wt-docker { align-self: center; display: grid; place-items: center; color: var(--accent); }
+.wt-stack { display: flex; flex-direction: column; gap: 1px; margin: -1px 0 2px 12px; }
+.wt-stack-toggle { align-self: flex-start; display: flex; align-items: center; gap: 6px; height: 20px; padding: 0 8px; border-radius: 6px; font-size: 10.5px; color: var(--muted); }
+.wt-stack-toggle:hover { color: var(--ink); background: var(--surface-high); }
+.wt-stack-members { display: flex; flex-direction: column; gap: 1px; margin-left: 13px; padding-left: 6px; border-left: 1px solid var(--stroke-soft); }
+.wt-stack-member { display: flex; align-items: center; gap: 8px; min-width: 0; height: 24px; padding: 0 8px; border-radius: 6px; font-size: 11.5px; color: var(--ink-2); text-align: left; }
+.wt-stack-member:hover:not(:disabled) { background: var(--surface-high); }
+.wt-stack-member[data-selected] { background: var(--surface-high); color: var(--ink-strong); box-shadow: inset 0 0 0 1px var(--stroke); }
+.wt-stack-member:disabled { color: var(--faint); cursor: default; }
+.wt-stack-pr { flex: none; font-variant-numeric: tabular-nums; color: var(--muted); }
+.wt-stack-branch { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Main */
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; background: var(--surface); }

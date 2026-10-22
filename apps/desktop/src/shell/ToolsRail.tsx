@@ -2,6 +2,7 @@ import { For } from 'solid-js'
 import { Icon, type IconName } from '@gouda/ui/kit.tsx'
 import { useApp, type App } from '../state/app.tsx'
 import { inTauri } from '../state/dialogs.ts'
+import { hasPull } from '../state/stacks.ts'
 import type { ToolId } from '../state/ui.ts'
 
 type Tool = {
@@ -17,7 +18,16 @@ type Tool = {
 
 export const TOOLS: Tool[] = [
   { id: 'agent', icon: 'agent', label: 'Agent', ready: true },
-  { id: 'pr', icon: 'pr', label: 'Pull request', ready: true, unavailable: (app, worktreeId) => (app.data.prs[worktreeId ?? ''] ? null : 'No pull request for this branch') },
+  {
+    id: 'pr',
+    icon: 'pr',
+    label: 'Pull request',
+    ready: true,
+    unavailable: (app, worktreeId) => {
+      const worktree = app.data.worktrees.find((w) => w.id === worktreeId)
+      return worktree && hasPull(app, worktree) ? null : 'No pull request for this branch'
+    },
+  },
   { id: 'changes', icon: 'changes', label: 'Changes', ready: true },
   { id: 'docker', icon: 'docker', label: 'Docker', ready: true, hidden: (app) => !app.docker(app.worktree()?.id)?.total },
   { id: 'context', icon: 'context', label: 'Context', ready: true },
