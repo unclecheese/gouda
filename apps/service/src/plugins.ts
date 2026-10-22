@@ -18,7 +18,7 @@ import { workflowsPlugin } from '@gouda/plugin-workflows/server/plugin.ts'
 
 export const plugins = (): ServerPlugin[] => {
   const notes = notesPlugin()
-  const github = githubPlugin()
+  const github = githubPlugin({ busy: () => [agents.busy, workflows.busy] })
   const terminal = terminalPlugin()
   const browser = browserPlugin({ devServers: () => terminal.devServers() })
   const sources = sourcesPlugin({ providers: [linearSource(), rollbarSource()] })

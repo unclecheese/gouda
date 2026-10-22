@@ -9,7 +9,7 @@ import type { DatabaseAvailability } from '@gouda/plugin-database/contract.ts'
 import type { DockerWorktreeSummary } from '@gouda/plugin-docker/contract.ts'
 import type { DevServerConfigured } from '@gouda/plugin-terminal/contract.ts'
 import type { WorkflowNotice, WorkflowRunChanged } from '@gouda/plugin-workflows/contract.ts'
-import type { PrStack, ProjectStacks } from '@gouda/plugin-github/contract.ts'
+import type { PrStack, ProjectStacks, StackSynced } from '@gouda/plugin-github/contract.ts'
 import { createWorkflowEditors } from '@gouda/plugin-workflows/client/editor/model.ts'
 import type { Toast } from '@gouda/ui/kit.tsx'
 import { createCommandRegistry, type CommandContext, type CommandRegistry } from '@gouda/ui/palette/commands.ts'
@@ -131,6 +131,7 @@ function createApp(api: ApiClient) {
     api.on('database:available', (next: DatabaseAvailability) => setDatabases(next)),
     api.on('dev-server:configured', (next: DevServerConfigured) => setDevServerProjects(next)),
     api.on('github:stacks', (next: ProjectStacks) => setStackLists(next)),
+    api.on('github:stack-synced', (synced: StackSynced) => notify(synced.ok ? 'info' : 'error', synced.message)),
     api.on('workflows:run-changed', (payload: WorkflowRunChanged) => noteWorkflowRun(payload.worktreeId)),
     api.on('workflows:notice', (notice: WorkflowNotice) => {
       const message = notice.kind === 'notify' ? [notice.title, notice.message].filter(Boolean).join(': ') : notice.message
