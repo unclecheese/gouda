@@ -1,4 +1,4 @@
-import type { ChecksSettled, ChecksWatch, PrClosed, PrLinked, ReviewRequested } from '@gouda/plugin-github/contract.ts'
+import type { ChecksSettled, PrClosed, PrConflicted, PrLinked, PullWatch, ReviewRequested } from '@gouda/plugin-github/contract.ts'
 import type { Project, Worktree, WorktreeCreated, WorktreeOrigin } from '@gouda/protocol/domain.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
@@ -26,6 +26,7 @@ const SOURCES: Record<string, (payload: never, worktree: Worktree) => TriggerEve
     ({ on: merged ? 'pr-merged' : 'pr-closed', worktreeId, subject: String(pr.number), cause: `PR #${pr.number} ${merged ? 'merged' : 'closed'}`, event: { pr } }),
   'github:checks-settled': ({ worktreeId, pr, headSha, state, failing }: ChecksSettled) =>
     state === 'red' ? { on: 'checks-failed', worktreeId, subject: headSha, cause: `checks failed on #${pr.number}`, event: { pr, failing } } : null,
+  'github:pr-conflicted': ({ worktreeId, pr, headSha }: PrConflicted) => ({ on: 'pr-conflicted', worktreeId, subject: headSha, cause: `#${pr.number} conflicts with ${pr.base ?? 'its base'}`, event: { pr } }),
   // A worktree a workflow or a schedule made is left alone, so fan-out can't set off more workflows.
   'worktrees:created': ({ worktreeId, origin, base }: WorktreeCreated, { name, branch }: Worktree) =>
     personMade(origin)
@@ -36,14 +37,17 @@ const SOURCES: Record<string, (payload: never, worktree: Worktree) => TriggerEve
 /** The triggers that run a workflow as the project's default branch has it, rather than as the worktree's branch does. */
 const FROM_DEFAULT_BRANCH: ReadonlySet<WorkflowTriggerOn> = new Set(['schedule', 'review-requested'])
 
-// After any of these, a different set of worktrees may have checks a trigger waits on.
+/** The triggers that wait on a worktree's pull request being watched. */
+const WATCHED: ReadonlySet<WorkflowTriggerOn> = new Set(['checks-failed', 'pr-conflicted'])
+
+// After any of these, a different set of worktrees may have a pull request a trigger waits on.
 const REWATCH = new Set(['workflows:triggers-changed', 'projects:changed', 'worktrees:changed', 'github:prs', 'git:status'])
 
 export type TriggerServiceOptions = {
   ctx: Pick<ServiceContext, 'projects' | 'worktrees' | 'events'>
   store: TriggerStore
   runner: WorkflowRunner
-  checks?: ChecksWatch
+  checks?: PullWatch
   /** The workflows a checkout can run. */
   listing(path: string): WorkflowListing
   /** Why each of a workflow's steps, and its child workflows' steps, can't run on this service. */
@@ -72,7 +76,7 @@ export class TriggerService {
   }
 
   /**
-   * Listens for the events triggers fire on, and watches the checks they wait on, looking again before
+   * Listens for the events triggers fire on, and watches the pull requests they wait on, looking again before
    * each poll, since nothing says when a workflow file changes. Returns the way to stop.
    */
   listen(): () => void {
@@ -84,7 +88,7 @@ export class TriggerService {
       if (channel === 'github:review-requested') this.reviewRequested(payload as ReviewRequested).catch((error: unknown) => console.error(error))
       if (REWATCH.has(channel)) this.#scheduleWatch()
     })
-    const offPoll = checks?.onChecksPoll(() => this.#refreshWatch(checks))
+    const offPoll = checks?.onPullPoll(() => this.#refreshWatch(checks))
     this.#scheduleWatch()
     return () => {
       off()
@@ -114,16 +118,19 @@ export class TriggerService {
     }, 0)
   }
 
-  #refreshWatch(checks: ChecksWatch): void {
+  #refreshWatch(checks: PullWatch): void {
     try {
-      this.#watchChecks(checks)
+      this.#watchPulls(checks)
     } catch (error) {
       console.error(error)
     }
   }
 
-  /** Watches the checks of each live, linked worktree with a switched-on `checks-failed` trigger for its branch, in a project that isn't paused. */
-  #watchChecks(checks: ChecksWatch): void {
+  /**
+   * Watches the pull request of each live, linked worktree with a switched-on `checks-failed` or `pr-conflicted`
+   * trigger for its branch, in a project that isn't paused.
+   */
+  #watchPulls(checks: PullWatch): void {
     const { ctx, store, listing } = this.#options
     const wanted = new Set<string>()
     for (const project of ctx.projects.list()) {
@@ -132,7 +139,7 @@ export class TriggerService {
       for (const worktree of ctx.worktrees.list(project.id)) {
         if (worktree.archivedAt != null || worktree.prNumber == null) continue
         const waits = listing(worktree.path).workflows.some((workflow) => (workflow.triggers ?? []).some((trigger) =>
-          trigger.on === 'checks-failed' && enabled.has(triggerKey(workflow.id, triggerId(trigger))) && branchMatches(trigger, worktree.branch)))
+          WATCHED.has(trigger.on) && enabled.has(triggerKey(workflow.id, triggerId(trigger))) && branchMatches(trigger, worktree.branch)))
         if (waits) wanted.add(worktree.id)
       }
     }
@@ -141,7 +148,7 @@ export class TriggerService {
       unwatch()
       this.#watching.delete(worktreeId)
     }
-    for (const worktreeId of wanted) if (!this.#watching.has(worktreeId)) this.#watching.set(worktreeId, checks.watchChecks(worktreeId))
+    for (const worktreeId of wanted) if (!this.#watching.has(worktreeId)) this.#watching.set(worktreeId, checks.watchPull(worktreeId))
   }
 
   async fire(event: TriggerEvent): Promise<void> {

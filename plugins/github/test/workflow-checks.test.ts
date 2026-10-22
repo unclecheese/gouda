@@ -50,8 +50,8 @@ async function boot(options: SetupOptions = {}) {
           reads.count += 1
           return github.checkStates(worktreeId)
         },
-        watchChecks: github.watchChecks,
-        onChecksPoll: github.onChecksPoll,
+        watchPull: github.watchPull,
+        onPullPoll: github.onPullPoll,
       }
       return [workflowsPlugin({ ...options.workflows, home, github: counted })]
     },

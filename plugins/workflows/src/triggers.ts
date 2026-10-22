@@ -4,6 +4,7 @@ import type { WorkflowTriggerOn } from './contract.ts'
 /** What each trigger waits for, in the words the Workflows section shows. */
 export const TRIGGER_LABEL: Record<WorkflowTriggerOn, string> = {
   'checks-failed': 'When checks fail on my PR',
+  'pr-conflicted': 'When my PR has conflicts',
   'pr-opened': 'When my PR opens',
   'pr-merged': 'When my PR merges',
   'pr-closed': 'When my PR closes unmerged',
@@ -15,7 +16,7 @@ export const TRIGGER_LABEL: Record<WorkflowTriggerOn, string> = {
 export const TRIGGER_EVENTS = Object.keys(TRIGGER_LABEL) as WorkflowTriggerOn[]
 
 /** The events about a pull request, whose triggers may filter by its author, whether it's a draft, and its labels. */
-export const PULL_TRIGGER_EVENTS: ReadonlySet<WorkflowTriggerOn> = new Set(['pr-opened', 'pr-merged', 'pr-closed', 'review-requested', 'checks-failed'])
+export const PULL_TRIGGER_EVENTS: ReadonlySet<WorkflowTriggerOn> = new Set(['pr-opened', 'pr-merged', 'pr-closed', 'review-requested', 'checks-failed', 'pr-conflicted'])
 
 export const PULL_FILTER_KEYS = ['authors', 'draft', 'labels'] as const
 
@@ -34,6 +35,7 @@ const PR_FIELDS = [
 /** What each trigger's event holds that a trigger's inputs may read, by JSON pointer, in the words the editor shows. */
 export const TRIGGER_EVENT_FIELDS: Record<WorkflowTriggerOn, { pointer: string; label: string }[]> = {
   'checks-failed': [...PR_FIELDS, { pointer: '/failing', label: 'The failing checks' }],
+  'pr-conflicted': PR_FIELDS,
   'pr-opened': PR_FIELDS,
   'pr-merged': PR_FIELDS,
   'pr-closed': PR_FIELDS,
