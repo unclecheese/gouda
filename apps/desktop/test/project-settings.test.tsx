@@ -15,7 +15,7 @@ afterEach(cleanup)
 
 const project = (extra: Partial<Project> = {}): Project => ({
   id: 'p1', name: 'Runn CLI', slug: 'runn-cli', repoPath: '/code/runn-cli', colour: '#4fc3f7', label: null, iconPath: null, iconBackground: false,
-  githubRepo: null, baseRemote: 'origin', defaultBranch: 'main', postCreateCommand: null, order: 0, createdAt: 0, ...extra,
+  githubRepo: null, baseRemote: 'origin', defaultBranch: 'main', postCreateCommand: null, testPatterns: null, order: 0, createdAt: 0, ...extra,
 })
 
 function mount(ui: () => any, routes: Record<string, unknown> = {}) {
@@ -61,7 +61,7 @@ test('settings offer a found icon, and save a colour and label', async () => {
   await waitFor(() => expect(fake.calls).toContainEqual({
     method: 'PATCH',
     path: '/v1/projects/p1',
-    body: { name: 'Runn CLI', postCreateCommand: '', colour: '#7ee787', label: 'CLI', iconPath: null, iconBackground: false },
+    body: { name: 'Runn CLI', postCreateCommand: '', colour: '#7ee787', label: 'CLI', iconPath: null, iconBackground: false, testPatterns: [''] },
   }))
 })
 
@@ -94,7 +94,7 @@ test('settings are split into pages, and a refused save goes back to the page th
     />
   ), { '/v1/projects/p1/icon-suggestion': { path: null } })
   const pages = within(screen.getByRole('navigation', { name: 'Project settings pages' }))
-  expect(pages.getAllByRole('button').map((button) => button.textContent)).toEqual(['General', 'Worktrees', 'Remotes', 'Database'])
+  expect(pages.getAllByRole('button').map((button) => button.textContent)).toEqual(['General', 'Worktrees', 'Remotes', 'Diffs', 'Database'])
   expect(screen.getByRole('region', { name: 'Database' }).textContent).toContain('Database settings')
 
   fireEvent.click(pages.getByRole('button', { name: 'Worktrees' }))
@@ -217,6 +217,26 @@ test('the section reads the remotes again when they change', async () => {
   fake.emit('git:remotes', { projectId: 'p1' })
 
   await waitFor(() => expect(screen.queryByText('upstream')).toBeNull())
+})
+
+test('the Diffs page shows the default test patterns until the project names its own, and a pattern it can’t read stays on the page', async () => {
+  const closed = vi.fn()
+  const fake = mount(() => <ProjectSettingsDialog project={project()} page="diffs" onClose={closed} />, {
+    '/v1/projects/p1/icon-suggestion': { path: null },
+    'PATCH /v1/projects/p1': new ApiError(400, 'invalid_test_patterns', "/(qa/ isn't a pattern Gouda can read."),
+  })
+  const page = screen.getByRole('region', { name: 'Diffs' })
+  const field = within(page).getByLabelText(/^Test files/) as HTMLTextAreaElement
+  expect(field.value).toBe('')
+  expect(field.placeholder.split('\n')).toContain('*.test.*')
+
+  fireEvent.input(field, { target: { value: '*.check.ts\n/(qa/' } })
+  fireEvent.click(screen.getByText('save'))
+
+  expect(await within(page).findByText("/(qa/ isn't a pattern Gouda can read.")).toBeTruthy()
+  expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'PATCH', body: expect.objectContaining({ testPatterns: ['*.check.ts', '/(qa/'] }) }))
+  expect(screen.getByRole('region', { name: 'Diffs' })).toBe(page)
+  expect(closed).not.toHaveBeenCalled()
 })
 
 test('a new project whose origin is a fork asks once whether to use the parent for pull requests', async () => {

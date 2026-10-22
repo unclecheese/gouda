@@ -5,6 +5,8 @@ import { DiffLines } from '@gouda/plugin-changes/client/DiffLines.tsx'
 import { diffLines, type DiffLine } from '@gouda/core/diff-lines.ts'
 import { expandGap, withGaps, type DiffGap, type DiffRow } from '@gouda/plugin-changes/client/model.ts'
 import { OpenInEditorButton, type OpenInEditor } from '@gouda/plugin-changes/client/OpenInEditor.tsx'
+import { FileCount, shownFiles, TestsToggle } from '@gouda/plugin-changes/client/TestFiles.tsx'
+import type { TestFilter } from '@gouda/core/test-files.ts'
 import type { PullFile } from '../../contract.ts'
 import { fileStatus } from './Files.tsx'
 import { createNear } from './lazy.ts'
@@ -25,8 +27,11 @@ function fileRows(file: PullFile, expanded: Record<number, DiffLine[]> | undefin
   return rows.flatMap((row) => (row.kind === 'gap' && expanded[row.from] ? expanded[row.from]! : [row]))
 }
 
-/** The pull request's whole diff, one section per file, each drawn once it comes near the screen. */
-export function PrDiff(props: { pull: Pull; extras?(file: PullFile): LineExtras; onOpenInEditor?: OpenInEditor }) {
+/**
+ * The pull request's whole diff, one section per file, each drawn once it comes near the screen. While tests are hidden
+ * it leaves them out, and shows them again when one is asked for.
+ */
+export function PrDiff(props: { pull: Pull; extras?(file: PullFile): LineExtras; onOpenInEditor?: OpenInEditor; tests?: TestFilter }) {
   const [expanded, setExpanded] = createStore<Record<string, Record<number, DiffLine[]>>>({})
   const [findOpen, setFindOpen] = createSignal(false)
   const [query, setQuery] = createSignal('')
@@ -36,7 +41,8 @@ export function PrDiff(props: { pull: Pull; extras?(file: PullFile): LineExtras;
   let scroller: HTMLDivElement | undefined
   let findInput: HTMLInputElement | undefined
 
-  const rows = createMemo(() => new Map(props.pull.files().map((file) => [file.path, fileRows(file, expanded[file.path])])))
+  const listed = createMemo(() => shownFiles(props.pull.files(), (file) => file.path, props.tests))
+  const rows = createMemo(() => new Map(listed().shown.map((file) => [file.path, fileRows(file, expanded[file.path])])))
   const matches = createMemo((): Match[] => {
     const wanted = query().toLowerCase()
     if (!wanted) return []
@@ -72,6 +78,7 @@ export function PrDiff(props: { pull: Pull; extras?(file: PullFile): LineExtras;
   }, { defer: true }))
   createEffect(on(props.pull.fileRequest, (request) => {
     if (!request) return
+    if (props.tests && !props.tests.shown() && props.tests.isTest(request.path)) props.tests.show(true)
     const row = request.line ? lineIndex(rows().get(request.path) ?? [], request.line.side, request.line.number) : -1
     reveal(request.path, row >= 0 ? row : undefined)
   }, { defer: true }))
@@ -100,50 +107,60 @@ export function PrDiff(props: { pull: Pull; extras?(file: PullFile): LineExtras;
   return (
     <div class="pr-diff" onKeyDown={onKey} tabIndex={-1}>
       <div class="pr-diff-bar">
-        <span class="g-label">Diff</span>
-        <Show when={findOpen()} fallback={<IconButton icon="search" title="Find in diff" size={13} onClick={openFind} />}>
-          <div class="pr-find">
-            <input
-              ref={findInput}
-              class="g-input pr-find-input"
-              placeholder="Find in diff"
-              aria-label="Find in diff"
-              value={query()}
-              onInput={(e) => setQuery(e.currentTarget.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') step(e.shiftKey ? -1 : 1)
-                if (e.key === 'Escape') {
-                  setFindOpen(false)
-                  setQuery('')
-                }
-              }}
-            />
-            <span class="pr-find-count">{query() ? (matches().length ? `${current() + 1} of ${matches().length}` : 'No matches') : ''}</span>
-            <IconButton icon="chevron-up" title="Previous match" size={13} disabled={!matches().length} onClick={() => step(-1)} />
-            <IconButton icon="chevron-down" title="Next match" size={13} disabled={!matches().length} onClick={() => step(1)} />
-            <IconButton icon="x" title="Close find" size={13} onClick={() => { setFindOpen(false); setQuery('') }} />
-          </div>
-        </Show>
+        <span class="pr-diff-title">
+          <span class="g-label">Diff</span>
+          <Show when={props.pull.files().length}>
+            <FileCount shown={listed().shown.length} hidden={listed().hidden} />
+          </Show>
+        </span>
+        <span class="pr-diff-tools">
+          <Show when={props.tests}>{(tests) => <TestsToggle tests={tests()} />}</Show>
+          <Show when={findOpen()} fallback={<IconButton icon="search" title="Find in diff" size={13} onClick={openFind} />}>
+            <div class="pr-find">
+              <input
+                ref={findInput}
+                class="g-input pr-find-input"
+                placeholder="Find in diff"
+                aria-label="Find in diff"
+                value={query()}
+                onInput={(e) => setQuery(e.currentTarget.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') step(e.shiftKey ? -1 : 1)
+                  if (e.key === 'Escape') {
+                    setFindOpen(false)
+                    setQuery('')
+                  }
+                }}
+              />
+              <span class="pr-find-count">{query() ? (matches().length ? `${current() + 1} of ${matches().length}` : 'No matches') : ''}</span>
+              <IconButton icon="chevron-up" title="Previous match" size={13} disabled={!matches().length} onClick={() => step(-1)} />
+              <IconButton icon="chevron-down" title="Next match" size={13} disabled={!matches().length} onClick={() => step(1)} />
+              <IconButton icon="x" title="Close find" size={13} onClick={() => { setFindOpen(false); setQuery('') }} />
+            </div>
+          </Show>
+        </span>
       </div>
       <Show when={props.pull.files().length} fallback={props.pull.filesLoading() ? <div class="pr-loading"><Spinner /></div> : <EmptyState icon="changes" title="No changed files" />}>
-        <div class="pr-diff-scroll" ref={scroller}>
-          <For each={props.pull.files()}>
-            {(file) => (
-              <FileDiff
-                file={file}
-                rows={rows().get(file.path) ?? []}
-                force={forced() === file.path}
-                find={query()}
-                current={currentMatch()?.path === file.path ? currentMatch()!.row : null}
-                root={() => scroller}
-                extras={props.extras?.(file)}
-                onExpand={(gap) => void expand(file, gap)}
-                onOpen={props.onOpenInEditor && ((line) => props.onOpenInEditor?.(file.path, line, props.pull.pull()?.headSha ?? undefined))}
-                ref={(el) => sections.set(file.path, el)}
-              />
-            )}
-          </For>
-        </div>
+        <Show when={listed().shown.length} fallback={<EmptyState icon="changes" title="Only tests changed" body="Show tests to see them." />}>
+          <div class="pr-diff-scroll" ref={scroller}>
+            <For each={listed().shown}>
+              {(file) => (
+                <FileDiff
+                  file={file}
+                  rows={rows().get(file.path) ?? []}
+                  force={forced() === file.path}
+                  find={query()}
+                  current={currentMatch()?.path === file.path ? currentMatch()!.row : null}
+                  root={() => scroller}
+                  extras={props.extras?.(file)}
+                  onExpand={(gap) => void expand(file, gap)}
+                  onOpen={props.onOpenInEditor && ((line) => props.onOpenInEditor?.(file.path, line, props.pull.pull()?.headSha ?? undefined))}
+                  ref={(el) => sections.set(file.path, el)}
+                />
+              )}
+            </For>
+          </div>
+        </Show>
       </Show>
     </div>
   )

@@ -6,11 +6,13 @@ import { Button } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
 import { openExternal } from '../state/dialogs.ts'
 import { openInEditor } from '../state/editor.ts'
+import { createTestFilter } from '../state/tests.ts'
 
 const STASHED: Record<StashEvent, string> = { stashed: 'Stashed.', applied: 'Applied the stash.', popped: 'Popped the stash.', dropped: 'Dropped the stash.' }
 
 export function Changes() {
   const app = useApp()
+  const tests = createTestFilter(app, () => app.project())
   return (
     <Show when={app.worktree()}>
       {(worktree) => (
@@ -44,6 +46,7 @@ export function Changes() {
               onOpenInEditor={(path, line, from) => openInEditor(app, { path, line }, from)}
               githubRepo={project().githubRepo}
               onOpenUrl={(url) => void openExternal(url).catch(app.fail)}
+              tests={tests}
             />
           )}
         </Show>

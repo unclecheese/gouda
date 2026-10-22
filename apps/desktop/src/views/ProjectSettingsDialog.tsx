@@ -1,6 +1,8 @@
 import { createResource, createSignal, For, Show, type JSX } from 'solid-js'
 import type { Project } from '@gouda/protocol/domain.ts'
 import { PROJECT_PALETTE } from '@gouda/core/colour.ts'
+import { DEFAULT_TEST_PATTERNS } from '@gouda/core/test-files.ts'
+import { ApiError } from '@gouda/ui/errors.ts'
 import { Button, Dialog, Field, SegmentedControl, TextInput } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
 import type { ProjectSettingsPageId } from '../state/ui.ts'
@@ -42,6 +44,7 @@ const GROUPS: SettingsGroup<ProjectSettingsPageId>[] = [
       { id: 'worktrees', title: 'Worktrees', icon: 'git-branch' },
       { id: 'remotes', title: 'Remotes', icon: 'git-fork', lede: 'Changes to remotes apply straight away.' },
       { id: 'issues', title: 'Issues', icon: 'circle-dot', lede: 'The Issues section shows only what’s picked here.' },
+      { id: 'diffs', title: 'Diffs', icon: 'changes', lede: 'How Changes and pull request diffs read.' },
     ],
   },
   {
@@ -77,7 +80,9 @@ export function ProjectSettingsDialog(props: Sections & { project: Project; page
   const [label, setLabel] = createSignal(props.project.label ?? '')
   const [background, setBackground] = createSignal(props.project.iconBackground)
   const [postCreate, setPostCreate] = createSignal(props.project.postCreateCommand ?? '')
+  const [tests, setTests] = createSignal((props.project.testPatterns ?? []).join('\n'))
   const [error, setError] = createSignal<string | null>(null)
+  const [testsError, setTestsError] = createSignal<string | null>(null)
   const [busy, setBusy] = createSignal(false)
   const saves: { page: ProjectSettingsPageId; save: () => Promise<boolean> }[] = []
   const register = (page: ProjectSettingsPageId) => (save: () => Promise<boolean>) => saves.push({ page, save })
@@ -106,10 +111,17 @@ export function ProjectSettingsDialog(props: Sections & { project: Project; page
         label: label(),
         iconPath: mode() === 'icon' ? iconPath() : null,
         iconBackground: mode() === 'icon' ? background() : props.project.iconBackground,
+        testPatterns: tests().split('\n'),
       })
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-      open('general')
+      const message = e instanceof Error ? e.message : String(e)
+      if (e instanceof ApiError && e.code === 'invalid_test_patterns') {
+        setTestsError(message)
+        open('diffs')
+      } else {
+        setError(message)
+        open('general')
+      }
       setBusy(false)
       return
     }
@@ -199,6 +211,24 @@ export function ProjectSettingsDialog(props: Sections & { project: Project; page
             </Field>
           ))}
           {section('issues')}
+          {page('diffs', () => (
+            <Field
+              label="Test files"
+              hint={<>One per line: a glob such as <code>*.test.*</code>, a folder such as <code>e2e/</code>, or a <code>/regular expression/</code> for the path. Empty uses the defaults shown. The <b>tests</b> toggle on a diff hides what these match.</>}
+              error={testsError()}
+            >
+              <textarea
+                class="g-input settings-context settings-tests"
+                spellcheck={false}
+                placeholder={DEFAULT_TEST_PATTERNS.join('\n')}
+                value={tests()}
+                onInput={(e) => {
+                  setTests(e.currentTarget.value)
+                  setTestsError(null)
+                }}
+              />
+            </Field>
+          ))}
           {section('title-bar')}
           {section('dev-server')}
           {section('preview')}

@@ -251,6 +251,13 @@
   padding: 0 10px 0 16px;
   border-bottom: 1px solid var(--stroke-soft);
 }
+.pr-diff-title,
+.pr-diff-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
 .pr-find {
   display: flex;
   align-items: center;

@@ -92,6 +92,21 @@ test('projects can be reordered', async () => {
   expect(((await svc.get('/v1/projects')).body as Project[]).map((p) => p.id)).toEqual(reordered)
 })
 
+test('a project’s test patterns are saved without blank lines, cleared back to the defaults, and refused when unreadable', async () => {
+  svc = await bootService()
+  const project = (await svc.post('/v1/projects', { path: await initRepo() })).body as Project
+  expect(project.testPatterns).toBeNull()
+
+  const saved = await svc.patch(`/v1/projects/${project.id}`, { testPatterns: [' *.check.ts ', '', 'qa/'] })
+  expect(saved.body).toMatchObject({ testPatterns: ['*.check.ts', 'qa/'] })
+  for (const bad of ['*.ts', ['/(oops/'], ['x'.repeat(201)]]) {
+    expect((await svc.patch(`/v1/projects/${project.id}`, { testPatterns: bad })).status, JSON.stringify(bad)).toBe(400)
+  }
+  expect(((await svc.get('/v1/projects')).body as Project[])[0]!.testPatterns).toEqual(['*.check.ts', 'qa/'])
+
+  expect((await svc.patch(`/v1/projects/${project.id}`, { testPatterns: [' '] })).body).toMatchObject({ testPatterns: null })
+})
+
 test('a project can be renamed and given a post-create command', async () => {
   svc = await bootService()
   const project = (await svc.post('/v1/projects', { path: await initRepo() })).body as Project

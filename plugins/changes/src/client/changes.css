@@ -152,15 +152,25 @@
 .changes-section-head .g-icon-button {
   margin-left: auto;
 }
-.changes-count {
-  font-size: 10.5px;
+.diff-file-count {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.diff-file-hidden {
   color: var(--faint);
 }
 .changes-totals {
   margin-left: auto;
 }
 .changes-scope {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   padding: 10px 10px 0;
+}
+.changes-scope .g-segmented {
+  flex: 1;
 }
 .changes-clean .changes-scope {
   align-self: stretch;

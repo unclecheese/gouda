@@ -16,6 +16,8 @@ export type Project = {
   baseRemote: string
   defaultBranch: string
   postCreateCommand: string | null
+  /** The globs, or `/regular expressions/`, that pick out the project's test files. Null means the defaults. */
+  testPatterns: string[] | null
   order: number
   createdAt: number
 }

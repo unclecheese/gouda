@@ -8,7 +8,7 @@ import { PullList, type PullListProps } from './PullList.tsx'
  * what archives a pull's worktree and what takes its base in there, when it has one, and `linkedIssues` the issues a pull
  * points at.
  */
-export function GitHubSection(props: PullListProps & Pick<PullRequestViewProps, 'onOpen' | 'onOpenInEditor'> & {
+export function GitHubSection(props: PullListProps & Pick<PullRequestViewProps, 'onOpen' | 'onOpenInEditor' | 'tests'> & {
   archiveFor?(number: number): (() => void) | undefined
   resolveFor?(number: number): PullRequestViewProps['onResolve']
   linkedIssues?(number: number, body: () => string | null): JSX.Element
@@ -30,6 +30,7 @@ export function GitHubSection(props: PullListProps & Pick<PullRequestViewProps, 
               onArchive={props.archiveFor?.(number)}
               onResolve={props.resolveFor?.(number)}
               linkedIssues={props.linkedIssues && ((body) => props.linkedIssues!(number, body))}
+              tests={props.tests}
             />
           )}
         </Show>

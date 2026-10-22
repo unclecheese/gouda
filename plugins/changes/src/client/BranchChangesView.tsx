@@ -1,10 +1,12 @@
-import { createEffect, createSignal, For, on, onCleanup, Show, type JSX } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type JSX } from 'solid-js'
+import type { TestFilter } from '@gouda/core/test-files.ts'
 import { EmptyState, Label, PanelResize, Spinner } from '@gouda/ui/kit.tsx'
 import type { BranchChanges } from '../contract/changes.ts'
 import type { ChangesApi } from './api.ts'
 import { CommitDiff } from './CommitDetail.tsx'
 import { FileSummary } from './FileSummary.tsx'
 import type { OpenInEditor } from './OpenInEditor.tsx'
+import { FileCount, shownFiles } from './TestFiles.tsx'
 
 /** Everything the branch changes against the project's default branch, as its pull request would show it, read-only. */
 export function BranchChangesView(props: {
@@ -16,13 +18,16 @@ export function BranchChangesView(props: {
   foot?: JSX.Element
   onOpenInEditor?: OpenInEditor
   onError(error: unknown): void
+  /** Which files are tests, which the list leaves out while tests are hidden. */
+  tests?: TestFilter
 }) {
   const [changes, setChanges] = createSignal<BranchChanges | null>(null)
   const [path, setPath] = createSignal<string | null>(null)
   const [diff, setDiff] = createSignal<string | null>(null)
   const route = () => `/v1/worktrees/${props.worktreeId}/changes/branch`
   const file = () => changes()?.files.find((f) => f.path === path()) ?? null
-  const totals = () => (changes()?.files ?? []).reduce((sum, f) => ({ additions: sum.additions + f.additions, deletions: sum.deletions + f.deletions }), { additions: 0, deletions: 0 })
+  const listed = createMemo(() => shownFiles(changes()?.files ?? [], (f) => f.path, props.tests))
+  const totals = () => listed().shown.reduce((sum, f) => ({ additions: sum.additions + f.additions, deletions: sum.deletions + f.deletions }), { additions: 0, deletions: 0 })
 
   const loadDiff = async () => {
     const current = file()
@@ -41,11 +46,18 @@ export function BranchChangesView(props: {
       const next = await props.api.get<BranchChanges>(route())
       if (worktreeId !== props.worktreeId) return
       setChanges(next)
-      if (next.files.some((f) => f.path === path())) void loadDiff()
-      else setPath(next.files[0]?.path ?? null)
+      if (keepPath()) void loadDiff()
     } catch (error) {
       props.onError(error)
     }
+  }
+
+  /** Moves off a file the list no longer shows, onto its first. Says whether the file stayed. */
+  const keepPath = () => {
+    const shown = listed().shown
+    if (shown.some((f) => f.path === path())) return true
+    setPath(shown[0]?.path ?? null)
+    return false
   }
 
   createEffect(on(() => props.worktreeId, () => {
@@ -58,6 +70,7 @@ export function BranchChangesView(props: {
     setDiff(null)
     void loadDiff()
   }, { defer: true }))
+  createEffect(on(() => props.tests?.shown(), keepPath, { defer: true }))
   onCleanup(props.api.on('git:status', (payload: { worktreeId: string }) => {
     if (payload.worktreeId === props.worktreeId) void load()
   }))
@@ -77,10 +90,10 @@ export function BranchChangesView(props: {
                   <div class="changes-files">
                     <div class="changes-section-head">
                       <Label>Against {base()}</Label>
-                      <span class="changes-count">{found().files.length}</span>
+                      <FileCount shown={listed().shown.length} hidden={listed().hidden} />
                       <span class="changes-stat changes-totals"><span class="add">+{totals().additions}</span> <span class="del">−{totals().deletions}</span></span>
                     </div>
-                    <For each={found().files}>
+                    <For each={listed().shown}>
                       {(entry) => (
                         <div class="changes-row" classList={{ selected: path() === entry.path }} onClick={() => setPath(entry.path)} title={entry.path}>
                           <FileSummary path={entry.path} status={entry.status} additions={entry.additions} deletions={entry.deletions} stat />

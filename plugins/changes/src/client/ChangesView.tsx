@@ -4,6 +4,7 @@ import type { GitStatus } from '@gouda/protocol/domain.ts'
 import { ApiError } from '@gouda/ui/errors.ts'
 import { Button, ConfirmButton, EmptyState, IconButton, Label, PanelResize, SegmentedControl, Spinner, Tabs } from '@gouda/ui/kit.tsx'
 import type { ConflictSides } from '@gouda/core/conflicts.ts'
+import type { TestFilter } from '@gouda/core/test-files.ts'
 import type { ChangedFile, Conflicts, FileDiff, FileStatus, LinesRequest } from '../contract/changes.ts'
 import type { ChangesApi } from './api.ts'
 import { BranchBar, type BranchSwitching } from './BranchBar.tsx'
@@ -19,6 +20,7 @@ import { pickLines, sections, type Entry, type Side } from './model.ts'
 import { OpenInEditorButton, type OpenInEditor } from './OpenInEditor.tsx'
 import { OperationBanner } from './OperationBanner.tsx'
 import { StashesView, type StashEvent } from './StashesView.tsx'
+import { FileCount, shownFiles, TestsToggle } from './TestFiles.tsx'
 import './changes.css'
 
 type Selection = { path: string; side: Side }
@@ -62,6 +64,8 @@ export function ChangesView(props: BranchSwitching & {
   /** The project's GitHub repo, as `owner/name`, which a commit's Open on GitHub opens it on. */
   githubRepo?: string | null
   onOpenUrl?(url: string): void
+  /** Which files are tests, which the lists leave out while tests are hidden. Staging and committing still take in every file. */
+  tests?: TestFilter
 }) {
   const [files, setFiles] = createSignal<ChangedFile[] | null>(null)
   const [selected, setSelected] = createSignal<Selection | null>(null)
@@ -77,6 +81,7 @@ export function ChangesView(props: BranchSwitching & {
   const markers = createBusyHold('conflict_markers')
   const base = () => `/v1/worktrees/${props.worktreeId}/changes`
   const grouped = createMemo(() => sections(files() ?? []))
+  const listed = createMemo(() => sections(shownFiles(files() ?? [], (file) => file.path, props.tests).shown))
   const conflicted = createMemo(() => (files() ?? []).filter((file) => file.unstaged === 'conflicted').map((file) => file.path))
   const conflictOf = (path: string) => conflicts()?.files.find((file) => file.path === path)
   // A conflicted file shows a card in place of git's combined diff.
@@ -136,6 +141,10 @@ export function ChangesView(props: BranchSwitching & {
   createEffect(on(selected, () => {
     setNotice(null)
     void loadDiff()
+  }, { defer: true }))
+  createEffect(on(listed, (shown) => {
+    const sel = selected()
+    if (sel && !shown[sel.side].some((entry) => entry.file.path === sel.path)) setSelected(null)
   }, { defer: true }))
   const off = props.api.on('git:status', (payload: { worktreeId: string }) => {
     if (payload.worktreeId === props.worktreeId) void load()
@@ -221,6 +230,7 @@ export function ChangesView(props: BranchSwitching & {
   const scopeSwitch = () => (
     <div class="changes-scope">
       <SegmentedControl options={SCOPES} value={scope()} onChange={setScope} />
+      <Show when={props.tests}>{(tests) => <TestsToggle tests={tests()} />}</Show>
     </div>
   )
   const commitBox = () => (
@@ -295,6 +305,7 @@ export function ChangesView(props: BranchSwitching & {
           <BranchChangesView
             api={props.api}
             worktreeId={props.worktreeId}
+            tests={props.tests}
             head={scopeSwitch()}
             foot={<Show when={files()?.length}>{commitBox()}</Show>}
             onOpenInEditor={props.onOpenInEditor}
@@ -316,7 +327,7 @@ export function ChangesView(props: BranchSwitching & {
                           <div class="changes-section">
                             <div class="changes-section-head">
                               <Label>{side === 'staged' ? 'Staged' : 'Changes'}</Label>
-                              <span class="changes-count">{grouped()[side].length}</span>
+                              <FileCount shown={listed()[side].length} hidden={grouped()[side].length - listed()[side].length} />
                               <IconButton
                                 icon={side === 'staged' ? 'minus' : 'plus'}
                                 title={side === 'staged' ? 'Unstage all' : 'Stage all'}
@@ -325,7 +336,7 @@ export function ChangesView(props: BranchSwitching & {
                                 onClick={() => toggleAll(side)}
                               />
                             </div>
-                            <For each={grouped()[side]}>
+                            <For each={listed()[side]}>
                               {(entry) => (
                                 <FileRow
                                   entry={entry}
