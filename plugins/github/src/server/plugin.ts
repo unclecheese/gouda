@@ -6,12 +6,12 @@ import type { LineMarkerProvider } from '@gouda/plugin-editor/server/plugin.ts'
 import { HttpError } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { AgentTool } from '@gouda/plugin-agents/server/tools.ts'
-import type { ChecksSettled, CreatePullInput, DevicePoll, ParentRemote, PullDetail, PullFiles, PullWorktrees } from '../contract.ts'
+import type { CreatePullInput, DevicePoll, ParentRemote, PullDetail, PullFiles, PullWorktrees } from '../contract.ts'
 import { AccountStore } from './account.ts'
 import { GitHubClient, GitHubUnauthorized, type RepoPull } from './client.ts'
 import { BlobStore } from './blobs.ts'
 import { checkStates, settledChecks, type CheckStates } from './checks.ts'
-import { CheckWatch } from './check-watch.ts'
+import { PullWatcher, type PullReading } from './pull-watch.ts'
 import { checkoutPull, pullWorktree } from './checkout.ts'
 import { createWorktreePull, pullBase, pullCandidate, type WorktreePullDeps } from './create-pull.ts'
 import { pullRequestSection, type ContextPull } from './context.ts'
@@ -56,12 +56,13 @@ export type GitHubPlugin = ServerPlugin & PullWorktrees & {
   /** The worktree's pull request checks, read fresh from GitHub, or null when it has no pull request. */
   checkStates(worktreeId: string): Promise<CheckStates | null>
   /**
-   * Reads the worktree's pull request checks every so often, and publishes `github:checks-settled`
-   * when its head commit's have all finished. Goes on until every watcher has stopped. Returns the way to stop.
+   * Reads the worktree's pull request every so often, and publishes `github:checks-settled` when its head
+   * commit's checks have all finished, and `github:pr-conflicted` when it conflicts with its base. Goes on until
+   * every watcher has stopped. Returns the way to stop.
    */
-  watchChecks(worktreeId: string): () => void
-  /** Hears each read of the watched checks before it happens, so a watcher can change what it watches first. Returns the way to stop. */
-  onChecksPoll(listener: () => void): () => void
+  watchPull(worktreeId: string): () => void
+  /** Hears each read of the watched pull requests before it happens, so a watcher can change what it watches first. Returns the way to stop. */
+  onPullPoll(listener: () => void): () => void
 }
 
 /** What the plugin reads and writes with while it runs. Reads answer as if nothing is linked before it starts and once it stops. */
@@ -87,19 +88,21 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
   const checkingOut = new Map<string, Promise<{ worktree: Worktree; created: boolean }>>()
   const pullDetail = async (worktreeId: string) => (await started?.detailFor(worktreeId)) ?? null
   const pullFiles = async (worktreeId: string) => (await started?.filesFor(worktreeId)) ?? null
-  const checkWatch = new CheckWatch({
+  const pullWatcher = new PullWatcher({
     intervalMs: options.checksWatchMs ?? CHECKS_WATCH_MS,
-    read: async (worktreeId): Promise<ChecksSettled | null> => {
+    read: async (worktreeId): Promise<PullReading | null> => {
       const detail = await pullDetail(worktreeId)
       const pull = detail?.pull
       if (!detail || !pull?.headSha) return null
       const settled = settledChecks(detail.checks)
-      if (!settled) return null
       const pr = pullRequestRef({
         number: detail.number, title: pull.title, url: detail.url, base: pull.baseRef, head: pull.headRef, headSha: pull.headSha,
         author: pull.author, draft: pull.draft, labels: detail.labels.map((label) => label.name),
       })
-      return { worktreeId, pr, headSha: pull.headSha, ...settled }
+      return {
+        settled: settled ? { worktreeId, pr, headSha: pull.headSha, ...settled } : null,
+        conflicted: pull.mergeable === 'CONFLICTING' ? { worktreeId, pr, headSha: pull.headSha } : null,
+      }
     },
   })
   return {
@@ -138,8 +141,8 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       checkingOut.set(key, task)
       return task
     },
-    watchChecks: (worktreeId) => checkWatch.watch(worktreeId),
-    onChecksPoll: (listener) => checkWatch.onPoll(listener),
+    watchPull: (worktreeId) => pullWatcher.watch(worktreeId),
+    onPullPoll: (listener) => pullWatcher.onPoll(listener),
     init(ctx) {
       const now = options.now ?? Date.now
       const client = new GitHubClient({
@@ -314,9 +317,9 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
           void sync()
         }, 2_000)
       }
-      checkWatch.start(ctx.events)
+      pullWatcher.start(ctx.events)
       ctx.onClose(async () => {
-        await checkWatch.stop()
+        await pullWatcher.stop()
         if (timer) clearInterval(timer)
         if (relink) clearTimeout(relink)
         offWorktrees()

@@ -1,6 +1,6 @@
 import { homedir } from 'node:os'
 import type { AgentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
-import type { ChecksSettled, ChecksWatch, PullWorktrees } from '@gouda/plugin-github/contract.ts'
+import type { ChecksSettled, PullWatch, PullWorktrees } from '@gouda/plugin-github/contract.ts'
 import { claudeGenerator, type ClaudeGenerator } from '@gouda/server/claude.ts'
 import type { ServerPlugin, ServiceContext } from '@gouda/server/service.ts'
 import type { LoadedWorkflow, StepKindContribution, WorkflowRunChanged, WorkflowRunNotice } from '../contract.ts'
@@ -33,11 +33,11 @@ export type WorkflowsPluginOptions = {
   /** The folder whose `.gouda/workflows` holds personal workflows. Defaults to the home folder. */
   home?: string
   /**
-   * The github plugin's checks, which `gate-policy` and `ci-loop` read and `checks-failed` triggers
-   * watch, and its pull requests' worktrees, which `gouda:checkout-pr` and `review-requested` triggers
+   * The github plugin's checks, which `gate-policy` and `ci-loop` read and `checks-failed` and `pr-conflicted`
+   * triggers watch, and its pull requests' worktrees, which `gouda:checkout-pr` and `review-requested` triggers
    * check out. Without it, those kinds can't run and those triggers never fire.
    */
-  github?: ChecksSource & ChecksWatch & Partial<PullWorktrees>
+  github?: ChecksSource & PullWatch & Partial<PullWorktrees>
   /** How long `ci-loop` waits between reads of checks that are still running. */
   checksPollMs?: number
   /**

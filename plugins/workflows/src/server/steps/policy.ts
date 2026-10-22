@@ -1,6 +1,6 @@
 import { messageOf } from '@gouda/ui/errors.ts'
 import { cancelledOutcome, type ChecksGateOutput, type ChecksWaitProgress, type StepHandler, type StepHandlerContext, type StepHandlerOutcome } from '../../contract.ts'
-import type { CheckNames, ChecksWatch } from '@gouda/plugin-github/contract.ts'
+import type { CheckNames, PullWatch } from '@gouda/plugin-github/contract.ts'
 
 /**
  * A pull request's checks: the commit they ran on, how many there are, and a line per check that
@@ -47,7 +47,7 @@ const minutes = (n: number) => `${n} minute${n === 1 ? '' : 's'}`
  * `gate-policy`: asks the policy for a verdict and fails the run when it says no. The verdict is
  * read here, never taken from an earlier step's output, so a step claiming CI is green can't pass it.
  */
-export function policyStep(checks: ChecksSource & ChecksWatch, settled: ChecksSettledListener, options: PolicyOptions = {}): StepHandler {
+export function policyStep(checks: ChecksSource & PullWatch, settled: ChecksSettledListener, options: PolicyOptions = {}): StepHandler {
   return async (ctx) => {
     if (ctx.def.policy !== 'checks-green') return { status: 'failed', error: `Unknown policy '${ctx.def.policy ?? ''}'.` }
     return ctx.def.wait === false ? checkOnce(checks, ctx.run.worktreeId) : waitForChecks(checks, settled, options, ctx)
@@ -69,7 +69,7 @@ async function checkOnce(checks: ChecksSource, worktreeId: string): Promise<Step
  * afresh after a restart since pull requests are linked again once the service is up. A failed read
  * is tried again until the limit, except a sign-in GitHub turned down, which no wait mends.
  */
-async function waitForChecks(checks: ChecksSource & ChecksWatch, settled: ChecksSettledListener, options: PolicyOptions, ctx: StepHandlerContext): Promise<StepHandlerOutcome> {
+async function waitForChecks(checks: ChecksSource & PullWatch, settled: ChecksSettledListener, options: PolicyOptions, ctx: StepHandlerContext): Promise<StepHandlerOutcome> {
   const pollMs = options.pollMs ?? DEFAULT_GATE_POLL_MS
   const graceMs = options.graceMs ?? DEFAULT_GATE_GRACE_MS
   const limit = ctx.def.waitMinutes ?? DEFAULT_GATE_WAIT_MINUTES
@@ -84,7 +84,7 @@ async function waitForChecks(checks: ChecksSource & ChecksWatch, settled: Checks
   // Set when the checks settle while they're being read, so the wait after that read is skipped.
   let woken = false
   let wake = () => {}
-  const unwatch = checks.watchChecks(worktreeId)
+  const unwatch = checks.watchPull(worktreeId)
   const stopListening = settled(worktreeId, () => {
     woken = true
     wake()

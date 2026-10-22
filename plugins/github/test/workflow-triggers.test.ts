@@ -101,9 +101,9 @@ async function setup(text = review(onPrOpened())) {
       env.gh.state.pulls.set('acme/widgets', [])
       await env.svc.post('/v1/github/sync', {})
     },
-    /** Sets pull `number`'s checks on head commit `sha`. */
-    checks: (number: number, sha: string, checks: StubContext[]) =>
-      env.gh.state.details.set(`acme/widgets#${number}`, stubDetail(number, { title: `Pull ${number}`, headRefName: worktree.branch, headRefOid: sha, checks })),
+    /** Sets pull `number`'s checks on head commit `sha`, and whether GitHub says it can merge into its base. */
+    checks: (number: number, sha: string, checks: StubContext[], mergeable = 'MERGEABLE') =>
+      env.gh.state.details.set(`acme/widgets#${number}`, stubDetail(number, { title: `Pull ${number}`, headRefName: worktree.branch, headRefOid: sha, checks, mergeable })),
     polls,
     /** Waits until GitHub is being asked about the pull request, however slowly the service runs. */
     watching: () => waitFor(async () => (await polls()) > 0),
@@ -338,6 +338,36 @@ test('a switched-on checks-failed trigger starts its run with the pull request a
     return list.length === 2 ? list : null
   })
   expect(runs[0]!.trigger?.event).toMatchObject({ pr: { headSha: 'sha7b' } })
+})
+
+test('a switched-on pr-conflicted trigger starts its run when the pull request conflicts with its base, once per head commit', async () => {
+  const t = await setup(review(onPr('pr-conflicted')))
+  t.checks(7, 'sha7', [], 'UNKNOWN')
+  await t.open(7)
+  await t.switchOn()
+  await t.watching()
+  expect(await t.runs()).toEqual([])
+
+  t.checks(7, 'sha7', [], 'CONFLICTING')
+  const [run] = await waitFor(async () => (await t.runs()).length ? t.runs() : null)
+  expect(run).toMatchObject({
+    workflowId: 'repo:review',
+    trigger: { on: 'pr-conflicted', cause: '#7 conflicts with main', event: { pr: { number: 7, base: 'main', head: 'main', headSha: 'sha7' } } },
+  })
+  expect(((await env.svc.get(`/v1/workflow-runs/${run!.id}`)).body as WorkflowRunDetail).inputs).toEqual({ pr: '7' })
+  await env.svc.post(`/v1/workflow-runs/${run!.id}/gate`, { stepId: 'look', approved: true })
+  await waitFor(async () => (await t.runs())[0]!.status === 'done')
+
+  await t.watching()
+  expect(await t.runs()).toHaveLength(1)
+  t.checks(7, 'sha7b', [], 'MERGEABLE')
+  await t.watching()
+  t.checks(7, 'sha7c', [], 'CONFLICTING')
+  const runs = await waitFor(async () => {
+    const list = await t.runs()
+    return list.length === 2 ? list : null
+  })
+  expect(runs[0]!.trigger?.event).toMatchObject({ pr: { headSha: 'sha7c' } })
 })
 
 test('green checks start nothing', async () => {

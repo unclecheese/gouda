@@ -15,7 +15,7 @@ describe('a workflow’s triggers', () => {
 
   it('refuse an event they don’t know, and branches that aren’t patterns', () => {
     expect(check([{ on: 'someday', with: { pr: { literal: '1' } } }, { on: 'pr-opened', branches: 'main', with: { pr: { literal: '1' } } }])).toEqual([
-      'trigger 1 on must be one of checks-failed, pr-opened, pr-merged, pr-closed, review-requested, worktree-created, schedule',
+      'trigger 1 on must be one of checks-failed, pr-conflicted, pr-opened, pr-merged, pr-closed, review-requested, worktree-created, schedule',
       'trigger 2 branches must be a list of branch patterns',
     ])
   })

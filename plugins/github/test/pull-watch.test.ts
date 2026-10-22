@@ -2,8 +2,8 @@ import { afterEach, expect, test, vi } from 'vitest'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import { waitFor } from '@gouda/server/test/helpers.ts'
 import type { EventBus } from '@gouda/server/events.ts'
-import type { ChecksSettled } from '../src/contract.ts'
-import { CheckWatch } from '../src/server/check-watch.ts'
+import type { ChecksSettled, PrConflicted } from '../src/contract.ts'
+import { PullWatcher } from '../src/server/pull-watch.ts'
 import type { GitHubPlugin } from '../src/server/plugin.ts'
 import { bootGitHub, graphqlCalls, widgetsProject } from './support.ts'
 import { stubDetail, type StubContext } from './stub-github.ts'
@@ -28,6 +28,7 @@ async function setup() {
     worktree,
     github: github!,
     settled: () => events.received.filter((m) => m.channel === 'github:checks-settled').map((m) => m.payload as ChecksSettled),
+    events: events.received,
     setChecks: (checks: StubContext[], sha = 'abc123') =>
       env.gh.state.details.set('acme/widgets#7', stubDetail(7, { headRefName: 'main', headRefOid: sha, title: 'Add widgets', checks })),
     pollsFor: async (ms: number) => {
@@ -44,7 +45,7 @@ test('nothing is polled until a worktree is watched, and settled checks are anno
   t.setChecks([checkRun('lint', 'SUCCESS'), checkRun('test', null, 'IN_PROGRESS')])
   expect(await t.pollsFor(80)).toBe(0)
 
-  const unwatch = t.github.watchChecks(t.worktree.id)
+  const unwatch = t.github.watchPull(t.worktree.id)
   expect(await t.pollsFor(80)).toBeGreaterThan(0)
   expect(t.settled()).toEqual([])
 
@@ -64,7 +65,7 @@ test('nothing is polled until a worktree is watched, and settled checks are anno
 test('a head commit is announced once per verdict, and a new head commit again', async () => {
   const t = await setup()
   t.setChecks([checkRun('test', 'FAILURE')])
-  const unwatch = t.github.watchChecks(t.worktree.id)
+  const unwatch = t.github.watchPull(t.worktree.id)
   await waitFor(async () => t.settled().length === 1)
   await t.pollsFor(80)
   expect(t.settled()).toHaveLength(1)
@@ -80,11 +81,34 @@ test('a head commit is announced once per verdict, and a new head commit again',
   t.close()
 })
 
+test('a pull request that conflicts with its base is announced once for each head commit', async () => {
+  const t = await setup()
+  const detail = (sha: string, mergeable: string) =>
+    env.gh.state.details.set('acme/widgets#7', stubDetail(7, { headRefName: 'main', headRefOid: sha, title: 'Add widgets', checks: [checkRun('test', null, 'QUEUED')], mergeable }))
+  const conflicted = () => t.events.filter((m) => m.channel === 'github:pr-conflicted').map((m) => m.payload as PrConflicted)
+  detail('abc123', 'MERGEABLE')
+  const unwatch = t.github.watchPull(t.worktree.id)
+  await t.pollsFor(80)
+  expect(conflicted()).toEqual([])
+
+  detail('abc123', 'CONFLICTING')
+  await waitFor(async () => conflicted().length > 0)
+  await t.pollsFor(80)
+  expect(conflicted()).toEqual([{ worktreeId: t.worktree.id, pr: expect.objectContaining({ number: 7, base: 'main', headSha: 'abc123' }), headSha: 'abc123' }])
+  expect(t.settled()).toEqual([])
+
+  detail('def456', 'CONFLICTING')
+  await waitFor(async () => conflicted().length === 2)
+  expect(conflicted()[1]).toMatchObject({ headSha: 'def456' })
+  unwatch()
+  t.close()
+})
+
 test('polling goes on while anything still watches the worktree, and stops when nothing does', async () => {
   const t = await setup()
   t.setChecks([checkRun('test', null, 'QUEUED')])
-  const first = t.github.watchChecks(t.worktree.id)
-  const second = t.github.watchChecks(t.worktree.id)
+  const first = t.github.watchPull(t.worktree.id)
+  const second = t.github.watchPull(t.worktree.id)
   first()
   first()
   expect(await t.pollsFor(80)).toBeGreaterThan(0)
@@ -100,7 +124,7 @@ test('a worktree without a pull request is watched without announcing anything',
   env.gh.state.pulls.set('acme/widgets', [])
   await env.svc.post('/v1/github/sync', {})
   t.setChecks([checkRun('test', 'FAILURE')])
-  const unwatch = t.github.watchChecks(t.worktree.id)
+  const unwatch = t.github.watchPull(t.worktree.id)
   await t.pollsFor(80)
   expect(t.settled()).toEqual([])
   unwatch()
@@ -110,11 +134,11 @@ test('a worktree without a pull request is watched without announcing anything',
 test('a verdict already announced isn’t announced again when the worktree is watched again', async () => {
   const t = await setup()
   t.setChecks([checkRun('test', 'FAILURE')])
-  const unwatch = t.github.watchChecks(t.worktree.id)
+  const unwatch = t.github.watchPull(t.worktree.id)
   await waitFor(async () => t.settled().length === 1)
   unwatch()
 
-  const again = t.github.watchChecks(t.worktree.id)
+  const again = t.github.watchPull(t.worktree.id)
   expect(await t.pollsFor(80)).toBeGreaterThan(0)
   expect(t.settled()).toHaveLength(1)
   again()
@@ -126,7 +150,7 @@ test('each poll tells those listening first, and starting twice, or again after 
   try {
     const reads: string[] = []
     const ticks: number[] = []
-    const watch = new CheckWatch({ intervalMs: 10, read: async (worktreeId) => (reads.push(worktreeId), null) })
+    const watch = new PullWatcher({ intervalMs: 10, read: async (worktreeId) => (reads.push(worktreeId), null) })
     const events = { publish: () => {} } as unknown as EventBus
     watch.onPoll(() => ticks.push(reads.length))
     watch.start(events)
