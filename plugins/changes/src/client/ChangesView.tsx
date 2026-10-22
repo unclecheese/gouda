@@ -10,7 +10,7 @@ import type { ChangesApi } from './api.ts'
 import { BranchBar, type BranchSwitching } from './BranchBar.tsx'
 import { BranchChangesView } from './BranchChangesView.tsx'
 import { BusyConfirm, createBusyHold, type BusyHold } from './busy.tsx'
-import { CommitBox, type CommitRequest } from './CommitBox.tsx'
+import { CommitBox, type CommitRequest, type CommitTarget } from './CommitBox.tsx'
 import { ConflictCard } from './ConflictCard.tsx'
 import { DiffFrame } from './DiffFrame.tsx'
 import { DiffLines } from './DiffLines.tsx'
@@ -66,6 +66,8 @@ export function ChangesView(props: BranchSwitching & {
   onOpenUrl?(url: string): void
   /** Which files are tests, which the lists leave out while tests are hidden. Staging and committing still take in every file. */
   tests?: TestFilter
+  /** On a stack with branches below the worktree's: its own branch then those, nearest first, and how a commit goes to one of them. */
+  stack?: { targets: CommitTarget[]; commit(to: CommitTarget, request: CommitRequest): Promise<void> }
 }) {
   const [files, setFiles] = createSignal<ChangedFile[] | null>(null)
   const [selected, setSelected] = createSignal<Selection | null>(null)
@@ -216,9 +218,10 @@ export function ChangesView(props: BranchSwitching & {
     void send(false)
   }
 
-  const commit = async (request: CommitRequest) => {
+  const commit = async (request: CommitRequest, to: CommitTarget | null) => {
     setBusy(true)
     try {
+      if (to && props.stack) return await props.stack.commit(to, request)
       const { sha } = await props.api.post<{ sha: string }>(`${base()}/commit`, request)
       props.onCommitted?.(sha)
     } finally {
@@ -234,7 +237,7 @@ export function ChangesView(props: BranchSwitching & {
     </div>
   )
   const commitBox = () => (
-    <CommitBox api={props.api} worktreeId={props.worktreeId} staged={grouped().staged.length} changed={files()?.length ?? 0} disabled={busy()} onCommit={commit} />
+    <CommitBox api={props.api} worktreeId={props.worktreeId} staged={grouped().staged.length} changed={files()?.length ?? 0} disabled={busy()} targets={props.stack?.targets} onCommit={commit} />
   )
 
   return (

@@ -337,6 +337,13 @@
 .changes-amend {
   font-size: 11.5px;
 }
+.changes-commit-to {
+  max-width: 180px;
+  height: 26px;
+  padding-block: 0;
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+}
 .changes-commit-error {
   max-height: 120px;
   overflow-y: auto;

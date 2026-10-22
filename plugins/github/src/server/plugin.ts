@@ -6,6 +6,7 @@ import type { LineMarkerProvider } from '@gouda/plugin-editor/server/plugin.ts'
 import { HttpError } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { AgentTool } from '@gouda/plugin-agents/server/tools.ts'
+import type { WorktreeBusy } from '@gouda/plugin-changes/server/guards.ts'
 import type { CreatePullInput, DevicePoll, ParentRemote, PullDetail, PullFiles, PullWorktrees } from '../contract.ts'
 import { AccountStore } from './account.ts'
 import { GitHubClient, GitHubUnauthorized, type RepoPull } from './client.ts'
@@ -27,6 +28,7 @@ import { PendingComments } from './pending.ts'
 import { filesResource, PullService, type WorktreePull } from './pulls.ts'
 import { actionsRoutes, bodyOf, pullRoutes, repoRoutes } from './routes.ts'
 import { discoveredPull, linkPulls, lookUpPulls, PrLinks, pullRequestRef, pushRepos, remoteRepos } from './pr-sync.ts'
+import { ghStack, StackOps, type GhStack } from './stack-ops.ts'
 import { StackWatch } from './stacks.ts'
 import { pullRequestTools } from './tools.ts'
 import { PullWrites } from './writes.ts'
@@ -48,6 +50,10 @@ export type GitHubPluginOptions = {
   checksWatchMs?: number
   /** How often each project's `gh stack` file is looked at for changes. */
   stacksWatchMs?: number
+  /** Runs `gh stack`, replaced in tests. */
+  ghStack?: GhStack
+  /** What can be working in a worktree, which a stack action asks of each worktree it touches. Asked when it runs, so it can name plugins made later. */
+  busy?: () => WorktreeBusy[]
 }
 
 export type GitHubPlugin = ServerPlugin & PullWorktrees & {
@@ -160,6 +166,13 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       const pulls = new PullService({ client, accounts, mirror, blobs: new BlobStore(join(ctx.dataDir, 'github-blobs')), events: ctx.events, now })
       const links = new PrLinks(ctx, () => accounts.login())
       const stacks = new StackWatch({ projects: ctx.projects, git: ctx.git, events: ctx.events, intervalMs: options.stacksWatchMs ?? STACKS_WATCH_MS })
+      const stackOps = new StackOps({
+        ...ctx,
+        stacks: (projectId) => stacks.all()[projectId] ?? [],
+        run: options.ghStack ?? ghStack(ctx.env),
+        busy: options.busy ?? (() => []),
+        reread: () => stacks.read(),
+      })
       const lists = new PullLists({
         client,
         db,
@@ -273,6 +286,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
           }
           const login = accounts.login()
           links.replace(login ? await reviews.annotate(next, login, (repo, number) => client.reviews(token, repo, number)) : next, { looked, unknown })
+          void stackOps.syncMerged(async (repo, number) => (await client.pull(token, repo, number)).state === 'merged')
         } catch (error) {
           if (error instanceof GitHubUnauthorized) disconnect()
         } finally {
@@ -328,6 +342,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       ctx.onClose(async () => {
         await pullWatcher.stop()
         await stacks.stop()
+        await stackOps.drain()
         if (timer) clearInterval(timer)
         if (relink) clearTimeout(relink)
         offWorktrees()
@@ -360,6 +375,9 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       })
       app.get('/v1/github/prs', (c) => c.json(links.all()))
       app.get('/v1/github/stacks', (c) => c.json(stacks.all()))
+      app.post('/v1/worktrees/:id/stack/commit', async (c) => c.json(await stackOps.commit(c.req.param('id'), await bodyOf(c))))
+      app.post('/v1/worktrees/:id/stack/push', async (c) => c.json(await stackOps.push(c.req.param('id'))))
+      app.post('/v1/worktrees/:id/stack/sync', async (c) => c.json(await stackOps.sync(c.req.param('id'))))
       app.get('/v1/projects/:id/pulls', async (c) => {
         const project = ctx.projects.get(c.req.param('id'))
         if (!project.githubRepo) throw noGitHubRepo()

@@ -179,6 +179,12 @@ export type StackMember = { branch: string; pr: number | null; merged: boolean }
 export type PrStack = { id: string; trunk: string; members: StackMember[] }
 /** `GET /v1/github/stacks` and `github:stacks`: each project's stacks, by project id. A project without any is left out. */
 export type ProjectStacks = Record<string, PrStack[]>
+/** `POST /v1/worktrees/:id/stack/commit`: commits what's staged, or everything when `all`, to `member`, a branch lower on the worktree's stack. */
+export type StackCommitRequest = { member: string; message: string; all: boolean }
+/** What a stack action did, and what it couldn't put back as it found it, such as a stash that conflicted coming back. */
+export type StackDone = { message: string; warning: string | null }
+/** `github:stack-synced`: a stack member's pull request merged, so Gouda synced the stack from the worktree highest up it. */
+export type StackSynced = { projectId: string; worktreeId: string; pr: number; ok: boolean; message: string }
 
 /** A commit on a worktree's branch that its pull request's base doesn't have. */
 export type CandidateCommit = { sha: string; subject: string; body: string }
