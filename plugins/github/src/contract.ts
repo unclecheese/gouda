@@ -173,6 +173,13 @@ export type ReviewRequested = { repo: string; pr: PullRequestRef; fork: boolean 
 /** A pull request's worktree in a project: the live one that has it, or one checked out for it, and whether it's new. */
 export type PullWorktrees = { pullWorktree(projectId: string, number: number): Promise<{ worktree: Worktree; created: boolean }> }
 
+/** A branch in a stack, with its pull request's number once it has one, and whether that merged. */
+export type StackMember = { branch: string; pr: number | null; merged: boolean }
+/** A stack `gh stack` keeps: branches that each build on the one below, from its trunk up, bottom first. */
+export type PrStack = { id: string; trunk: string; members: StackMember[] }
+/** `GET /v1/github/stacks` and `github:stacks`: each project's stacks, by project id. A project without any is left out. */
+export type ProjectStacks = Record<string, PrStack[]>
+
 /** A commit on a worktree's branch that its pull request's base doesn't have. */
 export type CandidateCommit = { sha: string; subject: string; body: string }
 /** What a worktree's branch would open as a pull request into `base`: its commits not on the base, oldest first, and whether it needs pushing first. */

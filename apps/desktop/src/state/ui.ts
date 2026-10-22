@@ -48,6 +48,10 @@ export type UiState = {
   terminalHeight: number | null
   /** Whether diffs show test files. */
   showTests: boolean
+  /** The member of its stack each worktree's PR tool shows in place of its own pull request. */
+  stackPullByWorktree: Record<string, number | undefined>
+  /** The stacks whose members the sidebar lists. */
+  openStacks: string[]
 }
 
 const KEY = 'gouda.ui'
@@ -76,6 +80,8 @@ const DEFAULTS: UiState = {
   terminalOpen: false,
   terminalHeight: null,
   showTests: true,
+  stackPullByWorktree: {},
+  openStacks: [],
 }
 
 function load(): UiState {
@@ -84,9 +90,9 @@ function load(): UiState {
     // The terminal was a tool before it was a panel, and notes were a tool before they were part of Context.
     const terminal = saved.tool === 'terminal'
     const notes = (saved.tool as string) === 'notes'
-    return { ...DEFAULTS, ...saved, ...(terminal ? { tool: 'agent', terminalOpen: true } : {}), ...(notes ? { tool: 'context' } : {}), mode: saved.mode === 'reviews' ? 'reviews' : 'mine', settingsOpen: false, palette: null, projectSettingsId: null, projectSettingsPage: null, newWorktreeProjectId: null, newWorktreeFrom: null, resumeWorktreeId: null, createPullWorktreeId: null, branchPickerWorktreeId: null }
+    return { ...structuredClone(DEFAULTS), ...saved, ...(terminal ? { tool: 'agent', terminalOpen: true } : {}), ...(notes ? { tool: 'context' } : {}), mode: saved.mode === 'reviews' ? 'reviews' : 'mine', settingsOpen: false, palette: null, projectSettingsId: null, projectSettingsPage: null, newWorktreeProjectId: null, newWorktreeFrom: null, resumeWorktreeId: null, createPullWorktreeId: null, branchPickerWorktreeId: null }
   } catch {
-    return { ...DEFAULTS }
+    return structuredClone(DEFAULTS)
   }
 }
 

@@ -27,12 +27,14 @@ import { PendingComments } from './pending.ts'
 import { filesResource, PullService, type WorktreePull } from './pulls.ts'
 import { actionsRoutes, bodyOf, pullRoutes, repoRoutes } from './routes.ts'
 import { discoveredPull, linkPulls, lookUpPulls, PrLinks, pullRequestRef, pushRepos, remoteRepos } from './pr-sync.ts'
+import { StackWatch } from './stacks.ts'
 import { pullRequestTools } from './tools.ts'
 import { PullWrites } from './writes.ts'
 
 const DEFAULT_CLIENT_ID = 'Ov23liRC5Y5yDF7BTSeg'
 const SYNC_INTERVAL_MS = 3 * 60_000
 const CHECKS_WATCH_MS = 60_000
+const STACKS_WATCH_MS = 5_000
 
 export type GitHubPluginOptions = {
   apiBase?: string
@@ -44,6 +46,8 @@ export type GitHubPluginOptions = {
   now?: () => number
   /** How often a watched worktree's pull request checks are read. */
   checksWatchMs?: number
+  /** How often each project's `gh stack` file is looked at for changes. */
+  stacksWatchMs?: number
 }
 
 export type GitHubPlugin = ServerPlugin & PullWorktrees & {
@@ -155,6 +159,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       const mirror = new PrMirror(db)
       const pulls = new PullService({ client, accounts, mirror, blobs: new BlobStore(join(ctx.dataDir, 'github-blobs')), events: ctx.events, now })
       const links = new PrLinks(ctx, () => accounts.login())
+      const stacks = new StackWatch({ projects: ctx.projects, git: ctx.git, events: ctx.events, intervalMs: options.stacksWatchMs ?? STACKS_WATCH_MS })
       const lists = new PullLists({
         client,
         db,
@@ -293,6 +298,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       const sessionWorktrees = new Map<string, string>()
       const offWorktrees = ctx.events.subscribe((channel, payload) => {
         if (channel === 'projects:changed' || channel === 'worktrees:changed') scheduleRelink()
+        if (channel === 'projects:changed') void stacks.read()
         if (channel === 'worktrees:followed') {
           const { worktreeId, branch } = payload as WorktreeFollowed
           links.followed(worktreeId, branch)
@@ -318,8 +324,10 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         }, 2_000)
       }
       pullWatcher.start(ctx.events)
+      stacks.start()
       ctx.onClose(async () => {
         await pullWatcher.stop()
+        await stacks.stop()
         if (timer) clearInterval(timer)
         if (relink) clearTimeout(relink)
         offWorktrees()
@@ -351,6 +359,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         return c.body(null, 204)
       })
       app.get('/v1/github/prs', (c) => c.json(links.all()))
+      app.get('/v1/github/stacks', (c) => c.json(stacks.all()))
       app.get('/v1/projects/:id/pulls', async (c) => {
         const project = ctx.projects.get(c.req.param('id'))
         if (!project.githubRepo) throw noGitHubRepo()

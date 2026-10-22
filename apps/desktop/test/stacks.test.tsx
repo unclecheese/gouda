@@ -1,0 +1,79 @@
+import { cleanup, fireEvent, screen, waitFor, within } from '@solidjs/testing-library'
+import { afterEach, beforeEach, expect, test } from 'vitest'
+import type { PullRequest, Worktree } from '@gouda/protocol/domain.ts'
+import type { ProjectStacks } from '@gouda/plugin-github/contract.ts'
+import { mountShell, pullDetail } from './pr-support.tsx'
+
+beforeEach(() => localStorage.clear())
+afterEach(cleanup)
+
+const worktree = (id: string, branch: string, extra: Partial<Worktree> = {}): Worktree => ({
+  id, projectId: 'p1', name: id, branch, path: `/code/${id}`, isPrimary: false, archivedAt: null, prNumber: null, provisioning: null, order: 0, createdAt: 0, ...extra,
+})
+const pull = (number: number, headBranch: string): PullRequest => ({
+  number, title: `Pull ${number}`, url: `https://github.com/acme/widgets/pull/${number}`, state: 'open', headBranch, updatedAt: 0, author: 'octocat', mine: true, review: null,
+})
+const STACKS: ProjectStacks = {
+  p1: [{
+    id: 's1',
+    trunk: 'main',
+    members: [
+      { branch: 'stack/one', pr: 5, merged: true },
+      { branch: 'stack/two', pr: 6, merged: false },
+      { branch: 'stack/three', pr: 8, merged: false },
+      { branch: 'feature', pr: 7, merged: false },
+    ],
+  }],
+}
+const ROUTES = {
+  '/v1/worktrees': [worktree('feature', 'feature', { prNumber: 7 }), worktree('lower', 'stack/two', { prNumber: 6 }), worktree('lonely', 'lonely')],
+  '/v1/github/prs': { feature: pull(7, 'feature'), lower: pull(6, 'stack/two') },
+  '/v1/github/stacks': STACKS,
+}
+const PULL_8 = '/v1/github/repos/acme/widgets/pulls/8'
+
+const names = () => [...document.querySelectorAll('.sidebar-list .wt-row .wt-name')].map((el) => el.textContent)
+const members = () => [...document.querySelectorAll('.wt-stack-member')].map((el) => el.textContent)
+const member = (branch: string) => document.querySelector(`.wt-stack-member[title="${branch}"]`) as HTMLElement
+const ui = () => JSON.parse(localStorage.getItem('gouda.ui')!)
+
+test('a stack’s worktrees show as one row, for the one highest up it, listing its open members bottom first once opened', async () => {
+  mountShell(ROUTES)
+  await waitFor(() => expect(names()).toEqual(['lonely', 'feature']))
+  const toggle = screen.getByRole('button', { name: 'Stack of 3' })
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  expect(members()).toEqual([])
+
+  fireEvent.click(toggle)
+  expect(members()).toEqual(['#6stack/two', '#8stack/three', '#7feature'])
+
+  fireEvent.click(member('stack/two'))
+  await waitFor(() => expect(ui().worktreeByProject.p1).toBe('lower'))
+
+  fireEvent.click(member('stack/three'))
+  await waitFor(() => expect(ui()).toMatchObject({ worktreeByProject: { p1: 'feature' }, tool: 'pr', stackPullByWorktree: { feature: 8 } }))
+  expect(member('stack/three').hasAttribute('data-selected')).toBe(true)
+})
+
+test('the PR tool on a stack’s worktree shows any open member in its place, from tabs above it', async () => {
+  mountShell({
+    ...ROUTES,
+    [PULL_8]: pullDetail({ pull: { number: 8, title: 'Middle layer', headRef: 'stack/three', baseRef: 'stack/two' } }),
+    [`${PULL_8}/files`]: { files: [], completeness: { kind: 'complete' } },
+    [`${PULL_8}/pending-comments`]: [],
+  }, { tool: 'pr' })
+  const tabs = await screen.findByRole('tablist', { name: 'Pull requests in this stack' })
+  expect(within(tabs).getAllByRole('tab').map((tab) => [tab.textContent, tab.getAttribute('aria-selected')])).toEqual([['#6', 'false'], ['#8', 'false'], ['#7', 'true']])
+  await waitFor(() => expect(document.querySelector('.pr-title')?.textContent).toContain('Add widgets'))
+
+  fireEvent.click(within(tabs).getByRole('tab', { name: '#8' }))
+  await waitFor(() => expect(document.querySelector('.pr-title')?.textContent).toContain('Middle layer'))
+  expect(within(tabs).getByRole('tab', { name: '#8' }).getAttribute('aria-selected')).toBe('true')
+})
+
+test('without stacks, each worktree has its own row and the PR tool has no tabs', async () => {
+  mountShell({ ...ROUTES, '/v1/github/stacks': {} }, { tool: 'pr' })
+  await waitFor(() => expect(document.querySelector('.pr-title')).not.toBeNull())
+  expect(screen.queryByRole('tablist', { name: 'Pull requests in this stack' })).toBeNull()
+  expect(names()).toEqual(['lonely', 'feature', 'lower'])
+})

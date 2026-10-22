@@ -386,7 +386,7 @@ export function ToastStack(props: { toasts: Toast[]; onDismiss(id: number): void
   )
 }
 
-export function Tabs<T extends string>(props: { tabs: Array<{ id: T; label: string }>; active: T; onChange(id: T): void; label?: string }) {
+export function Tabs<T extends string>(props: { tabs: Array<{ id: T; label: string; title?: string }>; active: T; onChange(id: T): void; label?: string }) {
   return (
     <div class="g-tabs" role="tablist" aria-label={props.label}>
       <For each={props.tabs}>
@@ -395,6 +395,7 @@ export function Tabs<T extends string>(props: { tabs: Array<{ id: T; label: stri
             type="button"
             role="tab"
             class="g-tab"
+            title={tab.title}
             aria-selected={props.active === tab.id}
             data-active={props.active === tab.id ? '' : undefined}
             onClick={() => props.onChange(tab.id)}

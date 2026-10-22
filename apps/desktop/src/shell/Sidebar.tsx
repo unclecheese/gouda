@@ -1,10 +1,11 @@
 import { createMemo, For, Show } from 'solid-js'
-import { GIT_OPERATION_LABELS, type Project, type ReviewGroup, type SidebarGroup, type Worktree } from '@gouda/protocol/domain.ts'
+import { GIT_OPERATION_LABELS, type Project, type ReviewGroup, type SessionState, type SidebarGroup, type Worktree } from '@gouda/protocol/domain.ts'
 import { GROUP_ORDER, GROUP_TITLE, groupOf, isReview, REVIEW_GROUP_ORDER, REVIEW_GROUP_TITLE, reviewGroupOf } from '@gouda/core/grouping.ts'
 import { EmptyState, IconButton, Button, SegmentedControl, StateDot, StateTag, Icon, UnreadDot } from '@gouda/ui/kit.tsx'
 import { useApp, type App } from '../state/app.tsx'
 import type { SidebarMode } from '../state/ui.ts'
 import { unreadWorktree } from '../state/unread.ts'
+import { foldStacks, openMember, openMembers, shownPull, type FoldedStack } from '../state/stacks.ts'
 import { isArchiving } from '../state/worktrees.ts'
 import { relativeTime } from '../views/time.ts'
 
@@ -33,8 +34,12 @@ export function Sidebar(props: {
   const live = () => app.projectWorktrees().filter((w) => w.archivedAt == null)
   const main = () => live().find((w) => w.isPrimary)
   const reviewing = (w: Worktree) => isReview(w, app.data.prs[w.id])
+  const own = () => live().filter((w) => !w.isPrimary && !reviewing(w))
+  // A stack's worktrees show as one row, for the one highest up it, with the rest listed under it.
+  const stacks = createMemo(() => foldStacks(app.stacks(app.project()?.id), own()))
+  const holders = createMemo(() => new Map(live().map((w) => [w.branch, w])))
   const mine = createMemo(() =>
-    grouped(live().filter((w) => !w.isPrimary && !reviewing(w)), GROUP_ORDER, GROUP_TITLE, (w) => groupOf(w, app.data.prs[w.id])))
+    grouped(own().filter((w) => !stacks().tucked.has(w.id)), GROUP_ORDER, GROUP_TITLE, (w) => groupOf(w, app.data.prs[w.id])))
   const reviews = createMemo(() =>
     grouped(live().filter(reviewing), REVIEW_GROUP_ORDER, REVIEW_GROUP_TITLE, (w) => reviewGroupOf(app.data.prs[w.id]!)))
   /** Whether one of the worktrees behind the segment not shown passes `test`. Main is My Work's. */
@@ -50,7 +55,14 @@ export function Sidebar(props: {
           <div class="group-title"><span>{group.title}</span><span class="rule" /><span>{group.items.length}</span></div>
           <div class="group-rows">
             <For each={group.items}>
-              {(worktree) => <WorktreeRow worktree={worktree} group={group.id} onContextMenu={(e) => props.onWorktreeContextMenu(worktree, e)} />}
+              {(worktree) => (
+                <>
+                  <WorktreeRow worktree={worktree} group={group.id} onContextMenu={(e) => props.onWorktreeContextMenu(worktree, e)} />
+                  <Show when={stacks().folded.get(worktree.id)}>
+                    {(folded) => <StackMembers folded={folded()} holders={holders()} onContextMenu={props.onWorktreeContextMenu} />}
+                  </Show>
+                </>
+              )}
             </For>
           </div>
         </div>
@@ -118,6 +130,62 @@ export function Sidebar(props: {
 }
 
 export const tildify = (path: string) => path.replace(/^\/Users\/[^/]+/, '~')
+
+const URGENCY: SessionState[] = ['needs_input', 'error', 'running']
+
+/**
+ * Under a stack's row: how many pull requests it has, and, opened, each member bottom first. A member opens in the
+ * worktree that has its branch, else as the pull request the stack's row shows.
+ */
+function StackMembers(props: { folded: FoldedStack; holders: Map<string, Worktree>; onContextMenu(worktree: Worktree, e: MouseEvent): void }) {
+  const app = useApp()
+  const id = () => props.folded.stack.id
+  const open = () => app.ui.openStacks.includes(id())
+  const toggle = () => app.setUi('openStacks', open() ? app.ui.openStacks.filter((each) => each !== id()) : [...app.ui.openStacks, id()])
+  const members = () => openMembers(props.folded.stack)
+  const tuckedState = () => URGENCY.find((state) => props.folded.tucked.some((w) => app.stateOf(w.id) === state)) ?? null
+  return (
+    <div class="wt-stack">
+      <button type="button" class="wt-stack-toggle" aria-expanded={open()} onClick={toggle}>
+        <Icon name={open() ? 'chevron-down' : 'chevron-right'} size={11} />
+        <span>Stack of {members().length}</span>
+        <Show when={!open() && tuckedState()}>{(state) => <StateDot state={state()} />}</Show>
+      </button>
+      <Show when={open()}>
+        <div class="wt-stack-members" role="list" aria-label={`Stack of ${members().length}`}>
+          <For each={members()}>
+            {(member) => {
+              const holder = () => props.holders.get(member.branch)
+              const target = () => holder() ?? props.folded.home
+              const selected = () => app.worktree()?.id === target().id && shownPull(app, target()) === member.pr
+              return (
+                <button
+                  type="button"
+                  role="listitem"
+                  class="wt-stack-member"
+                  title={member.branch}
+                  data-selected={selected() ? '' : undefined}
+                  disabled={!holder() && member.pr == null}
+                  onClick={() => openMember(app, props.folded, member, holder())}
+                  onContextMenu={(e) => {
+                    const worktree = holder()
+                    if (!worktree) return
+                    e.preventDefault()
+                    props.onContextMenu(worktree, e)
+                  }}
+                >
+                  <span class="wt-stack-pr">{member.pr == null ? 'no PR' : `#${member.pr}`}</span>
+                  <span class="wt-stack-branch">{member.branch}</span>
+                  <Show when={holder()}>{(worktree) => <StateDot state={app.stateOf(worktree().id)} />}</Show>
+                </button>
+              )
+            }}
+          </For>
+        </div>
+      </Show>
+    </div>
+  )
+}
 
 /** `group` is null for Main, which sits above the groups. */
 function WorktreeRow(props: { worktree: Worktree; group: SidebarGroup | ReviewGroup | null; onContextMenu(e: MouseEvent): void }) {
