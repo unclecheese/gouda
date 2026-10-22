@@ -10,7 +10,7 @@ beforeEach(() => globalThis.localStorage?.clear?.())
 afterEach(cleanup)
 
 const project = (id: string, name: string): Project => ({
-  id, name, slug: name.toLowerCase(), repoPath: `/code/${name}`, colour: '#ff9357', label: null, iconPath: null, iconBackground: false, githubRepo: null, baseRemote: 'origin', defaultBranch: 'main', postCreateCommand: null, order: 0, createdAt: 0,
+  id, name, slug: name.toLowerCase(), repoPath: `/code/${name}`, colour: '#ff9357', label: null, iconPath: null, iconBackground: false, githubRepo: null, baseRemote: 'origin', defaultBranch: 'main', postCreateCommand: null, testPatterns: null, order: 0, createdAt: 0,
 })
 const worktree = (id: string, projectId: string, name: string, extra: Partial<Worktree> = {}): Worktree => ({
   id, projectId, name, branch: name, path: `/code/${name}`, isPrimary: false, archivedAt: null, prNumber: null, provisioning: null, order: 0, createdAt: Date.now(), ...extra,

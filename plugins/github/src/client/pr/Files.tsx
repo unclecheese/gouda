@@ -1,6 +1,6 @@
 import { For, Show } from 'solid-js'
 import { Alert, Badge, type Tone } from '@gouda/ui/kit.tsx'
-import type { FilesCompleteness } from '../../contract.ts'
+import type { FilesCompleteness, PullFile } from '../../contract.ts'
 import type { Pull } from './state.ts'
 
 const STATUS: Record<string, { letter: string; tone: Tone }> = {
@@ -23,13 +23,13 @@ export function incompleteFilesMessage(completeness: FilesCompleteness | null): 
 }
 
 /** The changed files: Viewed, status letter, path and line counts. Clicking one shows it in the diff. */
-export function Files(props: { pull: Pull }) {
+export function Files(props: { pull: Pull; files: PullFile[] }) {
   return (
     <>
       <Show when={incompleteFilesMessage(props.pull.filesCompleteness())}>{(message) => <Alert tone="warn">{message()}</Alert>}</Show>
       <Show when={props.pull.files().length} fallback={<span class="muted">{props.pull.filesLoading() ? 'Loading…' : 'No changed files'}</span>}>
         <div class="pr-rows" aria-label="Changed files">
-          <For each={props.pull.files()}>
+          <For each={props.files}>
             {(file) => (
               <div class="pr-file" data-viewed={file.viewed ? '' : undefined}>
                 <input

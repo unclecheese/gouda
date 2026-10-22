@@ -5,7 +5,7 @@ export type ToolId = 'agent' | 'pr' | 'changes' | 'context' | 'editor' | 'databa
 export type SectionId = 'github' | 'issues' | 'docker' | 'workflows' | 'archive'
 export type SidebarMode = 'mine' | 'reviews'
 export type SettingsPageId = 'general' | 'notifications' | 'shortcuts' | 'claude' | 'context' | 'mcp' | 'github' | 'services' | 'worktrees' | 'docker'
-export type ProjectSettingsPageId = 'general' | 'worktrees' | 'remotes' | 'issues' | 'title-bar' | 'dev-server' | 'preview' | 'database'
+export type ProjectSettingsPageId = 'general' | 'worktrees' | 'remotes' | 'issues' | 'diffs' | 'title-bar' | 'dev-server' | 'preview' | 'database'
 
 export type UiState = {
   projectId: string | null
@@ -46,6 +46,8 @@ export type UiState = {
   terminalOpen: boolean
   /** The terminal panel's height in pixels, once dragged. */
   terminalHeight: number | null
+  /** Whether diffs show test files. */
+  showTests: boolean
 }
 
 const KEY = 'gouda.ui'
@@ -73,6 +75,7 @@ const DEFAULTS: UiState = {
   usageWindow: null,
   terminalOpen: false,
   terminalHeight: null,
+  showTests: true,
 }
 
 function load(): UiState {

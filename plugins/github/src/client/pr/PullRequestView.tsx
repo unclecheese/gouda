@@ -1,5 +1,6 @@
 import { createSignal, Show, type JSX } from 'solid-js'
 import { Button, EmptyState, IconButton, PanelResize, Spinner } from '@gouda/ui/kit.tsx'
+import type { TestFilter } from '@gouda/core/test-files.ts'
 import type { OpenInEditor } from '@gouda/plugin-changes/client/OpenInEditor.tsx'
 import type { GitHubApi } from '../api.ts'
 import { Overview } from './Overview.tsx'
@@ -37,6 +38,8 @@ export type PullRequestViewProps = {
   onResolve?: ResolveInWorktreeHandler
   /** The issues the pull request points at, under its description. `body` is the description in Markdown. */
   linkedIssues?(body: () => string | null): JSX.Element
+  /** Which files are tests, which the diff and the Files list leave out while tests are hidden. */
+  tests?: TestFilter
 }
 
 /** The Pull request tool: the overview and sections in a column beside the diff. */
@@ -84,7 +87,7 @@ export function PullRequestView(props: PullRequestViewProps) {
               onScroll={(e) => scrollMemory.set(memory, e.currentTarget.scrollTop)}
             >
               <Overview pull={pull} onReconnect={props.onReconnect} onArchive={props.onArchive} onResolve={props.onResolve} />
-              <Sections pull={pull} onOpen={props.onOpen} linkedIssues={props.linkedIssues} />
+              <Sections pull={pull} onOpen={props.onOpen} linkedIssues={props.linkedIssues} tests={props.tests} />
             </div>
           </Show>
         </aside>
@@ -92,7 +95,7 @@ export function PullRequestView(props: PullRequestViewProps) {
           <PanelResize id="pr-nav" label="Resize the pull request details" min={280} />
         </Show>
         <div class="pr-main">
-          <PrDiff pull={pull} extras={extras} onOpenInEditor={props.onOpenInEditor} />
+          <PrDiff pull={pull} extras={extras} onOpenInEditor={props.onOpenInEditor} tests={props.tests} />
         </div>
       </div>
     </Show>

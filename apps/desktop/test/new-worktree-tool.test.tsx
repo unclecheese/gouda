@@ -15,7 +15,7 @@ afterEach(cleanup)
 
 const project: Project = {
   id: 'p1', name: 'Widgets', slug: 'widgets', repoPath: '/code/widgets', colour: '#ff9357', label: null, iconPath: null, iconBackground: false,
-  githubRepo: 'acme/widgets', baseRemote: 'origin', defaultBranch: 'main', postCreateCommand: null, order: 0, createdAt: 0,
+  githubRepo: 'acme/widgets', baseRemote: 'origin', defaultBranch: 'main', postCreateCommand: null, testPatterns: null, order: 0, createdAt: 0,
 }
 const feature: Worktree = {
   id: 'feature', projectId: 'p1', name: 'feature', branch: 'feature', path: '/code/feature', isPrimary: false, archivedAt: null, prNumber: 7, provisioning: null, order: 0, createdAt: 0,

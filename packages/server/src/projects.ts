@@ -5,6 +5,7 @@ import type { Project, ProjectRemotes } from '@gouda/protocol/domain.ts'
 import { allocateColour } from '@gouda/core/colour.ts'
 import { isAllowedRemoteUrl, isSafeRemoteName } from '@gouda/core/remotes.ts'
 import { slugify } from '@gouda/core/slug.ts'
+import { testPatternProblem } from '@gouda/core/test-files.ts'
 import type { Database, Row } from './db.ts'
 import type { EventBus } from './events.ts'
 import type { Git } from './git.ts'
@@ -25,11 +26,29 @@ const toProject = (row: Row): Project => ({
   baseRemote: row.base_remote as string,
   defaultBranch: row.default_branch as string,
   postCreateCommand: (row.post_create_command as string | null) ?? null,
+  testPatterns: row.test_patterns ? (JSON.parse(row.test_patterns as string) as string[]) : null,
   order: row.sort as number,
   createdAt: row.created_at as number,
 })
 
-export type ProjectPatch = { name?: unknown; postCreateCommand?: unknown; colour?: unknown; label?: unknown; iconPath?: unknown; iconBackground?: unknown; baseRemote?: unknown }
+export type ProjectPatch = { name?: unknown; postCreateCommand?: unknown; colour?: unknown; label?: unknown; iconPath?: unknown; iconBackground?: unknown; baseRemote?: unknown; testPatterns?: unknown }
+
+const MAX_TEST_PATTERNS = 50
+const MAX_TEST_PATTERN_LENGTH = 200
+
+/** A project's test patterns as sent, without blank lines, or null for the defaults: null, or a list with nothing in it. */
+function readTestPatterns(input: unknown): string[] | null {
+  if (input == null) return null
+  if (!Array.isArray(input) || input.some((line) => typeof line !== 'string')) throw badRequest('invalid_test_patterns', 'Test patterns are a list of globs or /regular expressions/.')
+  const lines = (input as string[]).map((line) => line.trim()).filter(Boolean)
+  if (lines.length > MAX_TEST_PATTERNS) throw badRequest('invalid_test_patterns', `A project has up to ${MAX_TEST_PATTERNS} test patterns.`)
+  for (const line of lines) {
+    if (line.length > MAX_TEST_PATTERN_LENGTH) throw badRequest('invalid_test_patterns', `Test patterns are up to ${MAX_TEST_PATTERN_LENGTH} characters.`)
+    const problem = testPatternProblem(line)
+    if (problem) throw badRequest('invalid_test_patterns', problem)
+  }
+  return lines.length ? lines : null
+}
 
 export class ProjectStore {
   readonly #db: Database
@@ -79,6 +98,7 @@ export class ProjectStore {
       baseRemote,
       defaultBranch: await this.#git.defaultBranch(repoPath, baseRemote),
       postCreateCommand: null,
+      testPatterns: null,
       order: (this.#db.get<{ n: number }>('SELECT COALESCE(MAX(sort), -1) + 1 AS n FROM projects')?.n) ?? 0,
       createdAt: Date.now(),
     }
@@ -120,10 +140,11 @@ export class ProjectStore {
       if (typeof input.iconBackground !== 'boolean') throw badRequest('invalid_icon_background', 'iconBackground is true or false.')
       iconBackground = input.iconBackground
     }
+    const testPatterns = 'testPatterns' in input ? readTestPatterns(input.testPatterns) : project.testPatterns
     if ('baseRemote' in input) await this.#setBaseRemote(project, input.baseRemote)
     this.#db.run(
-      'UPDATE projects SET name = ?, slug = ?, post_create_command = ?, colour = ?, label = ?, icon_path = ?, icon_background = ? WHERE id = ?',
-      name, slugify(name), postCreate, colour, label, iconPath, iconBackground ? 1 : 0, id,
+      'UPDATE projects SET name = ?, slug = ?, post_create_command = ?, colour = ?, label = ?, icon_path = ?, icon_background = ?, test_patterns = ? WHERE id = ?',
+      name, slugify(name), postCreate, colour, label, iconPath, iconBackground ? 1 : 0, testPatterns ? JSON.stringify(testPatterns) : null, id,
     )
     this.#events.publish('projects:changed')
     return this.get(id)

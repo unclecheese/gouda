@@ -1,4 +1,6 @@
-import { Show, type JSX } from 'solid-js'
+import { createMemo, Show, type JSX } from 'solid-js'
+import type { TestFilter } from '@gouda/core/test-files.ts'
+import { shownFiles } from '@gouda/plugin-changes/client/TestFiles.tsx'
 import { Button, Fold, IconButton, StatusDot } from '@gouda/ui/kit.tsx'
 import { Checks } from './Checks.tsx'
 import { Conversation } from './Conversation.tsx'
@@ -12,9 +14,10 @@ import { HtmlBody, htmlText } from './HtmlBody.tsx'
 import { createDraft, createKept } from './lazy.ts'
 import type { Pull } from './state.ts'
 
-/** The folds under the overview. A section with nothing to say is left out. */
-export function Sections(props: { pull: Pull; onOpen(url: string): void; linkedIssues?(body: () => string | null): JSX.Element }) {
+/** The folds under the overview. A section with nothing to say is left out. Files leaves out tests while they're hidden. */
+export function Sections(props: { pull: Pull; onOpen(url: string): void; linkedIssues?(body: () => string | null): JSX.Element; tests?: TestFilter }) {
   const checks = () => props.pull.detail()?.checks ?? []
+  const files = createMemo(() => shownFiles(props.pull.files(), (file) => file.path, props.tests).shown)
   return (
     <>
       <Description pull={props.pull} onOpen={props.onOpen} />
@@ -34,8 +37,8 @@ export function Sections(props: { pull: Pull; onOpen(url: string): void; linkedI
       <Fold title="Reviewers" count={(props.pull.detail()?.requestedReviewers.length ?? 0) + (props.pull.detail()?.requestedTeams.length ?? 0)}>
         <Reviewers pull={props.pull} />
       </Fold>
-      <Fold title="Files" count={props.pull.files().length}>
-        <Files pull={props.pull} />
+      <Fold title="Files" count={files().length}>
+        <Files pull={props.pull} files={files()} />
       </Fold>
       <Fold title="Conversation" count={conversationEntries(props.pull.detail()).length}>
         <Conversation pull={props.pull} onOpen={props.onOpen} snippet={(thread) => <ThreadSnippet pull={props.pull} thread={thread} />} />

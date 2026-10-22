@@ -7,6 +7,7 @@ import { GitHubSection } from '@gouda/plugin-github/client/list/GitHubSection.ts
 import { useApp, type App } from '../state/app.tsx'
 import { openExternal } from '../state/dialogs.ts'
 import { openInEditor } from '../state/editor.ts'
+import { createTestFilter } from '../state/tests.ts'
 import { archiveWorktree, resolveInWorktree } from '../state/worktrees.ts'
 import { PullLinkedIssues } from './Issues.tsx'
 import { createWorkflowMenu } from './WorkflowMenu.tsx'
@@ -46,6 +47,7 @@ const githubProject = (app: App) => {
 /** The GitHub section, on the selected project. */
 export function GitHub() {
   const app = useApp()
+  const tests = createTestFilter(app, () => app.project())
   const workflows = createWorkflowMenu(app)
   return (
     <Show when={githubProject(app)} keyed fallback={<EmptyState icon="github" title="Not on GitHub" body="This project's origin isn't a GitHub repository." />}>
@@ -61,6 +63,7 @@ export function GitHub() {
             archiveFor={(number) => archiveFor(app, project.id, number)}
             resolveFor={(number) => resolveFor(app, project.id, number)}
             linkedIssues={(number, body) => <PullLinkedIssues projectId={project.id} worktreeId={worktreeFor(app, project.id, number)} body={body()} />}
+            tests={tests}
             rowActions={(pull) => (
               <CheckoutAction
                 api={app.api}

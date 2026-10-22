@@ -38,7 +38,7 @@ const session = (id: string, worktreeId: string, state: SessionState, extra: Par
 })
 const offGitHub: Project = {
   id: 'p1', name: 'Widgets', slug: 'widgets', repoPath: '/code/widgets', colour: '#ff9357', label: null, iconPath: null, iconBackground: false,
-  githubRepo: null, baseRemote: 'origin', defaultBranch: 'main', postCreateCommand: null, order: 0, createdAt: 0,
+  githubRepo: null, baseRemote: 'origin', defaultBranch: 'main', postCreateCommand: null, testPatterns: null, order: 0, createdAt: 0,
 }
 
 /** The sidebar list top to bottom: each group's title as `# Title`, and each row's name. */
