@@ -14,12 +14,13 @@ const tryGit = (cwd: string, ...args: string[]) => {
   }
 }
 
-export type StackFile = { stacks: Array<{ branches: Array<{ branch: string; pullRequest?: { number: number; merged?: boolean } }> }> }
+export type StackFile = { schemaVersion?: number; stacks: Array<{ trunk?: { branch: string }; branches: Array<{ branch: string; pullRequest?: { number: number; merged?: boolean } }> }> }
 
 /**
  * Stands in for `gh stack`. Like the real one, it reads its file from the worktree's own git folder, and its rebase
  * checks each branch out in turn, so it fails on one another worktree has. It restacks each branch onto the one below
- * with plain git. Sync marks the lowest pull request merged, and push is only noted.
+ * with plain git. Init adds a stack of the branches named, sync marks the lowest pull request merged, and push is only
+ * noted.
  */
 export function fakeGhStack(calls: string[][], answers: Partial<Record<string, { code: number; output: string }>> = {}): GhStack {
   let before = new Map<string, string>()
@@ -29,6 +30,15 @@ export function fakeGhStack(calls: string[][], answers: Partial<Record<string, {
     const answer = answers[args[0]!]
     if (answer) return answer
     const path = join(git(cwd, 'rev-parse', '--absolute-git-dir'), 'gh-stack')
+    if (args[0] === 'init') {
+      const [, , trunk, ...named] = args
+      const missing = named.find((branch) => !tryGit(cwd, 'rev-parse', '--verify', '-q', `refs/heads/${branch}`))
+      if (missing) return { code: 1, output: `✗ branch "${missing}" does not exist` }
+      const held: StackFile = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : { schemaVersion: 1, stacks: [] }
+      held.stacks.push({ trunk: { branch: trunk! }, branches: named.map((branch) => ({ branch })) })
+      writeFileSync(path, JSON.stringify(held))
+      return { code: 0, output: `✓ Created stack with ${named.length} branches` }
+    }
     if (!existsSync(path)) return { code: 1, output: `✗ current branch "${git(cwd, 'symbolic-ref', '--short', 'HEAD')}" is not part of a stack` }
     const file = JSON.parse(readFileSync(path, 'utf8')) as StackFile
     if (args[0] === 'sync') {
@@ -62,6 +72,15 @@ export const subjects = (repo: string, branch: string) => git(repo, 'log', '--fo
 
 /** Builds one › two › three off main in `repo`, each adding `<branch>.txt`, with gh stack's file naming pull requests #1 to #3, and leaves main checked out. */
 export function buildStack(repo: string): void {
+  buildBranches(repo)
+  writeFileSync(join(repo, '.git', 'gh-stack'), JSON.stringify({
+    schemaVersion: 1,
+    stacks: [{ trunk: { branch: 'main' }, branches: ['one', 'two', 'three'].map((branch, i) => ({ branch, pullRequest: { number: i + 1 } })) }],
+  }))
+}
+
+/** Builds one › two › three off main in `repo`, each adding `<branch>.txt`, and leaves main checked out. */
+export function buildBranches(repo: string): void {
   let base = 'main'
   for (const branch of ['one', 'two', 'three']) {
     git(repo, 'checkout', '-q', '-b', branch, base)
@@ -71,8 +90,4 @@ export function buildStack(repo: string): void {
     base = branch
   }
   git(repo, 'checkout', '-q', 'main')
-  writeFileSync(join(repo, '.git', 'gh-stack'), JSON.stringify({
-    schemaVersion: 1,
-    stacks: [{ trunk: { branch: 'main' }, branches: ['one', 'two', 'three'].map((branch, i) => ({ branch, pullRequest: { number: i + 1 } })) }],
-  }))
 }

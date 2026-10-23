@@ -1,13 +1,13 @@
 import { join } from 'node:path'
-import { needsPush, type Worktree, type WorktreeFollowed } from '@gouda/protocol/domain.ts'
+import { isLive, needsPush, type Worktree, type WorktreeFollowed } from '@gouda/protocol/domain.ts'
 import type { ContextSection } from '@gouda/plugin-agents/server/context.ts'
 import type { LineRange } from '@gouda/plugin-editor/contract/markers.ts'
 import type { LineMarkerProvider } from '@gouda/plugin-editor/server/plugin.ts'
-import { HttpError } from '@gouda/server/http.ts'
+import { conflict, HttpError } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { AgentTool } from '@gouda/plugin-agents/server/tools.ts'
 import type { WorktreeBusy } from '@gouda/plugin-changes/server/guards.ts'
-import type { CreatePullInput, DevicePoll, ParentRemote, PullDetail, PullFiles, PullWorktrees, StackMeasureRun, StackMeasureSettings } from '../contract.ts'
+import type { CreatePullInput, DevicePoll, ParentRemote, PullDetail, PullFiles, PullWorktrees, StackCandidate, StackMeasureRun, StackMeasureSettings } from '../contract.ts'
 import { AccountStore } from './account.ts'
 import { GitHubClient, GitHubUnauthorized, type RepoPull } from './client.ts'
 import { BlobStore } from './blobs.ts'
@@ -28,6 +28,7 @@ import { PendingComments } from './pending.ts'
 import { filesResource, PullService, type WorktreePull } from './pulls.ts'
 import { actionsRoutes, bodyOf, pullRoutes, repoRoutes } from './routes.ts'
 import { discoveredPull, linkPulls, lookUpPulls, PrLinks, pullRequestRef, pushRepos, remoteRepos } from './pr-sync.ts'
+import { pullChain, type ChainPull } from './pull-chain.ts'
 import { StackMeasure, type BadgeLinks } from './stack-measure.ts'
 import { ghStack, StackOps, type GhStack } from './stack-ops.ts'
 import { StackWatch } from './stacks.ts'
@@ -173,7 +174,13 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       const mirror = new PrMirror(db)
       const pulls = new PullService({ client, accounts, mirror, blobs: new BlobStore(join(ctx.dataDir, 'github-blobs')), events: ctx.events, now })
       const links = new PrLinks(ctx, () => accounts.login())
-      const stacks = new StackWatch({ projects: ctx.projects, git: ctx.git, events: ctx.events, intervalMs: options.stacksWatchMs ?? STACKS_WATCH_MS })
+      const stacks = new StackWatch({
+        projects: ctx.projects,
+        git: ctx.git,
+        events: ctx.events,
+        intervalMs: options.stacksWatchMs ?? STACKS_WATCH_MS,
+        openPulls: (project) => (project.githubRepo ? lists.openByHead(project.githubRepo) : new Map()),
+      })
       const measure = new StackMeasure({
         ...ctx,
         db,
@@ -420,6 +427,35 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       })
       app.get('/v1/github/prs', (c) => c.json(links.all()))
       app.get('/v1/github/stacks', (c) => c.json(stacks.all()))
+      /**
+       * The chain of open pull requests the worktree's builds on, when it's on no stack and nothing builds on it. Gouda's
+       * list of the repo's open pull requests answers each link it has, and GitHub the rest.
+       */
+      const stackCandidate = async (worktreeId: string): Promise<StackCandidate | null> => {
+        const worktree = ctx.worktrees.get(worktreeId)
+        const project = ctx.projects.get(worktree.projectId)
+        const repo = project.githubRepo
+        const onStack = (stacks.all()[project.id] ?? []).some((stack) => stack.members.some((member) => !member.merged && member.branch === worktree.branch))
+        if (!repo || !isLive(worktree) || onStack) return null
+        const open = lists.openByHead(repo)
+        if ([...open.values()].some((pull) => pull.baseRef === worktree.branch)) return null
+        const token = await accounts.token()
+        const from = async (branch: string): Promise<ChainPull | null> => {
+          const listed = open.get(branch)
+          if (listed) return { number: listed.number, title: listed.title, branch, base: listed.baseRef }
+          if (!token) return null
+          const [found] = await client.openPullsFor(token, repo, branch)
+          return found ? { number: found.number, title: found.title, branch, base: found.baseBranch } : null
+        }
+        const top = await from(worktree.branch)
+        return top ? pullChain(top, from, project.defaultBranch) : null
+      }
+      app.get('/v1/worktrees/:id/stack/candidate', async (c) => c.json((await stackCandidate(c.req.param('id'))) satisfies StackCandidate | null))
+      app.post('/v1/worktrees/:id/stack/adopt', async (c) => {
+        const candidate = await stackCandidate(c.req.param('id'))
+        if (!candidate) throw conflict('no_chain', "This worktree's pull request doesn't build on another open one, or is already on a stack.")
+        return c.json(await stackOps.adopt(c.req.param('id'), candidate))
+      })
       app.post('/v1/worktrees/:id/stack/commit', async (c) => c.json(await stackOps.commit(c.req.param('id'), await bodyOf(c))))
       app.post('/v1/worktrees/:id/stack/push', async (c) => c.json(await stackOps.push(c.req.param('id'))))
       app.post('/v1/worktrees/:id/stack/sync', async (c) => c.json(await stackOps.sync(c.req.param('id'))))

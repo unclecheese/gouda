@@ -14,7 +14,7 @@ import { messageOf } from '@gouda/ui/errors.ts'
 import { failing } from '@gouda/plugin-changes/server/failures.ts'
 import { GitChanges } from '@gouda/plugin-changes/server/git-changes.ts'
 import type { WorktreeBusy } from '@gouda/plugin-changes/server/guards.ts'
-import type { PrStack, StackDone, StackSynced } from '../contract.ts'
+import type { PrStack, StackCandidate, StackDone, StackSynced } from '../contract.ts'
 
 /** Runs `gh stack` with `args` in `cwd`: how it exited, and what it printed. */
 export type GhStack = (cwd: string, args: string[]) => Promise<{ code: number; output: string }>
@@ -120,6 +120,75 @@ export class StackOps {
         throw conflict('stack_failed', `${why.replace(/\.$/, '')}, so nothing was committed.`)
       })
     })
+  }
+
+  /**
+   * Makes a chain of open pull requests a `gh stack` stack, from the worktree with its top branch. Each branch is first
+   * brought up to its push remote's copy: made here when there's none, and moved on when it's behind. One that has
+   * commits both here and there is refused, since the stack would push one over the other.
+   */
+  async adopt(worktreeId: string, candidate: StackCandidate): Promise<StackDone> {
+    const worktree = this.#deps.worktrees.get(worktreeId)
+    if (!isLive(worktree)) throw conflict('worktree_unavailable', 'That worktree is archived or still being created.')
+    const branches = candidate.members.map((member) => member.branch)
+    if (branches.at(-1) !== worktree.branch) throw conflict('not_top', `${worktree.branch} isn't the top of that chain.`)
+    return this.#hold(worktree, async () => {
+      await this.#catchUp(worktree, await this.#deps.git.pushRemote(worktree.path), branches)
+      const made = await this.#deps.run(worktree.path, ['init', '--base', candidate.trunk, ...branches])
+      this.#refresh(worktree, [])
+      await this.#deps.reread()
+      if (made.code !== 0) throw conflict('stack_failed', failureOf(made.output))
+      return { message: `Added ${branches.length} branches as a stack into ${candidate.trunk}.`, warning: null }
+    })
+  }
+
+  /** Brings each branch up to the remote's copy, as `adopt` says. */
+  async #catchUp(worktree: Worktree, remote: string, branches: string[]): Promise<void> {
+    const remoteRef = (branch: string) => `refs/remotes/${remote}/${branch}`
+    const fetched = await this.#exec(worktree.path, ['fetch', '--quiet', remote, ...branches.map((branch) => `+refs/heads/${branch}:${remoteRef(branch)}`)])
+    if (fetched.code !== 0) throw conflict('stack_failed', `Couldn't fetch the branches from ${remote}. ${fetched.stderr.trim()}`.trim())
+    const listed = await this.#git(worktree.path, ['worktree', 'list', '--porcelain'])
+    const checkouts = new Map(listed.split('\n\n').flatMap((block) => {
+      const path = /^worktree (.+)$/m.exec(block)?.[1]
+      const branch = /^branch refs\/heads\/(.+)$/m.exec(block)?.[1]
+      return path && branch ? [[branch, path] as const] : []
+    }))
+    const known = new Map(this.#deps.worktrees.list(worktree.projectId).map((w) => [canonical(w.path), w]))
+    for (const branch of branches) {
+      const ours = await this.#sha(worktree.path, `refs/heads/${branch}`)
+      const theirs = await this.#sha(worktree.path, remoteRef(branch))
+      if (!theirs) {
+        if (!ours) throw conflict('stack_failed', `${branch} isn't here or on ${remote}.`)
+        continue
+      }
+      if (!ours) {
+        await this.#git(worktree.path, ['branch', '--no-track', branch, theirs])
+        continue
+      }
+      if (ours === theirs || (await this.#ancestor(worktree.path, theirs, ours))) continue
+      if (!(await this.#ancestor(worktree.path, ours, theirs))) {
+        throw conflict('stack_diverged', `${branch} has commits here that ${remote} doesn't, and ${remote} has commits it doesn't. Bring them together first.`)
+      }
+      const holder = checkouts.get(branch)
+      if (!holder) {
+        await this.#git(worktree.path, ['update-ref', `refs/heads/${branch}`, theirs, ours])
+        continue
+      }
+      const gouda = known.get(canonical(holder))
+      const name = gouda?.name ?? basename(holder)
+      if (gouda) this.#refuseBusy(gouda.id, name)
+      if (await this.#dirty(holder, false)) throw conflict('stack_dirty', `${name} has changes on ${branch}, which is behind ${remote}. Commit or stash them first.`)
+      await this.#git(holder, ['merge', '--ff-only', '--quiet', theirs])
+      if (gouda) void this.#deps.gitStatus.refresh(gouda, { force: true })
+    }
+  }
+
+  async #sha(root: string, ref: string): Promise<string | null> {
+    return (await this.#exec(root, ['rev-parse', '--verify', '--quiet', ref])).stdout.toString().trim() || null
+  }
+
+  async #ancestor(root: string, older: string, newer: string): Promise<boolean> {
+    return (await this.#exec(root, ['merge-base', '--is-ancestor', older, newer])).code === 0
   }
 
   /** Pushes each of the stack's open branches to the worktree's push remote. */
@@ -232,11 +301,16 @@ export class StackOps {
    */
   async #lend<T>(root: string, work: () => Promise<T>): Promise<T> {
     const [own, shared] = (await this.#git(root, ['rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir'])).trim().split('\n')
+    if (own === shared) return work()
     const home = join(shared!, STACK_FILE)
-    const text = own === shared ? null : await readFile(home, 'utf8').catch(() => null)
-    if (text == null) return work()
     const lent = join(own!, STACK_FILE)
-    await writeFile(lent, text)
+    const text = await readFile(home, 'utf8').catch(() => null)
+    const left = await readFile(lent, 'utf8').catch(() => null)
+    // A copy Gouda left is the shared file's, but one gh stack wrote here itself holds stacks only it knows of.
+    if (left != null && left !== text) {
+      throw conflict('stack_file_here', `gh stack keeps a stack file in this worktree's own git folder, ${lent}, which Gouda can't see. Move its stacks into ${home} first.`)
+    }
+    if (text != null) await writeFile(lent, text)
     try {
       return await work()
     } finally {

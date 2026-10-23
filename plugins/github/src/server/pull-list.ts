@@ -270,6 +270,12 @@ export class PullLists {
     return this.#deps.client.graphql<T>(await this.#deps.token(), query, { ...ownerAndName(repo), ...variables })
   }
 
+  /** The repo's open pull requests in its own branches, as last listed, by their head branch. */
+  openByHead(repo: string): Map<string, { number: number; title: string; baseRef: string }> {
+    const pulls = (this.#held(repo.toLowerCase())?.pulls ?? []).filter((pull) => !pull.fork)
+    return new Map(pulls.map((pull) => [pull.headRef, { number: pull.number, title: pull.title, baseRef: pull.baseRef }]))
+  }
+
   /** The repo's mirrored open pulls, and the cursor the rest start after when there are more. */
   #held(key: string): { pulls: MirroredPull[]; after: string | null } | null {
     const row = this.#deps.db.get<{ pulls: string; open_after: string | null }>('SELECT pulls, open_after FROM pr_list WHERE repo = ?', key)
