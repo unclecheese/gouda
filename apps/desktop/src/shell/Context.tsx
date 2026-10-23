@@ -15,7 +15,8 @@ export function Context() {
     if (target.id) rememberSelection(worktree.id, { slug: target.id })
     app.setUi('projectId', worktree.projectId)
     app.setUi('worktreeByProject', worktree.projectId, worktree.id)
-    app.setUi({ mode: 'mine', tool: 'context', section: null })
+    app.setUi('mode', 'mine')
+    app.showTool('context')
   }
   return (
     <Show when={app.worktree()} keyed>

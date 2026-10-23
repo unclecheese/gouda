@@ -49,12 +49,12 @@ export const TOOLS: Tool[] = [
 
 /** The tool on screen: a hidden tool gives way to the agent without forgetting the choice. */
 export const shownTool = (app: App): Tool => {
-  const tool = TOOLS.find((t) => t.id === app.ui.tool)
+  const tool = TOOLS.find((t) => t.id === app.tool())
   return !tool || tool.hidden?.(app) || tool.id === 'terminal' ? TOOLS[0]! : tool
 }
 
 /** Shows a tool: the terminal opens in its panel under the tool on screen, and any other takes the main panel. */
-export const openTool = (app: App, id: ToolId) => app.setUi(id === 'terminal' ? { terminalOpen: true, section: null } : { tool: id, section: null })
+export const openTool = (app: App, id: ToolId) => (id === 'terminal' ? app.setUi({ terminalOpen: true, section: null }) : app.showTool(id))
 
 const pressed = (app: App, tool: Tool) => (tool.id === 'terminal' ? app.ui.terminalOpen : shownTool(app).id === tool.id)
 

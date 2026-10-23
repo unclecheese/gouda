@@ -63,5 +63,5 @@ export function openMember(app: App, folded: FoldedStack, member: StackMember, h
   }
   if (member.pr == null) return
   app.setUi('stackPullByWorktree', folded.home.id, member.pr)
-  app.setUi('tool', 'pr')
+  app.showTool('pr')
 }

@@ -5,6 +5,7 @@ import { StaticServiceProvider } from '../src/api/service.tsx'
 import { AppProvider } from '../src/state/app.tsx'
 import { Shell } from '../src/shell/Shell.tsx'
 import { fakeApi } from './fake-api.ts'
+import './memory-storage.ts'
 
 beforeEach(() => globalThis.localStorage?.clear?.())
 afterEach(cleanup)
@@ -142,4 +143,28 @@ test('the tools rail sits under the worktree’s header, beside the tool, and le
   mount([])
   await waitFor(() => expect(row('main')).toBeTruthy())
   expect(screen.queryByRole('navigation', { name: 'Tools' })).toBeNull()
+})
+
+test('each worktree keeps the tool it last showed, and one that hasn’t shown one opens on the tool last picked', async () => {
+  mount([])
+  await waitFor(() => expect(row('main')).toBeTruthy())
+  const pressed = () => within(screen.getByRole('navigation', { name: 'Tools' })).getAllByRole('button').filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.title)
+
+  fireEvent.click(screen.getByTitle('Changes'))
+  fireEvent.click(row('busy'))
+  expect(pressed()).toEqual(['Changes'])
+  fireEvent.click(screen.getByTitle('Context'))
+
+  fireEvent.click(row('main'))
+  expect(pressed()).toEqual(['Changes'])
+  fireEvent.click(row('busy'))
+  expect(pressed()).toEqual(['Context'])
+  fireEvent.click(row('blocked'))
+  expect(pressed()).toEqual(['Context'])
+
+  cleanup()
+  mount([])
+  await waitFor(() => expect(row('main')).toBeTruthy())
+  fireEvent.click(row('main'))
+  expect(pressed()).toEqual(['Changes'])
 })

@@ -33,5 +33,6 @@ export function createPullReadiness(api: ApiClient, selection: {
 /** Links a pull request the create dialog opened, without waiting for `github:prs`, and shows it in the Pull request tool. */
 export function showCreatedPull(app: App, worktreeId: string, pr: PullRequest): void {
   app.setData('prs', worktreeId, pr)
-  app.setUi({ createPullWorktreeId: null, tool: 'pr', section: null })
+  app.setUi('createPullWorktreeId', null)
+  app.showTool('pr')
 }

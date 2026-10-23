@@ -24,7 +24,7 @@ const ask = (app: App, request: EditorRequest) => {
   const worktree = app.worktree()
   if (!worktree) return
   app.editorRequests.push(worktree.id, request)
-  app.setUi({ tool: 'editor', section: null })
+  app.showTool('editor')
 }
 
 /**

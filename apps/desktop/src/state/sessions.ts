@@ -21,7 +21,7 @@ export async function startWithPrompt(app: App, worktree: Worktree, text: string
   const session = await app.api.post<Session>(`/v1/worktrees/${worktree.id}/sessions`)
   app.setUi('worktreeByProject', worktree.projectId, worktree.id)
   keep(app, worktree, session)
-  app.setUi({ tool: 'agent', section: null })
+  app.showTool('agent')
   await app.api.post(`/v1/sessions/${session.id}/prompt`, { text })
 }
 
@@ -93,7 +93,7 @@ export function startWhenReady(app: App, worktreeId: string, text: string, optio
       void (async () => {
         const session = await app.api.post<Session>(`/v1/worktrees/${worktree.id}/sessions`)
         keep(app, worktree, session)
-        if (app.worktree()?.id === worktree.id) app.setUi({ tool: 'agent', section: null })
+        if (app.worktree()?.id === worktree.id) app.showTool('agent')
         await app.api.post(`/v1/sessions/${session.id}/prompt`, { text })
       })().catch(app.fail)
     })
@@ -108,7 +108,7 @@ function keep(app: App, worktree: Worktree, session: Session): void {
 
 function show(app: App, worktree: Worktree, session: Session): void {
   keep(app, worktree, session)
-  app.setUi({ tool: 'agent', section: null })
+  app.showTool('agent')
   focusComposer()
 }
 
@@ -119,7 +119,7 @@ export function addToMessage(app: App, worktreeId: string, text: string): void {
   if (!session) return app.notify('error', 'No session is running in this worktree.')
   app.drafts.insert(session.id, text)
   app.setUi('sessionByWorktree', worktreeId, session.id)
-  app.setUi({ tool: 'agent', section: null })
+  app.showTool('agent')
   focusComposer()
 }
 

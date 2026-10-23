@@ -61,7 +61,8 @@ export function goToSession(app: App, sessionId: string): void {
   if (!session || !worktree) return
   app.setUi('worktreeByProject', worktree.projectId, worktree.id)
   app.setUi('sessionByWorktree', worktree.id, session.id)
-  app.setUi({ projectId: worktree.projectId, tool: 'agent', section: null })
+  app.setUi('projectId', worktree.projectId)
+  app.showTool('agent')
 }
 
 /**
