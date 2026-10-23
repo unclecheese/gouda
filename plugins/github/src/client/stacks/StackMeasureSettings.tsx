@@ -8,7 +8,7 @@ import './stacks.css'
 type BadgeChoice = { id: string; label: string; linkKind: string }
 
 /**
- * The Stacks page of Project settings: the command Measure across the stack runs on each branch, and the badge whose
+ * The Stacks page of Project settings: the command Claude's stack_measure runs on each branch, and the badge whose
  * link it runs against. It registers a save with the dialog, which resolves false when the service refuses it.
  */
 export function StackMeasureSettings(props: { api: StacksApi; projectId: string; register(save: () => Promise<boolean>): void }) {

@@ -34,6 +34,7 @@ const PULL_8 = '/v1/github/repos/acme/widgets/pulls/8'
 
 const names = () => [...document.querySelectorAll('.sidebar-list .wt-row .wt-name')].map((el) => el.textContent)
 const members = () => [...document.querySelectorAll('.wt-stack-member')].map((el) => el.textContent)
+const row = (name: string) => [...document.querySelectorAll('.sidebar-list .wt-row')].find((el) => el.querySelector('.wt-name')?.textContent === name) as HTMLElement
 const member = (branch: string) => document.querySelector(`.wt-stack-member[title="${branch}"]`) as HTMLElement
 const ui = () => JSON.parse(localStorage.getItem('gouda.ui')!)
 
@@ -106,11 +107,26 @@ test('a pull request that builds on no other has no offer', async () => {
   expect(document.querySelector('.pr-stack-offer')).toBeNull()
 })
 
+test('Delegate… is on the menu of the row standing for a stack, and not on its tucked worktrees’ or others’', async () => {
+  mountShell(ROUTES)
+  await waitFor(() => expect(names()).toEqual(['lonely', 'feature']))
+  const menu = () => screen.getAllByRole('menuitem').map((item) => item.textContent)
+
+  fireEvent.contextMenu(row('feature'))
+  expect(menu()).toEqual(['Delegate…', 'Branch', 'Archive'])
+  fireEvent.contextMenu(row('lonely'))
+  expect(menu()).toEqual(['Branch', 'Archive'])
+  fireEvent.click(screen.getByRole('button', { name: 'Stack of 3' }))
+  fireEvent.contextMenu(member('stack/two'))
+  expect(menu()).toEqual(['Branch', 'Archive'])
+})
+
 test('Delegate… on a stack starts Claude in its top worktree on the task, told to put each part on its branch', async () => {
   const session = { id: 's9', worktreeId: 'feature', title: 'Delegated', harness: 'claude', acpSessionId: null, state: 'idle', order: 0, createdAt: 0, closedAt: null }
   const fake = mountShell({ ...ROUTES, 'POST /v1/worktrees/feature/sessions': session, '/v1/sessions/s9/events': [], 'POST /v1/sessions/s9/prompt': {} })
-  fireEvent.click(await screen.findByRole('button', { name: 'Stack of 3' }))
-  fireEvent.click(screen.getByRole('button', { name: 'Delegate…' }))
+  await waitFor(() => expect(names()).toEqual(['lonely', 'feature']))
+  fireEvent.contextMenu(row('feature'))
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Delegate…' }))
 
   const dialog = within(await screen.findByRole('dialog', { name: 'Delegate to Claude' }))
   const start = dialog.getByRole('button', { name: 'Start' }) as HTMLButtonElement

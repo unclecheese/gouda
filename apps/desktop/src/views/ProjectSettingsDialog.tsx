@@ -26,7 +26,7 @@ type Sections = {
   sources?: SectionView
   /** The badges in each worktree's title bar. */
   badges?: SectionView
-  /** How Measure across the stack measures a gh stack's branches. */
+  /** How Claude's stack_measure measures a gh stack's branches. */
   stacks?: SectionView
 }
 
@@ -48,7 +48,7 @@ const GROUPS: SettingsGroup<ProjectSettingsPageId>[] = [
       { id: 'remotes', title: 'Remotes', icon: 'git-fork', lede: 'Changes to remotes apply straight away.' },
       { id: 'issues', title: 'Issues', icon: 'circle-dot', lede: 'The Issues section shows only what’s picked here.' },
       { id: 'diffs', title: 'Diffs', icon: 'changes', lede: 'How Changes and pull request diffs read.' },
-      { id: 'stacks', title: 'Stacks', icon: 'gauge', lede: 'What Measure across the stack runs on each branch of a gh stack.' },
+      { id: 'stacks', title: 'Stacks', icon: 'gauge', lede: 'What Claude runs on each branch of a gh stack when asked to measure it.' },
     ],
   },
   {

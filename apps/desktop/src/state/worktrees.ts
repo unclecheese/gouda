@@ -8,6 +8,7 @@ import { ApiError } from '../api/client.ts'
 import { TOOLS } from '../shell/ToolsRail.tsx'
 import type { App } from './app.tsx'
 import { confirmAction } from './dialogs.ts'
+import { canStartSession } from './sessions.ts'
 
 export type ArchivePrompt = { worktree: Worktree; concern: ArchiveConcern; resolve(choice: { stopContainers: boolean } | null): void }
 
@@ -98,8 +99,8 @@ export async function deleteWorktree(app: App, worktree: Worktree, options: { co
   if (ok) await app.api.del(`/v1/worktrees/${worktree.id}`).then(() => forgetWorktree(worktree.id), app.fail)
 }
 
-/** What a worktree's context menu offers. Main, the project folder, stays, so it has nothing. */
-export function worktreeMenu(app: App, worktree: Worktree): ContextMenuItem[] {
+/** What a worktree's context menu offers, and for the row standing for a stack, delegating to it. Main, the project folder, stays, so it has nothing. */
+export function worktreeMenu(app: App, worktree: Worktree, stackHome = false): ContextMenuItem[] {
   if (worktree.isPrimary) return []
   if (worktree.provisioning?.status === 'failed') return [{ label: 'Dismiss', icon: 'trash', danger: true, onSelect: () => void app.api.del(`/v1/worktrees/${worktree.id}`).catch(app.fail) }]
   if (worktree.provisioning) return [{ label: 'Creating…', disabled: true, onSelect: () => {} }]
@@ -111,7 +112,11 @@ export function worktreeMenu(app: App, worktree: Worktree): ContextMenuItem[] {
       { label: 'Delete', icon: 'trash', danger: true, onSelect: () => void deleteWorktree(app, worktree) },
     ]
   }
+  const delegate: ContextMenuItem[] = stackHome && canStartSession(worktree)
+    ? [{ label: 'Delegate…', icon: 'agent', title: 'Start Claude on a task, putting each part on the branch it belongs on', onSelect: () => app.setUi('delegateWorktreeId', worktree.id) }, 'separator']
+    : []
   return [
+    ...delegate,
     { label: 'Branch', icon: 'git-branch', onSelect: () => app.setUi({ newWorktreeProjectId: worktree.projectId, newWorktreeFrom: worktree.id }) },
     { label: 'Archive', icon: 'archive', onSelect: () => void archiveWorktree(app, worktree) },
   ]

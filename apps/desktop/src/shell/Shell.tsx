@@ -1,6 +1,6 @@
 import { createMemo, createSignal, Show } from 'solid-js'
 import { same } from '@gouda/core/values.ts'
-import { ContextMenu, Dialog, PanelResize, ToastStack, type ContextMenuItem } from '@gouda/ui/kit.tsx'
+import { ContextMenu, PanelResize, ToastStack, type ContextMenuItem } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
 import { addProject as pickProject, removeProject, reorderProjects } from '../state/projects.ts'
 import { SettingsDialog } from '../views/SettingsDialog.tsx'
@@ -38,7 +38,6 @@ import { DevServerSettings } from '@gouda/plugin-terminal/client/DevServerSettin
 import { PreviewSettings } from '@gouda/plugin-preview/client/PreviewSettings.tsx'
 import { BadgeSettings } from '@gouda/plugin-badges/client/BadgeSettings.tsx'
 import { StackMeasureSettings } from '@gouda/plugin-github/client/stacks/StackMeasureSettings.tsx'
-import { StackMeasureView } from '@gouda/plugin-github/client/stacks/StackMeasureView.tsx'
 import { openExternal } from '../state/dialogs.ts'
 import { Footer } from './Footer.tsx'
 import { MainPanel } from './MainPanel.tsx'
@@ -76,7 +75,7 @@ export function Shell() {
           />
         </Show>
         <SectionsRail top={app.ui.railCollapsed ? <CollapsedProject onAdd={addProject} /> : undefined} />
-        <Sidebar onNewWorktree={(project) => app.setUi('newWorktreeProjectId', project.id)} onProjectSettings={(project) => app.setUi('projectSettingsId', project.id)} onAddProject={addProject} onWorktreeContextMenu={(worktree, e) => { const items = worktreeMenu(app, worktree); if (items.length) setMenu({ x: e.clientX, y: e.clientY, items }) }} />
+        <Sidebar onNewWorktree={(project) => app.setUi('newWorktreeProjectId', project.id)} onProjectSettings={(project) => app.setUi('projectSettingsId', project.id)} onAddProject={addProject} onWorktreeContextMenu={(worktree, e, stackHome) => { const items = worktreeMenu(app, worktree, stackHome); if (items.length) setMenu({ x: e.clientX, y: e.clientY, items }) }} />
         <PanelResize id="sidebar" label="Resize the sidebar" min={220} />
         <MainPanel
           agent={() => <Agent transcripts={transcripts} />}
@@ -140,18 +139,6 @@ export function Shell() {
       </Show>
       <Show when={app.data.worktrees.find((w) => w.id === app.ui.resumeWorktreeId)}>
         {(worktree) => <ResumeSessionDialog worktree={worktree()} onClose={() => app.setUi('resumeWorktreeId', null)} />}
-      </Show>
-      <Show when={app.data.worktrees.find((w) => w.id === app.ui.measureWorktreeId)} keyed>
-        {(worktree) => (
-          <Dialog title="Measure across the stack" width={660} onClose={() => app.setUi('measureWorktreeId', null)}>
-            <StackMeasureView
-              api={app.api}
-              projectId={worktree.projectId}
-              worktreeId={worktree.id}
-              onOpenSettings={() => app.setUi({ measureWorktreeId: null, projectSettingsId: worktree.projectId, projectSettingsPage: 'stacks' })}
-            />
-          </Dialog>
-        )}
       </Show>
       <Show when={app.data.worktrees.find((w) => w.id === app.ui.delegateWorktreeId)} keyed>
         {(worktree) => <DelegateDialog worktree={worktree} onClose={() => app.setUi('delegateWorktreeId', null)} />}
