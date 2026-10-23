@@ -76,7 +76,7 @@ test('Claude drafts a new workflow under the name it’s given before its file i
   expect(request!.system).toContain('exactly one of every (a duration such as "30m" or "2h", from 15 minutes to 7 days), daily (a time such as "09:00"), weekly (a day and time such as "mon 09:00")')
   expect(request!.system).toContain('op is one of eq, ne, lt, lte, gt, gte, contains, in, missing, present. missing and present take no right.')
   expect(request!.system).toContain('policy to one of "checks-green" (The pull request has checks, and every one of them passed.)')
-  expect(request!.system).toContain('may set isolation = "worktree" to do so.')
+  expect(request!.system).toContain('may set isolation = "worktree" to do so, or instead set worktree, a binding to an earlier step')
   expect(request!.system).not.toContain('work apart')
   expect(request!.system).toContain('Never add a step that does nothing')
   expect(request!.system).toContain('### if: ')

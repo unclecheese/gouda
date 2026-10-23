@@ -11,7 +11,7 @@ import type {
   WorkflowStepDef,
   WorkflowValue,
 } from '../contract.ts'
-import { hasStructuredOutput } from '../binding-places.ts'
+import { BINDING_PLACES, hasStructuredOutput } from '../binding-places.ts'
 import { BUDGET_LIMITS } from '../budget.ts'
 import { readStepField } from '../step-fields.ts'
 import { workflowEdges } from '../workflow-edges.ts'
@@ -289,16 +289,21 @@ export function workflowProblems(def: WorkflowDef, catalog: WorkflowValidationCa
     // contract a validator relies on is "the shape is already right".
     const fieldErrors = described ? fieldProblems(label, step, kind, described.fields) : []
     for (const { field, message } of fieldErrors) add(at(field), message)
+    const bindings = (bindingLabel: string, binding: unknown, sources?: readonly BindingSource[]) =>
+      bindingProblems(bindingLabel, binding, { inputs: declaredInputs, steps: structured, precedes: (id) => precedes(id, step.id), sources })
     if (!fieldErrors.length) {
-      const bindings = (bindingLabel: string, binding: unknown, sources?: readonly BindingSource[]) =>
-        bindingProblems(bindingLabel, binding, { inputs: declaredInputs, steps: structured, precedes: (id) => precedes(id, step.id), sources })
       add(at(), ...(catalog.validateStepKind?.(kind, step, {
         label, index, indexes, stepAt, policies: catalog.policies, after, precedes, bindingProblems: bindings,
       }) ?? []))
     }
     if (step.inputs != null && described && !described.runsAgent) add(at('inputs'), `${label} is a '${kind}' step, which cannot take inputs`)
     if (step.isolation != null && described && !described.isolates) add(at('isolation'), `${label} is a '${kind}' step, which can't run in a worktree of its own`)
-    if (step.worktree !== undefined && kind !== 'workflow') add(at('worktree'), `${label} is a '${kind}' step, which can't run in a worktree it names`)
+    if (step.worktree !== undefined && described?.runsAgent) {
+      add(at('worktree'), ...bindings(`${label} worktree`, step.worktree, BINDING_PLACES.worktree))
+      if (step.isolation === 'worktree') add(at('worktree'), `${label} can't work both in a new worktree and in the one it names`)
+    } else if (step.worktree !== undefined && kind !== 'workflow') {
+      add(at('worktree'), `${label} is a '${kind}' step, which can't run in a worktree it names`)
+    }
     if (step.budget !== undefined) {
       if (described && !described.runsAgent) add(at('budget'), `${label} is a '${kind}' step, which cannot take a budget`)
       else add(at('budget'), ...budgetProblems(`${label} budget`, step.budget))

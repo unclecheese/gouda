@@ -25,12 +25,26 @@ type StubIssueFields = {
 /** A Linear issue as the `Issues` query returns it, and with whatever it holds of the rest, as `IssueDetail` does. */
 export type StubIssue = StubIssueFields & Partial<StubDetailFields>
 
+/** One of a team's states. */
+export type StubState = { id: string; name: string; type: string; position: number; color?: string }
+
+/** Every team's states, unless a workspace says otherwise. */
+export const STUB_STATES: StubState[] = [
+  { id: 's-backlog', name: 'Backlog', type: 'backlog', position: 0 },
+  { id: 's-todo', name: 'Todo', type: 'unstarted', position: 1 },
+  { id: 's-progress', name: 'In Progress', type: 'started', position: 2 },
+  { id: 's-review', name: 'In Review', type: 'started', position: 3 },
+  { id: 's-done', name: 'Done', type: 'completed', position: 4 },
+  { id: 's-canceled', name: 'Canceled', type: 'canceled', position: 5 },
+]
+
 /** What a workspace holds, found by the key that reads it. */
 export type StubWorkspace = {
   teams: Array<{ id: string; name: string }>
   projects: Array<{ id: string; name: string }>
   /** Answered to every `Issues` query whatever its filter: tests check the filter sent. */
   issues: StubIssue[]
+  states?: StubState[]
 }
 
 const NO_DETAIL: StubDetailFields = {
@@ -96,6 +110,8 @@ export async function stubLinear() {
     requests: [] as Array<{ query: string; variables: Record<string, unknown>; authorization: string | null }>,
     /** Every comment posted, as `commentCreate` was sent it. */
     comments: [] as Array<{ authorization: string; input: { issueId: string; body: string; id?: string; parentId?: string } }>,
+    /** Every update made, as `issueUpdate` was sent it. */
+    updates: [] as Array<{ id: string; input: { assigneeId?: string | null; stateId?: string } }>,
   }
   const send = (res: ServerResponse, status: number, body: unknown) => {
     res.writeHead(status, { 'content-type': 'application/json' })
@@ -128,6 +144,22 @@ export async function stubLinear() {
         const identifier = `${team?.key?.eqIgnoreCase?.toUpperCase()}-${number?.eq}`
         const found = workspace.issues.filter((issue) => issue.identifier === identifier)
         return send(res, 200, { data: { issues: { nodes: found.map((issue) => ({ ...NO_DETAIL, ...issue })) } } })
+      }
+      const viewerId = `user-${authorization}`
+      const states = workspace.states ?? STUB_STATES
+      if (/^\s*query UpdateTargets\b/.test(query)) {
+        const issue = workspace.issues.find((i) => i.id === variables.id)
+        return send(res, 200, { data: { viewer: { id: viewerId }, issue: issue ? { state: { type: issue.state.type }, team: { states: { nodes: states } } } : null } })
+      }
+      if (/^\s*mutation IssueUpdate\b/.test(query)) {
+        const { id, input } = variables as (typeof state.updates)[number]
+        const issue = workspace.issues.find((i) => i.id === id)
+        if (!issue) return send(res, 200, { data: null, errors: [{ message: 'Entity not found' }] })
+        state.updates.push({ id, input })
+        if (input.assigneeId !== undefined) issue.assignee = input.assigneeId === viewerId ? { name: state.keys.get(authorization)!.name } : null
+        const moved = states.find((s) => s.id === input.stateId)
+        if (moved) issue.state = { name: moved.name, type: moved.type, color: moved.color ?? '#888888' }
+        return send(res, 200, { data: { issueUpdate: { success: true, issue: { state: { name: issue.state.name }, assignee: issue.assignee } } } })
       }
       if (/^\s*mutation CommentCreate\b/.test(query)) {
         const input = variables.input as (typeof state.comments)[number]['input']

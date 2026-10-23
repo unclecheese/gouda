@@ -30,5 +30,6 @@ export const plugins = (): ServerPlugin[] => {
   })
   const workflows = workflowsPlugin({ github, agents, notes })
   terminal.offerSteps(workflows)
+  sources.offerSteps(workflows)
   return [agents, changesPlugin({ busy: [agents.busy, workflows.busy] }), terminal, browser, github, notes, sources, dockerPlugin(), editorPlugin({ markers: [github.lineMarkers], terminals: terminal.terminals }), databasePlugin({ workflows }), previewPlugin(), badges, workflows]
 }

@@ -180,10 +180,18 @@ export function ChildFields(props: StepProps & { workflows: readonly LoadedWorkf
   )
 }
 
-/** The worktree a Run a workflow step's child runs in when an earlier step names one, such as a pull request's checkout. */
-function NamedWorktree(props: StepProps) {
+/**
+ * The worktree a Run a workflow step's child runs in, or an agent step works in, when an earlier step names one, such
+ * as a pull request's checkout or an issue's worktree.
+ */
+export function NamedWorktree(props: StepProps) {
   const options = () => bindingOptions(props.def, props.describe, 'worktree', props.step.id)
-  const checkout = () => options().steps.find((step) => props.def.steps.find((each) => each.id === step.id)?.kind === 'gouda:checkout-pr')
+  // The nearest earlier step whose output names a worktree.
+  const naming = () => options().steps.findLast((step) => {
+    const kind = props.def.steps.find((each) => each.id === step.id)?.kind
+    const schema = kind ? (props.describe(kind)?.output.schema as { properties?: Record<string, unknown> } | undefined) : undefined
+    return schema?.properties?.worktreeId != null
+  })
   return (
     <div class="g-field">
       <Label>Runs in</Label>
@@ -191,8 +199,8 @@ function NamedWorktree(props: StepProps) {
         when={props.step.worktree}
         fallback={
           <>
-            <span class="g-field-hint">The Worktree above, unless an earlier step names one, such as a Check out pull request step.</span>
-            <Button variant="quiet" icon="plus" disabled={!options().steps.length} onClick={() => props.update({ worktree: { step: checkout()?.id ?? '', pointer: '/worktreeId' }, isolation: undefined })}>
+            <span class="g-field-hint">The Worktree above, unless an earlier step names one, such as a Check out pull request or Open the issue’s worktree step.</span>
+            <Button variant="quiet" icon="plus" disabled={!options().steps.length} onClick={() => props.update({ worktree: { step: naming()?.id ?? '', pointer: '/worktreeId' }, isolation: undefined })}>
               Run it in a worktree a step names
             </Button>
           </>

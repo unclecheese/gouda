@@ -8,6 +8,7 @@ import { runSummary, type RunRecord } from '../store.ts'
 import { untakenSteps } from '../runs/graph.ts'
 import { admitTurn } from '../runs/budgets.ts'
 import { retryRecord } from '../runs/retry.ts'
+import { readBinding } from '../bindings.ts'
 import { ownerOf, type IsolatedWorktree, type IsolationOwner } from '../runs/isolation.ts'
 import { Semaphore } from '../runs/semaphore.ts'
 import { chosenBranch, unmatchedVerdict } from './decide.ts'
@@ -25,6 +26,8 @@ type ExecutionServices = {
   settleChildren(runId: string, stepId: string): Promise<void>
   /** The ready worktree an isolated step works in, branched from `worktreeId`. Throws with the reason when it can't be made. */
   isolate(worktreeId: string, owner: IsolationOwner, signal: AbortSignal): Promise<IsolatedWorktree>
+  /** The ready worktree `target` of `worktreeId`'s project. Throws with the reason when it isn't one. */
+  named(worktreeId: string, target: string, signal: AbortSignal): Promise<IsolatedWorktree>
 }
 
 /**
@@ -103,10 +106,12 @@ export class StepExecution {
     const root = run.rootRunId === run.id ? run : (state.run(run.rootRunId) ?? run)
     let outcome: StepHandlerOutcome | undefined
     try {
-      // An agent step in a worktree of its own waits for it before it takes a slot.
+      // An agent step in a worktree of its own, or one an earlier step names, waits for it before it takes a slot.
       const isolated = def.isolation === 'worktree' && entry?.describe.runsAgent ? await this.#isolate(run, step, def, controller.signal) : undefined
+      const named = !isolated && def.worktree !== undefined && entry?.describe.runsAgent ? await this.#named(run, step, prepared, controller.signal) : undefined
+      const moved = isolated ?? named
       const timeoutMs = def.timeoutMs ?? entry?.describe.defaultTimeoutMs
-      const work = () => this.#run(run, isolated?.step ?? step, prepared, handler, controller, isolated?.worktree.worktreeId ?? run.worktreeId, timeoutMs)
+      const work = () => this.#run(run, moved?.step ?? step, prepared, handler, controller, moved?.worktree.worktreeId ?? run.worktreeId, timeoutMs)
       outcome = entry?.describe.slotless
         ? await work()
         : await this.#slots.use(controller.signal, work, { key: root.id, limit: root.def.maxConcurrency ?? MAX_CONCURRENT_STEPS })
@@ -130,11 +135,22 @@ export class StepExecution {
    * new worktree, because its last one was archived, starts a new session there too.
    */
   async #isolate(run: RunRecord, step: WorkflowStep, def: WorkflowStepDef, signal: AbortSignal): Promise<{ step: WorkflowStep; worktree: IsolatedWorktree }> {
-    const { state } = this.#services
-    state.setStep(step.id, { status: 'running', error: null })
-    const worktree = await this.#services.isolate(run.worktreeId, ownerOf(run, def), signal)
+    this.#services.state.setStep(step.id, { status: 'running', error: null })
+    return this.#moveTo(step, await this.#services.isolate(run.worktreeId, ownerOf(run, def), signal))
+  }
+
+  /** Finds the worktree an earlier step names for the step to work in, and waits for it to be ready. */
+  async #named(run: RunRecord, step: WorkflowStep, prepared: PreparedStep, signal: AbortSignal): Promise<{ step: WorkflowStep; worktree: IsolatedWorktree }> {
+    const target = readBinding(prepared.def.worktree!, { inputs: prepared.inputs, steps: prepared.values })
+    if (typeof target !== 'string' || !target) throw new Error('The worktree to work in isn’t a worktree’s id.')
+    this.#services.state.setStep(step.id, { status: 'running', error: null })
+    return this.#moveTo(step, await this.#services.named(run.worktreeId, target, signal))
+  }
+
+  /** Puts the step in `worktree`, with a new session when it moves there from another. */
+  #moveTo(step: WorkflowStep, worktree: IsolatedWorktree): { step: WorkflowStep; worktree: IsolatedWorktree } {
     if (worktree.worktreeId === step.worktreeId) return { step, worktree }
-    state.setStep(step.id, { worktreeId: worktree.worktreeId, ...(step.sessionId ? { sessionId: null } : {}) })
+    this.#services.state.setStep(step.id, { worktreeId: worktree.worktreeId, ...(step.sessionId ? { sessionId: null } : {}) })
     return { step: { ...step, worktreeId: worktree.worktreeId, sessionId: null }, worktree }
   }
 

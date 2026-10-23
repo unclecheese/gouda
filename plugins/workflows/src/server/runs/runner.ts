@@ -68,6 +68,7 @@ export class WorkflowRunner {
       finishRun: (runId, status, error) => this.finishRun(runId, status, error),
       settleChildren: (runId, stepId) => this.children.settle(runId, stepId),
       isolate: (worktreeId, owner, signal) => this.#isolate(worktreeId, owner, signal),
+      named: (worktreeId, target, signal) => this.#named(worktreeId, target, signal),
     })
     this.children = new ChildRuns({
       state: this.state,
@@ -75,9 +76,7 @@ export class WorkflowRunner {
       persist: (run, step, def, outcome) => this.#execution.persist(run, step, def, outcome),
       tick: (runId) => this.#settle(this.tick(runId)),
       isolate: (worktreeId, owner, signal) => this.#isolate(worktreeId, owner, signal),
-      named: (worktreeId, target, signal) => this.#isolation
-        ? this.#isolation.named(worktreeId, target, signal)
-        : Promise.reject(new Error('Child runs can’t run in another worktree here.')),
+      named: (worktreeId, target, signal) => this.#named(worktreeId, target, signal),
     })
     this.#termination = new RunTermination({
       state: this.state,
@@ -186,6 +185,11 @@ export class WorkflowRunner {
     const budgeted = new Set(run.def.steps.filter((def) => def.budget).map((def) => def.id))
     const steps = this.state.steps(runId).map((step) => (budgeted.has(step.stepId) ? { ...step, attemptUsage: this.state.turns.spent(runId, step.stepId) } : step))
     return { ...runForDetail(run), steps, parent: this.children.parent(run), children: this.children.children(runId), worktrees }
+  }
+
+  #named(worktreeId: string, target: string, signal: AbortSignal): Promise<IsolatedWorktree> {
+    if (!this.#isolation) return Promise.reject(new Error('Steps can’t run in another worktree here.'))
+    return this.#isolation.named(worktreeId, target, signal)
   }
 
   #isolate(worktreeId: string, owner: IsolationOwner, signal: AbortSignal): Promise<IsolatedWorktree> {
