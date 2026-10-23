@@ -6,7 +6,6 @@ import { useApp, type App } from '../state/app.tsx'
 import type { SidebarMode } from '../state/ui.ts'
 import { unreadWorktree } from '../state/unread.ts'
 import { foldStacks, openMember, openMembers, shownPull, type FoldedStack } from '../state/stacks.ts'
-import { canStartSession } from '../state/sessions.ts'
 import { isArchiving } from '../state/worktrees.ts'
 import { relativeTime } from '../views/time.ts'
 
@@ -28,7 +27,8 @@ export function Sidebar(props: {
   onNewWorktree(project: Project): void
   onProjectSettings(project: Project): void
   onAddProject(): void
-  onWorktreeContextMenu(worktree: Worktree, event: MouseEvent): void
+  /** `stackHome` when the row stands for a stack. */
+  onWorktreeContextMenu(worktree: Worktree, event: MouseEvent, stackHome?: boolean): void
 }) {
   const app = useApp()
 
@@ -58,7 +58,7 @@ export function Sidebar(props: {
             <For each={group.items}>
               {(worktree) => (
                 <>
-                  <WorktreeRow worktree={worktree} group={group.id} onContextMenu={(e) => props.onWorktreeContextMenu(worktree, e)} />
+                  <WorktreeRow worktree={worktree} group={group.id} onContextMenu={(e) => props.onWorktreeContextMenu(worktree, e, stacks().folded.has(worktree.id))} />
                   <Show when={stacks().folded.get(worktree.id)}>
                     {(folded) => <StackMembers folded={folded()} holders={holders()} onContextMenu={props.onWorktreeContextMenu} />}
                   </Show>
@@ -183,16 +183,6 @@ function StackMembers(props: { folded: FoldedStack; holders: Map<string, Worktre
             }}
           </For>
         </div>
-        <Show when={canStartSession(props.folded.home)}>
-          <button type="button" class="wt-stack-action" title="Start Claude on a task, putting each part on the branch it belongs on" onClick={() => app.setUi('delegateWorktreeId', props.folded.home.id)}>
-            <Icon name="agent" size={11} />
-            <span class="wt-stack-branch">Delegate…</span>
-          </button>
-        </Show>
-        <button type="button" class="wt-stack-action" title="Run the project’s measure command on each branch, and chart how it changes up the stack" onClick={() => app.setUi('measureWorktreeId', props.folded.home.id)}>
-          <Icon name="gauge" size={11} />
-          <span class="wt-stack-branch">Measure across the stack…</span>
-        </button>
       </Show>
     </div>
   )

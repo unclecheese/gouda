@@ -1,4 +1,4 @@
-// The arithmetic of Measure across the stack, shared by the service's summary for Claude and the chart.
+// The arithmetic of Measure across the stack, for the service's summary for Claude.
 import type { MeasuredBranch, StackMeasureRun } from './contract.ts'
 
 export function median(values: readonly number[]): number | null {
