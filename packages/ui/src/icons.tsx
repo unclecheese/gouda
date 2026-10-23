@@ -55,6 +55,7 @@ const ICONS = {
   play: ['M6 3l14 9-14 9z'],
   square: [{ tag: 'rect', width: 14, height: 14, x: 5, y: 5, rx: 2 }],
   'arrow-up': ['m5 12 7-7 7 7', 'M12 19V5'],
+  gauge: ['m12 14 4-4', 'M3.34 19a10 10 0 1 1 17.32 0'],
   'arrow-down': ['M12 5v14', 'm19 12-7 7-7-7'],
   'git-commit': [{ tag: 'circle', cx: 12, cy: 12, r: 3 }, { tag: 'line', x1: 3, x2: 9, y1: 12, y2: 12 }, { tag: 'line', x1: 15, x2: 21, y1: 12, y2: 12 }],
   copy: [{ tag: 'rect', width: 14, height: 14, x: 8, y: 8, rx: 2 }, 'M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2'],

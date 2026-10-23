@@ -119,3 +119,20 @@ test('stack_push asks first, naming the branches, then pushes them all', async (
   expect(call).toMatchObject({ status: 'completed', output: 'Pushed the stack.' })
   expect(calls).toEqual([['push', '--remote', 'origin']])
 })
+
+test('stack_measure runs the project’s measure command on each branch and gives the medians, picking out the biggest move', async () => {
+  const { svc, project, session } = await boot()
+  expect(await callTool(svc, session.id, 'stack_measure')).toMatchObject({ status: 'failed', output: 'Set a measure command in Project settings › Stacks first.' })
+  await svc.put(`/v1/projects/${project.id}/stack-measure`, { command: 'case {branch} in one) echo 100;; two) echo 120;; three) echo 400;; esac', unit: 'ms', samples: 3, badgeId: null })
+
+  const call = await callTool(svc, session.id, 'stack_measure', { samples: 2 })
+
+  expect(call).toMatchObject({ status: 'completed', verb: 'measured', subject: 'the stack' })
+  expect(call.output).toBe([
+    'Measured `case {branch} in one) echo 100;; two) echo 120;; three) echo 400;; esac`: a warm-up, then 2 samples of each branch, in ms.',
+    'Medians, bottom first:',
+    '1. one (#1): 100',
+    '2. two (#2): 120, +20 (+20%) on one',
+    '3. three (#3): 400, +280 (+233%) on two. The biggest change.',
+  ].join('\n'))
+})

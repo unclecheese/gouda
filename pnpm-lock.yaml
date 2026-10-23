@@ -557,6 +557,9 @@ importers:
         specifier: 'catalog:'
         version: 4.6.5
     devDependencies:
+      '@gouda/plugin-badges':
+        specifier: workspace:*
+        version: link:../badges
       '@gouda/plugin-workflows':
         specifier: workspace:*
         version: link:../workflows

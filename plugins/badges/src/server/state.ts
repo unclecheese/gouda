@@ -54,7 +54,7 @@ function said(result: ShellResult): string {
   return text.length > TAIL ? `…${text.slice(-TAIL)}` : text
 }
 
-function shell(command: string, ctx: CommandContext, url: string | null, worktree: Worktree, runner: BadgeRunner, timeoutMs: number) {
+function shell(command: string, ctx: CommandContext, url: string | null, worktree: Pick<Worktree, 'path'>, runner: BadgeRunner, timeoutMs: number) {
   return runShell(fill(command, ctx, url), {
     cwd: worktree.path,
     env: { ...scrubbedEnv(runner.env), ...commandEnv(ctx), GOUDA_URL: url ?? '' },
@@ -72,7 +72,7 @@ function failure(what: string, result: ShellResult, timeoutMs: number): string {
 }
 
 /** Where the badge links in the worktree, or why it has no link there. */
-export async function badgeLink(badge: Badge, ctx: CommandContext, worktree: Worktree, runner: BadgeRunner): Promise<{ url: string | null; error: string | null }> {
+export async function badgeLink(badge: Badge, ctx: CommandContext, worktree: Pick<Worktree, 'path'>, runner: BadgeRunner): Promise<{ url: string | null; error: string | null }> {
   if (badge.linkKind === 'none') return { url: null, error: null }
   if (badge.linkKind === 'url') {
     const url = fill(badge.link, ctx, null)

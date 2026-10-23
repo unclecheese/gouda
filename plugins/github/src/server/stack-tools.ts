@@ -3,8 +3,9 @@ import { z } from 'zod'
 import { agentTool, ToolError, type AgentTool } from '@gouda/plugin-agents/server/tools.ts'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import { HttpError } from '@gouda/server/http.ts'
-import type { PrStack, PullDetail, StackDone } from '../contract.ts'
+import type { PrStack, PullDetail, StackDone, StackMeasureRun } from '../contract.ts'
 import { count } from './checks.ts'
+import { measureSummary } from './stack-measure.ts'
 import type { Layer } from './stack-ops.ts'
 import { plain } from './writes.ts'
 
@@ -20,6 +21,8 @@ export type StackAccess = {
   pull(worktree: Worktree, number: number): Promise<PullDetail | null>
   commit(worktreeId: string, request: Record<string, unknown>, options: { fromWorktree: boolean }): Promise<StackDone>
   push(worktreeId: string): Promise<StackDone>
+  /** Measures the stack with the project's measure command, joining a run under way, and answers once it's done. */
+  measure(worktreeId: string, samples?: number): Promise<StackMeasureRun>
 }
 
 /** Runs a stack action, telling Claude in a sentence when it's refused. */
@@ -121,5 +124,13 @@ export const stackTools = (stacks: () => StackAccess): AgentTool[] => [
     },
     row: () => ({ verb: 'pushed', action: 'push', subject: 'the stack' }),
     handler: async (_input, { worktreeId }) => said(await acting(() => stacks().push(worktreeId))),
+  }),
+  agentTool({
+    name: 'stack_measure',
+    description: "Runs the project's measure command on each open branch of the current worktree's gh stack, such as a request's time against each branch's review app, and gives each branch's median bottom first with how it moved from the branch below. The biggest move points at the branch that brought the cost in; read that branch's changes in stack_overview next. Takes a while: a warm-up, then several samples of each branch.",
+    input: z.object({ samples: z.number().int().min(1).max(20).optional().describe("Samples of each branch (default: the project's setting).") }),
+    risk: 'write',
+    row: () => ({ verb: 'measured', subject: 'the stack' }),
+    handler: async ({ samples }, { worktreeId }) => measureSummary(await acting(() => stacks().measure(worktreeId, samples))),
   }),
 ]

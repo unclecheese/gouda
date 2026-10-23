@@ -23,6 +23,7 @@
     "zod": "catalog:"
   },
   "devDependencies": {
+    "@gouda/plugin-badges": "workspace:*",
     "@gouda/plugin-workflows": "workspace:*"
   }
 }

@@ -186,6 +186,37 @@ export type StackDone = { message: string; warning: string | null }
 /** `github:stack-synced`: a stack member's pull request merged, so Gouda synced the stack from the worktree highest up it. */
 export type StackSynced = { projectId: string; worktreeId: string; pr: number; ok: boolean; message: string }
 
+/**
+ * `GET` and `PUT /v1/projects/:id/stack-measure`: how Measure across the stack measures a project's stacks. `command`
+ * runs once per sample in the stack's top worktree, with a branch's values as `{branch}`, `{pr_number}` and so on, and
+ * with `badgeId`, that badge's link for the branch as `{url}`. The last number it prints is the sample, in `unit`.
+ */
+export type StackMeasureSettings = { command: string; unit: string; samples: number; badgeId: string | null }
+
+/** A branch's part of a measure run: where it was measured, its samples in the order taken, and why it stopped, if it did. */
+export type MeasuredBranch = { branch: string; pr: number | null; url: string | null; samples: number[]; median: number | null; error: string | null }
+
+/**
+ * A run of Measure across the stack, bottom branch first. Each branch is measured once to warm up, then `samples`
+ * times, a sample of every branch in turn. `GET /v1/worktrees/:id/stack/measures` lists the stack's, newest first, and
+ * `github:stack-measure` sends one as each sample comes in.
+ */
+export type StackMeasureRun = {
+  id: string
+  projectId: string
+  stackId: string
+  worktreeId: string
+  startedAt: number
+  finishedAt: number | null
+  state: 'running' | 'done' | 'stopped'
+  command: string
+  unit: string
+  samples: number
+  /** The badge whose link was `{url}`, by its label. */
+  against: string | null
+  branches: MeasuredBranch[]
+}
+
 /** A commit on a worktree's branch that its pull request's base doesn't have. */
 export type CandidateCommit = { sha: string; subject: string; body: string }
 /** What a worktree's branch would open as a pull request into `base`: its commits not on the base, oldest first, and whether it needs pushing first. */

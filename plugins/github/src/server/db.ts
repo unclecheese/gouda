@@ -103,6 +103,9 @@ const MIGRATIONS = [
   CREATE INDEX pending_comments_pull ON pending_comments(repo, number, login);`,
   `CREATE TABLE pr_list (repo TEXT PRIMARY KEY, pulls TEXT NOT NULL);`,
   `ALTER TABLE pr_list ADD COLUMN open_after TEXT;`,
+  `CREATE TABLE stack_measure_settings (project_id TEXT PRIMARY KEY, settings TEXT NOT NULL);
+  CREATE TABLE stack_measure_runs (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, stack_id TEXT NOT NULL, started_at INTEGER NOT NULL, run TEXT NOT NULL);
+  CREATE INDEX stack_measure_runs_stack ON stack_measure_runs(project_id, stack_id, started_at);`,
 ]
 
 export const openGitHubDatabase = (dataDir: string): Database => openDatabase(dataDir, 'github.sqlite', MIGRATIONS)
