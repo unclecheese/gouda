@@ -8,6 +8,7 @@ import { NewWorktreeDialog } from '../views/NewWorktreeDialog.tsx'
 import { ReviewWorktreeDialog } from '../views/ReviewWorktreeDialog.tsx'
 import { ProjectSettingsDialog } from '../views/ProjectSettingsDialog.tsx'
 import { ResumeSessionDialog } from '../views/ResumeSessionDialog.tsx'
+import { DelegateDialog } from '../views/DelegateDialog.tsx'
 import { ArchiveView } from '../views/ArchiveView.tsx'
 import { ArchiveDialog } from '../views/ArchiveDialog.tsx'
 import { showCreatedPull } from '../state/pulls.ts'
@@ -136,6 +137,9 @@ export function Shell() {
       </Show>
       <Show when={app.data.worktrees.find((w) => w.id === app.ui.resumeWorktreeId)}>
         {(worktree) => <ResumeSessionDialog worktree={worktree()} onClose={() => app.setUi('resumeWorktreeId', null)} />}
+      </Show>
+      <Show when={app.data.worktrees.find((w) => w.id === app.ui.delegateWorktreeId)} keyed>
+        {(worktree) => <DelegateDialog worktree={worktree} onClose={() => app.setUi('delegateWorktreeId', null)} />}
       </Show>
       <Show when={pullTarget()} keyed>
         {(target) => (

@@ -5,8 +5,8 @@ import { afterEach, expect, test } from 'vitest'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import { createWorktree, waitFor } from '@gouda/server/test/helpers.ts'
 import type { GitHubPluginOptions } from '../src/server/plugin.ts'
-import type { GhStack } from '../src/server/stack-ops.ts'
 import type { ProjectStacks, StackSynced } from '../src/contract.ts'
+import { buildStack, fakeGhStack, git, status, subjects, type StackFile } from './stack-support.ts'
 import { bootGitHub, widgetsProject } from './support.ts'
 
 let env: Awaited<ReturnType<typeof bootGitHub>> | undefined
@@ -15,87 +15,19 @@ afterEach(async () => {
   env = undefined
 })
 
-const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
-const tryGit = (cwd: string, ...args: string[]) => {
-  try {
-    git(cwd, ...args)
-    return true
-  } catch {
-    return false
-  }
-}
-
-type StackFile = { stacks: Array<{ branches: Array<{ branch: string; pullRequest?: { number: number; merged?: boolean } }> }> }
-
-/**
- * Stands in for `gh stack`. Like the real one, it reads its file from the worktree's own git folder, and its rebase
- * checks each branch out in turn, so it fails on one another worktree has. It restacks each branch onto the one below
- * with plain git. Sync marks the lowest pull request merged, and push is only noted.
- */
-function fakeGhStack(calls: string[][], answers: Partial<Record<string, { code: number; output: string }>> = {}): GhStack {
-  let before = new Map<string, string>()
-  let home = ''
-  return async (cwd, args) => {
-    calls.push(args)
-    const answer = answers[args[0]!]
-    if (answer) return answer
-    const path = join(git(cwd, 'rev-parse', '--absolute-git-dir'), 'gh-stack')
-    if (!existsSync(path)) return { code: 1, output: `✗ current branch "${git(cwd, 'symbolic-ref', '--short', 'HEAD')}" is not part of a stack` }
-    const file = JSON.parse(readFileSync(path, 'utf8')) as StackFile
-    if (args[0] === 'sync') {
-      file.stacks[0]!.branches[0]!.pullRequest!.merged = true
-      writeFileSync(path, JSON.stringify(file))
-    }
-    const branches = file.stacks[0]!.branches.map((b) => b.branch)
-    if (args[0] === 'rebase' && args[1] === '--abort') {
-      tryGit(cwd, 'rebase', '--abort')
-      for (const [branch, sha] of before) git(cwd, 'update-ref', `refs/heads/${branch}`, sha)
-      git(cwd, 'checkout', '-q', home)
-      return { code: 0, output: '✓ Rebase aborted and branches restored' }
-    }
-    if (args[0] !== 'rebase') return { code: 0, output: '' }
-    before = new Map(branches.map((branch) => [branch, git(cwd, 'rev-parse', branch)]))
-    home = git(cwd, 'symbolic-ref', '--short', 'HEAD')
-    for (let i = 1; i < branches.length; i++) {
-      try {
-        execFileSync('git', ['rebase', '-q', branches[i - 1]!, branches[i]!], { cwd, stdio: 'pipe' })
-      } catch (error) {
-        return { code: (error as { stderr?: Buffer }).stderr?.toString().includes('already used by worktree') ? 1 : 3, output: `✗ ${String((error as { stderr?: Buffer }).stderr)}` }
-      }
-    }
-    git(cwd, 'checkout', '-q', home)
-    return { code: 0, output: '✓ Rebased' }
-  }
-}
-
 /** A project with a stack of one › two › three, each adding a file, three checked out in one worktree and two in another. */
 async function stacked(options: GitHubPluginOptions = {}, answers?: Parameters<typeof fakeGhStack>[1]) {
   const calls: string[][] = []
   const runner = fakeGhStack(calls, answers)
   env = await bootGitHub({ github: { stacksWatchMs: 20, ghStack: runner, ...options } })
   const made = await widgetsProject(env.svc)
-  const repo = made.repo
-  let base = 'main'
-  for (const branch of ['one', 'two', 'three']) {
-    git(repo, 'checkout', '-q', '-b', branch, base)
-    writeFileSync(join(repo, `${branch}.txt`), `${branch}\n`)
-    git(repo, 'add', '.')
-    git(repo, 'commit', '-q', '-m', branch)
-    base = branch
-  }
-  git(repo, 'checkout', '-q', 'main')
-  writeFileSync(join(repo, '.git', 'gh-stack'), JSON.stringify({
-    schemaVersion: 1,
-    stacks: [{ trunk: { branch: 'main' }, branches: ['one', 'two', 'three'].map((branch, i) => ({ branch, pullRequest: { number: i + 1 } })) }],
-  }))
+  buildStack(made.repo)
   await waitFor(async () => ((await env!.svc.get('/v1/github/stacks')).body as ProjectStacks)[made.project.id])
   const home = await createWorktree(env.svc, made.project, { kind: 'branch', branch: 'three' })
   const tucked = await createWorktree(env.svc, made.project, { kind: 'branch', branch: 'two' })
   return { ...made, home, tucked, calls }
 }
 
-const status = (cwd: string) => execFileSync('git', ['status', '--porcelain'], { cwd, encoding: 'utf8' }).trimEnd()
-const subjects = (repo: string, branch: string) => git(repo, 'log', '--format=%s', `main..${branch}`).split('\n')
 
 test('committing to a lower branch puts the change there, restacks the branches above, and leaves the rest as it was', async () => {
   const { repo, home, tucked } = await stacked()

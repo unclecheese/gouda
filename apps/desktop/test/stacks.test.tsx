@@ -77,3 +77,23 @@ test('without stacks, each worktree has its own row and the PR tool has no tabs'
   expect(screen.queryByRole('tablist', { name: 'Pull requests in this stack' })).toBeNull()
   expect(names()).toEqual(['lonely', 'feature', 'lower'])
 })
+
+test('Delegate… on a stack starts Claude in its top worktree on the task, told to put each part on its branch', async () => {
+  const session = { id: 's9', worktreeId: 'feature', title: 'Delegated', harness: 'claude', acpSessionId: null, state: 'idle', order: 0, createdAt: 0, closedAt: null }
+  const fake = mountShell({ ...ROUTES, 'POST /v1/worktrees/feature/sessions': session, '/v1/sessions/s9/events': [], 'POST /v1/sessions/s9/prompt': {} })
+  fireEvent.click(await screen.findByRole('button', { name: 'Stack of 3' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Delegate…' }))
+
+  const dialog = within(await screen.findByRole('dialog', { name: 'Delegate to Claude' }))
+  const start = dialog.getByRole('button', { name: 'Start' }) as HTMLButtonElement
+  expect(start.disabled).toBe(true)
+  fireEvent.input(dialog.getByLabelText('Task'), { target: { value: 'Rename the seed helper, and check it end to end.' } })
+  fireEvent.click(start)
+
+  await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'POST', path: '/v1/sessions/s9/prompt' })))
+  const { text } = fake.calls.find((c) => c.path === '/v1/sessions/s9/prompt')!.body as { text: string }
+  expect(text).toMatch(/^Rename the seed helper, and check it end to end\.\n\nThis worktree is on a gh stack\. Read stack_overview first/)
+  expect(text).toContain('commit each part to its branch with stack_commit')
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Delegate to Claude' })).toBeNull())
+  expect(ui()).toMatchObject({ worktreeByProject: { p1: 'feature' }, tool: 'agent', sessionByWorktree: { feature: 's9' } })
+})

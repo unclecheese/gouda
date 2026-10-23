@@ -23,6 +23,12 @@ export function hasPull(app: App, worktree: Worktree): boolean {
   return shownPull(app, worktree) != null || (stackOf(app, worktree)?.members.some((member) => member.pr != null && !member.merged) ?? false)
 }
 
+/** What a session handed a task on a stack is first told: the task, then how to put each part on the branch it belongs on. */
+export const delegation = (task: string) => [
+  task.trim(),
+  "This worktree is on a gh stack. Read stack_overview first and work out which branch each part of this belongs on. Make the changes here, then commit each part to its branch with stack_commit, naming its files. Commit what belongs on this worktree's own branch with git as usual. Don't push until I ask.",
+].join('\n\n')
+
 /** A stack as the sidebar shows it: the worktree highest up it stands for it, and the others holding its members tuck under. */
 export type FoldedStack = { stack: PrStack; home: Worktree; tucked: Worktree[] }
 

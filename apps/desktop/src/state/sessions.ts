@@ -16,6 +16,15 @@ export async function startSession(app: App, worktree: Worktree): Promise<void> 
   show(app, worktree, await app.api.post<Session>(`/v1/worktrees/${worktree.id}/sessions`))
 }
 
+/** Starts a session in the worktree with `text` as its first prompt, and shows it there. Throws, so the caller can say why it failed. */
+export async function startWithPrompt(app: App, worktree: Worktree, text: string): Promise<void> {
+  const session = await app.api.post<Session>(`/v1/worktrees/${worktree.id}/sessions`)
+  app.setUi('worktreeByProject', worktree.projectId, worktree.id)
+  keep(app, worktree, session)
+  app.setUi({ tool: 'agent', section: null })
+  await app.api.post(`/v1/sessions/${session.id}/prompt`, { text })
+}
+
 /** Starts a session for the first message written in a worktree with none open, and returns its id. Throws, so the caller can say why it failed. */
 export async function startFirstSession(app: App, worktree: Worktree): Promise<string> {
   const session = await app.api.post<Session>(`/v1/worktrees/${worktree.id}/sessions`)
