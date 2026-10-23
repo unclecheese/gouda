@@ -184,11 +184,15 @@ function StackMembers(props: { folded: FoldedStack; holders: Map<string, Worktre
           </For>
         </div>
         <Show when={canStartSession(props.folded.home)}>
-          <button type="button" class="wt-stack-delegate" title="Start Claude on a task, putting each part on the branch it belongs on" onClick={() => app.setUi('delegateWorktreeId', props.folded.home.id)}>
+          <button type="button" class="wt-stack-action" title="Start Claude on a task, putting each part on the branch it belongs on" onClick={() => app.setUi('delegateWorktreeId', props.folded.home.id)}>
             <Icon name="agent" size={11} />
             <span class="wt-stack-branch">Delegate…</span>
           </button>
         </Show>
+        <button type="button" class="wt-stack-action" title="Run the project’s measure command on each branch, and chart how it changes up the stack" onClick={() => app.setUi('measureWorktreeId', props.folded.home.id)}>
+          <Icon name="gauge" size={11} />
+          <span class="wt-stack-branch">Measure across the stack…</span>
+        </button>
       </Show>
     </div>
   )

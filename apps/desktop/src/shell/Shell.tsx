@@ -1,6 +1,6 @@
 import { createMemo, createSignal, Show } from 'solid-js'
 import { same } from '@gouda/core/values.ts'
-import { ContextMenu, PanelResize, ToastStack, type ContextMenuItem } from '@gouda/ui/kit.tsx'
+import { ContextMenu, Dialog, PanelResize, ToastStack, type ContextMenuItem } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
 import { addProject as pickProject, removeProject, reorderProjects } from '../state/projects.ts'
 import { SettingsDialog } from '../views/SettingsDialog.tsx'
@@ -37,6 +37,8 @@ import { DatabaseSettings } from '@gouda/plugin-database/client/DatabaseSettings
 import { DevServerSettings } from '@gouda/plugin-terminal/client/DevServerSettings.tsx'
 import { PreviewSettings } from '@gouda/plugin-preview/client/PreviewSettings.tsx'
 import { BadgeSettings } from '@gouda/plugin-badges/client/BadgeSettings.tsx'
+import { StackMeasureSettings } from '@gouda/plugin-github/client/stacks/StackMeasureSettings.tsx'
+import { StackMeasureView } from '@gouda/plugin-github/client/stacks/StackMeasureView.tsx'
 import { openExternal } from '../state/dialogs.ts'
 import { Footer } from './Footer.tsx'
 import { MainPanel } from './MainPanel.tsx'
@@ -132,11 +134,24 @@ export function Shell() {
             database={(register) => <DatabaseSettings api={app.api} projectId={project().id} register={register} focus={app.ui.projectSettingsPage === 'database'} />}
             sources={(register) => <SourcesSettings api={app.api} projectId={project().id} register={register} />}
             badges={(register) => <BadgeSettings api={app.api} projectId={project().id} register={register} />}
+            stacks={(register) => <StackMeasureSettings api={app.api} projectId={project().id} register={register} />}
           />
         )}
       </Show>
       <Show when={app.data.worktrees.find((w) => w.id === app.ui.resumeWorktreeId)}>
         {(worktree) => <ResumeSessionDialog worktree={worktree()} onClose={() => app.setUi('resumeWorktreeId', null)} />}
+      </Show>
+      <Show when={app.data.worktrees.find((w) => w.id === app.ui.measureWorktreeId)} keyed>
+        {(worktree) => (
+          <Dialog title="Measure across the stack" width={660} onClose={() => app.setUi('measureWorktreeId', null)}>
+            <StackMeasureView
+              api={app.api}
+              projectId={worktree.projectId}
+              worktreeId={worktree.id}
+              onOpenSettings={() => app.setUi({ measureWorktreeId: null, projectSettingsId: worktree.projectId, projectSettingsPage: 'stacks' })}
+            />
+          </Dialog>
+        )}
       </Show>
       <Show when={app.data.worktrees.find((w) => w.id === app.ui.delegateWorktreeId)} keyed>
         {(worktree) => <DelegateDialog worktree={worktree} onClose={() => app.setUi('delegateWorktreeId', null)} />}

@@ -5,7 +5,7 @@ export type ToolId = 'agent' | 'pr' | 'changes' | 'context' | 'editor' | 'databa
 export type SectionId = 'github' | 'issues' | 'docker' | 'workflows' | 'archive'
 export type SidebarMode = 'mine' | 'reviews'
 export type SettingsPageId = 'general' | 'notifications' | 'shortcuts' | 'claude' | 'context' | 'mcp' | 'github' | 'services' | 'worktrees' | 'docker'
-export type ProjectSettingsPageId = 'general' | 'worktrees' | 'remotes' | 'issues' | 'diffs' | 'title-bar' | 'dev-server' | 'preview' | 'database'
+export type ProjectSettingsPageId = 'general' | 'worktrees' | 'remotes' | 'issues' | 'diffs' | 'stacks' | 'title-bar' | 'dev-server' | 'preview' | 'database'
 
 export type UiState = {
   projectId: string | null
@@ -40,6 +40,8 @@ export type UiState = {
   createPullWorktreeId: string | null
   /** The stack's home worktree the Delegate dialog is open for. */
   delegateWorktreeId: string | null
+  /** The stack's home worktree Measure across the stack is open for. */
+  measureWorktreeId: string | null
   /** The worktree whose branch picker was asked for, until the Changes tool opens it. */
   branchPickerWorktreeId: string | null
   /** The plan usage window the usage meter shows. Null means the 5-hour one. */
@@ -78,6 +80,7 @@ const DEFAULTS: UiState = {
   resumeWorktreeId: null,
   createPullWorktreeId: null,
   delegateWorktreeId: null,
+  measureWorktreeId: null,
   branchPickerWorktreeId: null,
   usageWindow: null,
   terminalOpen: false,
@@ -93,7 +96,7 @@ function load(): UiState {
     // The terminal was a tool before it was a panel, and notes were a tool before they were part of Context.
     const terminal = saved.tool === 'terminal'
     const notes = (saved.tool as string) === 'notes'
-    return { ...structuredClone(DEFAULTS), ...saved, ...(terminal ? { tool: 'agent', terminalOpen: true } : {}), ...(notes ? { tool: 'context' } : {}), mode: saved.mode === 'reviews' ? 'reviews' : 'mine', settingsOpen: false, palette: null, projectSettingsId: null, projectSettingsPage: null, newWorktreeProjectId: null, newWorktreeFrom: null, resumeWorktreeId: null, createPullWorktreeId: null, delegateWorktreeId: null, branchPickerWorktreeId: null }
+    return { ...structuredClone(DEFAULTS), ...saved, ...(terminal ? { tool: 'agent', terminalOpen: true } : {}), ...(notes ? { tool: 'context' } : {}), mode: saved.mode === 'reviews' ? 'reviews' : 'mine', settingsOpen: false, palette: null, projectSettingsId: null, projectSettingsPage: null, newWorktreeProjectId: null, newWorktreeFrom: null, resumeWorktreeId: null, createPullWorktreeId: null, delegateWorktreeId: null, measureWorktreeId: null, branchPickerWorktreeId: null }
   } catch {
     return structuredClone(DEFAULTS)
   }

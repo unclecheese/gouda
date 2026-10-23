@@ -1,8 +1,9 @@
+import type { CommandContext } from '@gouda/core/command/context.ts'
 import { isLive, type Worktree } from '@gouda/protocol/domain.ts'
 import { conflict, notFound } from '@gouda/server/http.ts'
 import type { ServerPlugin, ServiceContext } from '@gouda/server/service.ts'
 import type { Badge, BadgeActionResult, BadgesChanged, BadgeState, ProjectBadges } from '../contract.ts'
-import { badgeContext, badgeState, DEFAULT_TIMEOUTS, runBadgeAction, type BadgeRunner, type BadgeTimeouts } from './state.ts'
+import { badgeContext, badgeLink, badgeState, DEFAULT_TIMEOUTS, runBadgeAction, type BadgeRunner, type BadgeTimeouts } from './state.ts'
 import { BadgeStore, parseBadges } from './store.ts'
 
 export type BadgesPluginOptions = {
@@ -10,15 +11,36 @@ export type BadgesPluginOptions = {
   timeouts?: Partial<BadgeTimeouts>
 }
 
+/** Where one of a project's badges links for `context`, its link command run in `cwd`, or why it has no link there. */
+export type BadgeLinker = (projectId: string, badgeId: string, context: CommandContext, cwd: string) => Promise<{ url: string | null; error: string | null }>
+
+export type BadgesPlugin = ServerPlugin & {
+  link: BadgeLinker
+  /** The badge's label, or null when the project has no such badge. */
+  label(projectId: string, badgeId: string): string | null
+}
+
 /** Each project's title bar badges, checked and acted on in a worktree when the title bar asks. */
-export function badgesPlugin(options: BadgesPluginOptions = {}): ServerPlugin {
+export function badgesPlugin(options: BadgesPluginOptions = {}): BadgesPlugin {
+  let started: { store: BadgeStore; runner: BadgeRunner } | null = null
   return {
     id: 'badges',
+    label: (projectId, badgeId) => started?.store.badges(projectId).find((each) => each.id === badgeId)?.label ?? null,
+    link: async (projectId, badgeId, context, cwd) => {
+      if (!started) throw new Error('The badges plugin has not started.')
+      const badge = started.store.badges(projectId).find((each) => each.id === badgeId)
+      if (!badge) return { url: null, error: 'That badge is gone. Pick another in Project settings › Stacks.' }
+      return badgeLink(badge, context, { path: cwd }, started.runner)
+    },
     init(ctx) {
       const store = new BadgeStore(ctx.dataDir)
-      ctx.onClose(() => store.close())
+      ctx.onClose(() => {
+        started = null
+        store.close()
+      })
       ctx.onRemoveProject((project) => store.forgetProject(project.id))
       const runner: BadgeRunner = { env: ctx.env, processes: ctx.processes, timeouts: { ...DEFAULT_TIMEOUTS, ...options.timeouts } }
+      started = { store, runner }
       // One check, and one run of each action, at a time per worktree, which a second ask joins.
       const inFlight = new Map<string, Promise<unknown>>()
       const once = <T>(key: string, work: () => Promise<T>): Promise<T> => {

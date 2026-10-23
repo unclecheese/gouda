@@ -7,7 +7,7 @@ import { HttpError } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { AgentTool } from '@gouda/plugin-agents/server/tools.ts'
 import type { WorktreeBusy } from '@gouda/plugin-changes/server/guards.ts'
-import type { CreatePullInput, DevicePoll, ParentRemote, PullDetail, PullFiles, PullWorktrees } from '../contract.ts'
+import type { CreatePullInput, DevicePoll, ParentRemote, PullDetail, PullFiles, PullWorktrees, StackMeasureRun, StackMeasureSettings } from '../contract.ts'
 import { AccountStore } from './account.ts'
 import { GitHubClient, GitHubUnauthorized, type RepoPull } from './client.ts'
 import { BlobStore } from './blobs.ts'
@@ -28,6 +28,7 @@ import { PendingComments } from './pending.ts'
 import { filesResource, PullService, type WorktreePull } from './pulls.ts'
 import { actionsRoutes, bodyOf, pullRoutes, repoRoutes } from './routes.ts'
 import { discoveredPull, linkPulls, lookUpPulls, PrLinks, pullRequestRef, pushRepos, remoteRepos } from './pr-sync.ts'
+import { StackMeasure, type BadgeLinks } from './stack-measure.ts'
 import { ghStack, StackOps, type GhStack } from './stack-ops.ts'
 import { StackWatch } from './stacks.ts'
 import { stackTools, type StackAccess } from './stack-tools.ts'
@@ -38,6 +39,7 @@ const DEFAULT_CLIENT_ID = 'Ov23liRC5Y5yDF7BTSeg'
 const SYNC_INTERVAL_MS = 3 * 60_000
 const CHECKS_WATCH_MS = 60_000
 const STACKS_WATCH_MS = 5_000
+const MEASURE_SAMPLE_MS = 2 * 60_000
 
 export type GitHubPluginOptions = {
   apiBase?: string
@@ -55,6 +57,10 @@ export type GitHubPluginOptions = {
   ghStack?: GhStack
   /** What can be working in a worktree, which a stack action asks of each worktree it touches. Asked when it runs, so it can name plugins made later. */
   busy?: () => WorktreeBusy[]
+  /** The title bar badges, whose links Measure across the stack can run against. */
+  badges?: BadgeLinks
+  /** How long one sample of Measure across the stack may run. */
+  measureSampleMs?: number
 }
 
 export type GitHubPlugin = ServerPlugin & PullWorktrees & {
@@ -168,6 +174,18 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       const pulls = new PullService({ client, accounts, mirror, blobs: new BlobStore(join(ctx.dataDir, 'github-blobs')), events: ctx.events, now })
       const links = new PrLinks(ctx, () => accounts.login())
       const stacks = new StackWatch({ projects: ctx.projects, git: ctx.git, events: ctx.events, intervalMs: options.stacksWatchMs ?? STACKS_WATCH_MS })
+      const measure = new StackMeasure({
+        ...ctx,
+        db,
+        place: (worktreeId) => stackOps.place(worktreeId),
+        badges: options.badges,
+        sampleTimeoutMs: options.measureSampleMs ?? MEASURE_SAMPLE_MS,
+        now,
+      })
+      ctx.onRemoveProject((project) => {
+        db.run('DELETE FROM stack_measure_settings WHERE project_id = ?', project.id)
+        db.run('DELETE FROM stack_measure_runs WHERE project_id = ?', project.id)
+      })
       const stackOps = new StackOps({
         ...ctx,
         stacks: (projectId) => stacks.all()[projectId] ?? [],
@@ -258,6 +276,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         },
         commit: (worktreeId, request, opts) => stackOps.commit(worktreeId, request, opts),
         push: (worktreeId) => stackOps.push(worktreeId),
+        measure: (worktreeId, samples) => measure.measure(worktreeId, { samples }),
       }
       const writes = new PullWrites(pulls, links)
       const mergeSettings = new MergeSettingsCache(pulls, () => accounts.login(), now)
@@ -368,6 +387,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         await pullWatcher.stop()
         await stacks.stop()
         await stackOps.drain()
+        await measure.drain()
         if (timer) clearInterval(timer)
         if (relink) clearTimeout(relink)
         offWorktrees()
@@ -403,6 +423,14 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       app.post('/v1/worktrees/:id/stack/commit', async (c) => c.json(await stackOps.commit(c.req.param('id'), await bodyOf(c))))
       app.post('/v1/worktrees/:id/stack/push', async (c) => c.json(await stackOps.push(c.req.param('id'))))
       app.post('/v1/worktrees/:id/stack/sync', async (c) => c.json(await stackOps.sync(c.req.param('id'))))
+      app.get('/v1/projects/:id/stack-measure', (c) => c.json(measure.settings(ctx.projects.get(c.req.param('id')).id) satisfies StackMeasureSettings))
+      app.put('/v1/projects/:id/stack-measure', async (c) => c.json(measure.saveSettings(ctx.projects.get(c.req.param('id')).id, await bodyOf(c)) satisfies StackMeasureSettings))
+      app.get('/v1/worktrees/:id/stack/measures', (c) => c.json(measure.runs(c.req.param('id')) satisfies StackMeasureRun[]))
+      app.post('/v1/worktrees/:id/stack/measure', (c) => c.json(measure.start(c.req.param('id')) satisfies StackMeasureRun))
+      app.post('/v1/worktrees/:id/stack/measure/stop', (c) => {
+        measure.stop(c.req.param('id'))
+        return c.body(null, 204)
+      })
       app.get('/v1/projects/:id/pulls', async (c) => {
         const project = ctx.projects.get(c.req.param('id'))
         if (!project.githubRepo) throw noGitHubRepo()
