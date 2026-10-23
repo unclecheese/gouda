@@ -81,7 +81,10 @@ export function coreCommands(): Command<ShellContext>[] {
       title: 'Switch branch…',
       keywords: ['checkout', 'git', 'create'],
       when: (ctx) => ctx.worktree != null && isLive(ctx.worktree) && !switchBlocked(ctx.worktree, ctx.app.data.git[ctx.worktree.id]?.operation),
-      run: (ctx) => ctx.app.setUi({ tool: 'changes', section: null, branchPickerWorktreeId: ctx.worktree!.id }),
+      run: (ctx) => {
+        ctx.app.setUi('branchPickerWorktreeId', ctx.worktree!.id)
+        ctx.app.showTool('changes')
+      },
     },
     {
       kind: 'action',
@@ -129,13 +132,13 @@ export function pluginCommands(app: App): Command<ShellContext>[] {
     }),
     ...agentCommands<ShellContext>({
       api: app.api,
-      openContext: (ctx) => ctx.app.setUi({ tool: 'context', section: null }),
+      openContext: (ctx) => ctx.app.showTool('context'),
       notify: (message) => app.notify('info', message),
     }),
-    ...notesCommands<ShellContext>({ open: (ctx) => ctx.app.setUi({ tool: 'context', section: null }) }),
+    ...notesCommands<ShellContext>({ open: (ctx) => ctx.app.showTool('context') }),
     ...githubCommands<ShellContext>({
       linked: (ctx) => ctx.app.data.prs[ctx.worktree!.id] != null,
-      open: (ctx) => ctx.app.setUi({ tool: 'pr', section: null }),
+      open: (ctx) => ctx.app.showTool('pr'),
       canCreate: (ctx) => ctx.app.canCreatePull(ctx.worktree!.id),
       create: (ctx) => ctx.app.setUi('createPullWorktreeId', ctx.worktree!.id),
     }),

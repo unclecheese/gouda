@@ -70,7 +70,7 @@ export async function resolveInWorktree(app: App, worktree: Worktree, way: Resol
   const res = await app.api.post<{ status?: GitStatus } | null>(`/v1/worktrees/${worktree.id}/changes/${way}`, force ? { base, force } : { base })
   app.setUi('projectId', worktree.projectId)
   app.setUi('worktreeByProject', worktree.projectId, worktree.id)
-  app.setUi({ tool: 'changes', section: null })
+  app.showTool('changes')
   if (!res?.status?.operation) app.notify('info', way === 'rebase' ? `Rebased on ${base}.` : `Merged ${base} in.`)
 }
 
@@ -78,7 +78,7 @@ export async function resolveInWorktree(app: App, worktree: Worktree, way: Resol
 export function openNewWorktree(app: App, worktree: Worktree): void {
   app.setUi('worktreeByProject', worktree.projectId, worktree.id)
   app.setUi('section', null)
-  if (TOOLS.find((t) => t.id === app.ui.tool)?.unavailable?.(app, worktree.id) != null) app.setUi('tool', 'agent')
+  if (TOOLS.find((t) => t.id === app.tool())?.unavailable?.(app, worktree.id) != null) app.showTool('agent')
 }
 
 export async function restoreWorktree(app: App, worktree: Worktree): Promise<void> {

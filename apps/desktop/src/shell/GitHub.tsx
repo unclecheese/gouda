@@ -18,7 +18,7 @@ function goToWorktree(app: App, worktreeId: string): void {
   if (!worktree) return
   app.setUi('projectId', worktree.projectId)
   app.setUi('worktreeByProject', worktree.projectId, worktree.id)
-  app.setUi({ tool: 'pr', section: null })
+  app.showTool('pr')
 }
 
 /** Archives the live worktree pull request `number` is checked out in, when there is one. */
@@ -71,7 +71,7 @@ export function GitHub() {
                 pull={pull}
                 onCheckedOut={(worktree) => {
                   app.setUi('worktreeByProject', project.id, worktree.id)
-                  app.setUi({ tool: 'pr', section: null })
+                  app.showTool('pr')
                 }}
                 onFail={(failure) => app.fail(new Error(failure.text))}
               />

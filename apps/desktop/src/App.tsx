@@ -55,8 +55,8 @@ function Shortcuts() {
       if (project) app.setUi({ projectId: project.id, section: null })
     } else if (shortcut === 'palette') app.setUi('palette', { at: null })
     else if (shortcut === 'find-in-files') findInFiles(app)
-    else if (shortcut === 'close-session' && app.ui.tool === 'editor') closeFocusedTab()
-    else if (shortcut !== 'close-session' || app.ui.tool === 'agent') void runCommand(app, shortcutCommand(shortcut)!)
+    else if (shortcut === 'close-session' && app.tool() === 'editor') closeFocusedTab()
+    else if (shortcut !== 'close-session' || app.tool() === 'agent') void runCommand(app, shortcutCommand(shortcut)!)
   }
   const onKey = (event: KeyboardEvent) => {
     const shortcut = shortcutOf(event)

@@ -27,7 +27,7 @@ function selectWorktree(app: App, worktree: Worktree): void {
 /** Selects the worktree with its Workflows tool in front. */
 function showWorkflows(app: App, worktree: Worktree): void {
   selectWorktree(app, worktree)
-  app.setUi({ tool: 'workflows', section: null })
+  app.showTool('workflows')
 }
 
 /** Takes you to a worktree, such as one a workflow step made. */
@@ -90,7 +90,7 @@ export function WorkflowsTool(props: { transcripts: Transcripts }) {
   const files = createWorktreeFiles(app, () => app.worktree()?.id)
   const open = (session: Session) => {
     app.setUi('sessionByWorktree', session.worktreeId, session.id)
-    app.setUi({ tool: 'agent', section: null })
+    app.showTool('agent')
   }
   const sessions: StepSessions = {
     list: () => app.data.sessions,

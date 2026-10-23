@@ -17,7 +17,10 @@ export type UiState = {
   pullByProject: Record<string, number>
   /** The issue open in the Issues section, per project. */
   issueByProject: Record<string, SourceItemKey>
+  /** The tool last picked, which a worktree that hasn't shown one opens on. */
   tool: ToolId
+  /** The tool each worktree last showed in its main panel. */
+  toolByWorktree: Record<string, ToolId>
   section: SectionId | null
   railCollapsed: boolean
   mode: SidebarMode
@@ -67,6 +70,7 @@ const DEFAULTS: UiState = {
   pullByProject: {},
   issueByProject: {},
   tool: 'agent',
+  toolByWorktree: {},
   section: null,
   railCollapsed: false,
   mode: 'mine',

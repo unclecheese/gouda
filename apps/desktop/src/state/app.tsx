@@ -17,7 +17,7 @@ import type { ApiClient } from '../api/client.ts'
 import { playNeedsInputChime } from './chime.ts'
 import { createEditorRequests } from './editor.ts'
 import { createPullReadiness } from './pulls.ts'
-import { createUiStore } from './ui.ts'
+import { createUiStore, type ToolId } from './ui.ts'
 
 export type AppData = {
   projects: Project[]
@@ -45,6 +45,17 @@ function createApp(api: ApiClient) {
     const remembered = list.find((w) => w.id === ui.worktreeByProject[p.id])
     return remembered ?? list.find((w) => w.isPrimary) ?? list[0] ?? null
   })
+  /** The tool the selected worktree last showed, else the one last picked. */
+  const tool = (): ToolId => {
+    const id = worktree()?.id
+    return (id ? ui.toolByWorktree[id] : undefined) ?? ui.tool
+  }
+  /** Shows `next` in the main panel, and remembers it as the selected worktree's tool. */
+  const showTool = (next: ToolId) => {
+    const id = worktree()?.id
+    setUi({ tool: next, section: null })
+    if (id) setUi('toolByWorktree', id, next)
+  }
   // The File peek follows the worktree: it stays across session switches and closes when you leave.
   createEffect(on(() => worktree()?.id, (id, left) => {
     if (left && left !== id) peeks.close(left)
@@ -189,6 +200,8 @@ function createApp(api: ApiClient) {
     project,
     projectWorktrees,
     worktree,
+    tool,
+    showTool,
     replace,
   }
 }

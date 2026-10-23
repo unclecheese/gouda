@@ -17,7 +17,7 @@ export function DevServerHeaderPill() {
   const app = useApp()
   return (
     <Show when={app.worktree()?.id}>
-      {(worktreeId) => <DevServerPill api={app.api} worktreeId={worktreeId()} onShow={() => app.setUi({ tool: 'dev-server', section: null })} onError={app.fail} />}
+      {(worktreeId) => <DevServerPill api={app.api} worktreeId={worktreeId()} onShow={() => app.showTool('dev-server')} onError={app.fail} />}
     </Show>
   )
 }
