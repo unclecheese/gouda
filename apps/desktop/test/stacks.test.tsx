@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import type { PullRequest, Worktree } from '@gouda/protocol/domain.ts'
-import type { ProjectStacks } from '@gouda/plugin-github/contract.ts'
+import type { ProjectStacks, StackCandidate, StackDone } from '@gouda/plugin-github/contract.ts'
 import { mountShell, pullDetail } from './pr-support.tsx'
 
 beforeEach(() => localStorage.clear())
@@ -76,6 +76,34 @@ test('without stacks, each worktree has its own row and the PR tool has no tabs'
   await waitFor(() => expect(document.querySelector('.pr-title')).not.toBeNull())
   expect(screen.queryByRole('tablist', { name: 'Pull requests in this stack' })).toBeNull()
   expect(names()).toEqual(['lonely', 'feature', 'lower'])
+})
+
+test('a pull request stacked by hand on others is offered as a stack, and the offer goes once it is one', async () => {
+  const chain: StackCandidate = { trunk: 'main', members: [{ branch: 'stack/two', pr: 6, title: 'Two' }, { branch: 'stack/three', pr: 8, title: 'Three' }, { branch: 'feature', pr: 7, title: 'Feature' }] }
+  const done: StackDone = { message: 'Added 3 branches as a stack into main.', warning: null }
+  const { calls, emit } = mountShell({
+    ...ROUTES,
+    '/v1/github/stacks': {},
+    '/v1/worktrees/feature/stack/candidate': chain,
+    'POST /v1/worktrees/feature/stack/adopt': done,
+  }, { tool: 'pr' })
+  await waitFor(() => expect(document.querySelector('.pr-stack-offer')).not.toBeNull())
+  const offer = document.querySelector('.pr-stack-offer') as HTMLElement
+  expect(offer.textContent).toContain('#7 builds on 2 more open pull requests, down to main.')
+
+  fireEvent.click(within(offer).getByRole('button', { name: 'Add as stack' }))
+  await waitFor(() => expect(calls).toContainEqual(expect.objectContaining({ method: 'POST', path: '/v1/worktrees/feature/stack/adopt' })))
+  expect(await screen.findByText(done.message)).toBeTruthy()
+
+  emit('github:stacks', STACKS)
+  await screen.findByRole('tablist', { name: 'Pull requests in this stack' })
+  expect(document.querySelector('.pr-stack-offer')).toBeNull()
+})
+
+test('a pull request that builds on no other has no offer', async () => {
+  mountShell({ ...ROUTES, '/v1/github/stacks': {}, '/v1/worktrees/feature/stack/candidate': null }, { tool: 'pr' })
+  await waitFor(() => expect(document.querySelector('.pr-title')).not.toBeNull())
+  expect(document.querySelector('.pr-stack-offer')).toBeNull()
 })
 
 test('Delegate… on a stack starts Claude in its top worktree on the task, told to put each part on its branch', async () => {

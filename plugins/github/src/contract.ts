@@ -181,6 +181,12 @@ export type PrStack = { id: string; trunk: string; members: StackMember[] }
 export type ProjectStacks = Record<string, PrStack[]>
 /** `POST /v1/worktrees/:id/stack/commit`: commits what's staged, or everything when `all`, to `member`, a branch lower on the worktree's stack. */
 export type StackCommitRequest = { member: string; message: string; all: boolean }
+/**
+ * `GET /v1/worktrees/:id/stack/candidate`: the chain of open pull requests the worktree's builds on, each one's base the
+ * branch of the one below, bottom first and ending with its own, for a worktree on no stack that's the top of one.
+ * `trunk` is the branch the bottom one merges into. `POST /v1/worktrees/:id/stack/adopt` makes it a `gh stack` stack.
+ */
+export type StackCandidate = { trunk: string; members: Array<{ branch: string; pr: number; title: string }> }
 /** What a stack action did, and what it couldn't put back as it found it, such as a stash that conflicted coming back. */
 export type StackDone = { message: string; warning: string | null }
 /** `github:stack-synced`: a stack member's pull request merged, so Gouda synced the stack from the worktree highest up it. */
