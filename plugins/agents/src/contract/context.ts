@@ -34,6 +34,8 @@ export type ContextSectionState = {
   compact: string
   /** Items the budget left out. */
   omitted: number
+  /** The items the worktree leaves out: listed, but adding nothing to the block. */
+  leftOut: string[]
   /** Set when the section couldn't be read. */
   absent?: { reason: string }
 }
@@ -54,6 +56,9 @@ export type ContextSent = {
   /** Each sent section's compact text, by section id. */
   sections: Record<string, string>
 }
+
+/** The selection key that leaves one of a section's items out of a worktree's context, when it maps to false. */
+export const itemKey = (sectionId: string, itemId: string) => `${sectionId}/${itemId}`
 
 export const bytesOf = (text: string): number => new TextEncoder().encode(text).byteLength
 

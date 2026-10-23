@@ -44,7 +44,7 @@ const worktree: Worktree = { ...main, id: 'w2', name: 'checkout', branch: 'check
 const section = (id: string, label: string, extra: Partial<ContextSectionState> = {}): ContextSectionState => ({
   id, label, defaultIncluded: true, included: true,
   budget: { maxItems: 10, maxBytesPerItem: 2000, overflow: 'truncate-tail' },
-  items: [], compact: '', omitted: 0,
+  items: [], compact: '', omitted: 0, leftOut: [],
   ...extra,
 })
 
@@ -60,6 +60,13 @@ const projectNotes = (extra: Partial<ContextSectionState> = {}) => section('proj
     { id: 'shell', kind: 'scratch', label: 'Shell', body: 'Use rg.', jump: { tool: 'context', label: 'Edit on Main', worktreeId: 'w1', id: 'shell' } },
   ],
   compact: '## Project notes\n### Conventions (plan)\nTabs, never spaces.\n### Shell (scratch)\nUse rg.',
+  omitted: 3,
+  ...extra,
+})
+
+const linked = (extra: Partial<ContextSectionState> = {}) => section('issues', 'Linked issues', {
+  items: projectNotes().items,
+  compact: '## Linked issues\n### Conventions (plan)\nTabs, never spaces.\n### Shell (scratch)\nUse rg.',
   omitted: 3,
   ...extra,
 })
@@ -98,67 +105,67 @@ function mount(routes: Record<string, unknown>, worktreeId = 'w2') {
 
 const region = async (label: string) => screen.findByRole('region', { name: label })
 const sourceRow = async (label: string) => within(await region('Sources')).findByRole('button', { name: new RegExp(`^${label}`) })
+const inheritedRow = async (label: string) => within(await region('Inherited')).findByRole('button', { name: new RegExp(`^${label}`) })
 const pick = async (label: string) => {
   fireEvent.click(await sourceRow(label))
   return region(label)
 }
 
-test('the left pane lists the worktree\'s notes, then every other source with something to say', async () => {
+test('the left pane lists the worktree\'s notes, what it inherits, then every other source with something to say', async () => {
   const empty = section('pr', 'Pull request')
-  mount({ [CONTEXT]: context([empty, notes(), projectNotes(), global]), '/v1/worktrees/w2/notes': [summary('plan', 'Plan')] })
+  mount({ [CONTEXT]: context([empty, notes(), projectNotes(), global, linked()]), '/v1/worktrees/w2/notes': [summary('plan', 'Plan')] })
   const own = await region('Notes')
   expect(within(own).getByText('Scratchpad')).toBeTruthy()
   expect(within(own).getByText('Plan')).toBeTruthy()
   expect(within(own).getByText('45 B · ~11 tok')).toBeTruthy()
+  const inherited = await region('Inherited')
+  await waitFor(() => expect(within(inherited).getAllByRole('button').map((row) => row.textContent)).toEqual(['ConventionsMain', 'ShellMain', 'Global contextSettings']))
   const sources = await region('Sources')
   expect(within(sources).getByText('Also told to Claude')).toBeTruthy()
-  expect(within(sources).getByRole('button', { name: /^Project notes/ })).toBeTruthy()
-  expect(within(sources).getByRole('button', { name: /^Global context/ })).toBeTruthy()
-  expect(within(sources).queryByRole('button', { name: /^Pull request/ })).toBeNull()
-  expect(within(sources).queryByRole('button', { name: /^Notes/ })).toBeNull()
-  expect(screen.getByText('3 sections · 4 items')).toBeTruthy()
+  expect(within(sources).getAllByRole('button').map((row) => row.querySelector('.context-source-label')?.textContent)).toEqual(['Linked issues'])
+  expect(screen.getByText('4 sections · 6 items')).toBeTruthy()
   expect(screen.queryByText(/go to every workspace/)).toBeNull()
 })
 
 test('the notes editor is on show until a source is picked, and picking a note brings it back', async () => {
-  mount({ [CONTEXT]: context([notes(), projectNotes()]), '/v1/worktrees/w2/notes': [summary('plan', 'Plan')], '/v1/worktrees/w2/notes/plan': note('plan', 'Plan', 'Read the code first.') })
+  mount({ [CONTEXT]: context([notes(), linked()]), '/v1/worktrees/w2/notes': [summary('plan', 'Plan')], '/v1/worktrees/w2/notes/plan': note('plan', 'Plan', 'Read the code first.') })
   await waitFor(() => expect((screen.getByLabelText('Note title') as HTMLInputElement).value).toBe('Scratchpad'))
-  const detail = await pick('Project notes')
+  const detail = await pick('Linked issues')
   expect(screen.queryByLabelText('Note title')).toBeNull()
   expect(within(detail).getByText('Tabs, never spaces.')).toBeTruthy()
-  expect((await sourceRow('Project notes')).classList.contains('selected')).toBe(true)
+  expect((await sourceRow('Linked issues')).classList.contains('selected')).toBe(true)
 
   fireEvent.click(within(await region('Notes')).getByText('Plan'))
   await waitFor(() => expect((screen.getByLabelText('Note title') as HTMLInputElement).value).toBe('Plan'))
-  expect(screen.queryByRole('region', { name: 'Project notes' })).toBeNull()
-  expect((await sourceRow('Project notes')).classList.contains('selected')).toBe(false)
+  expect(screen.queryByRole('region', { name: 'Linked issues' })).toBeNull()
+  expect((await sourceRow('Linked issues')).classList.contains('selected')).toBe(false)
 })
 
 test('a picked source shows its items, size and budget', async () => {
-  mount({ [CONTEXT]: context([notes(), projectNotes()]) })
-  const detail = await pick('Project notes')
+  mount({ [CONTEXT]: context([notes(), linked()]) })
+  const detail = await pick('Linked issues')
   expect(within(detail).getByText('Conventions')).toBeTruthy()
   expect(within(detail).getByText('Use rg.')).toBeTruthy()
   expect(within(detail).getByText('From Main')).toBeTruthy()
   expect(within(detail).getByText('agent')).toBeTruthy()
   expect(within(detail).getByText('+3 omitted')).toBeTruthy()
   expect(within(detail).getByText('87 B · ~22 tok')).toBeTruthy()
-  const meter = within(detail).getByRole('meter', { name: 'Project notes budget' })
+  const meter = within(detail).getByRole('meter', { name: 'Linked issues budget' })
   expect(Number(meter.getAttribute('aria-valuenow'))).toBeCloseTo(87 / 20_000)
   expect(meter.getAttribute('data-level')).toBeNull()
 })
 
 test('the budget meter warns from 80%', async () => {
-  const full = projectNotes({ budget: { maxItems: 1, maxBytesPerItem: 2000, overflow: 'truncate-tail' }, compact: 'x'.repeat(1600) })
+  const full = linked({ budget: { maxItems: 1, maxBytesPerItem: 2000, overflow: 'truncate-tail' }, compact: 'x'.repeat(1600) })
   mount({ [CONTEXT]: context([full]) })
-  const detail = await pick('Project notes')
-  expect(within(detail).getByRole('meter', { name: 'Project notes budget' }).getAttribute('data-level')).toBe('warn')
+  const detail = await pick('Linked issues')
+  expect(within(detail).getByRole('meter', { name: 'Linked issues budget' }).getAttribute('data-level')).toBe('warn')
   expect(within(detail).getByText('1.6 KB · ~400 tok')).toBeTruthy()
 })
 
 test('an item folds away and back', async () => {
-  mount({ [CONTEXT]: context([projectNotes()]) })
-  const detail = await pick('Project notes')
+  mount({ [CONTEXT]: context([linked()]) })
+  const detail = await pick('Linked issues')
   fireEvent.click(within(detail).getByRole('button', { name: /Conventions/ }))
   expect(within(detail).queryByText('Tabs, never spaces.')).toBeNull()
   fireEvent.click(within(detail).getByRole('button', { name: /Conventions/ }))
@@ -227,20 +234,60 @@ test('a selection that could not be saved shows why and puts the box back', asyn
   expect((await includeBox('Notes')).checked).toBe(true)
 })
 
+test('an inherited note is ticked by default, shows on the right when picked, and unticking it leaves it out of this worktree', async () => {
+  const left = projectNotes({ leftOut: ['shell'], compact: '## Project notes\n### Conventions (plan)\nTabs, never spaces.' })
+  const fake = mount({ [CONTEXT]: context([notes(), projectNotes(), global]), [`PUT ${CONTEXT}/selection`]: context([notes(), left, global]) })
+  const box = (label: string, from: string) => screen.getAllByRole('checkbox', { name: `Include ${label} from ${from} in Claude's context` })[0] as HTMLInputElement
+  await inheritedRow('Shell')
+  expect([box('Conventions', 'Main').checked, box('Shell', 'Main').checked, box('Global context', 'Settings').checked]).toEqual([true, true, true])
+
+  fireEvent.click(await inheritedRow('Shell'))
+  const detail = await region('Shell')
+  expect(within(detail).getByText('Use rg.')).toBeTruthy()
+  expect(within(detail).getByText('From Main')).toBeTruthy()
+  expect((await inheritedRow('Shell')).classList.contains('selected')).toBe(true)
+
+  fireEvent.click(box('Shell', 'Main'))
+  expect(fake.calls).toContainEqual({ method: 'PUT', path: `${CONTEXT}/selection`, body: { 'project-notes/shell': false } })
+  await waitFor(() => expect(box('Shell', 'Main').checked).toBe(false))
+  expect(box('Conventions', 'Main').checked).toBe(true)
+})
+
+test('ticking an inherited note whose section is off turns the section back on', async () => {
+  const fake = mount({ [CONTEXT]: context([notes(), projectNotes({ included: false })]) })
+  await inheritedRow('Shell')
+  const box = screen.getByRole('checkbox', { name: "Include Shell from Main in Claude's context" }) as HTMLInputElement
+  expect(box.checked).toBe(false)
+  fireEvent.click(box)
+  expect(fake.calls).toContainEqual({ method: 'PUT', path: `${CONTEXT}/selection`, body: { 'project-notes/shell': true, 'project-notes': true } })
+})
+
+test('Main inherits the global context, ticked by default, and says when there is nothing to inherit', async () => {
+  const fake = mount({ [MAIN_CONTEXT]: { ...context([notes(), global]), worktree: { id: 'w1', name: 'Main', repo: 'Alpha', branch: 'main' } } }, 'w1')
+  const box = await screen.findByRole('checkbox', { name: "Include Global context from Settings in Claude's context" }) as HTMLInputElement
+  expect(box.checked).toBe(true)
+  fireEvent.click(box)
+  expect(fake.calls).toContainEqual({ method: 'PUT', path: `${MAIN_CONTEXT}/selection`, body: { 'global/global': false } })
+
+  cleanup()
+  mount({ [MAIN_CONTEXT]: { ...context([notes(), section('global', 'Global context')]), worktree: { id: 'w1', name: 'Main', repo: 'Alpha', branch: 'main' } } }, 'w1')
+  expect(within(await region('Inherited')).getByText('Nothing inherited.')).toBeTruthy()
+})
+
 test('Refresh, a change to notes and a change to settings read the context again', async () => {
-  const fake = mount({ [CONTEXT]: context([notes(), projectNotes()]) })
-  await sourceRow('Project notes')
+  const fake = mount({ [CONTEXT]: context([notes(), linked()]) })
+  await sourceRow('Linked issues')
   fake.routes[CONTEXT] = context([notes()])
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
-  await waitFor(() => expect(screen.queryByRole('button', { name: /^Project notes/ })).toBeNull())
+  await waitFor(() => expect(screen.queryByRole('button', { name: /^Linked issues/ })).toBeNull())
 
   fake.routes[CONTEXT] = context([notes(), projectNotes()])
   fake.emit('notes:changed', { worktreeId: 'w1' })
-  expect(await sourceRow('Project notes')).toBeTruthy()
+  expect(await inheritedRow('Conventions')).toBeTruthy()
 
   fake.routes[CONTEXT] = context([notes(), projectNotes(), global])
   fake.emit('settings:changed', {})
-  expect(await sourceRow('Global context')).toBeTruthy()
+  expect(await inheritedRow('Global context')).toBeTruthy()
 })
 
 test('a failed read shows the reason', async () => {
@@ -255,15 +302,17 @@ test('Edit on Main opens Main\'s Context tool on that note', async () => {
     '/v1/worktrees/w1/notes': [summary('conventions', 'Conventions')],
     '/v1/worktrees/w1/notes/conventions': note('conventions', 'Conventions', 'Tabs, never spaces.'),
   })
-  const detail = await pick('Project notes')
-  fireEvent.click(within(detail).getAllByRole('button', { name: 'Edit on Main' })[0]!)
+  fireEvent.click(await inheritedRow('Conventions'))
+  const detail = await region('Conventions')
+  fireEvent.click(within(detail).getByRole('button', { name: 'Edit on Main' }))
   await waitFor(() => expect((screen.getByLabelText('Note title') as HTMLInputElement).value).toBe('Conventions'))
   expect(await screen.findByText('Notes here go to every workspace in this project, as well as to this one.')).toBeTruthy()
 })
 
 test('Edit in Settings opens the Global context page', async () => {
   mount({ [CONTEXT]: context([notes(), global]), '/v1/settings': { globalContext: 'Be brief.' } })
-  const detail = await pick('Global context')
+  fireEvent.click(await inheritedRow('Global context'))
+  const detail = await region('Global context')
   fireEvent.click(within(detail).getByRole('button', { name: 'Edit in Settings' }))
   expect(((await screen.findByRole('textbox', { name: 'Global context' })) as HTMLTextAreaElement).value).toBe('Be brief.')
 })

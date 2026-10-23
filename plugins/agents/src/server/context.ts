@@ -3,6 +3,7 @@ import { z } from 'zod'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import {
   contextBlock,
+  itemKey,
   MAX_CONTEXT_BYTES,
   type ContextBudget,
   type ContextItem,
@@ -82,30 +83,48 @@ export class ContextSections {
     return new Set(raw.split(',').map((id) => id.trim()))
   }
 
-  /** The selection after a change, naming every section so that a later change to a default leaves it be. */
-  curate(selection: Record<string, boolean> | null, change: Record<string, boolean>): Record<string, boolean> {
-    return Object.fromEntries(this.#sections.map((s) => [s.id, change[s.id] ?? selection?.[s.id] ?? s.defaultIncluded]))
+  /** The items a selection leaves out, by `itemKey`. */
+  leftOut(selection: Record<string, boolean> | null): Set<string> {
+    return new Set(Object.entries(selection ?? {}).flatMap(([key, kept]) => (key.includes('/') && !kept ? [key] : [])))
   }
 
-  /** Every section for the worktree, each read and trimmed on its own, and the block of the included ones. */
-  async assemble(worktree: Worktree, repo: string, include: Set<string>): Promise<WorktreeContext> {
-    const sections = await Promise.all(this.#sections.map((section) => this.#read(section, worktree, include.has(section.id))))
+  /**
+   * The selection after a change, naming every section so that a later change to a default leaves it be, and keeping
+   * the items left out.
+   */
+  curate(selection: Record<string, boolean> | null, change: Record<string, boolean>): Record<string, boolean> {
+    const sections = this.#sections.map((s) => [s.id, change[s.id] ?? selection?.[s.id] ?? s.defaultIncluded])
+    return Object.fromEntries([...sections, ...[...this.leftOut({ ...selection, ...change })].map((key) => [key, false])])
+  }
+
+  /** Every section for the worktree, each read and trimmed on its own, and the block of the included ones without the items left out. */
+  async assemble(worktree: Worktree, repo: string, include: Set<string>, leftOut: ReadonlySet<string> = new Set()): Promise<WorktreeContext> {
+    const sections = await Promise.all(this.#sections.map((section) => this.#read(section, worktree, include.has(section.id), leftOut)))
     const frame: ContextWorktree = { id: worktree.id, name: worktree.name, repo, branch: worktree.branch }
     return { worktree: frame, sections, block: truncateBytes(contextBlock(frame, sections), MAX_CONTEXT_BYTES) }
   }
 
-  async #read(section: ContextSection, worktree: Worktree, included: boolean): Promise<ContextSectionState> {
+  async #read(section: ContextSection, worktree: Worktree, included: boolean, leftOut: ReadonlySet<string>): Promise<ContextSectionState> {
     const state = { id: section.id, label: section.label, defaultIncluded: section.defaultIncluded, included, budget: section.budget }
     let raw: ContextItem[]
     try {
       raw = await section.items(worktree)
     } catch (error) {
-      return { ...state, items: [], compact: '', omitted: 0, absent: { reason: error instanceof Error ? error.message : String(error) } }
+      return { ...state, items: [], compact: '', omitted: 0, leftOut: [], absent: { reason: error instanceof Error ? error.message : String(error) } }
     }
-    const { items, omitted } = applyBudget(raw, section.budget)
-    const text = section.format(items)
+    const out = new Set(raw.flatMap((item) => (leftOut.has(itemKey(section.id, item.id)) ? [item.id] : [])))
+    const { items: kept, omitted } = applyBudget(raw.filter((item) => !out.has(item.id)), section.budget)
+    const { items: left } = applyBudget(raw.filter((item) => out.has(item.id)), { ...section.budget, maxItems: undefined })
+    const listed = new Map([...kept, ...left].map((item) => [item.id, item]))
+    const text = section.format(kept)
     const marker = section.budget.overflow === 'omit-with-marker' && omitted ? `\n- … ${omitted} more omitted` : ''
-    return { ...state, items, compact: text ? truncateBytes(text + marker, MAX_CONTEXT_BYTES) : '', omitted }
+    return {
+      ...state,
+      items: raw.flatMap((item) => listed.get(item.id) ?? []),
+      compact: text ? truncateBytes(text + marker, MAX_CONTEXT_BYTES) : '',
+      omitted,
+      leftOut: [...out],
+    }
   }
 }
 

@@ -2,7 +2,7 @@ import { createSignal, For, onCleanup, Show, type JSX } from 'solid-js'
 import type { Session } from '@gouda/protocol/domain.ts'
 import { Alert, Badge, Button, EmptyState, Fold, Icon, IconButton, Label, Meter, PanelResize } from '@gouda/ui/kit.tsx'
 import { messageOf } from '@gouda/ui/errors.ts'
-import { bytesOf, sentSections, type ContextItem, type ContextJump, type ContextSectionState, type WorktreeContext } from '../contract/context.ts'
+import { bytesOf, itemKey, sentSections, type ContextItem, type ContextJump, type ContextSectionState, type WorktreeContext } from '../contract/context.ts'
 import type { AgentsApi } from './api.ts'
 import { pickTarget, pillText, plural, sendContext, syncStatus, targetFor } from './contextSync.ts'
 import './context.css'
@@ -21,12 +21,15 @@ export function contextSummary(sections: ContextSectionState[]): string {
   return [plural(sections.length, 'section'), plural(items, 'item'), ...(absent ? [`${absent} incomplete`] : [])].join(' · ')
 }
 
+/** An item of a section handed down from elsewhere, and where from. */
+type Inherited = { section: ContextSectionState; item: ContextItem; from: string; key: string }
+
 /** The most a section can weigh under its budget, or null when the budget doesn't say. */
 const capOf = ({ budget }: ContextSectionState) => (budget.maxBytesPerItem == null ? null : (budget.maxItems ?? 1) * budget.maxBytesPerItem)
 
 /**
- * What Claude is told about a worktree, in two panes: the worktree's own notes and every other source on the left,
- * and the notes editor or the picked source on the right. Below, the exact block Claude gets and a way to send it mid-session.
+ * What Claude is told about a worktree, in two panes: the worktree's own notes, what it inherits and every other source
+ * on the left, and the notes editor or the picked source on the right. Below, the exact block Claude gets and a way to send it mid-session.
  */
 export function ContextView(props: {
   api: AgentsApi
@@ -42,6 +45,8 @@ export function ContextView(props: {
   notes?: { section: string; actions(): JSX.Element; list(): JSX.Element; editor(): JSX.Element }
   /** A line above the left pane. */
   lede?: string
+  /** Sections handed down from elsewhere, listed item by item with where each comes from. Each item can be left out here. */
+  inherited?: Array<{ section: string; from: string }>
   onJump(jump: ContextJump): void
   onNotify(message: string): void
 }) {
@@ -71,15 +76,15 @@ export function ContextView(props: {
   void load()
   for (const channel of props.watch) onCleanup(props.api.on(channel, () => void load()))
 
-  const include = async (id: string, included: boolean) => {
+  /** Shows a change to the selection at once and saves it, putting it back when the service refuses it. */
+  const select = async (update: (section: ContextSectionState) => ContextSectionState, change: (sections: ContextSectionState[]) => Record<string, boolean>) => {
     const before = context()
     if (!before) return
     const mine = ++generation
-    const sections = before.sections.map((section) => (section.id === id ? { ...section, included } : section))
+    const sections = before.sections.map(update)
     setContext({ ...before, sections })
     try {
-      const selection = Object.fromEntries(sections.map((section) => [section.id, section.included]))
-      const next = await props.api.put<WorktreeContext>(`/v1/worktrees/${props.worktreeId}/context/selection`, selection)
+      const next = await props.api.put<WorktreeContext>(`/v1/worktrees/${props.worktreeId}/context/selection`, change(sections))
       if (mine !== generation) return
       setContext(next)
       setError(null)
@@ -89,6 +94,14 @@ export function ContextView(props: {
       setError(messageOf(err))
     }
   }
+  const include = (id: string, included: boolean) =>
+    select((section) => (section.id === id ? { ...section, included } : section), (sections) => Object.fromEntries(sections.map((section) => [section.id, section.included])))
+  const kept = (row: Inherited) => row.section.included && !row.section.leftOut.includes(row.item.id)
+  const keep = (row: Inherited, on: boolean) =>
+    select(
+      (section) => (section.id !== row.section.id ? section : { ...section, included: section.included || on, leftOut: on ? section.leftOut.filter((id) => id !== row.item.id) : [...section.leftOut, row.item.id] }),
+      () => ({ [row.key]: on, ...(on && !row.section.included ? { [row.section.id]: true } : {}) }),
+    )
 
   const target = () => targetFor(props.worktreeId, props.sessions)
   const status = () => {
@@ -115,8 +128,14 @@ export function ContextView(props: {
 
   const shown = () => context()?.sections.filter((section) => section.items.length || section.absent) ?? []
   const own = () => (props.notes ? context()?.sections.find((section) => section.id === props.notes!.section) : undefined)
-  const sources = () => shown().filter((section) => section.id !== props.notes?.section)
-  const picked = () => sources().find((section) => section.id === props.source) ?? (props.notes ? undefined : sources()[0])
+  const inherited = () =>
+    (props.inherited ?? []).flatMap(({ section: id, from }): Inherited[] => {
+      const section = context()?.sections.find((each) => each.id === id)
+      return section?.items.map((item) => ({ section, item, from, key: itemKey(id, item.id) })) ?? []
+    })
+  const sources = () => shown().filter((section) => section.id !== props.notes?.section && !props.inherited?.some((each) => each.section === section.id))
+  const pickedInherited = () => inherited().find((row) => row.key === props.source)
+  const picked = () => (pickedInherited() ? undefined : (sources().find((section) => section.id === props.source) ?? (props.notes ? undefined : sources()[0])))
   const toggle = (key: string) => {
     const next = new Set(closed())
     if (!next.delete(key)) next.add(key)
@@ -184,6 +203,48 @@ export function ContextView(props: {
     </div>
   )
 
+  const KeepBox = (box: { row: Inherited }) => {
+    const label = () => `Include ${box.row.item.label} from ${box.row.from} in Claude's context`
+    return (
+      <label class="g-check" title={label()} onClick={(e) => e.stopPropagation()}>
+        <input type="checkbox" aria-label={label()} checked={kept(box.row)} onChange={(e) => void keep(box.row, e.currentTarget.checked)} />
+      </label>
+    )
+  }
+
+  const InheritedRow = (row: { row: Inherited }) => (
+    <div
+      class="context-source"
+      role="button"
+      tabindex="0"
+      classList={{ selected: props.source === row.row.key }}
+      onClick={() => props.onSource(row.row.key)}
+      onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && e.currentTarget.click()}
+    >
+      <span class="context-source-label">{row.row.item.label}</span>
+      <span class="context-from">{row.row.from}</span>
+      <KeepBox row={row.row} />
+    </div>
+  )
+
+  const InheritedDetail = (detail: { row: Inherited }) => (
+    <section class="context-detail-pane" aria-label={detail.row.item.label}>
+      <div class="context-detail-head">
+        <span class="context-detail-title">{detail.row.item.label}</span>
+        <span class="context-meta">
+          <span>From {detail.row.from}</span>
+          <span>{formatSize(bytesOf(detail.row.item.body ?? ''))}</span>
+          <Show when={detail.row.item.jump}>{(jump) => <IconButton icon="square-pen" size={13} title={jump().label} onClick={() => props.onJump(jump())} />}</Show>
+          <KeepBox row={detail.row} />
+        </span>
+      </div>
+      <div class="context-detail-items">
+        <Show when={detail.row.item.body}>{(body) => <pre class="context-text">{body()}</pre>}</Show>
+        <For each={detail.row.item.details}>{(line) => <div class="context-detail">{line}</div>}</For>
+      </div>
+    </section>
+  )
+
   const SourceDetail = (detail: { section: ContextSectionState }) => (
     <section class="context-detail-pane" aria-label={detail.section.label}>
       <div class="context-detail-head">
@@ -220,6 +281,14 @@ export function ContextView(props: {
               </section>
             )}
           </Show>
+          <Show when={props.inherited}>
+            <section class="context-group" aria-label="Inherited">
+              <div class="context-group-head"><Label>Inherited</Label></div>
+              <Show when={context()}>
+                <For each={inherited()} fallback={<p class="context-empty">Nothing inherited.</p>}>{(row) => <InheritedRow row={row} />}</For>
+              </Show>
+            </section>
+          </Show>
           <section class="context-group" aria-label="Sources">
             <Show when={props.notes}>
               <div class="context-group-head"><Label>Also told to Claude</Label></div>
@@ -233,8 +302,15 @@ export function ContextView(props: {
         </div>
         <PanelResize id="context-list" label="Resize the context list" min={200} />
         <div class="context-pane">
-          <Show when={picked()} fallback={props.notes?.editor() ?? <EmptyState icon="context" title="Nothing to show" body="Pick a source to see what it tells Claude." />}>
-            {(section) => <SourceDetail section={section()} />}
+          <Show
+            when={pickedInherited()}
+            fallback={
+              <Show when={picked()} fallback={props.notes?.editor() ?? <EmptyState icon="context" title="Nothing to show" body="Pick a source to see what it tells Claude." />}>
+                {(section) => <SourceDetail section={section()} />}
+              </Show>
+            }
+          >
+            {(row) => <InheritedDetail row={row()} />}
           </Show>
         </div>
       </div>
