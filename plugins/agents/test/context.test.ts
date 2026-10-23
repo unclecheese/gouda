@@ -123,12 +123,12 @@ test('the context route reports every section, what it would add, and the block 
       {
         id: 'pr', label: 'Pull request', defaultIncluded: false, included: false,
         budget: { maxItems: 10, maxBytesPerItem: 2000, overflow: 'truncate-tail' },
-        items: [{ id: 'pr-1', kind: 'thing', label: 'pr one' }], compact: '## pr\n- pr one', omitted: 0,
+        items: [{ id: 'pr-1', kind: 'thing', label: 'pr one' }], compact: '## pr\n- pr one', omitted: 0, leftOut: [],
       },
       {
         id: 'notes', label: 'Notes', defaultIncluded: true, included: true,
         budget: { maxItems: 10, maxBytesPerItem: 2000, overflow: 'truncate-tail' },
-        items: [note], compact: '## notes\n- Plan: Read it', omitted: 0,
+        items: [note], compact: '## notes\n- Plan: Read it', omitted: 0, leftOut: [],
       },
     ],
     block: `${heading(worktree)}\n\n## notes\n- Plan: Read it`,
@@ -222,6 +222,26 @@ test('a toggle stores every section, so a later change to a default leaves the w
   const second = await boot([section('a', { order: 1, defaultIncluded: false }), section('b', { order: 2 }), section('c', { order: 3 })], { dataDir })
   const context = await contextOf(second.svc, worktree)
   expect(context.sections.map((s) => [s.id, s.included])).toEqual([['a', true], ['b', true], ['c', true]])
+})
+
+test('a worktree can leave one item of a section out: it is still listed, but adds nothing, and ticking it brings it back', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'gouda-context-'))
+  const notes = () => section('notes', { items: () => [{ id: 'a', kind: 'scratch', label: 'A', body: 'one' }, { id: 'b', kind: 'scratch', label: 'B', body: 'two' }] })
+  const first = await boot([notes()], { dataDir })
+  const worktree = await primaryWorktree(first.svc)
+
+  const left = await select(first.svc, worktree, { 'notes/a': false })
+  expect(left.sections[0]).toMatchObject({ included: true, leftOut: ['a'], items: [{ id: 'a' }, { id: 'b' }] })
+  expect(left.block).toBe(`${heading(worktree)}\n\n## notes\n- B: two`)
+  await first.svc.service.close()
+
+  const second = await boot([notes()], { dataDir })
+  expect((await contextOf(second.svc, worktree)).sections[0]!.leftOut).toEqual(['a'])
+  await select(second.svc, worktree, { notes: true })
+  expect((await contextOf(second.svc, worktree)).sections[0]!.leftOut).toEqual(['a'])
+  const back = await select(second.svc, worktree, { 'notes/a': true })
+  expect(back.sections[0]!.leftOut).toEqual([])
+  expect(back.block).toBe(`${heading(worktree)}\n\n## notes\n- A: one\n- B: two`)
 })
 
 test('an untouched worktree follows the defaults', async () => {

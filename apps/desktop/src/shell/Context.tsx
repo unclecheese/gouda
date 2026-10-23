@@ -20,12 +20,15 @@ export function Context() {
   }
   return (
     <Show when={app.worktree()} keyed>
-      {(worktree) => <WorktreeContext worktreeId={worktree.id} isMain={worktree.isPrimary} onJump={jump} />}
+      {(worktree) => {
+        const main = app.data.worktrees.find((w) => w.projectId === worktree.projectId && w.isPrimary)
+        return <WorktreeContext worktreeId={worktree.id} isMain={worktree.isPrimary} mainName={main?.name ?? 'the project folder'} onJump={jump} />
+      }}
     </Show>
   )
 }
 
-function WorktreeContext(props: { worktreeId: string; isMain: boolean; onJump(target: ContextJump): void }) {
+function WorktreeContext(props: { worktreeId: string; isMain: boolean; mainName: string; onJump(target: ContextJump): void }) {
   const app = useApp()
   const [source, setSource] = createSignal<string | null>(null)
   const model = createNotesModel({ api: app.api, worktreeId: props.worktreeId, onSaved: () => app.notify('info', 'Note saved'), onOpen: () => setSource(null) })
@@ -44,6 +47,7 @@ function WorktreeContext(props: { worktreeId: string; isMain: boolean; onJump(ta
         editor: () => <NoteEditor model={model} />,
       }}
       lede={props.isMain ? 'Notes here go to every workspace in this project, as well as to this one.' : undefined}
+      inherited={[{ section: 'project-notes', from: props.mainName }, { section: 'global', from: 'Settings' }]}
       onJump={props.onJump}
       onNotify={(message) => app.notify('info', message)}
     />
