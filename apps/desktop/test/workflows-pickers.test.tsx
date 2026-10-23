@@ -333,6 +333,15 @@ test('a step that runs another workflow can run it in a worktree an earlier step
   expect(button('Run it in a worktree a step names')).toBeTruthy()
 })
 
+test('an agent step can work in a worktree an earlier step names', async () => {
+  await openTriage()
+  pick('Plan')
+  await addStep('Ask an agent')
+  fireEvent.click(button('Run it in a worktree a step names'))
+  choose('Runs in step', 'plan')
+  expect(stepOf(written(), 'agent').worktree).toEqual({ step: 'plan', pointer: '/worktreeId' })
+})
+
 test('outputs, triggers and budgets are edited in the Outline and saved to the file', async () => {
   const fake = await openTriage()
   fireEvent.input(inspector().getByRole('spinbutton', { name: 'Max cost (USD)' }), { target: { value: '1.5' } })

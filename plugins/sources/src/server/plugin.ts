@@ -2,9 +2,10 @@ import { randomUUID } from 'node:crypto'
 import type { Context } from 'hono'
 import type { ContextSection } from '@gouda/plugin-agents/server/context.ts'
 import type { AgentTool } from '@gouda/plugin-agents/server/tools.ts'
-import { badRequest, conflict, notFound } from '@gouda/server/http.ts'
+import type { WorkflowsPlugin } from '@gouda/plugin-workflows/server/plugin.ts'
+import { badRequest, conflict, HttpError, notFound } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
-import type { ProjectSource, ProjectSourcesChanged, SourceProviderInfo } from '../contract.ts'
+import type { CachedSourceDetail, ProjectSource, ProjectSourcesChanged, SourceItemKey, SourceItemsChanged, SourceProviderInfo } from '../contract.ts'
 import { ConnectionStore } from './connections.ts'
 import { issuesSection } from './context.ts'
 import { openSourcesDatabase } from './db.ts'
@@ -14,6 +15,7 @@ import { ProjectSourceStore } from './project-sources.ts'
 import type { SourceConnector, SourceProvider } from './provider.ts'
 import { sourcesService } from './service.ts'
 import { sourceTools, type SourceAccess } from './tools.ts'
+import { ISSUE_WORKTREE_KIND, issueWorktreeStep, UPDATE_ISSUE_KIND, updateIssueStep, type IssueStepServices } from './workflow-steps.ts'
 
 const REFRESH_MS = 10 * 60_000
 
@@ -29,6 +31,8 @@ export type SourcesPlugin = ServerPlugin & {
   contextSection: ContextSection
   /** Claude's tools for reading linked items and commenting on them. */
   agentTools: AgentTool[]
+  /** Adds the steps that update an issue and open its worktree to workflows. */
+  offerSteps(workflows: Pick<WorkflowsPlugin, 'register'>): void
 }
 
 /** At most this many identifiers are looked up at once. */
@@ -64,7 +68,7 @@ const sourcesOf = (given: unknown, connections: ConnectionStore): ProjectSource[
 const textOf = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() ? value.trim() : undefined)
 
 /** The provider's optional `name` call, bound to it, refusing with `code` and `message` when it has none. */
-function capability<K extends 'mine' | 'lookup' | 'part' | 'comment'>(provider: SourceProvider, name: K, code: string, message: string): NonNullable<SourceProvider[K]> {
+function capability<K extends 'mine' | 'lookup' | 'part' | 'comment' | 'update'>(provider: SourceProvider, name: K, code: string, message: string): NonNullable<SourceProvider[K]> {
   const call = provider[name] as ((...args: never[]) => unknown) | undefined
   if (!call) throw badRequest(code, message)
   return call.bind(provider) as NonNullable<SourceProvider[K]>
@@ -87,8 +91,13 @@ export function sourcesPlugin(options: SourcesPluginOptions): SourcesPlugin {
     if (!started) throw new Error('The sources plugin has not started.')
     return started
   }
+  let stepServices: IssueStepServices | null = null
   return {
     id: 'sources',
+    offerSteps: (workflows) => {
+      workflows.register(UPDATE_ISSUE_KIND, updateIssueStep(() => stepServices))
+      workflows.register(ISSUE_WORKTREE_KIND, issueWorktreeStep(() => stepServices))
+    },
     contextSection: issuesSection((worktreeId) => started?.linked(worktreeId) ?? []),
     agentTools: sourceTools({
       providers,
@@ -133,12 +142,75 @@ export function sourcesPlugin(options: SourcesPluginOptions): SourcesPlugin {
         comment: async (key, request) => void (await service.comment(key, request)),
       }
 
+      /** The item `identifier` names in the project's sources: the first one in the teams or projects it maps. */
+      const findInProject = async (projectId: string, identifier: string, refresh: boolean): Promise<{ provider: SourceProvider; item: CachedSourceDetail }> => {
+        let failure: unknown = null
+        for (const provider of providers) {
+          for (const [connectionId, scopes] of mapping.scopesFor(projectId, provider.id)) {
+            try {
+              const item = await readDetail({ provider: provider.id, connectionId, identifier }, refresh)
+              if (provider.inScopes(item, scopes)) return { provider, item }
+            } catch (error) {
+              if (!(error instanceof HttpError && error.code === 'not_found')) failure ??= error
+            }
+          }
+        }
+        if (failure) throw failure
+        throw new HttpError(404, 'not_in_project', `There's no issue ${identifier} in this project's sources.`)
+      }
+
+      /** The live worktree linked to the item, if one is. */
+      const heldBy = (key: SourceItemKey) => {
+        const holders = new Set(links.holders(key))
+        return ctx.worktrees.list().find((w) => w.archivedAt == null && holders.has(w.id))
+      }
+
+      /** A worktree started for an item, as checking out a pull request does: named and branched for it, marked as made for it, and linked to it. */
+      const startWorktree = async (projectId: string, provider: SourceProvider, item: CachedSourceDetail, given: { name?: string; branch?: string; base?: string } = {}) => {
+        const seed = seedOf(provider, item)
+        const worktree = await ctx.worktreeOps.create(
+          projectId,
+          { kind: 'new', name: given.name ?? seed.name, branch: given.branch ?? seed.branch, base: given.base },
+          { origin: { kind: 'issue', provider: provider.id, identifier: item.identifier } },
+        )
+        links.link(worktree.id, item, now())
+        announceLinks(worktree.id)
+        return ctx.worktrees.get(worktree.id)
+      }
+
+      const keyOf = (provider: SourceProvider, item: CachedSourceDetail): SourceItemKey => ({ provider: provider.id, connectionId: item.connectionId, identifier: item.identifier })
+
+      stepServices = {
+        projectOf: (worktreeId) => ctx.worktrees.get(worktreeId).projectId,
+        update: async (projectId, identifier, { comment, idempotencyKey, ...change }) => {
+          const { provider, item } = await findInProject(projectId, identifier, true)
+          const key = keyOf(provider, item)
+          const changing = change.assignee !== undefined || change.state !== undefined
+          const update = changing ? capability(provider, 'update', 'updates_unsupported', `Gouda can't change ${provider.label} items.`) : provider.update?.bind(provider)
+          const updated = update ? await use(item.connectionId, (conn) => update(conn, item, change)) : { assignee: null, state: null }
+          if (comment) {
+            capability(provider, 'comment', 'comments_unsupported', `Gouda can't comment on ${provider.label} items.`)
+            await service.comment(key, { body: comment, idempotencyKey })
+          }
+          const { detail: _detail, fetchedAt: _fetchedAt, stale: _stale, ...summary } = await readDetail(key, true)
+          ctx.events.publish('sources:items', { items: [summary] } satisfies SourceItemsChanged)
+          return { item: { ...item, ...summary }, updated }
+        },
+        worktree: async (projectId, identifier) => {
+          const { provider, item } = await findInProject(projectId, identifier, false)
+          const held = heldBy(keyOf(provider, item))
+          if (held) return { worktree: held, created: false, item }
+          return { worktree: await startWorktree(projectId, provider, item), created: true, item }
+        },
+      }
+
       ctx.onDelete((worktree) => links.forgetWorktree(worktree.id))
       ctx.onRemoveProject((project) => mapping.forgetProject(project.id))
       ctx.onClose(async () => {
         if (timer) clearInterval(timer)
         await refreshing
         started = null
+        stepServices = null
         db.close()
       })
 
@@ -254,21 +326,12 @@ export function sourcesPlugin(options: SourcesPluginOptions): SourcesPlugin {
         const key = itemKey(c, provider)
         const { identifier } = key
         mappedFor(project.id, provider, key.connectionId)
-        const holders = new Set(links.holders(key))
-        const held = ctx.worktrees.list().find((w) => w.archivedAt == null && holders.has(w.id))
+        const held = heldBy(key)
         if (held) throw conflict('item_has_worktree', `${identifier} is already being worked on in ${held.name}.`, { worktreeId: held.id })
         const item = await readDetail(key, false)
         inProject(project.id, provider, item)
-        const seed = seedOf(provider, item)
         const body = await bodyOf(c)
-        const worktree = await ctx.worktreeOps.create(
-          project.id,
-          { kind: 'new', name: textOf(body.name) ?? seed.name, branch: textOf(body.branch) ?? seed.branch, base: textOf(body.base) },
-          { origin: { kind: 'issue', provider: provider.id, identifier } },
-        )
-        links.link(worktree.id, item, now())
-        announceLinks(worktree.id)
-        return c.json(ctx.worktrees.get(worktree.id), 201)
+        return c.json(await startWorktree(project.id, provider, item, { name: textOf(body.name), branch: textOf(body.branch), base: textOf(body.base) }), 201)
       })
       app.get('/v1/worktrees/:id/links', (c) => c.json(links.list(c.req.param('id'))))
       app.post('/v1/worktrees/:id/links', async (c) => {

@@ -29,6 +29,16 @@ export const DETAIL_QUERY = `query IssueDetail($filter: IssueFilter) {
   }
 }`
 
+/** Who the key is, and the states the issue's team has, so an update can name them by id. */
+export const UPDATE_TARGETS_QUERY = `query UpdateTargets($id: String!) {
+  viewer { id }
+  issue(id: $id) { state { type } team { states { nodes { id name type position } } } }
+}`
+
+export const UPDATE_MUTATION = `mutation IssueUpdate($id: String!, $input: IssueUpdateInput!) {
+  issueUpdate(id: $id, input: $input) { success issue { state { name } assignee { name } } }
+}`
+
 export const COMMENT_MUTATION = 'mutation CommentCreate($input: CommentCreateInput!) { commentCreate(input: $input) { success } }'
 
 type RelatedNode = { identifier: string; title: string; state: { name: string; type: string; color: string } | null }

@@ -155,7 +155,10 @@ export type WorkflowStepDef = {
    * Defaults to shared, except on a `for-each` step, whose children each default to a worktree of their own.
    */
   isolation?: 'shared' | 'worktree'
-  /** `workflow` steps: the worktree the child runs in, by id, read from an earlier step's output. Absent means the run's. */
+  /**
+   * `workflow` steps and kinds that run an agent: the worktree the child runs in, or the agent works in, by id, read
+   * from an earlier step's output. Absent means the run's.
+   */
   worktree?: WorkflowBinding
   // Kinds that run an agent only.
   budget?: WorkflowBudget

@@ -4,7 +4,7 @@ import { HttpError } from '@gouda/server/http.ts'
 import type { SourceProvider } from '@gouda/plugin-sources/server/provider.ts'
 import type { LinearIssueDetail, LinearIssueSummary } from '../contract.ts'
 import { linearQuery } from './client.ts'
-import { COMMENT_MUTATION, DETAIL_QUERY, identifierFilter, issueDetail, type DetailData } from './detail.ts'
+import { COMMENT_MUTATION, DETAIL_QUERY, identifierFilter, issueDetail, UPDATE_MUTATION, UPDATE_TARGETS_QUERY, type DetailData } from './detail.ts'
 import { compareIssues, IDENTIFIER, issueItem, issuesFilter, ISSUES_QUERY, lookupFilter, myIssuesFilter, scopesOf, SCOPES_QUERY, type IssuesData, type ScopesData } from './issues.ts'
 
 /** Linear's detail stays this fresh before it's read again. */
@@ -29,6 +29,32 @@ export function linearCommentId(idempotencyKey: string): string {
 const VIEWER_QUERY = 'query Viewer { viewer { name organization { name } } }'
 
 type CommentData = { commentCreate: { success: boolean } }
+
+type LinearStateNode = { id: string; name: string; type: string; position: number }
+
+type TargetsData = { viewer: { id: string }; issue: { state: { type: string }; team: { states: { nodes: LinearStateNode[] } } } | null }
+
+type UpdateData = { issueUpdate: { success: boolean; issue: { state: { name: string } | null; assignee: { name: string } | null } | null } }
+
+/** The kinds of state every Linear team has, each with states of its own. */
+export const LINEAR_STATE_TYPES = ['triage', 'backlog', 'unstarted', 'started', 'completed', 'canceled']
+
+/**
+ * The id of the state `wanted` names among a team's: its first state of a type, such as `started`, or the state with
+ * that name. Null for a type the issue is already in, so a picked-up issue that's In Review stays there.
+ */
+export function linearStateFor(wanted: string, currentType: string, states: LinearStateNode[]): string | null {
+  const name = wanted.trim().toLowerCase()
+  if (LINEAR_STATE_TYPES.includes(name)) {
+    if (currentType === name) return null
+    const first = states.filter((state) => state.type === name).sort((a, b) => a.position - b.position)[0]
+    if (!first) throw new HttpError(422, 'unknown_state', `The issue's team has no ${name} state.`)
+    return first.id
+  }
+  const named = states.find((state) => state.name.toLowerCase() === name)
+  if (!named) throw new HttpError(422, 'unknown_state', `The issue's team has no state called ${wanted.trim()}. Its states are ${states.map((state) => state.name).join(', ')}.`)
+  return named.id
+}
 
 type Viewer = { viewer: { name: string; organization: { name: string } } | null }
 
@@ -98,6 +124,19 @@ export function linearSource(options: LinearSourceOptions = {}): SourceProvider<
         branch: item.summary.branchName,
         prompt: `Work on Linear issue ${item.identifier}. Its details are in your context; read more with issue_detail.`,
       }
+    },
+    async update(conn, item, { assignee, state }) {
+      const { viewer, issue } = await linearQuery<TargetsData>(apiBase, conn.secret, UPDATE_TARGETS_QUERY, { id: item.detail.id })
+      if (!issue) throw new HttpError(404, 'not_found', `Linear has no issue ${item.identifier}.`)
+      const stateId = state ? linearStateFor(state, issue.state.type, issue.team.states.nodes) : null
+      const input = {
+        ...(assignee === 'me' ? { assigneeId: viewer.id } : assignee === 'none' ? { assigneeId: null } : {}),
+        ...(stateId ? { stateId } : {}),
+      }
+      if (!Object.keys(input).length) return { assignee: item.summary.assignee, state: item.summary.state.name }
+      const { issueUpdate } = await linearQuery<UpdateData>(apiBase, conn.secret, UPDATE_MUTATION, { id: item.detail.id, input })
+      if (!issueUpdate.success || !issueUpdate.issue) throw new HttpError(502, 'linear_unavailable', "Linear didn't update that issue. Try again.")
+      return { assignee: issueUpdate.issue.assignee?.name ?? null, state: issueUpdate.issue.state?.name ?? null }
     },
     // Linear keys comments on the issue's UUID, and takes the idempotency key as the new comment's id.
     async comment(conn, item, { body, parentId, idempotencyKey }) {

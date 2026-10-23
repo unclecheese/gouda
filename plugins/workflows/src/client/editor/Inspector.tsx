@@ -25,7 +25,7 @@ import {
   waitsOn,
 } from './edits.ts'
 import { joined, useProblems } from './problems.ts'
-import { BudgetFields, ChildFields, ChildWorkflowField, DecideBranches, IfBranches } from './StepPickers.tsx'
+import { BudgetFields, ChildFields, ChildWorkflowField, DecideBranches, IfBranches, NamedWorktree } from './StepPickers.tsx'
 
 /** A change to the definition, one undo step, folded with the last one of the same `fold`. */
 export type Edit = (next: WorkflowDef, fold?: string) => void
@@ -499,6 +499,8 @@ export function StepInspector(props: {
             <For each={INPUT_MODES}>{(mode) => <option value={mode.value}>{mode.label}</option>}</For>
           </select>
         </Field>
+        <NamedWorktree def={props.def} step={props.step} describe={props.describe} update={update} />
+        <FieldProblems messages={problems.step(id(), 'worktree')} />
       </Show>
       <Show when={described()?.isolates && !isolationField()}>
         <Field label="Worktree" error={at('isolation')}>

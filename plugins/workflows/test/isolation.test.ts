@@ -18,12 +18,25 @@ function readyKind(service: () => TestService): StepKindContribution {
   }
 }
 
+/** Names the worktree its `with.worktree` holds, as a checkout step names the one it found. */
+const placeKind: StepKindContribution = {
+  describe: {
+    label: 'Place',
+    description: 'Names a worktree.',
+    icon: 'check',
+    fields: [{ id: 'worktree', label: 'Worktree', type: 'text' }],
+    output: { description: 'The worktree.', schema: { type: 'object', properties: { worktreeId: { type: 'string' } } } },
+  },
+  handler: async (ctx) => ({ status: 'done', structured: { worktreeId: ctx.def.with?.worktree } }),
+}
+
 async function boot(options: BootOptions = {}) {
   let svc: TestService | undefined
   const booted = await bootService({
     ...options,
     plugins: (workflows) => {
       workflows.register('test:ready', readyKind(() => svc!))
+      workflows.register('test:place', placeKind)
       return []
     },
   })
@@ -187,4 +200,44 @@ test('an isolated agent step without a schema reads as its text in a template, a
   expect(run.steps.find((step) => step.stepId === 'said')!.result).toBe('tried it')
   expect(log).toContain('start said after spike=tried it')
   expect(run.steps.map((step) => [step.stepId, step.status])).toEqual([['spike', 'done'], ['said', 'done'], ['where', 'done'], ['yes', 'done'], ['no', 'skipped']])
+})
+
+test('an agent step works in the worktree an earlier step names, once it is ready, with its session there', async () => {
+  const { svc, worktree, write, start, settled } = await boot({ agents: true })
+  const project = { id: worktree.projectId }
+  const elsewhere = (await svc.post(`/v1/projects/${project.id}/worktrees`, { name: 'elsewhere' })).body as Worktree
+  write('there', flow('There', [
+    `[[steps]]\nid = "place"\nname = "Place"\nkind = "test:place"\n[steps.with]\nworktree = "${elsewhere.id}"\n`,
+    '[[steps]]\nid = "work"\nname = "Work"\nprompt = "echo worked"\nworktree = { step = "place", pointer = "/worktreeId" }\n',
+  ].join('')))
+
+  const run = await settled(await start('repo:there'))
+
+  expect(run.status).toBe('done')
+  const work = run.steps[1]!
+  expect(work).toMatchObject({ status: 'done', worktreeId: elsewhere.id, result: 'worked' })
+  expect((await sessionsOf(svc)).find((session) => session.id === work.sessionId)).toMatchObject({ worktreeId: elsewhere.id })
+  expect(run.worktreeId).toBe(worktree.id)
+})
+
+test('a step naming a worktree that is not one of the project’s fails with why', async () => {
+  const { write, start, settled } = await boot({ agents: true })
+  write('there', flow('There', [
+    '[[steps]]\nid = "place"\nname = "Place"\nkind = "test:place"\n[steps.with]\nworktree = "nope"\n',
+    '[[steps]]\nid = "work"\nname = "Work"\nprompt = "echo worked"\nworktree = { step = "place", pointer = "/worktreeId" }\n',
+  ].join('')))
+
+  const run = await settled(await start('repo:there'))
+
+  expect(run.steps[1]).toMatchObject({ status: 'failed', error: "'nope' isn't a worktree in this project." })
+})
+
+test('only agent and Run a workflow steps can name a worktree, and an agent step can’t also ask for a new one', async () => {
+  const { svc, worktree, write } = await boot({ agents: true })
+  const place = '[[steps]]\nid = "place"\nname = "Place"\nkind = "test:place"\n'
+  write('both', flow('Both', `${place}[[steps]]\nid = "work"\nname = "Work"\nprompt = "hi"\nisolation = "worktree"\nworktree = { step = "place", pointer = "/worktreeId" }\n`))
+  write('ready', flow('Ready', `${place}[[steps]]\nid = "look"\nname = "Look"\nkind = "test:ready"\nworktree = { step = "place", pointer = "/worktreeId" }\n`))
+  const { errors } = (await svc.get(`/v1/worktrees/${worktree.id}/workflows`)).body as { errors: Array<{ file: string; message: string }> }
+  expect(errors.find((e) => e.file === 'both')?.message).toContain("step 'Work' can't work both in a new worktree and in the one it names")
+  expect(errors.find((e) => e.file === 'ready')?.message).toContain("is a 'test:ready' step, which can't run in a worktree it names")
 })

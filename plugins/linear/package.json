@@ -17,5 +17,8 @@
     "@gouda/server": "workspace:*",
     "@gouda/ui": "workspace:*",
     "solid-js": "catalog:"
+  },
+  "devDependencies": {
+    "@gouda/plugin-workflows": "workspace:*"
   }
 }

@@ -1,6 +1,6 @@
 import { HttpError } from '@gouda/server/http.ts'
 import type { ContextItem } from '@gouda/plugin-agents/contract/context.ts'
-import type { SourceDetail, SourceField, SourceItem, SourceProviderInfo, SourceScope, SourceSeed } from '../contract.ts'
+import type { SourceDetail, SourceField, SourceItem, SourceProviderInfo, SourceScope, SourceSeed, SourceUpdate, SourceUpdated } from '../contract.ts'
 
 /** A connection's key, lent to a provider for one call. */
 export type OpenConnection = { id: string; secret: string }
@@ -51,6 +51,8 @@ export type SourceProvider<S = unknown, D = unknown> = SourceConnector & {
    * same `idempotencyKey` posts once.
    */
   comment?(conn: OpenConnection, item: SourceDetail<D, S>, comment: { body: string; parentId?: string; idempotencyKey: string }): Promise<void>
+  /** Assigns `item` or moves it to another state, read in full so the source's own id for it is at hand. */
+  update?(conn: OpenConnection, item: SourceDetail<D, S>, change: SourceUpdate): Promise<SourceUpdated>
   /** One piece of `item` too big to keep with it, such as one Rollbar occurrence, read when it's asked for. Null when the source has no such piece. */
   part?(conn: OpenConnection, item: SourceDetail<D, S>, id: string): Promise<unknown>
 }

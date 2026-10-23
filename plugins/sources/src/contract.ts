@@ -67,6 +67,15 @@ export type CachedSourceDetail<Detail = unknown, Summary = unknown> = SourceDeta
 /** A comment to post on an item, or with `parentId`, a reply to one of its comments. */
 export type SourceCommentRequest = { body: string; parentId?: string }
 
+/**
+ * A change to an item. `assignee` is `me` for whoever connected the source, or `none` to unassign it. `state` is a
+ * state type, such as `started`, which leaves an item already in a state of that type where it is, or a state's name.
+ */
+export type SourceUpdate = { assignee?: 'me' | 'none'; state?: string }
+
+/** Who an item is assigned to and the state it's in, once it's changed. */
+export type SourceUpdated = { assignee: string | null; state: string | null }
+
 /** How a worktree started from an item is named and branched, and what Claude is first told to do there. */
 export type SourceSeed = { name: string; branch: string; prompt: string }
 
