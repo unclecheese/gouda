@@ -30,7 +30,8 @@ import { actionsRoutes, bodyOf, pullRoutes, repoRoutes } from './routes.ts'
 import { discoveredPull, linkPulls, lookUpPulls, PrLinks, pullRequestRef, pushRepos, remoteRepos } from './pr-sync.ts'
 import { ghStack, StackOps, type GhStack } from './stack-ops.ts'
 import { StackWatch } from './stacks.ts'
-import { pullRequestTools } from './tools.ts'
+import { stackTools, type StackAccess } from './stack-tools.ts'
+import { pullRequestTools, type PullTarget } from './tools.ts'
 import { PullWrites } from './writes.ts'
 
 const DEFAULT_CLIENT_ID = 'Ov23liRC5Y5yDF7BTSeg'
@@ -82,10 +83,11 @@ type Started = {
   creating: WorktreePullDeps
   pullFor(worktree: Worktree): ContextPull | null
   markersFor(worktree: Worktree, path: string): Promise<LineRange[]>
-  detailFor(worktreeId: string, options?: { force?: boolean }): Promise<WorktreePull<PullDetail> | null>
-  mirroredFor(worktreeId: string): WorktreePull<PullDetail> | null
+  detailFor(target: PullTarget, options?: { force?: boolean }): Promise<WorktreePull<PullDetail> | null>
+  mirroredFor(target: PullTarget): WorktreePull<PullDetail> | null
   mergeSettings: MergeSettingsCache
-  filesFor(worktreeId: string): Promise<WorktreePull<PullFiles> | null>
+  filesFor(target: PullTarget): Promise<WorktreePull<PullFiles> | null>
+  stacks: StackAccess
 }
 
 export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
@@ -96,12 +98,12 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
   }
   // A trigger and a step can ask for the same pull request's worktree at once, and only one may check it out.
   const checkingOut = new Map<string, Promise<{ worktree: Worktree; created: boolean }>>()
-  const pullDetail = async (worktreeId: string) => (await started?.detailFor(worktreeId)) ?? null
-  const pullFiles = async (worktreeId: string) => (await started?.filesFor(worktreeId)) ?? null
+  const pullDetail = async (target: PullTarget) => (await started?.detailFor(target)) ?? null
+  const pullFiles = async (target: PullTarget) => (await started?.filesFor(target)) ?? null
   const pullWatcher = new PullWatcher({
     intervalMs: options.checksWatchMs ?? CHECKS_WATCH_MS,
     read: async (worktreeId): Promise<PullReading | null> => {
-      const detail = await pullDetail(worktreeId)
+      const detail = await pullDetail({ worktreeId })
       const pull = detail?.pull
       if (!detail || !pull?.headSha) return null
       const settled = settledChecks(detail.checks)
@@ -119,11 +121,11 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
     id: 'github',
     contextSection: pullRequestSection((worktree) => started?.pullFor(worktree) ?? null),
     lineMarkers: { kind: 'pull-request', ranges: async (worktree, path) => (await started?.markersFor(worktree, path)) ?? [] },
-    agentTools: pullRequestTools({
+    agentTools: [...pullRequestTools({
       pullDetail,
       pullFiles,
-      lastRead: async (worktreeId) => (await started?.detailFor(worktreeId, { force: false })) ?? null,
-      mirrored: (worktreeId) => started?.mirroredFor(worktreeId) ?? null,
+      lastRead: async (target) => (await started?.detailFor(target, { force: false })) ?? null,
+      mirrored: (target) => started?.mirroredFor(target) ?? null,
       mergeSettings: (repo) => live().mergeSettings.get(repo),
       heldMergeSettings: (repo) => started?.mergeSettings.held(repo) ?? null,
       writes: () => live().writes,
@@ -135,9 +137,9 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         return { branch: status?.branch ?? ctx.worktrees.get(worktreeId).branch, remote: status?.remote ?? 'origin', needsPush: !status || needsPush(status) }
       },
       threadPlace: (threadId) => started?.mirror.threadPlace(threadId) ?? null,
-    }),
+    }), ...stackTools(() => live().stacks)],
     checkStates: async (worktreeId) => {
-      const pull = await pullDetail(worktreeId).catch((error: unknown) => {
+      const pull = await pullDetail({ worktreeId }).catch((error: unknown) => {
         if (error instanceof HttpError && error.code === 'pull_not_found') return null
         throw error
       })
@@ -216,27 +218,50 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
           return null
         }
       }
-      const detailFor = async (worktreeId: string, { force = true } = {}): Promise<WorktreePull<PullDetail> | null> => {
+      const webBase = options.webBase ?? 'https://github.com'
+      /** The pull request a target names: the worktree's own, or another on the stack its branch is on, refused when it isn't. */
+      const pullOf = ({ worktreeId, pr }: PullTarget): { repo: string; number: number; url: string } | null => {
         const found = linkedTo(worktreeId)
-        if (!found) return null
-        const { link, repo } = found
+        if (pr == null || pr === found?.link.number) return found && { repo: found.repo, number: found.link.number, url: found.link.url }
+        const worktree = ctx.worktrees.get(worktreeId)
+        const repo = ctx.projects.get(worktree.projectId).githubRepo?.toLowerCase()
+        const stack = (stacks.all()[worktree.projectId] ?? []).find((s) => s.members.some((member) => !member.merged && member.branch === worktree.branch))
+        if (!repo || !stack?.members.some((member) => member.pr === pr)) {
+          throw new HttpError(404, 'not_on_stack', `#${pr} isn't on this worktree's gh stack. stack_overview lists the pull requests that are.`)
+        }
+        return { repo, number: pr, url: `${webBase}/${repo}/pull/${pr}` }
+      }
+      const detailFor = async (target: PullTarget, { force = true } = {}): Promise<WorktreePull<PullDetail> | null> => {
+        const found = pullOf(target)
         // A policy or Claude is only as good as its read, so GitHub is asked again, and a read that fails says so.
-        return { ...(await pulls.detail(repo, link.number, { force })), repo, number: link.number, url: link.url }
+        return found && { ...(await pulls.detail(found.repo, found.number, { force })), ...found }
       }
-      const mirroredFor = (worktreeId: string): WorktreePull<PullDetail> | null => {
-        const found = linkedTo(worktreeId)
-        const detail = found && mirror.read(found.repo, found.link.number)
-        return found && detail ? { ...detail, repo: found.repo, number: found.link.number, url: found.link.url } : null
+      const mirroredFor = (target: PullTarget): WorktreePull<PullDetail> | null => {
+        try {
+          const found = pullOf(target)
+          const detail = found && mirror.read(found.repo, found.number)
+          return found && detail ? { ...detail, ...found } : null
+        } catch {
+          return null
+        }
       }
-      const filesFor = async (worktreeId: string): Promise<WorktreePull<PullFiles> | null> => {
-        const found = linkedTo(worktreeId)
-        if (!found) return null
-        const { link, repo } = found
-        return { ...(await pulls.files(repo, link.number, { force: true })), repo, number: link.number, url: link.url }
+      const filesFor = async (target: PullTarget): Promise<WorktreePull<PullFiles> | null> => {
+        const found = pullOf(target)
+        return found && { ...(await pulls.files(found.repo, found.number, { force: true })), ...found }
+      }
+      const stackAccess: StackAccess = {
+        place: (worktreeId) => stackOps.place(worktreeId),
+        layers: (worktree, stack) => stackOps.layers(worktree, stack),
+        pull: async (worktree, number) => {
+          const repo = ctx.projects.get(worktree.projectId).githubRepo?.toLowerCase()
+          return repo ? pulls.detail(repo, number).catch(() => null) : null
+        },
+        commit: (worktreeId, request, opts) => stackOps.commit(worktreeId, request, opts),
+        push: (worktreeId) => stackOps.push(worktreeId),
       }
       const writes = new PullWrites(pulls, links)
       const mergeSettings = new MergeSettingsCache(pulls, () => accounts.login(), now)
-      started = { writes, mirror, creating, pullFor, markersFor, detailFor, mirroredFor, filesFor, mergeSettings }
+      started = { writes, mirror, creating, pullFor, markersFor, detailFor, mirroredFor, filesFor, mergeSettings, stacks: stackAccess }
       const announce = () => ctx.events.publish('github:account', accounts.account())
 
       const disconnect = () => {

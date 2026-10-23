@@ -41,6 +41,20 @@ export function failureOf(output: string): string {
   return (marked.length ? marked : lines.slice(-1)).join(' ') || 'gh stack failed.'
 }
 
+/** What a member adds on top of the branch below it: its commits' subjects, newest first, and the files it changes. */
+export type Layer = { subjects: string[]; files: string[] }
+
+const lines = (out: Buffer) => out.toString().split('\n').filter(Boolean)
+
+/** The files a commit names, refusing any git would read as an option or that leave the repository. */
+function pathsOf(paths: unknown): string[] | null {
+  if (paths == null) return null
+  if (!Array.isArray(paths) || !paths.length || !paths.every((path) => typeof path === 'string' && path && !path.startsWith('-') && !isAbsolute(path) && !path.split('/').includes('..'))) {
+    throw badRequest('bad_paths', 'Name the files to commit by their paths in the repository.')
+  }
+  return paths as string[]
+}
+
 const canonical = (path: string) => {
   try {
     return realpathSync(path)
@@ -76,12 +90,14 @@ export class StackOps {
   }
 
   /**
-   * Commits what's staged, or with `all` everything, to `member`, lower on the worktree's stack than its own branch,
-   * then restacks the branches above it. The change has to apply to `member` as it is, so one that builds on a branch
-   * higher up is refused. The commit is written without a checkout, so commit hooks don't run.
+   * Commits to `member`, lower on the worktree's stack than its own branch, then restacks the branches above it. It
+   * commits `paths` when given, else everything with `all`, what's staged without it, and when `all` is left out, what's
+   * staged or everything when nothing is. The change has to apply to `member` as it is, so one that builds on a branch
+   * higher up is refused. The commit is written without a checkout, so commit hooks don't run. `fromWorktree` says
+   * what's working in the worktree asked for it, so that doesn't hold it back.
    */
-  async commit(worktreeId: string, request: Record<string, unknown>): Promise<StackDone> {
-    const { worktree, stack } = this.#place(worktreeId)
+  async commit(worktreeId: string, request: Record<string, unknown>, options: { fromWorktree?: boolean } = {}): Promise<StackDone> {
+    const { worktree, stack } = this.place(worktreeId)
     const open = stack.members.filter((member) => !member.merged).map((member) => member.branch)
     const member = typeof request.member === 'string' ? request.member : ''
     const message = typeof request.message === 'string' ? request.message.trim() : ''
@@ -89,11 +105,12 @@ export class StackOps {
     if (!open.includes(member) || open.indexOf(member) >= open.indexOf(worktree.branch)) {
       throw badRequest('bad_member', `${member || 'That'} isn’t a branch below ${worktree.branch} on its stack.`)
     }
+    const paths = pathsOf(request.paths)
     return this.#hold(worktree, async () => {
-      const patch = await this.#patch(worktree.path, request.all === true)
+      const patch = await this.#patch(worktree.path, paths ?? (typeof request.all === 'boolean' ? request.all : 'auto'))
       const heads = await this.#heads(worktree.path, stack)
       const commit = await this.#commitOnto(worktree.path, member, patch, message)
-      return this.#letGo(worktree, stack, async () => {
+      return this.#letGo(worktree, stack, options.fromWorktree === true, async () => {
         await this.#git(worktree.path, ['update-ref', `refs/heads/${member}`, commit, heads.get(member)!])
         const rebased = await this.#deps.run(worktree.path, ['rebase', '--no-trunk'])
         if (rebased.code === 0) return `Committed to ${member}, and restacked the branches above it.`
@@ -107,7 +124,7 @@ export class StackOps {
 
   /** Pushes each of the stack's open branches to the worktree's push remote. */
   async push(worktreeId: string): Promise<StackDone> {
-    const { worktree, stack } = this.#place(worktreeId)
+    const { worktree, stack } = this.place(worktreeId)
     const remote = await this.#deps.git.pushRemote(worktree.path)
     return this.#hold(worktree, async () => {
       const pushed = await this.#deps.run(worktree.path, ['push', '--remote', remote])
@@ -119,9 +136,9 @@ export class StackOps {
 
   /** Brings the stack's trunk up to date, rebases its branches onto it, leaving out the merged ones, and pushes them. */
   async sync(worktreeId: string): Promise<StackDone> {
-    const { worktree, stack } = this.#place(worktreeId)
+    const { worktree, stack } = this.place(worktreeId)
     const remote = await this.#deps.git.pushRemote(worktree.path)
-    return this.#hold(worktree, () => this.#letGo(worktree, stack, async () => {
+    return this.#hold(worktree, () => this.#letGo(worktree, stack, false, async () => {
       const synced = await this.#deps.run(worktree.path, ['sync', '--remote', remote])
       if (synced.code === 0) return 'Synced the stack.'
       if (synced.code === CONFLICT_EXIT) throw conflict('stack_failed', 'A branch conflicts with the one below it, so nothing changed. Run gh stack rebase in a terminal to resolve it.')
@@ -168,8 +185,29 @@ export class StackOps {
     }
   }
 
-  /** The live worktree and the stack its branch is an open member of. */
-  #place(worktreeId: string): { worktree: Worktree; stack: PrStack } {
+  /**
+   * What each open member adds on top of the branch below it, by branch: its commits' subjects, newest first, and the
+   * files it changes. The bottom one is read against the trunk as its remote has it, when it has it.
+   */
+  async layers(worktree: Worktree, stack: PrStack): Promise<Map<string, Layer>> {
+    const { baseRemote } = this.#deps.projects.get(worktree.projectId)
+    const remoteTrunk = `refs/remotes/${baseRemote}/${stack.trunk}`
+    const trunk = (await this.#exec(worktree.path, ['rev-parse', '--verify', '--quiet', remoteTrunk])).code === 0 ? remoteTrunk : `refs/heads/${stack.trunk}`
+    const layers = new Map<string, Layer>()
+    let below = trunk
+    for (const { branch, merged } of stack.members) {
+      if (merged) continue
+      const at = `refs/heads/${branch}`
+      const log = await this.#exec(worktree.path, ['log', '--format=%s', `${below}..${at}`])
+      const diff = await this.#exec(worktree.path, ['diff', '--name-only', `${below}...${at}`])
+      if (log.code === 0 && diff.code === 0) layers.set(branch, { subjects: lines(log.stdout), files: lines(diff.stdout) })
+      below = at
+    }
+    return layers
+  }
+
+  /** The live worktree and the stack its branch is an open member of, refusing with `not_stacked` when it's on none. */
+  place(worktreeId: string): { worktree: Worktree; stack: PrStack } {
     const worktree = this.#deps.worktrees.get(worktreeId)
     if (!isLive(worktree)) throw conflict('worktree_unavailable', 'That worktree is archived or still being created.')
     const stack = this.#deps.stacks(worktree.projectId).find((s) => s.members.some((member) => !member.merged && member.branch === worktree.branch))
@@ -214,9 +252,9 @@ export class StackOps {
    * then checks the branches out again and brings the changes back. Refuses when something is working in one of them,
    * or another one has changes, which letting go of its branch would leave on no branch.
    */
-  async #letGo(worktree: Worktree, stack: PrStack, work: () => Promise<string>): Promise<StackDone> {
+  async #letGo(worktree: Worktree, stack: PrStack, fromWorktree: boolean, work: () => Promise<string>): Promise<StackDone> {
     const holders = await this.#holders(worktree, stack)
-    this.#refuseBusy(worktree.id, null)
+    if (!fromWorktree) this.#refuseBusy(worktree.id, null)
     for (const holder of holders) {
       if (holder.worktreeId) this.#refuseBusy(holder.worktreeId, holder.name)
       if (await this.#dirty(holder.path, false)) {
@@ -300,22 +338,39 @@ export class StackOps {
     return (await this.#git(path, ['status', '--porcelain', ...(untracked ? [] : ['--untracked-files=no'])])).trim() !== ''
   }
 
-  /** What's staged, or with `all` everything changed, untracked files too, as a patch against HEAD. */
-  async #patch(root: string, all: boolean): Promise<Buffer> {
+  /**
+   * The changes to commit as a patch against HEAD: the files `what` names, everything changed with `true`, untracked
+   * files too, what's staged with `false`, and with `auto`, what's staged or everything when nothing is.
+   */
+  async #patch(root: string, what: string[] | boolean | 'auto'): Promise<Buffer> {
     const dir = await mkdtemp(join(tmpdir(), 'gouda-stack-'))
     try {
-      const index = join(dir, 'index')
-      const own = (await this.#git(root, ['rev-parse', '--git-path', 'index'])).trim()
-      // A copy of the worktree's index keeps what git knows of each file, so adding everything needn't read them all.
-      await copyFile(isAbsolute(own) ? own : join(root, own), index)
-      if (all) await this.#git(root, ['add', '-A'], { GIT_INDEX_FILE: index })
-      const patch = await this.#exec(root, ['diff', '--cached', '--binary'], { GIT_INDEX_FILE: index })
-      if (patch.code !== 0) throw conflict('stack_failed', patch.stderr.trim() || 'git diff failed.')
-      if (!patch.stdout.length) throw conflict('nothing_staged', all ? 'Nothing has changed to commit.' : 'Nothing is staged to commit.')
-      return patch.stdout
+      const env = { GIT_INDEX_FILE: join(dir, 'index') }
+      if (Array.isArray(what)) {
+        // Only the named files are read, against a fresh index of HEAD.
+        await this.#git(root, ['read-tree', 'HEAD'], env)
+        await this.#git(root, ['add', '-A', '--', ...what], env)
+      } else {
+        const own = (await this.#git(root, ['rev-parse', '--git-path', 'index'])).trim()
+        // A copy of the worktree's index keeps what git knows of each file, so adding everything needn't read them all.
+        await copyFile(isAbsolute(own) ? own : join(root, own), env.GIT_INDEX_FILE)
+        const staged = what === 'auto' ? await this.#diff(root, env) : null
+        if (staged?.length) return staged
+        if (what !== false) await this.#git(root, ['add', '-A'], env)
+      }
+      const patch = await this.#diff(root, env)
+      if (!patch.length) throw conflict('nothing_staged', what === false ? 'Nothing is staged to commit.' : 'Nothing has changed to commit.')
+      return patch
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
+  }
+
+  /** What `env`'s index changes against HEAD, as a binary patch. */
+  async #diff(root: string, env: NodeJS.ProcessEnv): Promise<Buffer> {
+    const patch = await this.#exec(root, ['diff', '--cached', '--binary'], env)
+    if (patch.code !== 0) throw conflict('stack_failed', patch.stderr.trim() || 'git diff failed.')
+    return patch.stdout
   }
 
   /** A commit of `patch` on top of `branch`, written without checking it out. Refuses when the patch doesn't apply there. */

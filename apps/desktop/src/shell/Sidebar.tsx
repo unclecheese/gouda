@@ -6,6 +6,7 @@ import { useApp, type App } from '../state/app.tsx'
 import type { SidebarMode } from '../state/ui.ts'
 import { unreadWorktree } from '../state/unread.ts'
 import { foldStacks, openMember, openMembers, shownPull, type FoldedStack } from '../state/stacks.ts'
+import { canStartSession } from '../state/sessions.ts'
 import { isArchiving } from '../state/worktrees.ts'
 import { relativeTime } from '../views/time.ts'
 
@@ -182,6 +183,12 @@ function StackMembers(props: { folded: FoldedStack; holders: Map<string, Worktre
             }}
           </For>
         </div>
+        <Show when={canStartSession(props.folded.home)}>
+          <button type="button" class="wt-stack-delegate" title="Start Claude on a task, putting each part on the branch it belongs on" onClick={() => app.setUi('delegateWorktreeId', props.folded.home.id)}>
+            <Icon name="agent" size={11} />
+            <span class="wt-stack-branch">Delegate…</span>
+          </button>
+        </Show>
       </Show>
     </div>
   )

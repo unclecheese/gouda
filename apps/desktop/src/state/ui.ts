@@ -38,6 +38,8 @@ export type UiState = {
   resumeWorktreeId: string | null
   /** The worktree the create-pull-request dialog is open for. */
   createPullWorktreeId: string | null
+  /** The stack's home worktree the Delegate dialog is open for. */
+  delegateWorktreeId: string | null
   /** The worktree whose branch picker was asked for, until the Changes tool opens it. */
   branchPickerWorktreeId: string | null
   /** The plan usage window the usage meter shows. Null means the 5-hour one. */
@@ -75,6 +77,7 @@ const DEFAULTS: UiState = {
   newWorktreeFrom: null,
   resumeWorktreeId: null,
   createPullWorktreeId: null,
+  delegateWorktreeId: null,
   branchPickerWorktreeId: null,
   usageWindow: null,
   terminalOpen: false,
@@ -90,7 +93,7 @@ function load(): UiState {
     // The terminal was a tool before it was a panel, and notes were a tool before they were part of Context.
     const terminal = saved.tool === 'terminal'
     const notes = (saved.tool as string) === 'notes'
-    return { ...structuredClone(DEFAULTS), ...saved, ...(terminal ? { tool: 'agent', terminalOpen: true } : {}), ...(notes ? { tool: 'context' } : {}), mode: saved.mode === 'reviews' ? 'reviews' : 'mine', settingsOpen: false, palette: null, projectSettingsId: null, projectSettingsPage: null, newWorktreeProjectId: null, newWorktreeFrom: null, resumeWorktreeId: null, createPullWorktreeId: null, branchPickerWorktreeId: null }
+    return { ...structuredClone(DEFAULTS), ...saved, ...(terminal ? { tool: 'agent', terminalOpen: true } : {}), ...(notes ? { tool: 'context' } : {}), mode: saved.mode === 'reviews' ? 'reviews' : 'mine', settingsOpen: false, palette: null, projectSettingsId: null, projectSettingsPage: null, newWorktreeProjectId: null, newWorktreeFrom: null, resumeWorktreeId: null, createPullWorktreeId: null, delegateWorktreeId: null, branchPickerWorktreeId: null }
   } catch {
     return structuredClone(DEFAULTS)
   }

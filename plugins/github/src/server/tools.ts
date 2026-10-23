@@ -10,19 +10,22 @@ import { plain, textVersion, type PullWrites, type ReviewComment } from './write
 
 type Place = { path: string | null; line: number | null }
 
-/** The worktree's pull request, read fresh from GitHub (the mirror answers when it can't be reached), or null when it has none. */
+/** The pull request a tool acts on: the worktree's own, or with `pr`, another on its stack. */
+export type PullTarget = { worktreeId: string; pr?: number }
+
+/** The pull request, read fresh from GitHub (the mirror answers when it can't be reached), or null when the worktree has none. */
 export type PullAccess = {
-  pullDetail(worktreeId: string): Promise<WorktreePull<PullDetail> | null>
-  /** The worktree's pull request as Gouda last read it, asking GitHub only when it never has. */
-  lastRead(worktreeId: string): Promise<WorktreePull<PullDetail> | null>
+  pullDetail(target: PullTarget): Promise<WorktreePull<PullDetail> | null>
+  /** The pull request as Gouda last read it, asking GitHub only when it never has. */
+  lastRead(target: PullTarget): Promise<WorktreePull<PullDetail> | null>
   /** The same without asking GitHub at all: null when Gouda has never read it. */
-  mirrored(worktreeId: string): WorktreePull<PullDetail> | null
+  mirrored(target: PullTarget): WorktreePull<PullDetail> | null
   /** What a repo lets pull requests merge with, read once an hour. */
   mergeSettings(repo: string): Promise<MergeSettings>
   /** The same while Gouda holds them, without asking GitHub. */
   heldMergeSettings(repo: string): MergeSettings | null
   /** The files it changes, with their patches. */
-  pullFiles(worktreeId: string): Promise<WorktreePull<PullFiles> | null>
+  pullFiles(target: PullTarget): Promise<WorktreePull<PullFiles> | null>
   /** What Gouda posts to pull requests as the user. */
   writes(): PullWrites
   /** Opens a pull request from the worktree's branch, pushing it first when it needs to, and links it. */
@@ -184,6 +187,20 @@ type MergeAsked = { pullRequest?: string; mergeMethod?: MergeMethod; commit?: st
 
 const pullLine = (pull: WorktreePull<PullDetail> | null) => (pull?.pull ? `#${pull.number} ${pull.pull.title}` : undefined)
 
+/** The input every tool on a pull request takes, for a pull request on the worktree's stack other than its own. */
+const onPull = {
+  pr: z.number().int().positive().optional().describe("Another pull request on the worktree's gh stack, by number, instead of the worktree's own. stack_overview lists them."),
+}
+
+/** The subject of a tool's row: the worktree's pull request, or the stack's one it named. */
+const pullSubject = (pr: number | undefined, own = 'the PR') => (pr == null ? own : `PR #${pr}`)
+
+/** The pull request a card names, when it isn't the worktree's own. */
+const named = (pr: number | undefined) => (pr == null ? {} : { pullRequest: `#${pr}` })
+
+/** A call's input as its card shows it, naming the pull request first when it isn't the worktree's own. */
+const namingPull = <Input extends { pr?: number }>({ pr, ...input }: Input) => ({ ...named(pr), ...input })
+
 const reviewCommentInput = z.object({
   path: z.string().min(1).describe("The file's path, relative to the repository root."),
   line: z.number().int().positive().describe("The line to comment on: in the file's new version, or its old one with side LEFT."),
@@ -220,44 +237,44 @@ export const pullRequestTools = (github: PullAccess): AgentTool[] => [
   agentTool({
     name: 'pr_overview',
     description: "The current worktree's pull request: title, number, state, draft, base and head branches, body, review decision and URL.",
-    input: z.object({}),
+    input: z.object(onPull),
     risk: 'read',
-    row: () => ({ verb: 'read', subject: 'pull request' }),
-    handler: async (_input, { worktreeId }) => {
-      const pull = await reading(() => github.pullDetail(worktreeId))
+    row: ({ pr }) => ({ verb: 'read', subject: pullSubject(pr, 'pull request') }),
+    handler: async ({ pr }, { worktreeId }) => {
+      const pull = await reading(() => github.pullDetail({ worktreeId, pr }))
       return pull ? overview(pull) : NO_PULL
     },
   }),
   agentTool({
     name: 'pr_checks',
     description: "The CI checks on the current worktree's pull request, read fresh from GitHub, with the failing ones called out and pending ones marked. A pull request with no checks is not the same as a green one.",
-    input: z.object({}),
+    input: z.object(onPull),
     risk: 'read',
-    row: () => ({ verb: 'checked', subject: 'PR checks' }),
-    handler: async (_input, { worktreeId }) => {
-      const pull = await reading(() => github.pullDetail(worktreeId))
+    row: ({ pr }) => ({ verb: 'checked', subject: pr == null ? 'PR checks' : `PR #${pr} checks` }),
+    handler: async ({ pr }, { worktreeId }) => {
+      const pull = await reading(() => github.pullDetail({ worktreeId, pr }))
       return pull ? checksReport(pull.number, pull.checks, pull.pull?.headSha ?? null) : NO_PULL
     },
   }),
   agentTool({
     name: 'pr_review_comments',
     description: "What reviewers said about the current worktree's pull request: submitted reviews, inline comment threads with file, line and ids, and conversation comments. Open threads only unless you ask for resolved ones. pr_reply and pr_resolve_thread take a thread's id.",
-    input: z.object({ includeResolved: z.boolean().optional().describe('Include threads a reviewer has marked resolved (default: false).') }),
+    input: z.object({ ...onPull, includeResolved: z.boolean().optional().describe('Include threads a reviewer has marked resolved (default: false).') }),
     risk: 'read',
-    row: () => ({ verb: 'read', subject: 'review comments' }),
-    handler: async ({ includeResolved = false }, { worktreeId }) => {
-      const pull = await reading(() => github.pullDetail(worktreeId))
+    row: ({ pr }) => ({ verb: 'read', subject: pr == null ? 'review comments' : `review comments on PR #${pr}` }),
+    handler: async ({ includeResolved = false, pr }, { worktreeId }) => {
+      const pull = await reading(() => github.pullDetail({ worktreeId, pr }))
       return pull ? reviewComments(pull, includeResolved) : NO_PULL
     },
   }),
   agentTool({
     name: 'pr_changed_files',
     description: "The files the current worktree's pull request changes, with additions and deletions. Give a path for that file's patch.",
-    input: z.object({ path: z.string().min(1).optional().describe("A changed file's path, relative to the repository root, for its patch.") }),
+    input: z.object({ ...onPull, path: z.string().min(1).optional().describe("A changed file's path, relative to the repository root, for its patch.") }),
     risk: 'read',
-    row: ({ path }) => ({ verb: 'read', subject: path ? `PR diff of ${path}` : 'changed files' }),
-    handler: async ({ path }, { worktreeId }) => {
-      const pull = await reading(() => github.pullFiles(worktreeId))
+    row: ({ path, pr }) => ({ verb: 'read', subject: `${path ? `PR diff of ${path}` : 'changed files'}${pr == null ? '' : ` on PR #${pr}`}` }),
+    handler: async ({ path, pr }, { worktreeId }) => {
+      const pull = await reading(() => github.pullFiles({ worktreeId, pr }))
       if (!pull) return NO_PULL
       return path ? filePatch(pull, path) : changedFiles(pull)
     },
@@ -291,16 +308,17 @@ export const pullRequestTools = (github: PullAccess): AgentTool[] => [
     name: 'pr_edit',
     description: "Rewrites the current worktree's pull request's title, description, or both, as the user. Only the fields given change. Read it with pr_overview first and pass the edit version it gave: a field someone changed on GitHub since then isn't overwritten. The user is asked first.",
     input: z.object({
+      ...onPull,
       version: z.string().min(1).describe('The edit version pr_overview gave with the title and description you started from.'),
       title: z.string().trim().min(1).optional().describe('The new title.'),
       body: z.string().optional().describe('The new description, in GitHub Markdown, replacing the whole of the old one.'),
     }).refine((edit) => edit.title !== undefined || edit.body !== undefined, 'Give a title, a body or both.'),
     risk: 'write',
     approval: 'ask',
-    asked: ({ title, body }) => ({ title, body }),
-    row: () => ({ verb: 'edited', action: 'edit', subject: 'the PR' }),
-    handler: async ({ version, title, body }, { worktreeId }) => {
-      const pull = await reading(() => github.lastRead(worktreeId))
+    asked: ({ title, body, pr }) => ({ ...named(pr), title, body }),
+    row: ({ pr }) => ({ verb: 'edited', action: 'edit', subject: pullSubject(pr) }),
+    handler: async ({ version, title, body, pr }, { worktreeId }) => {
+      const pull = await reading(() => github.lastRead({ worktreeId, pr }))
       if (!pull) return NO_PULL
       const written = await writing(() => github.writes().edit(pull, { title, body }, { version }).catch((error: unknown) => {
         if (!(error instanceof HttpError) || error.code !== 'pull_edited') throw error
@@ -313,17 +331,19 @@ export const pullRequestTools = (github: PullAccess): AgentTool[] => [
     name: 'pr_reply',
     description: "Replies to a review thread on the current worktree's pull request, posting publicly as the user. Take the thread's id from pr_review_comments. The user is asked first.",
     input: z.object({
+      ...onPull,
       threadId: z.string().min(1).describe("The thread's id, from pr_review_comments."),
       body: z.string().trim().min(1).describe('The reply, in GitHub Markdown.'),
     }),
     risk: 'write',
     approval: 'ask',
+    asked: namingPull,
     row: ({ threadId }) => {
       const place = github.threadPlace(threadId)
       return { verb: 'replied', action: 'reply', subject: place?.path ? `on ${at(place)}` : `on thread ${threadId}` }
     },
-    handler: async ({ threadId, body }, { worktreeId }) => {
-      const pull = await reading(() => github.pullDetail(worktreeId))
+    handler: async ({ threadId, body, pr }, { worktreeId }) => {
+      const pull = await reading(() => github.pullDetail({ worktreeId, pr }))
       if (!pull) return NO_PULL
       const thread = threadOf(pull, threadId)
       const commentId = thread.comments.find((c) => c.databaseId != null)?.databaseId
@@ -335,15 +355,16 @@ export const pullRequestTools = (github: PullAccess): AgentTool[] => [
   agentTool({
     name: 'pr_resolve_thread',
     description: "Marks a review thread on the current worktree's pull request resolved, as the user. Take the thread's id from pr_review_comments. The user is asked first.",
-    input: z.object({ threadId: z.string().min(1).describe("The thread's id, from pr_review_comments.") }),
+    input: z.object({ ...onPull, threadId: z.string().min(1).describe("The thread's id, from pr_review_comments.") }),
     risk: 'write',
     approval: 'ask',
+    asked: namingPull,
     row: ({ threadId }) => {
       const place = github.threadPlace(threadId)
       return { verb: 'resolved', action: 'resolve', subject: place?.path ? `a thread on ${place.path}` : `thread ${threadId}` }
     },
-    handler: async ({ threadId }, { worktreeId }) => {
-      const pull = await reading(() => github.pullDetail(worktreeId))
+    handler: async ({ threadId, pr }, { worktreeId }) => {
+      const pull = await reading(() => github.pullDetail({ worktreeId, pr }))
       if (!pull) return NO_PULL
       const thread = threadOf(pull, threadId)
       await writing(() => github.writes().resolve(pull, thread.threadId, true))
@@ -353,12 +374,13 @@ export const pullRequestTools = (github: PullAccess): AgentTool[] => [
   agentTool({
     name: 'pr_comment',
     description: "Comments on the current worktree's pull request's conversation, posting publicly as the user. For a summary or status, not a reply to a review thread. The user is asked first.",
-    input: z.object({ body: z.string().trim().min(1).describe('The comment, in GitHub Markdown.') }),
+    input: z.object({ ...onPull, body: z.string().trim().min(1).describe('The comment, in GitHub Markdown.') }),
     risk: 'write',
     approval: 'ask',
-    row: () => ({ verb: 'commented', action: 'comment', subject: 'on the PR' }),
-    handler: async ({ body }, { worktreeId }) => {
-      const pull = await reading(() => github.pullDetail(worktreeId))
+    asked: namingPull,
+    row: ({ pr }) => ({ verb: 'commented', action: 'comment', subject: `on ${pullSubject(pr)}` }),
+    handler: async ({ body, pr }, { worktreeId }) => {
+      const pull = await reading(() => github.pullDetail({ worktreeId, pr }))
       if (!pull) return NO_PULL
       await writing(() => github.writes().comment(pull, body))
       return `Commented on pull request #${pull.number}.`
@@ -368,15 +390,16 @@ export const pullRequestTools = (github: PullAccess): AgentTool[] => [
     name: 'pr_set_labels',
     description: "Adds labels to the current worktree's pull request, removes them, or both, as the user. A label to remove that it doesn't have is skipped. The user is asked first.",
     input: z.object({
+      ...onPull,
       add: z.array(z.string().trim().min(1)).optional().describe('Labels to add, by name.'),
       remove: z.array(z.string().trim().min(1)).optional().describe('Labels to remove, by name.'),
     }).refine(({ add, remove }) => add?.length || remove?.length, 'Give labels to add, to remove, or both.'),
     risk: 'write',
     approval: 'ask',
-    asked: ({ add, remove }) => ({ addLabels: listed(add), removeLabels: listed(remove) }),
-    row: () => ({ verb: 'labelled', action: 'label', subject: 'the PR' }),
-    handler: async ({ add = [], remove = [] }, { worktreeId }) => {
-      const pull = await reading(() => github.pullDetail(worktreeId))
+    asked: ({ add, remove, pr }) => ({ ...named(pr), addLabels: listed(add), removeLabels: listed(remove) }),
+    row: ({ pr }) => ({ verb: 'labelled', action: 'label', subject: pullSubject(pr) }),
+    handler: async ({ add = [], remove = [], pr }, { worktreeId }) => {
+      const pull = await reading(() => github.pullDetail({ worktreeId, pr }))
       if (!pull) return NO_PULL
       const removing = remove.flatMap((name) => pull.labels.filter((l) => l.name.toLowerCase() === name.toLowerCase()).map((l) => l.name))
       let labels = pull.labels
@@ -389,15 +412,16 @@ export const pullRequestTools = (github: PullAccess): AgentTool[] => [
     name: 'pr_request_review',
     description: "Requests reviews on the current worktree's pull request from people, by login, and teams, by slug, as the user. The user is asked first.",
     input: z.object({
+      ...onPull,
       logins: z.array(z.string().trim().min(1)).optional().describe("Reviewers' GitHub logins."),
       teams: z.array(z.string().trim().min(1)).optional().describe("Teams' slugs, such as core for @acme/core."),
     }).refine(({ logins, teams }) => logins?.length || teams?.length, 'Give logins, teams, or both.'),
     risk: 'write',
     approval: 'ask',
-    asked: ({ logins, teams }) => ({ reviewers: listed(logins), teamReviewers: listed(teams) }),
-    row: () => ({ verb: 'requested', action: 'request', subject: 'reviews on the PR' }),
-    handler: async ({ logins, teams }, { worktreeId }) => {
-      const pull = await reading(() => github.lastRead(worktreeId))
+    asked: ({ logins, teams, pr }) => ({ ...named(pr), reviewers: listed(logins), teamReviewers: listed(teams) }),
+    row: ({ pr }) => ({ verb: 'requested', action: 'request', subject: `reviews on ${pullSubject(pr)}` }),
+    handler: async ({ logins, teams, pr }, { worktreeId }) => {
+      const pull = await reading(() => github.lastRead({ worktreeId, pr }))
       if (!pull) return NO_PULL
       const requested = await writing(() => github.writes().requestReviewers(pull, { logins, teams }))
       const waiting = [...requested.reviewers, ...requested.teams.map((team) => `the ${team.name} team`)]
@@ -407,12 +431,13 @@ export const pullRequestTools = (github: PullAccess): AgentTool[] => [
   agentTool({
     name: 'pr_mark_ready',
     description: "Marks the current worktree's pull request ready for review, or converts it back to a draft, as the user. The user is asked first.",
-    input: z.object({ ready: z.boolean().describe('True to mark it ready for review, false to make it a draft.') }),
+    input: z.object({ ...onPull, ready: z.boolean().describe('True to mark it ready for review, false to make it a draft.') }),
     risk: 'write',
     approval: 'ask',
-    row: ({ ready }) => (ready ? { verb: 'marked', action: 'mark', subject: 'the PR ready for review' } : { verb: 'converted', action: 'convert', subject: 'the PR to a draft' }),
-    handler: async ({ ready }, { worktreeId }) => {
-      const pull = await reading(() => github.pullDetail(worktreeId))
+    asked: namingPull,
+    row: ({ ready, pr }) => (ready ? { verb: 'marked', action: 'mark', subject: `${pullSubject(pr)} ready for review` } : { verb: 'converted', action: 'convert', subject: `${pullSubject(pr)} to a draft` }),
+    handler: async ({ ready, pr }, { worktreeId }) => {
+      const pull = await reading(() => github.pullDetail({ worktreeId, pr }))
       if (!pull) return NO_PULL
       if (pull.pull && pull.pull.draft !== ready) return `Pull request #${pull.number} is already ${ready ? 'ready for review' : 'a draft'}.`
       await writing(() => github.writes().setDraft(pull, !ready))
@@ -423,16 +448,17 @@ export const pullRequestTools = (github: PullAccess): AgentTool[] => [
     name: 'pr_review',
     description: "Submits a review of the current worktree's pull request as the user: a verdict, its body and any inline comments, all at once, on the pull request's head commit. For reviewing someone else's pull request checked out in this worktree; GitHub doesn't let you approve or request changes on your own. The user is asked first.",
     input: z.object({
+      ...onPull,
       event: z.enum(REVIEW_EVENTS).describe('The verdict.'),
       body: z.string().describe("The review's body, in GitHub Markdown. Request changes and Comment need one unless there are inline comments."),
       comments: z.array(reviewCommentInput).optional().describe('Inline comments on lines the pull request changes.'),
     }),
     risk: 'write',
     approval: 'ask',
-    asked: ({ event, body, comments = [] }) => ({ verdict: words(event), body: reviewText(body, comments) }),
-    row: () => ({ verb: 'reviewed', action: 'review', subject: 'the PR' }),
-    handler: async ({ event, body, comments = [] }, { worktreeId }) => {
-      const pull = await reading(() => github.pullDetail(worktreeId))
+    asked: ({ event, body, comments = [], pr }) => ({ ...named(pr), verdict: words(event), body: reviewText(body, comments) }),
+    row: ({ pr }) => ({ verb: 'reviewed', action: 'review', subject: pullSubject(pr) }),
+    handler: async ({ event, body, comments = [], pr }, { worktreeId }) => {
+      const pull = await reading(() => github.pullDetail({ worktreeId, pr }))
       if (!pull) return NO_PULL
       await writing(() => github.writes().review(pull, event, body, comments.map(toReviewComment)))
       const inline = comments.length ? `, with ${count(comments.length, 'inline comment')}` : ''
@@ -442,13 +468,13 @@ export const pullRequestTools = (github: PullAccess): AgentTool[] => [
   agentTool({
     name: 'pr_close',
     description: "Closes the current worktree's pull request without merging it, as the user. Only when the user has agreed to drop the work. The user is asked first.",
-    input: z.object({}),
+    input: z.object(onPull),
     risk: 'write',
     approval: 'ask',
-    asked: (_input, { worktreeId }) => ({ pullRequest: pullLine(github.mirrored(worktreeId)) }),
-    row: () => ({ verb: 'closed', action: 'close', subject: 'the PR' }),
-    handler: async (_input, { worktreeId }) => {
-      const pull = await reading(() => github.pullDetail(worktreeId))
+    asked: ({ pr }, { worktreeId }) => ({ pullRequest: pullLine(github.mirrored({ worktreeId, pr })) }),
+    row: ({ pr }) => ({ verb: 'closed', action: 'close', subject: pullSubject(pr) }),
+    handler: async ({ pr }, { worktreeId }) => {
+      const pull = await reading(() => github.pullDetail({ worktreeId, pr }))
       if (!pull) return NO_PULL
       if (pull.pull && pull.pull.state !== 'open') return `Pull request #${pull.number} is already ${pull.pull.state}.`
       await writing(() => github.writes().setState(pull, 'closed'))
@@ -458,15 +484,15 @@ export const pullRequestTools = (github: PullAccess): AgentTool[] => [
   agentTool({
     name: 'pr_merge',
     description: "Merges the current worktree's pull request as the user, at the head commit the user is shown, and only when GitHub says it can merge. Read it with pr_overview and pr_checks first. The user is asked first.",
-    input: z.object({ method: z.enum(MERGE_METHODS).optional().describe("How to merge (default: the user's default for the repository).") }),
+    input: z.object({ ...onPull, method: z.enum(MERGE_METHODS).optional().describe("How to merge (default: the user's default for the repository).") }),
     risk: 'write',
     approval: 'ask',
-    beforeAsk: async ({ method }, { worktreeId }) => {
-      const pull = github.mirrored(worktreeId)
+    beforeAsk: async ({ method, pr }, { worktreeId }) => {
+      const pull = github.mirrored({ worktreeId, pr })
       if (pull && !method) await reading(() => github.mergeSettings(pull.repo))
     },
-    asked: ({ method }, { worktreeId }): MergeAsked => {
-      const pull = github.mirrored(worktreeId)
+    asked: ({ method, pr }, { worktreeId }): MergeAsked => {
+      const pull = github.mirrored({ worktreeId, pr })
       const detail = pull?.pull
       const held = pull ? github.heldMergeSettings(pull.repo) : null
       return {
@@ -478,9 +504,9 @@ export const pullRequestTools = (github: PullAccess): AgentTool[] => [
         commitId: detail?.headSha ?? undefined,
       }
     },
-    row: () => ({ verb: 'merged', action: 'merge', subject: 'the PR' }),
-    handler: async ({ method }, { worktreeId, allowed }) => {
-      const pull = await reading(() => github.pullDetail(worktreeId))
+    row: ({ pr }) => ({ verb: 'merged', action: 'merge', subject: pullSubject(pr) }),
+    handler: async ({ method, pr }, { worktreeId, allowed }) => {
+      const pull = await reading(() => github.pullDetail({ worktreeId, pr }))
       if (!pull) return NO_PULL
       const detail = pull.pull
       if (detail && detail.state !== 'open') return `Pull request #${pull.number} is already ${detail.state}.`
