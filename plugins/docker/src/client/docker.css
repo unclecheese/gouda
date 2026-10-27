@@ -59,5 +59,3 @@
 .docker-exec .xterm { height: 100%; }
 .docker-note { color: var(--faint); }
 .docker-muted { color: var(--faint); }
-.docker-tool-chips { flex: none; padding: 10px 14px; border-bottom: 1px solid var(--stroke-soft); }
-.docker-tool-chips:empty { display: none; }

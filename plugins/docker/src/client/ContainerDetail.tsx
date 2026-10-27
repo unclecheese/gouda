@@ -16,17 +16,13 @@ export type ContainerDetailProps = {
   api: DockerApi
   /** A container id or name. */
   target: string
-  /** Set when shown in a worktree's Docker tool. */
-  worktreeId?: string
   onRemoved?(): void
   onNotify(message: string): void
-  /** Opens a Gouda terminal running `command`; only offered inside a worktree. */
-  onOpenShell?(command: string, title: string): void
 }
 
-/** One container: its controls and the Info, Logs, Stats and Terminal tabs. Shared by the Docker section and the Docker tool. */
+/** One container: its controls and the Info, Logs, Stats and Terminal tabs. Shown in the Docker section. */
 export function ContainerDetail(props: ContainerDetailProps) {
-  const saved = () => detailState(props.worktreeId, props.target)
+  const saved = () => detailState(props.target)
   const [detail, setDetail] = createSignal<DockerContainerDetail | null>(null)
   const [missing, setMissing] = createSignal(false)
   const [busy, setBusy] = createSignal(false)
@@ -38,7 +34,7 @@ export function ContainerDetail(props: ContainerDetailProps) {
   const [match, setMatch] = createSignal(0)
   const path = () => `/v1/docker/containers/${encodeURIComponent(props.target)}`
 
-  const remember = () => rememberDetail(props.worktreeId, props.target, { tab: tab(), follow: follow(), query: query() })
+  const remember = () => rememberDetail(props.target, { tab: tab(), follow: follow(), query: query() })
 
   let generation = 0
   const load = async () => {
@@ -104,7 +100,6 @@ export function ContainerDetail(props: ContainerDetailProps) {
   }
 
   const shell = (name: string) => {
-    if (props.worktreeId && props.onOpenShell) return props.onOpenShell(execCommand(name), `docker: ${name}`)
     void navigator.clipboard?.writeText(execCommand(name))
     props.onNotify('Copied the shell command')
   }
@@ -198,9 +193,7 @@ export function ContainerDetail(props: ContainerDetailProps) {
                 <Show when={running()} fallback={<Button disabled={busy()} onClick={() => void action('start')}>Start</Button>}>
                   <Button disabled={busy()} onClick={() => void action('stop')}>Stop</Button>
                   <Button disabled={busy()} onClick={() => void action('restart')}>Restart</Button>
-                  <Show when={props.worktreeId && props.onOpenShell} fallback={<Button title="Copy shell command" onClick={() => shell(d().name)}>Copy exec</Button>}>
-                    <Button icon="terminal" title="Open shell" onClick={() => shell(d().name)}>Terminal</Button>
-                  </Show>
+                  <Button title="Copy shell command" onClick={() => shell(d().name)}>Copy exec</Button>
                 </Show>
                 <ConfirmButton icon="trash" confirmLabel="Remove container?" disabled={busy()} onConfirm={() => void remove()}>Remove</ConfirmButton>
               </div>

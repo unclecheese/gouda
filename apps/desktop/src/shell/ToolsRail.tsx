@@ -1,5 +1,6 @@
-import { For } from 'solid-js'
-import { Icon, type IconName } from '@gouda/ui/kit.tsx'
+import { For, Show } from 'solid-js'
+import { DEV_SERVER_LABELS, DEV_SERVER_TONES, devServerStatus } from '@gouda/plugin-terminal/client/dev-server-status.ts'
+import { Icon, StatusDot, type IconName, type Tone } from '@gouda/ui/kit.tsx'
 import { useApp, type App } from '../state/app.tsx'
 import { inTauri } from '../state/dialogs.ts'
 import { hasPull } from '../state/stacks.ts'
@@ -28,8 +29,8 @@ export const TOOLS: Tool[] = [
       return worktree && hasPull(app, worktree) ? null : 'No pull request for this branch'
     },
   },
+  { id: 'issue', icon: 'circle-dot', label: 'Issue', ready: true, hidden: (app) => !app.issueLinks(app.worktree()?.id).length },
   { id: 'changes', icon: 'changes', label: 'Changes', ready: true },
-  { id: 'docker', icon: 'docker', label: 'Docker', ready: true, hidden: (app) => !app.docker(app.worktree()?.id)?.total },
   { id: 'context', icon: 'context', label: 'Context', ready: true },
   { id: 'editor', icon: 'editor', label: 'Editor', ready: true },
   { id: 'database', icon: 'database', label: 'Database', ready: true, hidden: (app) => !app.database(app.worktree()?.id) },
@@ -58,23 +59,48 @@ export const openTool = (app: App, id: ToolId) => (id === 'terminal' ? app.setUi
 
 const pressed = (app: App, tool: Tool) => (tool.id === 'terminal' ? app.ui.terminalOpen : shownTool(app).id === tool.id)
 
+type ToolState = { tone: Tone; label: string }
+
+function ToolButton(props: { tool: Tool; state?: ToolState }) {
+  const app = useApp()
+  const tool = props.tool
+  const title = () => {
+    const unavailable = tool.unavailable?.(app, app.worktree()?.id)
+    if (unavailable) return unavailable
+    if (!tool.ready) return `${tool.label} (coming soon)`
+    return props.state ? `${tool.label}: ${props.state.label.toLowerCase()}` : tool.label
+  }
+  return (
+    <button
+      type="button"
+      class="tool"
+      title={title()}
+      aria-pressed={pressed(app, tool)}
+      data-active={pressed(app, tool) ? '' : undefined}
+      disabled={!app.worktree() || tool.unavailable?.(app, app.worktree()?.id) != null}
+      onClick={() => (tool.id === 'terminal' && app.ui.terminalOpen ? app.setUi('terminalOpen', false) : openTool(app, tool.id))}
+    >
+      <Icon name={tool.icon} size={16} />
+      <Show when={props.state}>{(state) => <StatusDot tone={state().tone} />}</Show>
+    </button>
+  )
+}
+
+function DevServerButton(props: { tool: Tool; worktreeId: string }) {
+  const app = useApp()
+  const server = devServerStatus(app.api, () => props.worktreeId, app.fail)
+  return <ToolButton tool={props.tool} state={{ tone: DEV_SERVER_TONES[server.state()], label: DEV_SERVER_LABELS[server.state()] }} />
+}
+
 export function ToolsRail() {
   const app = useApp()
   return (
     <nav class="tools" aria-label="Tools">
       <For each={TOOLS.filter((tool) => !tool.offRail && !tool.hidden?.(app))}>
         {(tool) => (
-          <button
-            type="button"
-            class="tool"
-            title={tool.unavailable?.(app, app.worktree()?.id) ?? (tool.ready ? tool.label : `${tool.label} (coming soon)`)}
-            aria-pressed={pressed(app, tool)}
-            data-active={pressed(app, tool) ? '' : undefined}
-            disabled={!app.worktree() || tool.unavailable?.(app, app.worktree()?.id) != null}
-            onClick={() => (tool.id === 'terminal' && app.ui.terminalOpen ? app.setUi('terminalOpen', false) : openTool(app, tool.id))}
-          >
-            <Icon name={tool.icon} size={16} />
-          </button>
+          <Show when={tool.id === 'dev-server' && app.worktree()?.id} fallback={<ToolButton tool={tool} />}>
+            {(worktreeId) => <DevServerButton tool={tool} worktreeId={worktreeId()} />}
+          </Show>
         )}
       </For>
     </nav>

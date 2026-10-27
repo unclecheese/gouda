@@ -333,6 +333,7 @@ export function sourcesPlugin(options: SourcesPluginOptions): SourcesPlugin {
         const body = await bodyOf(c)
         return c.json(await startWorktree(project.id, provider, item, { name: textOf(body.name), branch: textOf(body.branch), base: textOf(body.base) }), 201)
       })
+      app.get('/v1/sources/links', (c) => c.json(links.all()))
       app.get('/v1/worktrees/:id/links', (c) => c.json(links.list(c.req.param('id'))))
       app.post('/v1/worktrees/:id/links', async (c) => {
         const worktree = ctx.worktrees.get(c.req.param('id'))

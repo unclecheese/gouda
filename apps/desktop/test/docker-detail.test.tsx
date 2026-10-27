@@ -24,11 +24,11 @@ const detail = (name: string, extra: Partial<DockerContainerDetail> = {}): Docke
   networks: ['shop_default'], imageId: 'sha256:abc', ...extra,
 })
 
-function mount(target: string, routes: Record<string, unknown>, extra: { worktreeId?: string; onOpenShell?: (command: string, title: string) => void } = {}) {
+function mount(target: string, routes: Record<string, unknown>) {
   const fake = fakeApi(routes)
   const onNotify = vi.fn()
   const onRemoved = vi.fn()
-  const view = render(() => <ContainerDetail api={fake.api} target={target} worktreeId={extra.worktreeId} onOpenShell={extra.onOpenShell} onNotify={onNotify} onRemoved={onRemoved} />)
+  const view = render(() => <ContainerDetail api={fake.api} target={target} onNotify={onNotify} onRemoved={onRemoved} />)
   return { ...fake, onNotify, onRemoved, view }
 }
 
@@ -130,19 +130,19 @@ test('a reconnect replays the log tail in place of what was shown', async () => 
 
 test('each container remembers its tab, Follow and find', async () => {
   const routes = { '/v1/docker/containers/db5/inspect': detail('db5'), '/v1/docker/containers/db6/inspect': detail('db6') }
-  const first = mount('db5', routes, { worktreeId: 'w1' })
+  const first = mount('db5', routes)
   await screen.findByText('db5')
   fireEvent.click(screen.getByText('Logs'))
   fireEvent.input(await screen.findByPlaceholderText('Find in logs'), { target: { value: 'needle' } })
   fireEvent.click(screen.getByLabelText('Follow'))
   first.view.unmount()
 
-  const second = mount('db6', routes, { worktreeId: 'w1' })
+  const second = mount('db6', routes)
   await screen.findByText('db6')
   expect(screen.getByText('ID')).toBeTruthy()
   second.view.unmount()
 
-  mount('db5', routes, { worktreeId: 'w1' })
+  mount('db5', routes)
   await screen.findByText('db5')
   expect((screen.getByPlaceholderText('Find in logs') as HTMLInputElement).value).toBe('needle')
   expect((screen.getByLabelText('Follow') as HTMLInputElement).checked).toBe(false)
@@ -188,18 +188,12 @@ test('the Terminal tab is offered only while running', async () => {
   expect(screen.queryByText('Terminal', { selector: '.g-tab' })).toBeNull()
 })
 
-test('outside a worktree the shell command is copied; inside one it opens a terminal', async () => {
+test('the shell command is copied', async () => {
   const writeText = vi.fn(async () => {})
   vi.stubGlobal('navigator', { clipboard: { writeText } })
-  const first = mount('db11', { '/v1/docker/containers/db11/inspect': detail('db11') })
+  const { onNotify } = mount('db11', { '/v1/docker/containers/db11/inspect': detail('db11') })
   await screen.findByText('db11')
   fireEvent.click(screen.getByTitle('Copy shell command'))
   expect(writeText).toHaveBeenCalledWith("docker exec -it db11 sh -c 'command -v bash >/dev/null && exec bash || exec sh'")
-  expect(first.onNotify).toHaveBeenCalledWith('Copied the shell command')
-  cleanup()
-  const onOpenShell = vi.fn()
-  mount('db12', { '/v1/docker/containers/db12/inspect': detail('db12') }, { worktreeId: 'w1', onOpenShell })
-  await screen.findByText('db12')
-  fireEvent.click(screen.getByTitle('Open shell'))
-  expect(onOpenShell).toHaveBeenCalledWith("docker exec -it db12 sh -c 'command -v bash >/dev/null && exec bash || exec sh'", 'docker: db12')
+  expect(onNotify).toHaveBeenCalledWith('Copied the shell command')
 })

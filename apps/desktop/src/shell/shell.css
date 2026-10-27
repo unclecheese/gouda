@@ -231,6 +231,8 @@
 .tool[data-active] { background: var(--surface-high); color: var(--ink); }
 .tool[data-active]::after { content: ''; position: absolute; right: 0; top: 0; bottom: 0; width: 3px; background: var(--accent); }
 .tool:disabled { opacity: 0.35; pointer-events: none; }
+.tool .g-status-dot { position: absolute; top: calc(50% + 2px); left: calc(50% + 3px); width: 7px; height: 7px; box-shadow: 0 0 0 2px var(--surface-low); }
+.tool[data-active] .g-status-dot { box-shadow: 0 0 0 2px var(--surface-high); }
 
 /* Footer */
 .footer {

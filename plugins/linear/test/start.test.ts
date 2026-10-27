@@ -102,7 +102,7 @@ test('links are kept when a worktree is archived and restored, and dropped when 
   expect(await links(fresh.id)).toHaveLength(1)
 })
 
-test('an issue links to an existing worktree and unlinks from it, saying so on the bus', async () => {
+test('an issue links to an existing worktree and unlinks from it, saying so on the bus and in every worktree’s links', async () => {
   const { svc, conn, project } = await boot([LOGIN, stubIssue({ identifier: 'ENG-7', title: 'Tidy footer' })])
   const worktree = ((await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[])[0]!
   const events = await svc.events()
@@ -113,10 +113,12 @@ test('an issue links to an existing worktree and unlinks from it, saying so on t
   expect((await events.next((m) => m.channel === 'sources:links')).payload).toEqual({ worktreeId: worktree.id, links: linked.body })
   expect((await svc.post(`/v1/worktrees/${worktree.id}/links`, { provider: 'linear', connectionId: conn.id, identifier: 'ENG-7' })).status).toBe(201)
   expect(await links(worktree.id)).toHaveLength(1)
+  expect((await svc.get('/v1/sources/links')).body).toEqual(linked.body)
 
   const gone = await svc.del(`/v1/worktrees/${worktree.id}/links?provider=linear&connection=${conn.id}&identifier=ENG-7`)
   expect(gone.status).toBe(200)
   expect(gone.body).toEqual([])
+  expect((await svc.get('/v1/sources/links')).body).toEqual([])
   events.close()
 
   expect((await svc.post(`/v1/worktrees/${worktree.id}/links`, { provider: 'linear', connectionId: conn.id, identifier: 'ENG-404' })).status).toBe(404)

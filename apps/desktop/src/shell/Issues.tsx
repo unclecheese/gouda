@@ -1,6 +1,7 @@
-import { Show } from 'solid-js'
-import { EmptyState } from '@gouda/ui/kit.tsx'
-import type { SourceItemKey } from '@gouda/plugin-sources/contract.ts'
+import { createMemo, createSignal, For, Show } from 'solid-js'
+import { Chip, EmptyState } from '@gouda/ui/kit.tsx'
+import { sameItem, type SourceItemKey } from '@gouda/plugin-sources/contract.ts'
+import { ItemDetail } from '@gouda/plugin-sources/client/ItemDetail.tsx'
 import { IssuesSection } from '@gouda/plugin-sources/client/IssuesSection.tsx'
 import { LinkedIssues } from '@gouda/plugin-sources/client/LinkedIssues.tsx'
 import { linearView } from '@gouda/plugin-linear/client/view.tsx'
@@ -83,5 +84,56 @@ export function PullLinkedIssues(props: { projectId: string; worktreeId: string 
       onOpen={opener(app)}
       onConnect={settingsLinks(app, props.projectId).onReconnect}
     />
+  )
+}
+
+/** The Issue tool: the issue the worktree on screen is linked to, read in full, with a chip for each when it's linked to several. */
+export function WorktreeIssue() {
+  const app = useApp()
+  return (
+    <Show when={app.worktree()} keyed>
+      {(worktree) => <LinkedItem projectId={worktree.projectId} worktreeId={worktree.id} />}
+    </Show>
+  )
+}
+
+function LinkedItem(props: { projectId: string; worktreeId: string }) {
+  const app = useApp()
+  const links = createMemo(() => app.issueLinks(props.worktreeId))
+  const [picked, setPicked] = createSignal<SourceItemKey | null>(null)
+  const shown = () => links().find((link) => picked() && sameItem(link, picked()!)) ?? links()[0]
+  const viewOf = (provider: string) => VIEWS.find((view) => view.provider === provider)
+  return (
+    <div class="src-detail">
+      <Show when={links().length > 1}>
+        <div class="src-linked-chips" role="toolbar" aria-label="Linked issues">
+          <For each={links()}>
+            {(link) => (
+              <Chip title={link.title} selected={shown() === link} onClick={() => setPicked(link)}>
+                {link.identifier}
+              </Chip>
+            )}
+          </For>
+        </div>
+      </Show>
+      <Show when={shown()} keyed>
+        {(link) => (
+          <Show when={viewOf(link.provider)} fallback={<EmptyState icon="circle-dot" title={link.identifier} body={`Gouda can't show ${link.provider} items here.`} />}>
+            {(view) => (
+              <ItemDetail
+                api={app.api}
+                view={view()}
+                itemKey={{ provider: link.provider, connectionId: link.connectionId, identifier: link.identifier }}
+                worktree={null}
+                onOpen={opener(app)}
+                onReconnect={settingsLinks(app, props.projectId).onReconnect}
+                onOpenItem={(identifier) => openIssue(app, props.projectId, { provider: link.provider, connectionId: link.connectionId, identifier })}
+                onFail={app.fail}
+              />
+            )}
+          </Show>
+        )}
+      </Show>
+    </div>
   )
 }
