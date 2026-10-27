@@ -1,5 +1,5 @@
 import type { ChecksSettled, PrClosed, PrConflicted, PrLinked, PullWatch, ReviewRequested } from '@gouda/plugin-github/contract.ts'
-import type { Project, Worktree, WorktreeCreated, WorktreeOrigin } from '@gouda/protocol/domain.ts'
+import { isProjectFolder, type Project, type Worktree, type WorktreeCreated, type WorktreeOrigin } from '@gouda/protocol/domain.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
 import type { JsonValue, LoadedWorkflow, WorkflowListing, WorkflowScheduleState, WorkflowTrigger, WorkflowTriggerOn, WorkflowTriggers, WorkflowTriggersChanged } from '../../contract.ts'
@@ -203,7 +203,7 @@ export class TriggerService {
       }))
       if (!due.length) continue
       for (const { fire } of due) store.recordFire(fire, null)
-      const primary = ctx.worktrees.list(project.id).find((each) => each.isPrimary)
+      const primary = ctx.worktrees.list(project.id).find(isProjectFolder)
       const skipAll = (reason: string) => {
         for (const { workflow } of due) if (primary) runner.state.notify({ worktreeId: primary.id, workflowId: workflow.id, kind: 'trigger-skipped', message: `${workflow.name} wasn't started: ${reason}` })
       }

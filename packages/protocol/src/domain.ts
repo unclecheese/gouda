@@ -82,6 +82,9 @@ export function readOnlyReason(worktree: Pick<Worktree, 'origin' | 'branch'>): s
   return fork == null ? null : `#${fork} comes from a fork, so this worktree is read-only: Gouda can’t push to the fork’s branch.`
 }
 
+/** Whether the worktree is its project's folder now. A project folder archived before Gouda kept one per project is still listed. */
+export const isProjectFolder = (worktree: Pick<Worktree, 'isPrimary' | 'archivedAt'>): boolean => worktree.isPrimary && worktree.archivedAt == null
+
 /** Whether a worktree can be worked in: neither archived nor still being created. */
 export const isLive = (worktree: Pick<Worktree, 'archivedAt' | 'provisioning'>): boolean => worktree.archivedAt == null && !worktree.provisioning
 

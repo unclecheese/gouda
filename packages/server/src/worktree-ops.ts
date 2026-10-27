@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, realpathSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
-import { MAIN, type ArchivedWorktree, type Project, type Worktree, type WorktreeOrigin } from '@gouda/protocol/domain.ts'
+import { isProjectFolder, MAIN, type ArchivedWorktree, type Project, type Worktree, type WorktreeOrigin } from '@gouda/protocol/domain.ts'
 import { baseBranchChoices } from '@gouda/core/command/base-choices.ts'
 import { branchFromName } from '@gouda/core/command/branch-name.ts'
 import type { CommandContext } from '@gouda/core/command/context.ts'
@@ -216,7 +216,7 @@ export class WorktreeOps {
   }
 
   #activeFolder(projectId: string): Worktree | undefined {
-    return this.#worktrees.list(projectId).find((w) => w.isPrimary && w.archivedAt == null)
+    return this.#worktrees.list(projectId).find(isProjectFolder)
   }
 
   /** Inserts the row straight away in a provisioning state; the git work carries on in the background. */

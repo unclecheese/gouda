@@ -51,6 +51,15 @@ test('Claude gets the worktree\'s notes, then Main\'s, then the global context',
   ].join('\n\n'))
 })
 
+test('a project folder archived before Gouda kept one per project gives way to the live one, whose notes the other worktrees get', async () => {
+  const { project, main, worktree } = await setup()
+  const { worktrees } = svc.service.ctx
+  worktrees.update(main.id, { archivedAt: Date.now() })
+  const folder = worktrees.insertPrimary(project, 'main')
+  await write(folder, 'Conventions', 'Tabs.')
+  expect(await sectionOf(worktree, 'project-notes')).toMatchObject({ items: [{ label: 'Conventions', jump: { worktreeId: folder.id } }] })
+})
+
 test('Main\'s notes are its own Notes, not project notes as well', async () => {
   const { main } = await setup()
   await write(main, 'Conventions', 'Tabs.')

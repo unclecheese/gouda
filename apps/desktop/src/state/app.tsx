@@ -1,6 +1,6 @@
 import { createContext, createEffect, createMemo, createSignal, on, onCleanup, useContext, type ParentProps } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
-import type { GitStatus, Project, PullRequest, Session, SessionState, Settings, Worktree } from '@gouda/protocol/domain.ts'
+import { isProjectFolder, type GitStatus, type Project, type PullRequest, type Session, type SessionState, type Settings, type Worktree } from '@gouda/protocol/domain.ts'
 import { mergeStates } from '@gouda/core/agent-state.ts'
 import type { PlanLimits } from '@gouda/plugin-agents/contract/limits.ts'
 import { createDrafts } from '@gouda/plugin-agents/client/drafts.ts'
@@ -44,7 +44,7 @@ function createApp(api: ApiClient) {
     if (!p) return null
     const list = projectWorktrees()
     const remembered = list.find((w) => w.id === ui.worktreeByProject[p.id])
-    return remembered ?? list.find((w) => w.isPrimary) ?? list[0] ?? null
+    return remembered ?? list.find(isProjectFolder) ?? list[0] ?? null
   })
   /** The tool the selected worktree last showed, else the one last picked. */
   const tool = (): ToolId => {
