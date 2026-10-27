@@ -2,7 +2,7 @@
 // schedule is next due, so a slot missed while Gouda was closed or asleep is caught up on the next tick.
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import type { Project, Worktree, WorktreeOrigin } from '@gouda/protocol/domain.ts'
+import { isProjectFolder, type Project, type Worktree, type WorktreeOrigin } from '@gouda/protocol/domain.ts'
 import { NO_EXT_TRANSPORT } from '@gouda/server/git.ts'
 import { conflict, HttpError, notFound } from '@gouda/server/http.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
@@ -318,7 +318,7 @@ export class Scheduler {
 
   #notifySkipped(project: Project, workflow: Pick<LoadedWorkflow, 'id' | 'name'>, reason: string): void {
     const { ctx, runner } = this.#options
-    const primary = ctx.worktrees.list(project.id).find((worktree) => worktree.isPrimary)
+    const primary = ctx.worktrees.list(project.id).find(isProjectFolder)
     if (primary) runner.state.notify({ worktreeId: primary.id, workflowId: workflow.id, kind: 'trigger-skipped', message: `${workflow.name} wasn’t started: ${reason}` })
   }
 

@@ -48,8 +48,18 @@ export class LinkStore {
     this.#db.run('DELETE FROM links WHERE worktree_id = ? AND provider = ? AND connection_id = ? AND identifier = ?', worktreeId, key.provider, key.connectionId, key.identifier)
   }
 
+  /** Whether the worktree was looked at for the items `branch` names, which happens once per branch so an unlinked item stays unlinked. */
+  branchChecked(worktreeId: string, branch: string): boolean {
+    return this.#db.get('SELECT 1 FROM branch_checks WHERE worktree_id = ? AND branch = ?', worktreeId, branch) != null
+  }
+
+  checkBranch(worktreeId: string, branch: string): void {
+    this.#db.run('INSERT OR IGNORE INTO branch_checks (worktree_id, branch) VALUES (?, ?)', worktreeId, branch)
+  }
+
   forgetWorktree(worktreeId: string): void {
     this.#db.run('DELETE FROM links WHERE worktree_id = ?', worktreeId)
+    this.#db.run('DELETE FROM branch_checks WHERE worktree_id = ?', worktreeId)
   }
 
   forgetConnection(connectionId: string): void {

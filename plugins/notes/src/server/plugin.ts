@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import type { Context } from 'hono'
-import type { Worktree } from '@gouda/protocol/domain.ts'
+import { isProjectFolder, type Worktree } from '@gouda/protocol/domain.ts'
 import type { ContextSection } from '@gouda/plugin-agents/server/context.ts'
 import type { AgentTool } from '@gouda/plugin-agents/server/tools.ts'
 import { badRequest } from '@gouda/server/http.ts'
@@ -33,7 +33,7 @@ export function notesPlugin(): NotesPlugin {
     if (!store) throw new Error('The notes plugin has not started.')
     return store
   }
-  const mainOf = (projectId: string): Worktree | null => started?.worktrees.list(projectId).find((w) => w.isPrimary) ?? null
+  const mainOf = (projectId: string): Worktree | null => started?.worktrees.list(projectId).find(isProjectFolder) ?? null
   const append = (worktreeId: string, slug: string, text: string, writer: NoteWriter) => ready().append(worktreeId, slug, text, writer)
   return {
     id: 'notes',

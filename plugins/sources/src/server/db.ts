@@ -37,6 +37,11 @@ const MIGRATIONS = [
     linked_at INTEGER NOT NULL,
     PRIMARY KEY (worktree_id, provider, connection_id, identifier)
   )`,
+  `CREATE TABLE branch_checks (
+    worktree_id TEXT NOT NULL,
+    branch TEXT NOT NULL,
+    PRIMARY KEY (worktree_id, branch)
+  )`,
 ]
 
 export const openSourcesDatabase = (dataDir: string): Database => openDatabase(dataDir, 'sources.sqlite', MIGRATIONS)

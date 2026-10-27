@@ -1,4 +1,5 @@
 import { createSignal, Show } from 'solid-js'
+import { isProjectFolder } from '@gouda/protocol/domain.ts'
 import type { ContextJump } from '@gouda/plugin-agents/contract/context.ts'
 import { ContextView } from '@gouda/plugin-agents/client/ContextView.tsx'
 import { createNotesModel, rememberSelection } from '@gouda/plugin-notes/client/model.ts'
@@ -21,7 +22,7 @@ export function Context() {
   return (
     <Show when={app.worktree()} keyed>
       {(worktree) => {
-        const main = app.data.worktrees.find((w) => w.projectId === worktree.projectId && w.isPrimary)
+        const main = app.data.worktrees.find((w) => w.projectId === worktree.projectId && isProjectFolder(w))
         return <WorktreeContext worktreeId={worktree.id} isMain={worktree.isPrimary} mainName={main?.name ?? 'the project folder'} onJump={jump} />
       }}
     </Show>
