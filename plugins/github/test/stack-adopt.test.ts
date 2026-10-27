@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import { createWorktree, waitFor } from '@gouda/server/test/helpers.ts'
 import type { ProjectStacks, StackCandidate } from '../src/contract.ts'
+import { mergeStackFiles } from '../src/server/stack-file.ts'
 import { buildBranches, fakeGhStack, git, type StackFile } from './stack-support.ts'
 import { bootGitHub, widgetsProject } from './support.ts'
 
@@ -18,9 +19,9 @@ afterEach(async () => {
  * One › two › three as pull requests #11 to #13 stacked by hand, each one's base the branch below, pushed to `hub`, a
  * remote three pushes to. Three is checked out in one worktree and two in another.
  */
-async function chained(options: { listed?: boolean; realGhStack?: boolean } = {}) {
+async function chained(options: { listed?: boolean; realGhStack?: boolean; watchMs?: number } = {}) {
   const calls: string[][] = []
-  env = await bootGitHub({ github: { stacksWatchMs: 20, ...(options.realGhStack ? {} : { ghStack: fakeGhStack(calls) }) } })
+  env = await bootGitHub({ github: { stacksWatchMs: options.watchMs ?? 20, ...(options.realGhStack ? {} : { ghStack: fakeGhStack(calls) }) } })
   const { repo, project } = await widgetsProject(env.svc)
   buildBranches(repo)
   const hub = realpathSync(mkdtempSync(join(tmpdir(), 'gouda-hub-')))
@@ -46,7 +47,7 @@ function pushElsewhere(hub: string, branch: string, file: string) {
   execFileSync('git', ['clone', '-q', '--branch', branch, hub, clone])
   writeFileSync(join(clone, file), 'theirs\n')
   git(clone, 'add', '.')
-  git(clone, '-c', 'user.name=Bo', '-c', 'user.email=bo@example.com', 'commit', '-q', '-m', `${file} from elsewhere`)
+  git(clone, '-c', 'user.name=Bo', '-c', 'user.email=bo@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', `${file} from elsewhere`)
   git(clone, 'push', '-q', 'origin', branch)
 }
 
@@ -135,3 +136,45 @@ test.skipIf(!ghStackInstalled)('the real gh stack adds the chain from a linked w
   expect(git(tucked.path, 'symbolic-ref', '--short', 'HEAD')).toBe('two')
   expect(git(repo, 'symbolic-ref', '--short', 'HEAD')).toBe('main')
 }, 60_000)
+
+const stackOf = (id: string, ...branches: string[]) => ({ id, trunk: { branch: 'main' }, branches: branches.map((branch) => ({ branch })) })
+const ownFolder = (path: string) => git(path, 'rev-parse', '--absolute-git-dir')
+const stacked = (repo: string) => (JSON.parse(readFileSync(join(repo, '.git', 'gh-stack'), 'utf8')) as StackFile).stacks.map((stack) => stack.branches.map((b) => b.branch))
+
+test('a stack gh stack made in a worktree’s own git folder is gathered into the shared file, so Gouda shows it and offers nothing to add', async () => {
+  const { svc, repo, project, home } = await chained()
+  writeFileSync(join(repo, '.git', 'gh-stack'), JSON.stringify({ schemaVersion: 1, stacks: [stackOf('s1', 'elsewhere')] }))
+  writeFileSync(join(ownFolder(home.path), 'gh-stack'), JSON.stringify({ schemaVersion: 1, repository: 'acme/widgets', stacks: [stackOf('s2', 'one', 'two', 'three')] }))
+
+  const stacks = await waitFor(async () => {
+    const shown = ((await svc.get('/v1/github/stacks')).body as ProjectStacks)[project.id]
+    return shown?.length === 2 ? shown : null
+  })
+
+  expect(stacks.map((stack) => stack.members.map((member) => member.branch))).toEqual([['one', 'two', 'three'], ['elsewhere']])
+  expect(existsSync(join(ownFolder(home.path), 'gh-stack'))).toBe(false)
+  expect((await svc.get(`/v1/worktrees/${home.id}/stack/candidate`)).body).toBeNull()
+})
+
+test('a stack action gathers the worktree’s own stack file in first, rather than refusing', async () => {
+  const { svc, repo, home, calls } = await chained({ watchMs: 60_000 })
+  writeFileSync(join(repo, '.git', 'gh-stack'), JSON.stringify({ schemaVersion: 1, stacks: [stackOf('s1', 'elsewhere')] }))
+  writeFileSync(join(ownFolder(home.path), 'gh-stack'), JSON.stringify({ schemaVersion: 1, stacks: [stackOf('s9', 'five')] }))
+
+  const res = await svc.post(`/v1/worktrees/${home.id}/stack/adopt`, {})
+
+  expect(res.body).toEqual({ message: 'Added 3 branches as a stack into main.', warning: null })
+  expect(calls).toEqual([['init', '--base', 'main', 'one', 'two', 'three']])
+  expect(stacked(repo)).toEqual([['five'], ['elsewhere'], ['one', 'two', 'three']])
+  expect(existsSync(join(ownFolder(home.path), 'gh-stack'))).toBe(false)
+})
+
+test('merged stack files keep the newer one’s stacks, and the older one’s that share neither an id nor a branch with them', () => {
+  const newer = JSON.stringify({ schemaVersion: 1, stacks: [stackOf('a', 'one', 'two'), stackOf('b', 'four')] })
+  const older = JSON.stringify({ schemaVersion: 1, repository: 'acme/widgets', stacks: [stackOf('a', 'one'), stackOf('c', 'two', 'three'), stackOf('d', 'five')] })
+
+  const merged = JSON.parse(mergeStackFiles(newer, older)) as StackFile & { repository: string }
+
+  expect(merged.repository).toBe('acme/widgets')
+  expect(merged.stacks.map((stack) => stack.branches.map((b) => b.branch))).toEqual([['one', 'two'], ['four'], ['five']])
+})

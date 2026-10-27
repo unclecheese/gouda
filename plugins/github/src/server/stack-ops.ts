@@ -1,8 +1,8 @@
 // Changing a `gh stack` stack from Gouda: committing to a branch lower on it, pushing it, and syncing it with its
 // remote. `gh stack` won't rebase a branch another worktree has checked out, so while it runs the stack's branches are
 // let go of everywhere else, then checked out again.
-import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { realpathSync } from 'node:fs'
+import { copyFile, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { existsSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, isAbsolute, join } from 'node:path'
 import { isLive, type Worktree } from '@gouda/protocol/domain.ts'
@@ -15,12 +15,12 @@ import { failing } from '@gouda/plugin-changes/server/failures.ts'
 import { GitChanges } from '@gouda/plugin-changes/server/git-changes.ts'
 import type { WorktreeBusy } from '@gouda/plugin-changes/server/guards.ts'
 import type { PrStack, StackCandidate, StackDone, StackSynced } from '../contract.ts'
+import { gatherStackFile, STACK_FILE } from './stack-file.ts'
 
 /** Runs `gh stack` with `args` in `cwd`: how it exited, and what it printed. */
 export type GhStack = (cwd: string, args: string[]) => Promise<{ code: number; output: string }>
 
 const GH_STACK_TIMEOUT_MS = 10 * 60_000
-const STACK_FILE = 'gh-stack'
 /** How `gh stack rebase` and `gh stack sync` exit when a branch conflicts with the one below it. */
 const CONFLICT_EXIT = 3
 
@@ -284,6 +284,23 @@ export class StackOps {
     return { worktree, stack }
   }
 
+  /**
+   * Gathers the stack files gh stack wrote in the project's worktrees' own git folders into the shared one, `shared`,
+   * so Gouda sees their stacks. Not while a stack action has the file lent out.
+   */
+  async gather(projectId: string, shared: string): Promise<void> {
+    const folders = join(shared, 'worktrees')
+    const names = await readdir(folders).catch((): string[] => [])
+    const left = names.map((name) => join(folders, name)).filter((own) => existsSync(join(own, STACK_FILE)))
+    if (!left.length || this.#running.has(projectId)) return
+    this.#running.add(projectId)
+    try {
+      for (const own of left) await gatherStackFile(shared, own).catch(() => undefined)
+    } finally {
+      this.#running.delete(projectId)
+    }
+  }
+
   /** Runs `work` as the project's one stack action, since an action changes branches every worktree can see. */
   async #hold<T>(worktree: Worktree, work: () => Promise<T>): Promise<T> {
     if (this.#running.has(worktree.projectId)) throw conflict('worktree_busy', 'Another stack action is running.')
@@ -296,20 +313,21 @@ export class StackOps {
   }
 
   /**
-   * Runs `work` with the stack file in the worktree's own git folder too, which is where `gh stack` looks, though it
-   * keeps the file in the folder every worktree shares. What it wrote goes back to the shared file after.
+   * Runs `work` with the stack file in the worktree's own git folder too, which is where `gh stack` looks, though Gouda
+   * keeps the file in the folder every worktree shares. One gh stack wrote there itself is gathered in first, and what
+   * `work` wrote goes back to the shared file after.
    */
   async #lend<T>(root: string, work: () => Promise<T>): Promise<T> {
     const [own, shared] = (await this.#git(root, ['rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir'])).trim().split('\n')
     if (own === shared) return work()
     const home = join(shared!, STACK_FILE)
     const lent = join(own!, STACK_FILE)
-    const text = await readFile(home, 'utf8').catch(() => null)
-    const left = await readFile(lent, 'utf8').catch(() => null)
-    // A copy Gouda left is the shared file's, but one gh stack wrote here itself holds stacks only it knows of.
-    if (left != null && left !== text) {
-      throw conflict('stack_file_here', `gh stack keeps a stack file in this worktree's own git folder, ${lent}, which Gouda can't see. Move its stacks into ${home} first.`)
+    try {
+      await gatherStackFile(shared!, own!)
+    } catch {
+      throw conflict('stack_file_here', `gh stack left a stack file in this worktree's own git folder, ${lent}, that Gouda can't read. Move or remove it first.`)
     }
+    const text = await readFile(home, 'utf8').catch(() => null)
     if (text != null) await writeFile(lent, text)
     try {
       return await work()

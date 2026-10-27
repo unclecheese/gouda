@@ -180,6 +180,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         events: ctx.events,
         intervalMs: options.stacksWatchMs ?? STACKS_WATCH_MS,
         openPulls: (project) => (project.githubRepo ? lists.openByHead(project.githubRepo) : new Map()),
+        gather: (project, folder): Promise<void> => stackOps.gather(project.id, folder),
       })
       const measure = new StackMeasure({
         ...ctx,
