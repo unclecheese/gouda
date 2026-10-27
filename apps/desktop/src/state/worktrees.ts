@@ -1,7 +1,6 @@
 import { createSignal } from 'solid-js'
 import type { ArchivedWorktree, GitStatus, Worktree } from '@gouda/protocol/domain.ts'
 import { dockerArchiveConcern, type ArchiveConcern } from '@gouda/plugin-docker/client/archive.ts'
-import { forgetWorktree } from '@gouda/plugin-docker/client/view-state.ts'
 import type { ResolveWay } from '@gouda/plugin-github/client/pr/ResolveInWorktree.tsx'
 import type { ContextMenuItem } from '@gouda/ui/kit.tsx'
 import { ApiError } from '../api/client.ts'
@@ -31,7 +30,6 @@ const markArchiving = (worktreeId: string, on: boolean) =>
 /** Takes an archived worktree out of the list straight away, rather than once the list is read again, and says when its folder stayed. */
 const archived = (app: App, worktree: Worktree, done: ArchivedWorktree | null) => {
   app.setData('worktrees', (w) => w.id === worktree.id, 'archivedAt', Date.now())
-  forgetWorktree(worktree.id)
   if (done?.folderKept) app.notify('info', `Archived ${worktree.name}. Its folder is still at ${worktree.path}: ${done.folderKept}.`)
 }
 
@@ -96,7 +94,7 @@ export async function restoreWorktree(app: App, worktree: Worktree): Promise<voi
 export async function deleteWorktree(app: App, worktree: Worktree, options: { confirmed?: boolean } = {}): Promise<void> {
   const kept = worktree.isPrimary ? 'The project folder is left as it is.' : `The ${worktree.branch} branch is kept.`
   const ok = options.confirmed || (await confirmAction(`Forget ${worktree.name} and its session history? ${kept}`, { title: 'Delete worktree', okLabel: 'Delete', danger: true }))
-  if (ok) await app.api.del(`/v1/worktrees/${worktree.id}`).then(() => forgetWorktree(worktree.id), app.fail)
+  if (ok) await app.api.del(`/v1/worktrees/${worktree.id}`).catch(app.fail)
 }
 
 /** What a worktree's context menu offers, and for the row standing for a stack, delegating to it. Main, the project folder, stays, so it has nothing. */

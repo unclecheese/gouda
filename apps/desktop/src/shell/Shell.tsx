@@ -19,8 +19,8 @@ import { TitleBarBadges } from './Badges.tsx'
 import { Changes } from './Changes.tsx'
 import { Context } from './Context.tsx'
 import { Database } from './Database.tsx'
-import { DevServer, DevServerHeaderPill } from './DevServer.tsx'
-import { Docker, DockerTool } from './Docker.tsx'
+import { DevServer } from './DevServer.tsx'
+import { Docker } from './Docker.tsx'
 import { Editor } from './Editor.tsx'
 import { GitHub } from './GitHub.tsx'
 import { Issues } from './Issues.tsx'
@@ -88,10 +88,8 @@ export function Shell() {
           terminal={() => <TerminalPanel />}
           archive={() => <ArchiveView />}
           docker={() => <Docker />}
-          dockerTool={() => <DockerTool />}
           database={() => <Database />}
           devServer={() => <DevServer />}
-          devServerPill={() => <DevServerHeaderPill />}
           badges={() => <TitleBarBadges />}
           preview={() => <Preview />}
           workflows={() => <Workflows />}

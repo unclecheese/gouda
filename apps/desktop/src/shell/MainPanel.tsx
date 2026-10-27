@@ -18,10 +18,8 @@ export type MainSlots = {
   terminal: () => JSX.Element
   archive: () => JSX.Element
   docker: () => JSX.Element
-  dockerTool: () => JSX.Element
   database: () => JSX.Element
   devServer: () => JSX.Element
-  devServerPill: () => JSX.Element
   badges: () => JSX.Element
   preview: () => JSX.Element
   workflows: () => JSX.Element
@@ -78,7 +76,6 @@ export function MainPanel(props: MainSlots) {
                     />
                   )}
                 </Show>
-                <span class="branch-pill" title={worktree().branch}>{worktree().branch}</span>
                 <Show when={pr()}>
                   {(p) => (
                     <a class="main-pr" href={p().url} title={p().title} onClick={(e) => { e.preventDefault(); void openExternal(p().url).catch(app.fail) }}>
@@ -88,9 +85,6 @@ export function MainPanel(props: MainSlots) {
                 </Show>
                 <div class="main-header-right">
                   <Show when={isLive(worktree())}>{props.badges()}</Show>
-                  <Show when={app.devServer(worktree().projectId) && isLive(worktree())}>
-                    {props.devServerPill()}
-                  </Show>
                   {props.usage()}
                 </div>
               </div>
@@ -111,7 +105,6 @@ export function MainPanel(props: MainSlots) {
                     <Match when={tool().id === 'pr'}>{props.pullRequest()}</Match>
                     <Match when={tool().id === 'changes'}>{props.changes()}</Match>
                     <Match when={tool().id === 'editor'}>{props.editor()}</Match>
-                    <Match when={tool().id === 'docker'}>{props.dockerTool()}</Match>
                     <Match when={tool().id === 'database'}>{props.database()}</Match>
                     <Match when={tool().id === 'dev-server'}>{props.devServer()}</Match>
                     <Match when={tool().id === 'preview'}>{props.preview()}</Match>
