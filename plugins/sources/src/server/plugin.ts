@@ -3,6 +3,7 @@ import type { Context } from 'hono'
 import type { ContextSection } from '@gouda/plugin-agents/server/context.ts'
 import type { AgentTool } from '@gouda/plugin-agents/server/tools.ts'
 import type { WorkflowsPlugin } from '@gouda/plugin-workflows/server/plugin.ts'
+import { isLive } from '@gouda/protocol/domain.ts'
 import { badRequest, conflict, HttpError, notFound } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { CachedSourceDetail, ProjectSource, ProjectSourcesChanged, SourceItemKey, SourceItemsChanged, SourceProviderInfo } from '../contract.ts'
@@ -37,6 +38,8 @@ export type SourcesPlugin = ServerPlugin & {
 
 /** At most this many identifiers are looked up at once. */
 const LOOKUP_LIMIT = 50
+/** At most this many of the identifiers a branch name seems to carry are looked up. */
+const BRANCH_REF_LIMIT = 3
 
 const bodyOf = async (c: Context): Promise<Record<string, unknown>> => {
   const body = await c.req.json().catch(() => null)
@@ -143,9 +146,9 @@ export function sourcesPlugin(options: SourcesPluginOptions): SourcesPlugin {
       }
 
       /** The item `identifier` names in the project's sources: the first one in the teams or projects it maps. */
-      const findInProject = async (projectId: string, identifier: string, refresh: boolean): Promise<{ provider: SourceProvider; item: CachedSourceDetail }> => {
+      const findInProject = async (projectId: string, identifier: string, refresh: boolean, within = providers): Promise<{ provider: SourceProvider; item: CachedSourceDetail }> => {
         let failure: unknown = null
-        for (const provider of providers) {
+        for (const provider of within) {
           for (const [connectionId, scopes] of mapping.scopesFor(projectId, provider.id)) {
             try {
               const item = await readDetail({ provider: provider.id, connectionId, identifier }, refresh)
@@ -178,6 +181,48 @@ export function sourcesPlugin(options: SourcesPluginOptions): SourcesPlugin {
         return ctx.worktrees.get(worktree.id)
       }
 
+      /**
+       * Links each live worktree that has no links to the items its branch names, such as a worktree made on Linear's
+       * branch for an issue outside Gouda. Each branch is looked at once, so unlinking sticks. A lookup that fails
+       * for any reason but the item not being in the project is tried again next time, and a connection that isn't
+       * connected isn't tried.
+       */
+      const linkBranches = async (projectId: string) => {
+        const connected = new Set(connections.list().filter((conn) => conn.status === 'connected').map((conn) => conn.id))
+        const naming = providers.filter((provider) => provider.branchRefs && [...mapping.scopesFor(projectId, provider.id).keys()].some((id) => connected.has(id)))
+        if (!naming.length) return
+        for (const worktree of ctx.worktrees.list(projectId)) {
+          if (!isLive(worktree) || worktree.isPrimary || links.branchChecked(worktree.id, worktree.branch)) continue
+          let settled = true
+          if (!links.list(worktree.id).length) {
+            for (const provider of naming) {
+              for (const identifier of provider.branchRefs!(worktree.branch).slice(0, BRANCH_REF_LIMIT)) {
+                try {
+                  links.link(worktree.id, (await findInProject(projectId, identifier, false, [provider])).item, now())
+                } catch (error) {
+                  if (!(error instanceof HttpError && error.code === 'not_in_project')) settled = false
+                }
+              }
+            }
+            if (links.list(worktree.id).length) announceLinks(worktree.id)
+          }
+          if (settled) links.checkBranch(worktree.id, worktree.branch)
+        }
+      }
+      let linking: Promise<void> = Promise.resolve()
+      const linkBranchesSoon = (projectId: string) => {
+        linking = linking.then(() => linkBranches(projectId)).catch(() => {})
+      }
+      const linkAllSoon = () => {
+        for (const project of ctx.projects.list()) linkBranchesSoon(project.id)
+      }
+      const unsubscribe = ctx.events.subscribe((channel, payload) => {
+        const projectId = (payload as { projectId?: unknown } | null)?.projectId
+        if ((channel === 'worktrees:changed' || channel === 'sources:projects') && typeof projectId === 'string') linkBranchesSoon(projectId)
+        if (channel === 'sources:connections') linkAllSoon()
+      })
+      linkAllSoon()
+
       const keyOf = (provider: SourceProvider, item: CachedSourceDetail): SourceItemKey => ({ provider: provider.id, connectionId: item.connectionId, identifier: item.identifier })
 
       stepServices = {
@@ -208,7 +253,8 @@ export function sourcesPlugin(options: SourcesPluginOptions): SourcesPlugin {
       ctx.onRemoveProject((project) => mapping.forgetProject(project.id))
       ctx.onClose(async () => {
         if (timer) clearInterval(timer)
-        await refreshing
+        unsubscribe()
+        await Promise.all([refreshing, linking])
         started = null
         stepServices = null
         db.close()

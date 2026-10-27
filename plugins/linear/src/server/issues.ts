@@ -43,6 +43,11 @@ export const scopesOf = (data: ScopesData): SourceScope[] => [
 
 const ACTIVE = { state: { type: { nin: ['completed', 'canceled'] } } }
 export const IDENTIFIER = /^([a-z][a-z0-9]*)-(\d+)$/i
+const IN_BRANCH = /(?<![a-z0-9])([a-z][a-z0-9]*)-(\d+)(?![a-z0-9])/gi
+
+/** The issue identifiers in a branch name, in order, such as `ENG-42` in `ada/eng-42-fix-login`. */
+export const branchRefs = (branch: string): string[] =>
+  [...new Set([...branch.matchAll(IN_BRANCH)].map((match) => `${match[1]!.toUpperCase()}-${Number(match[2])}`))]
 const NUMBER = /^#?(\d+)$/
 
 /** Issues in any of the mapped teams or projects. */
