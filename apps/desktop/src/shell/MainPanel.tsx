@@ -14,6 +14,7 @@ export type MainSlots = {
   editor: () => JSX.Element
   github: () => JSX.Element
   issues: () => JSX.Element
+  issue: () => JSX.Element
   pullRequest: () => JSX.Element
   terminal: () => JSX.Element
   archive: () => JSX.Element
@@ -103,6 +104,7 @@ export function MainPanel(props: MainSlots) {
                     </Match>
                     <Match when={tool().id === 'agent'}>{props.agent()}</Match>
                     <Match when={tool().id === 'pr'}>{props.pullRequest()}</Match>
+                    <Match when={tool().id === 'issue'}>{props.issue()}</Match>
                     <Match when={tool().id === 'changes'}>{props.changes()}</Match>
                     <Match when={tool().id === 'editor'}>{props.editor()}</Match>
                     <Match when={tool().id === 'database'}>{props.database()}</Match>

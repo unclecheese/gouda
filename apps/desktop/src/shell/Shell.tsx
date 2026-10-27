@@ -23,7 +23,7 @@ import { DevServer } from './DevServer.tsx'
 import { Docker } from './Docker.tsx'
 import { Editor } from './Editor.tsx'
 import { GitHub } from './GitHub.tsx'
-import { Issues } from './Issues.tsx'
+import { Issues, WorktreeIssue } from './Issues.tsx'
 import { Preview } from './Preview.tsx'
 import { PullRequest } from './PullRequest.tsx'
 import { TerminalPanel } from './Terminal.tsx'
@@ -84,6 +84,7 @@ export function Shell() {
           editor={() => <Editor />}
           github={() => <GitHub />}
           issues={() => <Issues />}
+          issue={() => <WorktreeIssue />}
           pullRequest={() => <PullRequest />}
           terminal={() => <TerminalPanel />}
           archive={() => <ArchiveView />}
