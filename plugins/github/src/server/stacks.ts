@@ -4,8 +4,7 @@ import { isAbsolute, join } from 'node:path'
 import type { Project } from '@gouda/protocol/domain.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
 import type { PrStack, ProjectStacks, StackMember } from '../contract.ts'
-
-const STACK_FILE = 'gh-stack'
+import { STACK_FILE } from './stack-file.ts'
 
 type Raw = { branch?: unknown; pullRequest?: { number?: unknown; merged?: unknown } | null }
 
@@ -28,6 +27,8 @@ type StackWatchDeps = Pick<ServiceContext, 'projects' | 'git' | 'events'> & {
   intervalMs: number
   /** The project's open pull requests by their head branch, as Gouda last listed them, for members the file has no pull request for. */
   openPulls?(project: Project): ReadonlyMap<string, { number: number }>
+  /** Gathers the stack files gh stack wrote in the project's worktrees into `folder`, the one they share, before it's read. */
+  gather?(project: Project, folder: string): Promise<void>
 }
 
 /**
@@ -90,6 +91,7 @@ export class StackWatch {
   async #parse(project: Project): Promise<PrStack[]> {
     const folder = await this.#folder(project)
     if (!folder) return []
+    await this.#deps.gather?.(project, folder).catch(() => undefined)
     const path = join(folder, STACK_FILE)
     let changed: number
     try {
