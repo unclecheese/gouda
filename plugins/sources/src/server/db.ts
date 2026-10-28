@@ -42,6 +42,19 @@ const MIGRATIONS = [
     branch TEXT NOT NULL,
     PRIMARY KEY (worktree_id, branch)
   )`,
+  `CREATE TABLE issue_checks (
+    worktree_id TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    identifier TEXT NOT NULL,
+    PRIMARY KEY (worktree_id, provider, identifier)
+  );
+  CREATE TABLE issue_detection (
+    project_id TEXT PRIMARY KEY,
+    pattern TEXT,
+    branch INTEGER NOT NULL,
+    title INTEGER NOT NULL,
+    description INTEGER NOT NULL
+  )`,
 ]
 
 export const openSourcesDatabase = (dataDir: string): Database => openDatabase(dataDir, 'sources.sqlite', MIGRATIONS)

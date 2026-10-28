@@ -34,8 +34,11 @@ export type SourceProvider<S = unknown, D = unknown> = SourceConnector & {
   mine?(conn: OpenConnection, scopes: string[]): Promise<SourceItem<S>[]>
   /** The items with these identifiers, wherever they are in the connection's workspace. Ones it has no such item for are left out. */
   lookup?(conn: OpenConnection, identifiers: string[]): Promise<SourceItem<S>[]>
-  /** The identifiers a branch name carries, such as `ENG-42` in Linear's own `ada/eng-42-fix-login`. A worktree on the branch is linked to the ones the project's sources have. */
-  branchRefs?(branch: string): string[]
+  /**
+   * The identifiers in `text` in the source's own form, such as `ENG-42` in Linear's branch `ada/eng-42-fix-login` or a
+   * description's "Fixes ENG-42". A worktree whose branch or pull request names one the project's sources have is linked to it.
+   */
+  refsIn?(text: string): string[]
   /** The form of `identifier` the source names its item by, such as `ENG-42` for `eng-42`, so one item is cached once. */
   canonical(identifier: string): string
   /** One item read in full, or null when the source has no such item. */

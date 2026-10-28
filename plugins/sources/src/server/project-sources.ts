@@ -28,6 +28,11 @@ export class ProjectSourceStore {
     return scopes
   }
 
+  /** The projects that show items from any connection. */
+  projects(): string[] {
+    return this.#db.all<{ project_id: string }>('SELECT DISTINCT project_id FROM project_sources ORDER BY project_id').map((row) => row.project_id)
+  }
+
   replace(projectId: string, sources: ProjectSource[]): void {
     this.#db.transaction(() => {
       this.#db.run('DELETE FROM project_sources WHERE project_id = ?', projectId)

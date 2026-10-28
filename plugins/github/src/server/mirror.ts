@@ -128,6 +128,12 @@ export class PrMirror {
     }
   }
 
+  /** The pull's title and description as written, without reading the rest of it. */
+  text(repo: string, number: number): { title: string; body: string | null } | null {
+    const row = this.#db.get<{ title: string; body_md: string | null }>('SELECT title, body_md FROM pull_requests WHERE repo = ? AND number = ?', repo, number)
+    return row ? { title: row.title, body: row.body_md } : null
+  }
+
   read(repo: string, number: number): PullDetail | null {
     const p = this.#db.get('SELECT * FROM pull_requests WHERE repo = ? AND number = ?', repo, number)
     if (!p) return null

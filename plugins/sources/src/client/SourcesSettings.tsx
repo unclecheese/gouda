@@ -3,14 +3,16 @@ import { messageOf } from '@gouda/ui/errors.ts'
 import { Spinner } from '@gouda/ui/kit.tsx'
 import type { ProjectSource, SourceConnection, SourceProviderInfo, SourceScope } from '../contract.ts'
 import type { SourcesApi } from './api.ts'
+import { DetectionSettings } from './DetectionSettings.tsx'
 import './sources.css'
 
 const keyOf = (source: ProjectSource) => `${source.connectionId}\n${source.scopeId}`
 
 /**
  * The Sources section of Project settings: which teams and projects of each connection the project shows,
- * or for a source whose connection is one project, which connections. A project that picks none shows no
- * issues. It registers a save that sends the mapping only when it changed.
+ * or for a source whose connection is one project, which connections, and how its worktrees are linked to
+ * their issues. A project that picks none shows no issues. It registers a save that sends the mapping only
+ * when it changed.
  */
 export function SourcesSettings(props: { api: SourcesApi; projectId: string; register(save: () => Promise<boolean>): void }) {
   const path = `/v1/projects/${encodeURIComponent(props.projectId)}/sources`
@@ -32,7 +34,8 @@ export function SourcesSettings(props: { api: SourcesApi; projectId: string; reg
     setError(null)
   }
 
-  props.register(async () => {
+  let saveDetection = async () => true
+  const saveMapping = async () => {
     const current = stored()
     if (!current) return true
     const was = new Set(current.map(keyOf))
@@ -48,6 +51,10 @@ export function SourcesSettings(props: { api: SourcesApi; projectId: string; reg
       setError(messageOf(e))
       return false
     }
+  }
+  props.register(async () => {
+    const saved = await Promise.all([saveMapping(), saveDetection()])
+    return saved.every(Boolean)
   })
 
   return (
@@ -66,6 +73,7 @@ export function SourcesSettings(props: { api: SourcesApi; projectId: string; reg
               />
             )}
           </For>
+          <DetectionSettings api={props.api} projectId={props.projectId} register={(save) => (saveDetection = save)} />
         </Show>
       </Show>
     </section>

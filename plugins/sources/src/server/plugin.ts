@@ -3,13 +3,14 @@ import type { Context } from 'hono'
 import type { ContextSection } from '@gouda/plugin-agents/server/context.ts'
 import type { AgentTool } from '@gouda/plugin-agents/server/tools.ts'
 import type { WorkflowsPlugin } from '@gouda/plugin-workflows/server/plugin.ts'
-import { isLive } from '@gouda/protocol/domain.ts'
+import { isLive, type Worktree } from '@gouda/protocol/domain.ts'
 import { badRequest, conflict, HttpError, notFound } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
-import type { CachedSourceDetail, ProjectSource, ProjectSourcesChanged, SourceItemKey, SourceItemsChanged, SourceProviderInfo } from '../contract.ts'
+import type { CachedSourceDetail, IssueDetection, ProjectSource, ProjectSourcesChanged, SourceItemKey, SourceItemsChanged, SourceProviderInfo } from '../contract.ts'
 import { ConnectionStore } from './connections.ts'
 import { issuesSection } from './context.ts'
 import { openSourcesDatabase } from './db.ts'
+import { DetectionStore, detectionOf, matchesIn } from './detection.ts'
 import { ItemCache } from './items.ts'
 import { LinkStore } from './links.ts'
 import { ProjectSourceStore } from './project-sources.ts'
@@ -25,6 +26,10 @@ export type SourcesPluginOptions = {
   now?: () => number
   /** How often linked items are read again in the background. 0 turns it off, for tests. */
   refreshMs?: number
+  /** The title and description of the worktree's pull request, where issue detection can look. */
+  pullOf?(worktreeId: string): { title: string; body: string | null } | null
+  /** The channels published when what `pullOf` answers may have changed. */
+  pullChannels?: string[]
 }
 
 export type SourcesPlugin = ServerPlugin & {
@@ -38,8 +43,8 @@ export type SourcesPlugin = ServerPlugin & {
 
 /** At most this many identifiers are looked up at once. */
 const LOOKUP_LIMIT = 50
-/** At most this many of the identifiers a branch name seems to carry are looked up. */
-const BRANCH_REF_LIMIT = 3
+/** At most this many identifiers detected in a worktree are looked up at once; the rest wait for the next look. */
+const DETECT_LIMIT = 5
 
 const bodyOf = async (c: Context): Promise<Record<string, unknown>> => {
   const body = await c.req.json().catch(() => null)
@@ -115,6 +120,8 @@ export function sourcesPlugin(options: SourcesPluginOptions): SourcesPlugin {
       const mapping = new ProjectSourceStore(db)
       const cache = new ItemCache(db)
       const links = new LinkStore(db)
+      const detections = new DetectionStore(db)
+      links.carryBranchChecks((branch) => providers.flatMap((provider) => (provider.refsIn?.(branch) ?? []).map((identifier) => ({ provider: provider.id, identifier }))))
       const service = sourcesService({ ctx, providers, connections, mapping, cache, links, now })
       const { announce, announceLinks, use, gather, listItems, readDetail, seedOf, mappedFor, inProject } = service
 
@@ -181,45 +188,65 @@ export function sourcesPlugin(options: SourcesPluginOptions): SourcesPlugin {
         return ctx.worktrees.get(worktree.id)
       }
 
+      /** Where the project's detection looks in a worktree: its branch, and its pull request's title and description. */
+      const textsOf = (worktree: Worktree, detection: IssueDetection): string[] => {
+        const pull = detection.title || detection.description ? options.pullOf?.(worktree.id) : null
+        return [
+          ...(detection.branch ? [worktree.branch] : []),
+          ...(detection.title && pull ? [pull.title] : []),
+          ...(detection.description && pull?.body ? [pull.body] : []),
+        ]
+      }
+
       /**
-       * Links each live worktree that has no links to the items its branch names, such as a worktree made on Linear's
-       * branch for an issue outside Gouda. Each branch is looked at once, so unlinking sticks. A lookup that fails
-       * for any reason but the item not being in the project is tried again next time, and a connection that isn't
-       * connected isn't tried.
+       * Links each live worktree to the items its branch or pull request names, as the project's detection finds them,
+       * such as a worktree made on Linear's branch for an issue, or one whose pull request says "Completes ENG-42". Each
+       * item is looked at once in each worktree, so unlinking sticks. A lookup that fails for any reason but the item
+       * not being in the project is tried again next time, and a connection that isn't connected isn't tried.
        */
-      const linkBranches = async (projectId: string) => {
+      const linkDetected = async (projectId: string) => {
         const connected = new Set(connections.list().filter((conn) => conn.status === 'connected').map((conn) => conn.id))
-        const naming = providers.filter((provider) => provider.branchRefs && [...mapping.scopesFor(projectId, provider.id).keys()].some((id) => connected.has(id)))
+        const detection = detections.get(projectId)
+        const naming = providers.filter((provider) => (detection.pattern || provider.refsIn) && [...mapping.scopesFor(projectId, provider.id).keys()].some((id) => connected.has(id)))
         if (!naming.length) return
         for (const worktree of ctx.worktrees.list(projectId)) {
-          if (!isLive(worktree) || worktree.isPrimary || links.branchChecked(worktree.id, worktree.branch)) continue
-          let settled = true
-          if (!links.list(worktree.id).length) {
-            for (const provider of naming) {
-              for (const identifier of provider.branchRefs!(worktree.branch).slice(0, BRANCH_REF_LIMIT)) {
-                try {
-                  links.link(worktree.id, (await findInProject(projectId, identifier, false, [provider])).item, now())
-                } catch (error) {
-                  if (!(error instanceof HttpError && error.code === 'not_in_project')) settled = false
-                }
+          if (!isLive(worktree) || worktree.isPrimary) continue
+          const texts = textsOf(worktree, detection)
+          let linked = false
+          for (const provider of naming) {
+            const found = texts.flatMap((text) => (detection.pattern ? matchesIn(detection.pattern, text).map((raw) => provider.canonical(raw)) : provider.refsIn!(text)))
+            const fresh = [...new Set(found)].filter((identifier) => !links.checked(worktree.id, provider.id, identifier)).slice(0, DETECT_LIMIT)
+            for (const identifier of fresh) {
+              try {
+                links.link(worktree.id, (await findInProject(projectId, identifier, false, [provider])).item, now())
+                linked = true
+              } catch (error) {
+                if (!(error instanceof HttpError && error.code === 'not_in_project')) continue
               }
+              links.check(worktree.id, provider.id, identifier)
             }
-            if (links.list(worktree.id).length) announceLinks(worktree.id)
           }
-          if (settled) links.checkBranch(worktree.id, worktree.branch)
+          if (linked) announceLinks(worktree.id)
         }
       }
       let linking: Promise<void> = Promise.resolve()
-      const linkBranchesSoon = (projectId: string) => {
-        linking = linking.then(() => linkBranches(projectId)).catch(() => {})
+      const waiting = new Set<string>()
+      const linkDetectedSoon = (projectId: string) => {
+        if (waiting.has(projectId)) return
+        waiting.add(projectId)
+        linking = linking.then(() => {
+          waiting.delete(projectId)
+          return linkDetected(projectId)
+        }).catch(() => {})
       }
       const linkAllSoon = () => {
-        for (const project of ctx.projects.list()) linkBranchesSoon(project.id)
+        for (const project of ctx.projects.list()) linkDetectedSoon(project.id)
       }
+      const pullChannels = new Set(options.pullChannels ?? [])
       const unsubscribe = ctx.events.subscribe((channel, payload) => {
         const projectId = (payload as { projectId?: unknown } | null)?.projectId
-        if ((channel === 'worktrees:changed' || channel === 'sources:projects') && typeof projectId === 'string') linkBranchesSoon(projectId)
-        if (channel === 'sources:connections') linkAllSoon()
+        if ((channel === 'worktrees:changed' || channel === 'sources:projects') && typeof projectId === 'string') linkDetectedSoon(projectId)
+        if (channel === 'sources:connections' || pullChannels.has(channel)) linkAllSoon()
       })
       linkAllSoon()
 
@@ -250,7 +277,10 @@ export function sourcesPlugin(options: SourcesPluginOptions): SourcesPlugin {
       }
 
       ctx.onDelete((worktree) => links.forgetWorktree(worktree.id))
-      ctx.onRemoveProject((project) => mapping.forgetProject(project.id))
+      ctx.onRemoveProject((project) => {
+        mapping.forgetProject(project.id)
+        detections.forgetProject(project.id)
+      })
       ctx.onClose(async () => {
         if (timer) clearInterval(timer)
         unsubscribe()
@@ -301,7 +331,15 @@ export function sourcesPlugin(options: SourcesPluginOptions): SourcesPlugin {
         const provider = providerOf(connections.get(id).provider)
         return c.json(await use(id, (conn) => provider.scopes(conn)))
       })
+      app.get('/v1/sources/projects', (c) => c.json(mapping.projects()))
       app.get('/v1/projects/:id/sources', (c) => c.json(mapping.list(ctx.projects.get(c.req.param('id')).id)))
+      app.get('/v1/projects/:id/sources/detection', (c) => c.json(detections.get(ctx.projects.get(c.req.param('id')).id) satisfies IssueDetection))
+      app.put('/v1/projects/:id/sources/detection', async (c) => {
+        const projectId = ctx.projects.get(c.req.param('id')).id
+        detections.write(projectId, detectionOf(await bodyOf(c)))
+        linkDetectedSoon(projectId)
+        return c.json(detections.get(projectId) satisfies IssueDetection)
+      })
       app.put('/v1/projects/:id/sources', async (c) => {
         const projectId = ctx.projects.get(c.req.param('id')).id
         mapping.replace(projectId, sourcesOf((await bodyOf(c)).sources, connections))

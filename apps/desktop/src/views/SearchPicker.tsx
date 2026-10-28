@@ -5,7 +5,7 @@ const LIMIT = 50
 
 /**
  * A search box over `items` with a keyboard-driven list under it, which collapses to the item picked. An item matches
- * when every word typed is in one of its `fields`.
+ * when every word typed is in one of its `fields`. With `onQuery`, the search happens elsewhere and `items` are what it found.
  */
 export function SearchPicker<T>(props: {
   items: T[]
@@ -18,12 +18,14 @@ export function SearchPicker<T>(props: {
   none: string
   /** What no match says, given what was typed. */
   noMatch(query: string): string
+  onQuery?(query: string): void
 }) {
   const [query, setQuery] = createSignal('')
   const [active, setActive] = createSignal(0)
   let input: HTMLInputElement | undefined
 
   const found = createMemo(() => {
+    if (props.onQuery) return props.items
     const terms = query().toLowerCase().split(/\s+/).filter(Boolean)
     return props.items.filter((item) => {
       const haystack = props.fields(item).join(' ').toLowerCase()
@@ -57,7 +59,7 @@ export function SearchPicker<T>(props: {
     <Show
       when={props.picked}
       fallback={
-        <Show when={props.items.length} fallback={<span class="g-field-hint">{props.none}</span>}>
+        <Show when={props.items.length || props.onQuery} fallback={<span class="g-field-hint">{props.none}</span>}>
           <div class="picker">
             <input
               ref={(el) => {
@@ -67,7 +69,7 @@ export function SearchPicker<T>(props: {
               class="g-input"
               placeholder={props.placeholder}
               value={query()}
-              onInput={(e) => { setQuery(e.currentTarget.value); setActive(0) }}
+              onInput={(e) => { setQuery(e.currentTarget.value); setActive(0); props.onQuery?.(e.currentTarget.value) }}
               onKeyDown={onKey}
             />
             <div class="pick-list" role="listbox">

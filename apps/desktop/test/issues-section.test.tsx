@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { Session, Worktree } from '@gouda/protocol/domain.ts'
-import type { ProjectSource, SourceConnection, SourceItem, SourceItemList, SourceItemKey, SourceSeed } from '@gouda/plugin-sources/contract.ts'
+import { DEFAULT_ISSUE_DETECTION, type ProjectSource, type SourceConnection, type SourceItem, type SourceItemList, type SourceItemKey, type SourceSeed } from '@gouda/plugin-sources/contract.ts'
 import { IssuesSection } from '@gouda/plugin-sources/client/IssuesSection.tsx'
 import { SourcesSettings } from '@gouda/plugin-sources/client/SourcesSettings.tsx'
 import { linearView } from '@gouda/plugin-linear/client/view.tsx'
@@ -266,6 +266,7 @@ const mountSettings = (routes: Record<string, unknown> = {}) => {
   const fake = fakeApi({
     '/v1/sources/connections': [acme, globex],
     '/v1/projects/p1/sources': MAPPED,
+    '/v1/projects/p1/sources/detection': DEFAULT_ISSUE_DETECTION,
     '/v1/sources/connections/c1/scopes': [{ id: 'team:t-eng', label: 'Engineering (team)' }, { id: 'p-web', label: 'Website' }],
     '/v1/sources/connections/c2/scopes': [{ id: 'team:g-eng', label: 'Engineering (team)' }],
     ...routes,
