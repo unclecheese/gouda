@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Index, Match, on, onCleanup, Show, Switch } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Index, Match, on, onCleanup, onMount, Show, Switch } from 'solid-js'
 import type { Session } from '@gouda/protocol/domain.ts'
 import { Icon } from '@gouda/ui/kit.tsx'
 import { UsageLine } from '@gouda/ui/usage.tsx'
@@ -58,6 +58,16 @@ export function Transcript(props: {
   createEffect(on(() => props.session.id, () => {
     pinned = true
   }))
+  // Turns off screen are laid out only as they come into view, so a transcript's height settles after it's drawn,
+  // and one pinned to the bottom follows it there.
+  let inner: HTMLDivElement | undefined
+  onMount(() => {
+    const observer = new ResizeObserver(() => {
+      if (pinned && scroller) scroller.scrollTop = scroller.scrollHeight
+    })
+    observer.observe(inner!)
+    onCleanup(() => observer.disconnect())
+  })
 
   // Links never navigate the app: file links open the peek and web links open outside it.
   const onClick = (event: MouseEvent) => {
@@ -78,7 +88,7 @@ export function Transcript(props: {
 
   return (
     <div class="transcript" ref={scroller} onScroll={onScroll} onClick={onClick}>
-      <div class="transcript-inner">
+      <div class="transcript-inner" ref={inner}>
         <div class="session-line">session · {props.session.title} · started {clock(props.session.createdAt)}</div>
         <Index each={blocks()}>
           {(block) => (

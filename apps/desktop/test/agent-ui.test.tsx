@@ -203,6 +203,34 @@ test('queued prompts show after the turn as queued, and each can be removed', ()
   expect(within(queued).queryByRole('button', { name: 'Start now in a new session' })).toBeNull()
 })
 
+test('a transcript at its end stays there as its turns settle their size, and one scrolled up is left where it is', () => {
+  let resized = () => {}
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: () => void) {
+      resized = callback
+    }
+    observe() {}
+    disconnect() {}
+  })
+  render(() => (
+    <Transcript api={{ blob: async () => new Blob() }} session={session('s1', 'idle')} root="/w" records={[]} onAnswer={() => {}} onPeek={() => {}} onOpenUrl={() => {}} />
+  ))
+  const scroller = document.querySelector('.transcript') as HTMLElement
+  let height = 5000
+  Object.defineProperty(scroller, 'scrollHeight', { get: () => height })
+  Object.defineProperty(scroller, 'clientHeight', { get: () => 500 })
+
+  resized()
+  expect(scroller.scrollTop).toBe(5000)
+
+  scroller.scrollTop = 1000
+  fireEvent.scroll(scroller)
+  height = 7000
+  resized()
+  expect(scroller.scrollTop).toBe(1000)
+  vi.unstubAllGlobals()
+})
+
 test('a queued prompt can be started now in a new session', () => {
   const onBranch = vi.fn()
   render(() => (
