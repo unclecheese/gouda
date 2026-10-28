@@ -185,9 +185,27 @@ test('a list GitHub can’t refresh stays up, saying when it was last read and w
   expect(fresh.stale).toBeNull()
 })
 
+test('a view’s search terms pick pull requests out of the tab’s from GitHub’s search, kept to the project’s repo', async () => {
+  const t = await setup([
+    { number: 1, title: 'Product', state: 'open', head: 'a', labels: ['product'] },
+    { number: 2, title: 'Draft product', state: 'open', head: 'b', labels: ['product'], draft: true },
+    { number: 3, title: 'Assigned', state: 'open', head: 'c', assignees: ['ana'] },
+    { number: 4, title: 'Shipped product', state: 'closed', merged_at: '2026-10-01T00:00:00Z', head: 'd', labels: ['product'] },
+  ])
+  const view = (state: string, terms: string) => t.list(`state=${state}&q=${encodeURIComponent(terms)}`)
+
+  expect((await view('open', 'label:product draft:false')).pulls.map((p) => p.number)).toEqual([1])
+  expect(searches()).toEqual(['repo:acme/widgets is:pr is:open label:product draft:false'])
+  expect((await view('open', 'no:assignee  repo:someone/else org:acme')).pulls.map((p) => p.number)).toEqual([1, 2])
+  expect(searches().at(-1)).toBe('repo:acme/widgets is:pr is:open no:assignee')
+  expect((await view('merged', 'label:product')).pulls.map((p) => p.number)).toEqual([4])
+  expect(searches().at(-1)).toBe('repo:acme/widgets is:pr is:merged label:product')
+  expect(listQueries()).toEqual([])
+})
+
 test('a bad state, filter or page is refused, and so is a project not on GitHub', async () => {
   const t = await setup([])
-  for (const query of ['state=draft', 'filter=everyone', 'page=0']) {
+  for (const query of ['state=draft', 'filter=everyone', 'page=0', 'filter=mine&q=draft:false', `q=${'a'.repeat(257)}`]) {
     expect((await env.svc.get(`/v1/projects/${t.project.id}/pulls?${query}`)).status).toBe(400)
   }
   const local = await addProject(env.svc, await initRepo())

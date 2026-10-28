@@ -136,6 +136,17 @@ export type ListedPull = {
   /** The project's worktree linked to it. */
   worktreeId: string | null
 }
+/**
+ * A saved view of the PR list: its name, and the GitHub search terms that pick its pull requests out of the tab's, such
+ * as `no:assignee draft:false review:none` or `label:"Product PR"`. Empty terms list them all.
+ */
+export type PullView = { id: string; name: string; query: string }
+/** The longest search GitHub takes. */
+export const VIEW_QUERY_MAX = 256
+/** Views whose terms a filter answers, which reads them from Gouda's mirror where it can rather than GitHub's search. */
+const VIEW_FILTERS: Record<string, Exclude<PullListFilter, 'all'>> = { 'author:@me': 'mine', 'review-requested:@me': 'review', 'mentions:@me': 'mentioned' }
+/** The filter that answers a view's terms, or null when only GitHub's search does. */
+export const viewFilter = (query: string): Exclude<PullListFilter, 'all'> | null => (Object.hasOwn(VIEW_FILTERS, query) ? VIEW_FILTERS[query]! : null)
 /** One page of the PR list, and whether another follows. */
 /** Set on an open list served from Gouda's copy while GitHub can't be asked for a fresh one: when the copy was read, and why it can't be now. */
 export type PullListStale = { fetchedAt: number; error: string; code: string | null }

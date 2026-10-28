@@ -3,7 +3,7 @@ import type { Database } from '@gouda/server/db.ts'
 import type { EventBus } from '@gouda/server/events.ts'
 import { badRequest, HttpError } from '@gouda/server/http.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
-import type { ListedPull, PullListFilter, PullListPage, PullListState, PullsChanged, ReviewRequested } from '../contract.ts'
+import { VIEW_QUERY_MAX, type ListedPull, type PullListFilter, type PullListPage, type PullListState, type PullsChanged, type ReviewRequested } from '../contract.ts'
 import { ownerAndName, type GitHubClient, type RepoPull } from './client.ts'
 import { ownPull, repoPullRef } from './pr-sync.ts'
 import { STALE_AFTER_MS } from './pulls.ts'
@@ -112,17 +112,24 @@ const listed = (repo: string, node: PullNode): MirroredPull => {
 
 const pullsOf = <T extends LinkedNode>(nodes: Array<T | null>) => nodes.filter((n): n is T => n?.number != null)
 
-export type ListQuery = { state: PullListState; filter: PullListFilter; page: number }
+/** `terms` are a view's GitHub search terms, which only the filter `all` takes. */
+export type ListQuery = { state: PullListState; filter: PullListFilter; page: number; terms?: string }
 
-/** The list a route asks for, from `?state=&filter=&page=`, open and all on the first page unless named. */
+/** Search terms with any that would reach past the project's repo left out, since the tab's repo and state scope them. */
+const withinRepo = (terms: string) => terms.replace(/(^|\s)-?(repo|org|user):\S+/gi, ' ').replace(/\s+/g, ' ').trim()
+
+/** The list a route asks for, from `?state=&filter=&page=&q=`, open and all on the first page unless named. */
 export function listQuery(query: (name: string) => string | undefined): ListQuery {
   const state = query('state') || 'open'
   const filter = query('filter') || 'all'
   const page = Number(query('page') || 1)
+  const terms = withinRepo(query('q') ?? '')
   if (state !== 'open' && state !== 'closed' && state !== 'merged') throw badRequest('bad_state', 'State is open, closed or merged.')
   if (filter !== 'all' && !Object.hasOwn(FILTER_TERMS, filter)) throw badRequest('bad_filter', 'Filter is all, mine, others, review or mentioned.')
   if (!Number.isInteger(page) || page < 1) throw badRequest('bad_page', 'Page is a whole number from 1.')
-  return { state, filter: filter as PullListFilter, page }
+  if (terms && filter !== 'all') throw badRequest('bad_filter', 'Search terms go with the filter all.')
+  if (terms.length > VIEW_QUERY_MAX) throw badRequest('bad_query', `Search terms run to ${VIEW_QUERY_MAX} characters at most.`)
+  return { state, filter: filter as PullListFilter, page, ...(terms ? { terms } : {}) }
 }
 
 export type PullListDeps = { client: GitHubClient; db: Database; events: EventBus; token(): Promise<string>; login(): string | null; now(): number }
@@ -184,12 +191,12 @@ export class PullLists {
    * One page of the repo's pull requests, with each one's worktree among `worktrees` and the open pull it's stacked on.
    * A pull from one of the `own` repos, the project's remotes' GitHub repos, isn't a fork.
    */
-  async page(repo: string, worktrees: Worktree[], own: ReadonlyMap<string, string>, { state, filter, page }: ListQuery): Promise<PullListPage> {
+  async page(repo: string, worktrees: Worktree[], own: ReadonlyMap<string, string>, { state, filter, page, terms }: ListQuery): Promise<PullListPage> {
     const key = repo.toLowerCase()
-    const found = state === 'open' ? await this.#open(repo, filter, page) : await this.#paged(repo, state, filter, page)
+    const found = terms ? await this.#paged(repo, state, filter, page, terms) : state === 'open' ? await this.#open(repo, filter, page) : await this.#paged(repo, state, filter, page)
     const heads = new Map((this.#held(key)?.pulls ?? []).filter((p) => !p.fork).map((p) => [p.headRef, p.number]))
     const linked = new Map(worktrees.filter((w) => w.archivedAt == null && w.prNumber != null).map((w) => [w.prNumber!, w.id]))
-    const failure = state === 'open' && filter !== 'others' ? this.#failures.get(key) : undefined
+    const failure = state === 'open' && filter !== 'others' && !terms ? this.#failures.get(key) : undefined
     const fetchedAt = failure ? this.#fetchedAt(key) : undefined
     return {
       more: found.more,
@@ -236,7 +243,7 @@ export class PullLists {
    * is searched for page by page.
    */
   async #open(repo: string, filter: PullListFilter, page: number): Promise<{ pulls: MirroredPull[]; more: boolean }> {
-    if (filter === 'others') return page === 1 ? { pulls: (await this.#search(repo, 'open', filter, null, OPEN_LIMIT)).pulls, more: false } : { pulls: [], more: false }
+    if (filter === 'others') return page === 1 ? { pulls: (await this.#search(repo, 'open', FILTER_TERMS[filter], null, OPEN_LIMIT)).pulls, more: false } : { pulls: [], more: false }
     const key = repo.toLowerCase()
     const fetchedAt = this.#fetchedAt(key)
     let held = fetchedAt != null ? this.#held(key) : null
@@ -253,23 +260,25 @@ export class PullLists {
       return this.#paged(repo, 'open', filter, page)
     }
     if (filter === 'mine') return after ? this.#paged(repo, 'open', filter, page) : { pulls: pulls.filter((p) => p.author === login), more: false }
-    const searched = (await this.#search(repo, 'open', filter, null, OPEN_LIMIT)).pulls
+    const searched = (await this.#search(repo, 'open', FILTER_TERMS[filter], null, OPEN_LIMIT)).pulls
     const hits = new Set(searched.map((p) => p.number))
     const kept = pulls.filter((p) => hits.has(p.number) || (filter === 'review' && login != null && p.reviewRequests.includes(login)))
     const known = new Set(pulls.map((p) => p.number))
     return { pulls: [...kept, ...searched.filter((p) => !known.has(p.number))], more: false }
   }
 
-  /** A page past what's mirrored, walking from the last page whose cursor is known. */
-  async #paged(repo: string, state: PullListState, filter: PullListFilter, page: number): Promise<{ pulls: MirroredPull[]; more: boolean }> {
-    const list = `${repo.toLowerCase()}|${state}|${filter}`
+  /** A page past what's mirrored, or of a view's search, walking from the last page whose cursor is known. */
+  async #paged(repo: string, state: PullListState, filter: PullListFilter, page: number, terms?: string): Promise<{ pulls: MirroredPull[]; more: boolean }> {
+    const list = `${repo.toLowerCase()}|${state}|${filter}${terms ? `|${terms}` : ''}`
     let at = page
     while (at > 1 && !this.#cursors.has(`${list}#${at}`)) at--
     let after = at > 1 ? this.#cursors.get(`${list}#${at}`)! : null
     for (;;) {
-      const got = filter === 'all'
-        ? await this.#byState(repo, state, after)
-        : await this.#search(repo, state, filter, after, PAGE_SIZE)
+      const got = terms
+        ? await this.#search(repo, state, terms, after, PAGE_SIZE)
+        : filter === 'all'
+          ? await this.#byState(repo, state, after)
+          : await this.#search(repo, state, FILTER_TERMS[filter], after, PAGE_SIZE)
       if (got.cursor) this.#cursors.set(`${list}#${at + 1}`, got.cursor)
       if (at === page) return { pulls: got.pulls, more: got.more }
       if (!got.more || !got.cursor) return { pulls: [], more: false }
@@ -283,8 +292,8 @@ export class PullLists {
     return this.#connection(repo, data.repository?.pullRequests)
   }
 
-  async #search(repo: string, state: PullListState, filter: Exclude<PullListFilter, 'all'>, after: string | null, first: number) {
-    const q = `repo:${repo} is:pr ${STATE_TERMS[state]} ${FILTER_TERMS[filter]}`
+  async #search(repo: string, state: PullListState, terms: string, after: string | null, first: number) {
+    const q = `repo:${repo} is:pr ${STATE_TERMS[state]} ${terms}`
     const data = await this.#deps.client.graphql<{ search: Connection }>(await this.#deps.token(), SEARCH_QUERY, { q, first, after })
     return this.#connection(repo, data.search)
   }

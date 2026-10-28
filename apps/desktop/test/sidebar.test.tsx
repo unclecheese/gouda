@@ -60,11 +60,37 @@ test('Reviews groups someone else’s pull requests by where your review of each
 })
 
 test('a project that isn’t on GitHub has no Reviews: it’s all your own work, Main first', async () => {
-  localStorage.setItem('gouda.ui', JSON.stringify({ mode: 'reviews' }))
+  localStorage.setItem('gouda.ui', JSON.stringify({ modeByProject: { p1: 'reviews' } }))
   mountShell({ '/v1/projects': [offGitHub], '/v1/worktrees': WORKTREES, '/v1/github/prs': {} })
   await waitFor(() => expect(outline()).toEqual(['Main', '# In progress', 'wip', 'mine', 'fresh', 'feedback', 'approved', 'shipped', 'dropped']))
   expect(screen.queryByRole('tab', { name: 'Reviews' })).toBeNull()
   expect(screen.getByTitle('New worktree')).toBeTruthy()
+})
+
+test('My Work or Reviews is kept per project, and stays after a restart', async () => {
+  const gadgets: Project = { ...offGitHub, id: 'p2', name: 'Gadgets', slug: 'gadgets', githubRepo: 'acme/gadgets', order: 1 }
+  const routes = {
+    '/v1/projects': [{ ...offGitHub, githubRepo: 'acme/widgets' }, gadgets],
+    '/v1/worktrees': [...WORKTREES, worktree('g-main', { projectId: 'p2', name: 'Main', isPrimary: true, path: '/code/gadgets' })],
+    '/v1/github/prs': PRS,
+  }
+  const picked = (name: string) => screen.getByRole('tab', { name }).getAttribute('aria-selected') === 'true'
+  const go = (name: string) => fireEvent.click(within(screen.getByRole('navigation', { name: 'Projects' })).getByRole('button', { name }))
+  mountShell(routes)
+  fireEvent.click(await screen.findByRole('tab', { name: 'Reviews' }))
+  await waitFor(() => expect(outline()[0]).toBe('# Reviewing'))
+
+  go('Gadgets')
+  await waitFor(() => expect(picked('My Work')).toBe(true))
+  go('Widgets')
+  await waitFor(() => expect(picked('Reviews')).toBe(true))
+
+  cleanup()
+  mountShell(routes)
+  await waitFor(() => expect(picked('Reviews')).toBe(true))
+  expect(outline()[0]).toBe('# Reviewing')
+  go('Gadgets')
+  await waitFor(() => expect(picked('My Work')).toBe(true))
 })
 
 test('Main has no context menu, since it stays', async () => {

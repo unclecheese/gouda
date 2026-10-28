@@ -1,12 +1,14 @@
 import { createMemo, createSignal, For, Show, type JSX } from 'solid-js'
 import { relativeAge } from '@gouda/ui/age.ts'
-import { Alert, Button, EmptyState, SegmentedControl, Spinner, Tabs, TextInput } from '@gouda/ui/kit.tsx'
-import type { ListedPull, PullListFilter, PullListState } from '../../contract.ts'
+import { Alert, Button, EmptyState, IconButton, Spinner, Tabs, TextInput } from '@gouda/ui/kit.tsx'
+import type { ListedPull, PullListState, PullView } from '../../contract.ts'
 import type { GitHubApi } from '../api.ts'
 import { actionFailure } from '../pr/model.ts'
-import { FILTERS, matchesSearch, STATES } from './model.ts'
+import { matchesSearch, STATES } from './model.ts'
 import { PullRow } from './PullRow.tsx'
 import { createPullList } from './state.ts'
+import { ViewDialog } from './ViewDialog.tsx'
+import { createPullViews } from './views.ts'
 import './list.css'
 
 export type PullListProps = {
@@ -24,19 +26,27 @@ export type PullListProps = {
   onRowContextMenu?(pull: ListedPull, event: MouseEvent): void
 }
 
-/** The project's pull requests: Open, Closed and Merged tabs, the filters, a search box, and Load more for older pages. */
+/** The project's pull requests: Open, Closed and Merged tabs, the saved views, a search box, and Load more for older pages. */
 export function PullList(props: PullListProps) {
   const [state, setState] = createSignal<PullListState>('open')
-  const [filter, setFilter] = createSignal<PullListFilter>('all')
   const [search, setSearch] = createSignal('')
-  const list = createPullList({ api: props.api, projectId: () => props.projectId, repo: () => props.repo, state, filter })
+  const views = createPullViews(props.api, () => props.projectId)
+  const [editing, setEditing] = createSignal<{ view: PullView | null } | null>(null)
+  const list = createPullList({ api: props.api, projectId: () => props.projectId, repo: () => props.repo, state, query: views.query })
   const shown = createMemo(() => (list.pulls() ?? []).filter((pull) => matchesSearch(pull, search())))
 
   return (
     <section class="gh-list" aria-label="Pull request list">
       <div class="gh-list-bar">
         <Tabs label="Pull request state" tabs={STATES} active={state()} onChange={setState} />
-        <SegmentedControl options={FILTERS} value={filter()} onChange={setFilter} />
+        <div class="gh-list-views">
+          <select class="g-input" aria-label="View" title={views.current()?.query || 'Every pull request'} onChange={(e) => views.pick(e.currentTarget.value)}>
+            <option value="" selected={!views.current()}>All</option>
+            <For each={views.list()}>{(view) => <option value={view.id} selected={views.current()?.id === view.id}>{view.name}</option>}</For>
+          </select>
+          <IconButton icon="settings" title="Edit view" disabled={!views.current()} onClick={() => setEditing({ view: views.current() })} />
+          <IconButton icon="plus" title="New view" onClick={() => setEditing({ view: null })} />
+        </div>
         <TextInput type="search" placeholder="Search by number, title, author or branch" aria-label="Search pull requests" value={search()} onInput={(e) => setSearch(e.currentTarget.value)} />
       </div>
       <Show
@@ -82,13 +92,18 @@ export function PullList(props: PullListProps) {
           </div>
           <Show when={!shown().length}>
             <p class="gh-list-empty">
-              {search().trim() ? `No pull requests match “${search().trim()}”.` : `No ${state()} pull requests here.`}
+              {search().trim()
+                ? `No pull requests match “${search().trim()}”.`
+                : views.current() ? `No ${state()} pull requests in ${views.current()!.name}.` : `No ${state()} pull requests here.`}
             </p>
           </Show>
           <Show when={list.more()}>
             <Button class="gh-list-more" disabled={list.loading()} onClick={() => void list.loadMore()}>Load more</Button>
           </Show>
         </div>
+      </Show>
+      <Show when={editing()}>
+        {(open) => <ViewDialog view={open().view} views={views.list()} save={views.save} onSaved={views.pick} onClose={() => setEditing(null)} />}
       </Show>
     </section>
   )

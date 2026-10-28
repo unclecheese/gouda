@@ -106,6 +106,12 @@ const MIGRATIONS = [
   `CREATE TABLE stack_measure_settings (project_id TEXT PRIMARY KEY, settings TEXT NOT NULL);
   CREATE TABLE stack_measure_runs (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, stack_id TEXT NOT NULL, started_at INTEGER NOT NULL, run TEXT NOT NULL);
   CREATE INDEX stack_measure_runs_stack ON stack_measure_runs(project_id, stack_id, started_at);`,
+  `CREATE TABLE pull_views (id TEXT PRIMARY KEY, position INTEGER NOT NULL, name TEXT NOT NULL, query TEXT NOT NULL);
+  INSERT INTO pull_views (id, position, name, query) VALUES
+    ('mine', 0, 'Mine', 'author:@me'),
+    ('review-requested', 1, 'Review requested', 'review-requested:@me'),
+    ('mentioned', 2, 'Mentioned', 'mentions:@me'),
+    ('needs-review', 3, 'Needs a review', 'no:assignee draft:false review:none');`,
 ]
 
 export const openGitHubDatabase = (dataDir: string): Database => openDatabase(dataDir, 'github.sqlite', MIGRATIONS)
