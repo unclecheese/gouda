@@ -1,7 +1,9 @@
 import { createMemo, createSignal, For, Show, type JSX } from 'solid-js'
-import { Button, EmptyState, IconButton, Spinner, Tabs, TextInput } from '@gouda/ui/kit.tsx'
+import { relativeAge } from '@gouda/ui/age.ts'
+import { Alert, Button, EmptyState, IconButton, Spinner, Tabs, TextInput } from '@gouda/ui/kit.tsx'
 import type { ListedPull, PullListState, PullView } from '../../contract.ts'
 import type { GitHubApi } from '../api.ts'
+import { actionFailure } from '../pr/model.ts'
 import { matchesSearch, STATES } from './model.ts'
 import { PullRow } from './PullRow.tsx'
 import { createPullList } from './state.ts'
@@ -65,6 +67,15 @@ export function PullList(props: PullListProps) {
         }
       >
         <div class="gh-list-scroll">
+          <Show when={list.stale()}>
+            {(stale) => (
+              <div class="gh-list-stale">
+                <Alert tone="warn" title={`Couldn't refresh from GitHub. Last refreshed ${relativeAge(stale().fetchedAt)}.`} actions={<Button variant="quiet" icon="refresh" disabled={list.loading()} onClick={() => void list.reload()}>Try again</Button>}>
+                  {actionFailure({ message: stale().error, code: stale().code }).text}
+                </Alert>
+              </div>
+            )}
+          </Show>
           <div class="gh-list-rows" role="list" aria-label="Pull requests">
             <For each={shown()}>
               {(pull) => (

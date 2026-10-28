@@ -148,7 +148,9 @@ const VIEW_FILTERS: Record<string, Exclude<PullListFilter, 'all'>> = { 'author:@
 /** The filter that answers a view's terms, or null when only GitHub's search does. */
 export const viewFilter = (query: string): Exclude<PullListFilter, 'all'> | null => (Object.hasOwn(VIEW_FILTERS, query) ? VIEW_FILTERS[query]! : null)
 /** One page of the PR list, and whether another follows. */
-export type PullListPage = { pulls: ListedPull[]; more: boolean }
+/** Set on an open list served from Gouda's copy while GitHub can't be asked for a fresh one: when the copy was read, and why it can't be now. */
+export type PullListStale = { fetchedAt: number; error: string; code: string | null }
+export type PullListPage = { pulls: ListedPull[]; more: boolean; stale: PullListStale | null }
 /** `github:pulls`, when a repo's mirrored open pull requests change. `repo` is `owner/name`, lower case. */
 export type PullsChanged = { repo: string }
 
