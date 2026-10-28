@@ -16,6 +16,8 @@ export type StubPull = {
   headRepo?: string
   /** Its labels' names. */
   labels?: string[]
+  /** Who it's assigned to, by login. */
+  assignees?: string[]
   updated_at?: string
   /** Its author's login. Defaults to octocat. */
   author?: string
@@ -252,6 +254,9 @@ export async function stubGitHub() {
     if (term === 'sort:updated-desc') return true
     if (term === 'review-requested:@me') return (p.reviewRequests ?? []).some((r) => ('login' in r ? r.login === 'octocat' : state.myTeams.has(r.team)))
     if (term === 'mentions:@me') return (p.mentions ?? []).includes('octocat')
+    if (term === 'draft:true' || term === 'draft:false') return !!p.draft === (term === 'draft:true')
+    if (term.startsWith('label:')) return (p.labels ?? []).includes(term.slice(6))
+    if (term === 'no:assignee') return !p.assignees?.length
     return false
   })
   const repoSettings = (repo: string): StubRepoSettings => ({ ...DEFAULT_REPO_SETTINGS, ...state.repoSettings.get(repo) })

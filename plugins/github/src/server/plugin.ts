@@ -7,7 +7,7 @@ import { conflict, HttpError } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { AgentTool } from '@gouda/plugin-agents/server/tools.ts'
 import type { WorktreeBusy } from '@gouda/plugin-changes/server/guards.ts'
-import type { CreatePullInput, DevicePoll, ParentRemote, PullDetail, PullFiles, PullWorktrees, StackCandidate, StackMeasureRun, StackMeasureSettings } from '../contract.ts'
+import type { CreatePullInput, DevicePoll, ParentRemote, PullDetail, PullFiles, PullView, PullWorktrees, StackCandidate, StackMeasureRun, StackMeasureSettings } from '../contract.ts'
 import { AccountStore } from './account.ts'
 import { GitHubClient, GitHubUnauthorized, type RepoPull } from './client.ts'
 import { BlobStore } from './blobs.ts'
@@ -32,6 +32,7 @@ import { pullChain, type ChainPull } from './pull-chain.ts'
 import { StackMeasure, type BadgeLinks } from './stack-measure.ts'
 import { ghStack, StackOps, type GhStack } from './stack-ops.ts'
 import { StackWatch } from './stacks.ts'
+import { PullViews } from './views.ts'
 import { stackTools, type StackAccess } from './stack-tools.ts'
 import { pullRequestTools, type PullTarget } from './tools.ts'
 import { PullWrites } from './writes.ts'
@@ -428,6 +429,9 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       })
       app.get('/v1/github/prs', (c) => c.json(links.all()))
       app.get('/v1/github/stacks', (c) => c.json(stacks.all()))
+      const views = new PullViews(db, ctx.events)
+      app.get('/v1/github/views', (c) => c.json(views.list() satisfies PullView[]))
+      app.put('/v1/github/views', async (c) => c.json(views.save(await bodyOf(c)) satisfies PullView[]))
       /**
        * The chain of open pull requests the worktree's builds on, when it's on no stack and nothing builds on it. Gouda's
        * list of the repo's open pull requests answers each link it has, and GitHub the rest.

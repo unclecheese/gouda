@@ -7,13 +7,6 @@ export const STATES: Array<{ id: PullListState; label: string }> = [
   { id: 'merged', label: 'Merged' },
 ]
 
-export const FILTERS: Array<{ value: PullListFilter; label: string }> = [
-  { value: 'all', label: 'All' },
-  { value: 'mine', label: 'Mine' },
-  { value: 'review', label: 'Review requested' },
-  { value: 'mentioned', label: 'Mentioned' },
-]
-
 /** The filters GitHub's search answers, which are read on opening and focus only, never on every change. */
 export const SEARCHED = new Set<PullListFilter>(['review', 'mentioned'])
 

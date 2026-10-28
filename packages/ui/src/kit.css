@@ -133,7 +133,10 @@
 }
 .g-input:focus { border-color: var(--accent); }
 .g-input::placeholder { color: var(--faint); }
-select.g-input { appearance: none; padding-right: 28px; }
+select.g-input {
+  appearance: none; padding-right: 28px; cursor: pointer;
+  background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%239aa3b0' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 10px center;
+}
 
 .g-kbd { font-size: 10.5px; color: var(--muted); border: 1px solid var(--stroke); padding: 1px 6px; border-radius: 4px; }
 
