@@ -82,6 +82,14 @@ export type SourceSeed = { name: string; branch: string; prompt: string }
 /** An item linked to a worktree, such as the one it was started from. A worktree can link several. */
 export type SourceLink = SourceItemKey & { worktreeId: string; title: string; url: string; linkedAt: number }
 
+/**
+ * How a project finds the issues its worktrees are for, so each is linked to them: where to look, and what an issue's
+ * identifier looks like there. `pattern` is a regular expression, matched without regard to case, whose first group is
+ * the identifier when it has one; null looks for each source's own, such as Linear's ENG-42.
+ */
+export type IssueDetection = { pattern: string | null; branch: boolean; title: boolean; description: boolean }
+export const DEFAULT_ISSUE_DETECTION: IssueDetection = { pattern: null, branch: true, title: true, description: false }
+
 /** Published on `sources:links` when a worktree's links change. */
 export type SourceLinksChanged = { worktreeId: string; links: SourceLink[] }
 

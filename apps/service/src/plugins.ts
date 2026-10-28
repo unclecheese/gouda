@@ -7,7 +7,7 @@ import { changesPlugin } from '@gouda/plugin-changes/server/plugin.ts'
 import { databasePlugin } from '@gouda/plugin-database/server/plugin.ts'
 import { dockerPlugin } from '@gouda/plugin-docker/server/plugin.ts'
 import { editorPlugin } from '@gouda/plugin-editor/server/plugin.ts'
-import { githubPlugin } from '@gouda/plugin-github/server/plugin.ts'
+import { githubPlugin, PULL_TEXT_CHANNELS } from '@gouda/plugin-github/server/plugin.ts'
 import { linearSource } from '@gouda/plugin-linear/server/source.ts'
 import { notesPlugin } from '@gouda/plugin-notes/server/plugin.ts'
 import { previewPlugin } from '@gouda/plugin-preview/server/plugin.ts'
@@ -22,7 +22,7 @@ export const plugins = (): ServerPlugin[] => {
   const github = githubPlugin({ busy: () => [agents.busy, workflows.busy], badges })
   const terminal = terminalPlugin()
   const browser = browserPlugin({ devServers: () => terminal.devServers() })
-  const sources = sourcesPlugin({ providers: [linearSource(), rollbarSource()] })
+  const sources = sourcesPlugin({ providers: [linearSource(), rollbarSource()], pullOf: (worktreeId) => github.pullText(worktreeId), pullChannels: PULL_TEXT_CHANNELS })
   const agents = agentsPlugin({
     sections: [github.contextSection, sources.contextSection, ...notes.contextSections],
     tools: [...notes.agentTools, ...github.agentTools, ...terminal.agentTools, ...browser.agentTools, ...sources.agentTools],

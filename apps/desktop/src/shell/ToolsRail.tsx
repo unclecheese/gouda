@@ -29,7 +29,7 @@ export const TOOLS: Tool[] = [
       return worktree && hasPull(app, worktree) ? null : 'No pull request for this branch'
     },
   },
-  { id: 'issue', icon: 'circle-dot', label: 'Issue', ready: true, hidden: (app) => !app.issueLinks(app.worktree()?.id).length },
+  { id: 'issue', icon: 'circle-dot', label: 'Issue', ready: true, hidden: (app) => !app.issueLinks(app.worktree()?.id).length && !app.showsIssues(app.worktree()?.projectId) },
   { id: 'changes', icon: 'changes', label: 'Changes', ready: true },
   { id: 'context', icon: 'context', label: 'Context', ready: true },
   { id: 'editor', icon: 'editor', label: 'Editor', ready: true },

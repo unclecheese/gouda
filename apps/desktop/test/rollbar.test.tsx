@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/te
 import { createSignal } from 'solid-js'
 import { afterEach, expect, test, vi } from 'vitest'
 import type { Worktree } from '@gouda/protocol/domain.ts'
-import type { CachedSourceDetail, ProjectSource, SourceConnection, SourceItem, SourceItemKey, SourceProviderInfo, SourceSeed } from '@gouda/plugin-sources/contract.ts'
+import { DEFAULT_ISSUE_DETECTION, type CachedSourceDetail, type ProjectSource, type SourceConnection, type SourceItem, type SourceItemKey, type SourceProviderInfo, type SourceSeed } from '@gouda/plugin-sources/contract.ts'
 import { IssuesSection } from '@gouda/plugin-sources/client/IssuesSection.tsx'
 import { SourcesSettings } from '@gouda/plugin-sources/client/SourcesSettings.tsx'
 import { linearView } from '@gouda/plugin-linear/client/view.tsx'
@@ -270,6 +270,7 @@ test('Project settings maps a Rollbar connection whole, by one box named for it,
     '/v1/sources/providers': providers,
     '/v1/sources/connections': [acme, web],
     '/v1/projects/p1/sources': [],
+    '/v1/projects/p1/sources/detection': DEFAULT_ISSUE_DETECTION,
     '/v1/sources/connections/c1/scopes': [{ id: 'team:t-eng', label: 'Engineering (team)' }],
     '/v1/sources/connections/r1/scopes': [{ id: '77', label: 'web' }],
     'PUT /v1/projects/p1/sources': (body: { sources: ProjectSource[] }) => (sent.push(body), body.sources),

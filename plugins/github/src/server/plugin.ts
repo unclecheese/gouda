@@ -82,7 +82,12 @@ export type GitHubPlugin = ServerPlugin & PullWorktrees & {
   watchPull(worktreeId: string): () => void
   /** Hears each read of the watched pull requests before it happens, so a watcher can change what it watches first. Returns the way to stop. */
   onPullPoll(listener: () => void): () => void
+  /** The title and description, as written, of the worktree's pull request, as Gouda last read it, or null when it has none. */
+  pullText(worktreeId: string): { title: string; body: string | null } | null
 }
+
+/** Published when what `pullText` answers may have changed: a worktree's pull request, or a pull request read again. */
+export const PULL_TEXT_CHANNELS = ['github:prs', 'github:pr-synced']
 
 /** What the plugin reads and writes with while it runs. Reads answer as if nothing is linked before it starts and once it stops. */
 type Started = {
@@ -90,6 +95,7 @@ type Started = {
   mirror: PrMirror
   creating: WorktreePullDeps
   pullFor(worktree: Worktree): ContextPull | null
+  pullText(worktreeId: string): { title: string; body: string | null } | null
   markersFor(worktree: Worktree, path: string): Promise<LineRange[]>
   detailFor(target: PullTarget, options?: { force?: boolean }): Promise<WorktreePull<PullDetail> | null>
   mirroredFor(target: PullTarget): WorktreePull<PullDetail> | null
@@ -146,6 +152,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       },
       threadPlace: (threadId) => started?.mirror.threadPlace(threadId) ?? null,
     }), ...stackTools(() => live().stacks)],
+    pullText: (worktreeId) => started?.pullText(worktreeId) ?? null,
     checkStates: async (worktreeId) => {
       const pull = await pullDetail({ worktreeId }).catch((error: unknown) => {
         if (error instanceof HttpError && error.code === 'pull_not_found') return null
@@ -230,6 +237,11 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
           files: mirror.files(repo, link.number, filesResource(repo, link.number))?.files.map((file) => file.path) ?? [],
         }
       }
+      const pullText = (worktreeId: string) => {
+        const found = linked(ctx.worktrees.get(worktreeId))
+        if (!found) return null
+        return mirror.text(found.repo, found.link.number) ?? { title: found.link.title, body: null }
+      }
       const patchFor = async (worktree: Worktree, path: string): Promise<PullPatch | null> => {
         const found = linked(worktree)
         if (!found) return null
@@ -289,7 +301,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       }
       const writes = new PullWrites(pulls, links)
       const mergeSettings = new MergeSettingsCache(pulls, () => accounts.login(), now)
-      started = { writes, mirror, creating, pullFor, markersFor, detailFor, mirroredFor, filesFor, mergeSettings, stacks: stackAccess }
+      started = { writes, mirror, creating, pullFor, pullText, markersFor, detailFor, mirroredFor, filesFor, mergeSettings, stacks: stackAccess }
       const announce = () => ctx.events.publish('github:account', accounts.account())
 
       const disconnect = () => {

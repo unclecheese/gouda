@@ -48,18 +48,28 @@ export class LinkStore {
     this.#db.run('DELETE FROM links WHERE worktree_id = ? AND provider = ? AND connection_id = ? AND identifier = ?', worktreeId, key.provider, key.connectionId, key.identifier)
   }
 
-  /** Whether the worktree was looked at for the items `branch` names, which happens once per branch so an unlinked item stays unlinked. */
-  branchChecked(worktreeId: string, branch: string): boolean {
-    return this.#db.get('SELECT 1 FROM branch_checks WHERE worktree_id = ? AND branch = ?', worktreeId, branch) != null
+  /** Whether the worktree was looked at for the item, which happens once so an item unlinked from it stays unlinked. */
+  checked(worktreeId: string, provider: string, identifier: string): boolean {
+    return this.#db.get('SELECT 1 FROM issue_checks WHERE worktree_id = ? AND provider = ? AND identifier = ?', worktreeId, provider, identifier) != null
   }
 
-  checkBranch(worktreeId: string, branch: string): void {
-    this.#db.run('INSERT OR IGNORE INTO branch_checks (worktree_id, branch) VALUES (?, ?)', worktreeId, branch)
+  check(worktreeId: string, provider: string, identifier: string): void {
+    this.#db.run('INSERT OR IGNORE INTO issue_checks (worktree_id, provider, identifier) VALUES (?, ?, ?)', worktreeId, provider, identifier)
+  }
+
+  /** Carries the branches looked at once per branch over as the items each named, by `refsIn`, so unlinking them still sticks. */
+  carryBranchChecks(refsIn: (branch: string) => Array<{ provider: string; identifier: string }>): void {
+    this.#db.transaction(() => {
+      for (const row of this.#db.all<{ worktree_id: string; branch: string }>('SELECT worktree_id, branch FROM branch_checks')) {
+        for (const { provider, identifier } of refsIn(row.branch)) this.check(row.worktree_id, provider, identifier)
+      }
+      this.#db.run('DELETE FROM branch_checks')
+    })
   }
 
   forgetWorktree(worktreeId: string): void {
     this.#db.run('DELETE FROM links WHERE worktree_id = ?', worktreeId)
-    this.#db.run('DELETE FROM branch_checks WHERE worktree_id = ?', worktreeId)
+    this.#db.run('DELETE FROM issue_checks WHERE worktree_id = ?', worktreeId)
   }
 
   forgetConnection(connectionId: string): void {

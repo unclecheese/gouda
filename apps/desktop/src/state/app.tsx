@@ -7,7 +7,7 @@ import { createDrafts } from '@gouda/plugin-agents/client/drafts.ts'
 import { createPeeks } from '@gouda/plugin-agents/client/peek.ts'
 import type { DatabaseAvailability } from '@gouda/plugin-database/contract.ts'
 import type { DockerWorktreeSummary } from '@gouda/plugin-docker/contract.ts'
-import type { SourceLink, SourceLinksChanged } from '@gouda/plugin-sources/contract.ts'
+import type { ProjectSourcesChanged, SourceLink, SourceLinksChanged } from '@gouda/plugin-sources/contract.ts'
 import type { DevServerConfigured } from '@gouda/plugin-terminal/contract.ts'
 import type { WorkflowNotice, WorkflowRunChanged } from '@gouda/plugin-workflows/contract.ts'
 import type { PrStack, ProjectStacks, StackSynced } from '@gouda/plugin-github/contract.ts'
@@ -115,8 +115,12 @@ function createApp(api: ApiClient) {
   const devServer = (projectId: string | undefined) => (projectId ? devServerProjects().includes(projectId) : false)
   const [sourceLinks, setSourceLinks] = createSignal<SourceLink[]>([])
   api.get<SourceLink[]>('/v1/sources/links').then(setSourceLinks, () => {})
-  /** The issues the worktree is linked to, which is when its Issue tool shows. */
+  /** The issues the worktree is linked to. */
   const issueLinks = (worktreeId: string | undefined) => (worktreeId ? sourceLinks().filter((link) => link.worktreeId === worktreeId) : [])
+  const [issueProjects, setIssueProjects] = createSignal<ReadonlySet<string>>(new Set())
+  api.get<string[]>('/v1/sources/projects').then((ids) => setIssueProjects(new Set(ids)), () => {})
+  /** Whether the project shows issues from any source. Its worktrees' Issue tool shows then, or while one is linked to an issue. */
+  const showsIssues = (projectId: string | undefined) => (projectId ? issueProjects().has(projectId) : false)
   const [stackLists, setStackLists] = createSignal<ProjectStacks>({})
   api.get<ProjectStacks>('/v1/github/stacks').then(setStackLists, () => {})
   /** The project's stacks, as `gh stack` keeps them. */
@@ -146,6 +150,12 @@ function createApp(api: ApiClient) {
     api.on('docker:summaries', (next: DockerWorktreeSummary[]) => setDockerSummaries(next)),
     api.on('database:available', (next: DatabaseAvailability) => setDatabases(next)),
     api.on('dev-server:configured', (next: DevServerConfigured) => setDevServerProjects(next)),
+    api.on('sources:projects', (changed: ProjectSourcesChanged) => {
+      const next = new Set(issueProjects())
+      if (changed.sources.length) next.add(changed.projectId)
+      else next.delete(changed.projectId)
+      setIssueProjects(next)
+    }),
     api.on('sources:links', (changed: SourceLinksChanged) => setSourceLinks([...sourceLinks().filter((link) => link.worktreeId !== changed.worktreeId), ...changed.links])),
     api.on('github:stacks', (next: ProjectStacks) => setStackLists(next)),
     api.on('github:stack-synced', (synced: StackSynced) => notify(synced.ok ? 'info' : 'error', synced.message)),
@@ -185,6 +195,7 @@ function createApp(api: ApiClient) {
     database,
     devServer,
     issueLinks,
+    showsIssues,
     sourceLinks,
     stacks,
     workflowRuns,
