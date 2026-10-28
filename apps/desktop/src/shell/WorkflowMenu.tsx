@@ -13,7 +13,7 @@ export type RunTarget = { for: 'pr'; projectId: string; number: number } | { for
 
 const NOUN: Record<WorkflowInputFor, string> = { pr: 'pull requests', issue: 'issues' }
 
-type Starting = { worktree: Worktree; workflow: LoadedWorkflow; values: Record<string, WorkflowValue> }
+type Starting = { worktree: Worktree; workflow: LoadedWorkflow; fixed: Record<string, WorkflowValue>; on: string }
 
 /** The live worktree a target's run goes in: the one with the pull request, or started from the issue, else the project folder. */
 function worktreeFor(app: App, target: RunTarget): Worktree | undefined {
@@ -32,9 +32,19 @@ function valuesFor(workflow: LoadedWorkflow, target: RunTarget): Record<string, 
   return { [input.name]: input.schema?.type === 'number' ? target.number : String(target.number) }
 }
 
+/** The other inputs' defaults, or null when one of them needs a value only a person can give. */
+function defaultsBeside(workflow: LoadedWorkflow, fixed: Record<string, WorkflowValue>): Record<string, WorkflowValue> | null {
+  const rest = (workflow.inputs ?? []).filter((input) => !Object.hasOwn(fixed, input.name))
+  if (rest.some((input) => input.required && input.default == null)) return null
+  return Object.fromEntries(rest.flatMap((input) => (input.default == null ? [] : [[input.name, input.default]])))
+}
+
+const targetName = (target: RunTarget) => (target.for === 'pr' ? `#${target.number}` : target.item.identifier)
+
 /**
- * The menu a right-click on a pull request or an issue opens: the workflows with an input for it, each opening its
- * start dialog with that input filled in. `open` shows it at the click, and `view` draws it and the dialog.
+ * The menu a right-click on a pull request or an issue opens: the workflows with an input for it. What was clicked
+ * fills that input, so a workflow that needs nothing else runs straight away, and one that does asks only for the rest.
+ * `open` shows the menu at the click, and `view` draws it and the dialog.
  */
 export function createWorkflowMenu(app: App) {
   const [menu, setMenu] = createSignal<{ x: number; y: number; items: ContextMenuItem[] } | null>(null)
@@ -52,13 +62,19 @@ export function createWorkflowMenu(app: App) {
       return app.fail(error)
     }
     const offered = workflows.filter((workflow) => workflow.inputs?.some((input) => input.for === target.for))
+    const item = (workflow: LoadedWorkflow): ContextMenuItem => {
+      const fixed = valuesFor(workflow, target)
+      const defaults = defaultsBeside(workflow, fixed)
+      if (!defaults) return { label: `Run ${workflow.name}…`, icon: 'workflows', onSelect: () => setStarting({ worktree, workflow, fixed, on: targetName(target) }) }
+      return { label: `Run ${workflow.name}`, icon: 'workflows', onSelect: () => void start(worktree, workflow, { ...defaults, ...fixed }).catch(app.fail) }
+    }
     const items: ContextMenuItem[] = offered.length
-      ? offered.map((workflow) => ({ label: `Run ${workflow.name}…`, icon: 'workflows', onSelect: () => setStarting({ worktree, workflow, values: valuesFor(workflow, target) }) }))
+      ? offered.map(item)
       : [{ label: `No workflows run on ${NOUN[target.for]}`, disabled: true, title: `Set for = "${target.for}" on a workflow's input to run it from here.`, onSelect: () => {} }]
     setMenu({ ...at, items })
   }
 
-  const start = async ({ worktree, workflow }: Starting, inputs: Record<string, WorkflowValue>) => {
+  const start = async (worktree: Worktree, workflow: LoadedWorkflow, inputs: Record<string, WorkflowValue>) => {
     const run = await startRun(app.api, worktree.id, workflow, inputs)
     openWorkflowRun(app, worktree.id, run.id)
   }
@@ -70,9 +86,10 @@ export function createWorkflowMenu(app: App) {
         {(pick) => (
           <StartDialog
             workflow={pick.workflow}
-            values={pick.values}
+            fixed={pick.fixed}
+            on={pick.on}
             where={pick.worktree.name}
-            start={(inputs) => start(pick, inputs)}
+            start={(inputs) => start(pick.worktree, pick.workflow, inputs)}
             onClose={() => setStarting(null)}
           />
         )}

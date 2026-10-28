@@ -26,16 +26,19 @@ function parseDraft(input: WorkflowInput, draft: Draft): { value?: WorkflowValue
 
 /**
  * "Run <workflow>": one field per declared input, typed by its schema, starting from `values` where it gives one.
- * `where` says which worktree the run goes in, when that isn't the one on screen.
+ * `fixed` inputs aren't asked for, since what the run is on settles them, and `on` names that. `where` says which
+ * worktree the run goes in, when that isn't the one on screen.
  */
 export function StartDialog(props: {
   workflow: LoadedWorkflow
   values?: Record<string, WorkflowValue>
+  fixed?: Record<string, WorkflowValue>
+  on?: string
   where?: string
   start(inputs: Record<string, WorkflowValue>): Promise<void>
   onClose(): void
 }) {
-  const inputs = () => props.workflow.inputs ?? []
+  const inputs = () => (props.workflow.inputs ?? []).filter((input) => !Object.hasOwn(props.fixed ?? {}, input.name))
   const [drafts, setDrafts] = createSignal<Record<string, Draft>>(
     Object.fromEntries(inputs().map((input) => [input.name, initialDraft(input, props.values?.[input.name] ?? input.default)])),
   )
@@ -54,7 +57,7 @@ export function StartDialog(props: {
 
   const submit = async () => {
     if (!ready()) return
-    const values: Record<string, WorkflowValue> = {}
+    const values: Record<string, WorkflowValue> = { ...props.fixed }
     for (const input of inputs()) {
       const { value } = parsed(input)
       if (value !== undefined) values[input.name] = value
@@ -77,7 +80,7 @@ export function StartDialog(props: {
       }
     >
       <div class="workflows-start">
-        <Show when={props.where}>{(where) => <p class="workflows-start-where">Runs in {where()}.</p>}</Show>
+        <Show when={props.where}>{(where) => <p class="workflows-start-where">Runs{props.on ? ` on ${props.on}` : ''} in {where()}.</p>}</Show>
         <For each={inputs()} fallback={<p class="workflows-start-empty">This workflow needs no inputs.</p>}>
           {(input, index) => (
             <Switch>
