@@ -1,7 +1,8 @@
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import type { Database } from '@gouda/server/db.ts'
 import type { EventBus } from '@gouda/server/events.ts'
-import { badRequest } from '@gouda/server/http.ts'
+import { badRequest, HttpError } from '@gouda/server/http.ts'
+import { messageOf } from '@gouda/ui/errors.ts'
 import type { ListedPull, PullListFilter, PullListPage, PullListState, PullsChanged, ReviewRequested } from '../contract.ts'
 import { ownerAndName, type GitHubClient, type RepoPull } from './client.ts'
 import { ownPull, repoPullRef } from './pr-sync.ts'
@@ -9,6 +10,8 @@ import { STALE_AFTER_MS } from './pulls.ts'
 
 const PAGE_SIZE = 25
 const OPEN_LIMIT = 100
+/** Open pull requests are read this many at a time, since GitHub gives up on a query after ten seconds and each one's merge state is slow to work out. */
+const OPEN_PAGE = 25
 
 /**
  * A listed pull as the mirror holds it, before the project's worktrees and the other open pulls are read into it.
@@ -35,20 +38,25 @@ type PullNode = {
   commits: { nodes: Array<{ commit: { statusCheckRollup: { state: string } | null } } | null> }
   labels?: { nodes: Array<{ name: string } | null> } | null
 }
+/** A closed or merged pull as linking reads it, without what only the list shows. */
+type LinkedNode = Omit<PullNode, 'reviewDecision' | 'mergeStateStatus' | 'commits'>
 type Connection = { pageInfo: { endCursor: string | null; hasNextPage: boolean }; nodes: Array<PullNode | null> }
 
-const PULL_FIELDS = `fragment Listed on PullRequest {
-  number title url state isDraft updatedAt author { login } headRefName baseRefName headRefOid
-  headRepository { nameWithOwner } baseRepository { nameWithOwner } reviewDecision mergeStateStatus
+const LINKED_FIELDS = `number title url state isDraft updatedAt author { login } headRefName baseRefName headRefOid
+  headRepository { nameWithOwner } baseRepository { nameWithOwner }
   reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } ... on Team { slug } } } }
+  labels(first: 20) { nodes { name } }`
+const PULL_FIELDS = `fragment Listed on PullRequest {
+  ${LINKED_FIELDS} reviewDecision mergeStateStatus
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
-  labels(first: 20) { nodes { name } }
 }`
-const LIST_QUERY = `query PullList($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) {
-  open: pullRequests(states: OPEN, first: ${OPEN_LIMIT}, orderBy: { field: UPDATED_AT, direction: DESC }) { pageInfo { endCursor hasNextPage } nodes { ...Listed } }
-  done: pullRequests(states: [CLOSED, MERGED], first: 100, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { ...Listed } }
+const OPEN_QUERY = `query OpenPulls($owner: String!, $repo: String!, $first: Int!, $after: String) { repository(owner: $owner, name: $repo) {
+  pullRequests(states: OPEN, first: $first, after: $after, orderBy: { field: UPDATED_AT, direction: DESC }) { pageInfo { endCursor hasNextPage } nodes { ...Listed } }
 } }
 ${PULL_FIELDS}`
+const DONE_QUERY = `query PullsDone($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) {
+  pullRequests(states: [CLOSED, MERGED], first: 100, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { ${LINKED_FIELDS} } }
+} }`
 const PAGE_QUERY = `query PullPage($owner: String!, $repo: String!, $states: [PullRequestState!], $first: Int!, $after: String) { repository(owner: $owner, name: $repo) {
   pullRequests(states: $states, first: $first, after: $after, orderBy: { field: UPDATED_AT, direction: DESC }) { pageInfo { endCursor hasNextPage } nodes { ...Listed } }
 } }
@@ -61,10 +69,10 @@ ${PULL_FIELDS}`
 const STATE_TERMS: Record<PullListState, string> = { open: 'is:open', closed: 'is:closed is:unmerged', merged: 'is:merged' }
 const FILTER_TERMS: Record<Exclude<PullListFilter, 'all'>, string> = { mine: 'author:@me', others: '-author:@me sort:updated-desc', review: 'review-requested:@me', mentioned: 'mentions:@me' }
 
-const stateOf = (node: PullNode): PullListState => (node.state === 'MERGED' ? 'merged' : node.state === 'CLOSED' ? 'closed' : 'open')
+const stateOf = (node: Pick<PullNode, 'state'>): PullListState => (node.state === 'MERGED' ? 'merged' : node.state === 'CLOSED' ? 'closed' : 'open')
 
 /** A listed pull as linking reads it. */
-const repoPull = (node: PullNode): RepoPull => ({
+const repoPull = (node: LinkedNode): RepoPull => ({
   number: node.number!,
   title: node.title,
   url: node.url,
@@ -102,7 +110,7 @@ const listed = (repo: string, node: PullNode): MirroredPull => {
   }
 }
 
-const pullsOf = (nodes: Array<PullNode | null>) => nodes.filter((n): n is PullNode => n?.number != null)
+const pullsOf = <T extends LinkedNode>(nodes: Array<T | null>) => nodes.filter((n): n is T => n?.number != null)
 
 export type ListQuery = { state: PullListState; filter: PullListFilter; page: number }
 
@@ -131,16 +139,18 @@ export class PullLists {
   readonly #inFlight = new Map<string, Promise<RepoPull[]>>()
   /** The cursor each page starts after, by repo, list and page. */
   readonly #cursors = new Map<string, string>()
+  /** Why each repo's open pull requests couldn't be read again, until they are. */
+  readonly #failures = new Map<string, { error: string; code: string | null }>()
 
   constructor(deps: PullListDeps) {
     this.#deps = deps
   }
 
   /**
-   * Reads the repo's open pull requests into the mirror, announcing `github:pulls` when they changed, and
-   * `github:review-requested` for each that newly asks the signed-in user's review, and returns them with
-   * the most recently closed and merged, for linking. Concurrent calls share one read. A repo's first read
-   * announces no review requests, since there's nothing to tell new ones from.
+   * Reads the repo's open pull requests into the mirror, a page at a time, announcing `github:pulls` when they
+   * changed or the read starts or stops failing, and `github:review-requested` for each that newly asks the
+   * signed-in user's review, and returns them with the most recently closed and merged, for linking. Concurrent
+   * calls share one read. A repo's first read announces no review requests, since there's nothing to tell new ones from.
    */
   refresh(repo: string): Promise<RepoPull[]> {
     const key = repo.toLowerCase()
@@ -148,14 +158,20 @@ export class PullLists {
     if (running) return running
     const task = (async () => {
       try {
-        const data = await this.#graphql<{ repository: { open: Connection; done: { nodes: Array<PullNode | null> } } | null }>(LIST_QUERY, repo, {})
-        const open = pullsOf(data.repository?.open.nodes ?? [])
-        const rest = data.repository?.open.pageInfo
-        const after = rest?.hasNextPage ? rest.endCursor : null
+        const [{ open, after }, done] = await Promise.all([
+          this.#readOpen(repo),
+          this.#graphql<{ repository: { pullRequests: { nodes: Array<LinkedNode | null> } } | null }>(DONE_QUERY, repo, {}),
+        ])
         const before = this.#held(key)
-        if (this.#write(key, open.map((node) => listed(key, node)), after)) this.#deps.events.publish('github:pulls', { repo: key } satisfies PullsChanged)
+        const recovered = this.#failures.delete(key)
+        if (this.#write(key, open.map((node) => listed(key, node)), after) || recovered) this.#deps.events.publish('github:pulls', { repo: key } satisfies PullsChanged)
         if (before) this.#announceRequests(key, before.pulls, open)
-        return [...open, ...pullsOf(data.repository?.done.nodes ?? [])].map(repoPull)
+        return [...open, ...pullsOf(done.repository?.pullRequests.nodes ?? [])].map(repoPull)
+      } catch (error) {
+        const failing = this.#failures.has(key)
+        this.#failures.set(key, { error: messageOf(error), code: error instanceof HttpError ? error.code : null })
+        if (!failing) this.#deps.events.publish('github:pulls', { repo: key } satisfies PullsChanged)
+        throw error
       } finally {
         this.#inFlight.delete(key)
       }
@@ -173,14 +189,30 @@ export class PullLists {
     const found = state === 'open' ? await this.#open(repo, filter, page) : await this.#paged(repo, state, filter, page)
     const heads = new Map((this.#held(key)?.pulls ?? []).filter((p) => !p.fork).map((p) => [p.headRef, p.number]))
     const linked = new Map(worktrees.filter((w) => w.archivedAt == null && w.prNumber != null).map((w) => [w.prNumber!, w.id]))
+    const failure = state === 'open' && filter !== 'others' ? this.#failures.get(key) : undefined
+    const fetchedAt = failure ? this.#fetchedAt(key) : undefined
     return {
       more: found.more,
+      stale: failure && fetchedAt != null ? { fetchedAt, ...failure } : null,
       pulls: found.pulls.map(({ headRepo, ...pull }) => {
         const under = heads.get(pull.baseRef)
         const fork = pull.fork && !(headRepo && own.has(headRepo.toLowerCase()))
         return { ...pull, fork, stackedOn: under != null && under !== pull.number ? under : null, worktreeId: linked.get(pull.number) ?? null }
       }),
     }
+  }
+
+  /** The first hundred open pull requests, read a page at a time, and the cursor the rest start after when there are more. */
+  async #readOpen(repo: string): Promise<{ open: PullNode[]; after: string | null }> {
+    const open: PullNode[] = []
+    let after: string | null = null
+    do {
+      const data: { repository: { pullRequests: Connection } | null } = await this.#graphql(OPEN_QUERY, repo, { first: OPEN_PAGE, after })
+      const connection = data.repository?.pullRequests
+      open.push(...pullsOf(connection?.nodes ?? []))
+      after = connection?.pageInfo.hasNextPage ? connection.pageInfo.endCursor : null
+    } while (after && open.length < OPEN_LIMIT)
+    return { open, after }
   }
 
   #announceRequests(repo: string, before: MirroredPull[], open: PullNode[]): void {
@@ -206,7 +238,7 @@ export class PullLists {
   async #open(repo: string, filter: PullListFilter, page: number): Promise<{ pulls: MirroredPull[]; more: boolean }> {
     if (filter === 'others') return page === 1 ? { pulls: (await this.#search(repo, 'open', filter, null, OPEN_LIMIT)).pulls, more: false } : { pulls: [], more: false }
     const key = repo.toLowerCase()
-    const fetchedAt = this.#deps.db.get<{ fetched_at: number }>('SELECT fetched_at FROM sync_state WHERE resource = ?', resource(key))?.fetched_at
+    const fetchedAt = this.#fetchedAt(key)
     let held = fetchedAt != null ? this.#held(key) : null
     if (!held) {
       await this.refresh(repo)
@@ -268,6 +300,10 @@ export class PullLists {
 
   async #graphql<T>(query: string, repo: string, variables: Record<string, unknown>): Promise<T> {
     return this.#deps.client.graphql<T>(await this.#deps.token(), query, { ...ownerAndName(repo), ...variables })
+  }
+
+  #fetchedAt(key: string): number | undefined {
+    return this.#deps.db.get<{ fetched_at: number }>('SELECT fetched_at FROM sync_state WHERE resource = ?', resource(key))?.fetched_at
   }
 
   /** The repo's open pull requests in its own branches, as last listed, by their head branch. */

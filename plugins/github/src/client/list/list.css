@@ -33,6 +33,9 @@
   overflow-y: auto;
   padding: 6px;
 }
+.gh-list-stale {
+  padding: 0 4px 6px;
+}
 .gh-list-loading {
   display: grid;
   place-items: center;

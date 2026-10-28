@@ -1,5 +1,5 @@
 import { createEffect, createSignal, on, onCleanup } from 'solid-js'
-import type { ListedPull, PullListFilter, PullListPage, PullListState, PullsChanged } from '../../contract.ts'
+import type { ListedPull, PullListFilter, PullListPage, PullListStale, PullListState, PullsChanged } from '../../contract.ts'
 import type { GitHubApi } from '../api.ts'
 import { actionFailure, type ActionFailure } from '../pr/model.ts'
 import { SEARCHED } from './model.ts'
@@ -20,6 +20,7 @@ export type PullListScope = {
 export function createPullList(scope: PullListScope) {
   const [pulls, setPulls] = createSignal<ListedPull[] | null>(null)
   const [more, setMore] = createSignal(false)
+  const [stale, setStale] = createSignal<PullListStale | null>(null)
   const [page, setPage] = createSignal(1)
   const [loading, setLoading] = createSignal(false)
   const [failure, setFailure] = createSignal<ActionFailure | null>(null)
@@ -34,6 +35,7 @@ export function createPullList(scope: PullListScope) {
       if (mine !== generation) return
       setPulls((held) => (n > 1 ? [...(held ?? []), ...got.pulls] : got.pulls))
       setMore(got.more)
+      if (n === 1) setStale(got.stale)
       setPage(n)
       setFailure(null)
     } catch (error) {
@@ -47,6 +49,7 @@ export function createPullList(scope: PullListScope) {
   createEffect(on([scope.projectId, scope.state, scope.filter], () => {
     setPulls(null)
     setMore(false)
+    setStale(null)
     void reload()
   }))
 
@@ -69,6 +72,7 @@ export function createPullList(scope: PullListScope) {
   return {
     pulls,
     more,
+    stale,
     loading,
     failure,
     reload,

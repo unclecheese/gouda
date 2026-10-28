@@ -22,10 +22,10 @@ async function setup(pulls: StubPull[]) {
   return { project, list, numbers }
 }
 
-const listQueries = () => graphqlCalls(env.gh).filter((r) => r.body.includes('query PullList'))
+const listQueries = () => graphqlCalls(env.gh).filter((r) => r.body.includes('query OpenPulls'))
 const searches = () => graphqlCalls(env.gh).filter((r) => r.body.includes('query PullSearch')).map((r) => JSON.parse(r.body).variables.q as string)
 
-test('open pull requests come from one GraphQL query, mirrored and served until stale', async () => {
+test('open pull requests come from GraphQL, mirrored and served until stale', async () => {
   const t = await setup([
     { number: 7, title: 'Add widgets', state: 'open', head: 'feature', author: 'ana', reviewDecision: 'APPROVED', checks: 'SUCCESS', updated_at: '2026-10-02T00:00:00Z', reviewRequests: [{ login: 'bo' }, { team: 'core' }] },
     { number: 8, title: 'Draft', state: 'open', draft: true, head: 'draft' },
@@ -33,6 +33,7 @@ test('open pull requests come from one GraphQL query, mirrored and served until 
   ])
   const page = await t.list()
   expect(page.more).toBe(false)
+  expect(page.stale).toBeNull()
   expect(page.pulls).toEqual([
     {
       number: 7, title: 'Add widgets', url: 'https://github.com/acme/widgets/pull/7', state: 'open', draft: false, author: 'ana', headRef: 'feature', baseRef: 'main',
@@ -143,6 +144,7 @@ test('past the hundred open pull requests the mirror holds, Load more pages thro
   const first = await t.list()
   expect(first.pulls.map((p) => p.number)).toEqual(open.slice(0, 100).map((p) => p.number))
   expect(first.more).toBe(true)
+  expect(listQueries().map((r) => JSON.parse(r.body).variables.first)).toEqual([25, 25, 25, 25])
   const second = await t.list('state=open&filter=all&page=2')
   expect(second.pulls.map((p) => p.number)).toEqual(open.slice(100, 125).map((p) => p.number))
   expect(second.more).toBe(true)
@@ -155,6 +157,32 @@ test('past the hundred open pull requests the mirror holds, Load more pages thro
   expect(minePage.pulls.map((p) => p.number)).toEqual(mine.slice(0, 25))
   expect(minePage.more).toBe(true)
   expect(searches().at(-1)).toBe('repo:acme/widgets is:pr is:open author:@me')
+})
+
+test('a list GitHub can’t refresh stays up, saying when it was last read and why, until a refresh works', async () => {
+  const t = await setup([{ number: 7, title: 'Add widgets', state: 'open', head: 'feature' }])
+  expect(await t.numbers()).toEqual([7])
+  const read = env.clock.now
+  env.gh.state.pulls.get('acme/widgets')!.push({ number: 9, title: 'New', state: 'open', head: 'new' })
+  env.gh.state.failingLists.add('acme/widgets')
+  const events = await env.svc.events()
+
+  env.clock.now += 46_000
+  await t.list()
+  await events.next((m) => m.channel === 'github:pulls')
+  const stale = await t.list()
+  expect(stale.pulls.map((p) => p.number)).toEqual([7])
+  expect(stale.stale).toEqual({ fetchedAt: read, error: 'github_unavailable', code: 'github_unavailable' })
+  expect((await t.list('state=open&filter=mine')).stale).not.toBeNull()
+
+  env.gh.state.failingLists.delete('acme/widgets')
+  env.clock.now += 46_000
+  await t.list()
+  await events.next((m) => m.channel === 'github:pulls')
+  const fresh = await t.list()
+  events.close()
+  expect(fresh.pulls.map((p) => p.number)).toEqual([7, 9])
+  expect(fresh.stale).toBeNull()
 })
 
 test('a bad state, filter or page is refused, and so is a project not on GitHub', async () => {

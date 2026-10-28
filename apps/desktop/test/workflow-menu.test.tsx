@@ -29,7 +29,7 @@ const listed = (number: number, extra: Partial<ListedPull> = {}): ListedPull => 
   headRef: `branch-${number}`, baseRef: 'main', fork: false, updatedAt: Date.now(), reviewDecision: null, mergeStateStatus: 'CLEAN',
   checks: null, reviewRequests: [], teamReviewRequests: [], stackedOn: null, worktreeId: null, ...extra,
 })
-const page = (pulls: ListedPull[]): PullListPage => ({ pulls, more: false })
+const page = (pulls: ListedPull[]): PullListPage => ({ pulls, more: false, stale: null })
 
 const menuItems = () => within(screen.getByRole('menu')).getAllByRole('menuitem')
 const pullRow = async (number: number) =>

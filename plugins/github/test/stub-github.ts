@@ -304,16 +304,13 @@ export async function stubGitHub() {
         },
       })
     }
-    if (query.startsWith('query PullList')) {
+    if (query.startsWith('query OpenPulls') || query.startsWith('query PullsDone')) {
       const repo = `${variables.owner}/${variables.repo}`
       if (state.failingRepos.has(repo) || state.failingLists.has(repo)) return send(res, 502, { message: 'Bad gateway' })
-      const pulls = state.pulls.get(repo) ?? []
-      const connection = (wanted: string[], first: number) => {
-        const { pageInfo, nodes } = slice(pulls.filter((p) => wanted.includes(stateOf(p))), first, null)
-        return { pageInfo, nodes: nodes.map((p) => pullNode(repo, p)) }
-      }
-      const firstOf = (name: string) => Number(new RegExp(`${name}: pullRequests\\([^)]*first: (\\d+)`).exec(query)![1])
-      return send(res, 200, { data: { repository: { open: connection(['OPEN'], firstOf('open')), done: connection(['CLOSED', 'MERGED'], firstOf('done')) } } })
+      const wanted = query.startsWith('query OpenPulls') ? ['OPEN'] : ['CLOSED', 'MERGED']
+      const first = variables.first ?? Number(/first: (\d+)/.exec(query)![1])
+      const { pageInfo, nodes } = slice((state.pulls.get(repo) ?? []).filter((p) => wanted.includes(stateOf(p))), first, variables.after ?? null)
+      return send(res, 200, { data: { repository: { pullRequests: { pageInfo, nodes: nodes.map((p) => pullNode(repo, p)) } } } })
     }
     if (query.startsWith('query PullPage')) {
       const repo = `${variables.owner}/${variables.repo}`

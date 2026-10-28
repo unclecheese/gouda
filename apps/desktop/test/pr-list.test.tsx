@@ -14,7 +14,7 @@ const listed = (number: number, extra: Partial<ListedPull> = {}): ListedPull => 
   headRef: `branch-${number}`, baseRef: 'main', fork: false, updatedAt: Date.now() - 2 * 3_600_000, reviewDecision: null, mergeStateStatus: 'CLEAN',
   checks: null, reviewRequests: [], teamReviewRequests: [], stackedOn: null, worktreeId: null, ...extra,
 })
-const page = (pulls: ListedPull[], more = false): PullListPage => ({ pulls, more })
+const page = (pulls: ListedPull[], more = false, stale: PullListPage['stale'] = null): PullListPage => ({ pulls, more, stale })
 
 const openGitHub = async () => {
   const button = (await screen.findAllByTitle('GitHub')).find((el) => el.classList.contains('section-item'))!
@@ -157,6 +157,22 @@ test('a list GitHub refused says why and offers to reconnect', async () => {
   expect(await screen.findByText("GitHub turned down Gouda's sign-in. Reconnect GitHub.")).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Reconnect GitHub' }))
   await waitFor(() => expect(screen.getByRole('dialog')).toBeTruthy())
+})
+
+test('a list GitHub couldn’t refresh says when it was last read and why, and Try again asks for it again', async () => {
+  const fake = mountShell({
+    [`${LIST}?state=open&filter=all`]: page([listed(7)], false, { fetchedAt: Date.now() - 8 * 86_400_000, error: 'github_unavailable', code: 'github_unavailable' }),
+  })
+  await openGitHub()
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain("Couldn't refresh from GitHub. Last refreshed 8d ago.")
+  expect(alert.textContent).toContain("GitHub didn't answer. Try again.")
+  expect(rowTitles()).toEqual(['Pull 7'])
+
+  fake.routes[`${LIST}?state=open&filter=all`] = page([listed(7), listed(9)])
+  fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
+  await waitFor(() => expect(rowTitles()).toEqual(['Pull 7', 'Pull 9']))
+  expect(screen.queryByRole('alert')).toBeNull()
 })
 
 const CHECKOUT = `${LIST}/8/checkout`
