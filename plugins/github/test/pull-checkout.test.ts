@@ -7,7 +7,7 @@ import type { PullRequest, Worktree } from '@gouda/protocol/domain.ts'
 import { waitFor } from '@gouda/server/test/helpers.ts'
 import { git } from '@gouda/server/test/repos.ts'
 import { changesPlugin } from '@gouda/plugin-changes/server/plugin.ts'
-import type { PullListPage } from '../src/contract.ts'
+import type { OpenedPull, PullListPage } from '../src/contract.ts'
 import { bootGitHub, widgetsProject } from './support.ts'
 
 let env: Awaited<ReturnType<typeof bootGitHub>>
@@ -168,4 +168,44 @@ test('a pull request GitHub doesn’t have is not found', async () => {
   const t = await setup()
   const res = await t.checkout(40)
   expect([res.status, res.body.error]).toEqual([404, 'pull_not_found'])
+})
+
+const open = (body: Record<string, unknown>) => env.svc.post('/v1/github/pulls/open', body)
+
+test('a pull request named by its repo opens the worktree that has it, checked out for it the first time', async () => {
+  const t = await setup()
+  const first = await open({ repo: 'Acme/Widgets', number: 7, projectId: t.project.id })
+  expect(first.status).toBe(200)
+  const opened = first.body as OpenedPull
+  expect(opened).toMatchObject({ created: true, review: false, worktree: { branch: 'feature', prNumber: 7 } })
+
+  const again = (await open({ repo: 'acme/widgets', number: 7 })).body as OpenedPull
+  expect([again.created, again.worktree.id]).toEqual([false, opened.worktree.id])
+  expect(await t.worktrees()).toHaveLength(2)
+})
+
+test('someone else’s pull request opens as a review', async () => {
+  const t = await setup()
+  const pulls = env.gh.state.pulls.get('acme/widgets')!
+  pulls[0] = { ...pulls[0]!, author: 'hubot' }
+  const opened = (await open({ repo: 'acme/widgets', number: 7, projectId: t.project.id })).body as OpenedPull
+  expect([opened.created, opened.review]).toEqual([true, true])
+})
+
+test('a fork’s pull request is checked out only when asked to, and refused with its title before', async () => {
+  const t = await setup()
+  const refused = await open({ repo: 'acme/widgets', number: 8 })
+  expect([refused.status, refused.body.error, refused.body.title]).toEqual([409, 'pull_from_fork', 'From a fork'])
+  expect(await t.worktrees()).toHaveLength(1)
+
+  const opened = (await open({ repo: 'acme/widgets', number: 8, fork: true })).body as OpenedPull
+  expect(opened).toMatchObject({ created: true, worktree: { branch: 'pr/8' } })
+})
+
+test('a repo no project is, or a pull request that isn’t one, is refused', async () => {
+  await setup()
+  const elsewhere = await open({ repo: 'acme/gadgets', number: 7 })
+  expect([elsewhere.status, elsewhere.body.error]).toEqual([404, 'no_project'])
+  expect((await open({ repo: 'acme/widgets', number: 0 })).status).toBe(400)
+  expect((await open({ repo: 'not a repo', number: 7 })).status).toBe(400)
 })

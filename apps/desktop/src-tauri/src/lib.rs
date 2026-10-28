@@ -1,4 +1,5 @@
 mod keychain;
+mod links;
 mod menu;
 mod node;
 mod notifications;
@@ -174,6 +175,7 @@ pub fn run() {
             id => menu::forward(app, id),
         })
         .manage(Previews::<Wry>::default())
+        .manage(links::Links::default())
         // A reload takes the renderer's panes away until it draws them again, so the previews over them hide.
         .on_page_load(|webview, payload| {
             if webview.label() == "main" && payload.event() == PageLoadEvent::Started {
@@ -188,6 +190,7 @@ pub fn run() {
             set_tray_status,
             show_notification,
             set_badge,
+            links::take_links,
             preview::preview_open,
             preview::preview_bounds,
             preview::preview_show,
@@ -245,6 +248,8 @@ pub fn run() {
         }
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => show_main_window(handle),
+        #[cfg(target_os = "macos")]
+        RunEvent::Opened { urls } => links::receive(handle, &urls),
         _ => {}
     });
 }

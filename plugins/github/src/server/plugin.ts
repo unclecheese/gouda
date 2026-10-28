@@ -7,13 +7,14 @@ import { conflict, HttpError } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
 import type { AgentTool } from '@gouda/plugin-agents/server/tools.ts'
 import type { WorktreeBusy } from '@gouda/plugin-changes/server/guards.ts'
-import type { CreatePullInput, DevicePoll, ParentRemote, PullDetail, PullFiles, PullView, PullWorktrees, StackCandidate, StackMeasureRun, StackMeasureSettings } from '../contract.ts'
+import type { CreatePullInput, DevicePoll, OpenedPull, ParentRemote, PullDetail, PullFiles, PullView, PullWorktrees, StackCandidate, StackMeasureRun, StackMeasureSettings } from '../contract.ts'
 import { AccountStore } from './account.ts'
 import { GitHubClient, GitHubUnauthorized, type RepoPull } from './client.ts'
 import { BlobStore } from './blobs.ts'
 import { checkStates, settledChecks, type CheckStates } from './checks.ts'
 import { PullWatcher, type PullReading } from './pull-watch.ts'
-import { checkoutPull, pullWorktree } from './checkout.ts'
+import { checkoutPull, pullWorktree, type CheckoutOptions } from './checkout.ts'
+import { openPull } from './open-pull.ts'
 import { createWorktreePull, pullBase, pullCandidate, type WorktreePullDeps } from './create-pull.ts'
 import { pullRequestSection, type ContextPull } from './context.ts'
 import { openGitHubDatabase } from './db.ts'
@@ -112,6 +113,14 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
   }
   // A trigger and a step can ask for the same pull request's worktree at once, and only one may check it out.
   const checkingOut = new Map<string, Promise<{ worktree: Worktree; created: boolean }>>()
+  const pullWorktreeOnce = (projectId: string, number: number, checkout: CheckoutOptions = {}) => {
+    const key = `${projectId}#${number}`
+    const running = checkingOut.get(key)
+    if (running) return running
+    const task = pullWorktree(live().creating, projectId, number, checkout).finally(() => checkingOut.delete(key))
+    checkingOut.set(key, task)
+    return task
+  }
   const pullDetail = async (target: PullTarget) => (await started?.detailFor(target)) ?? null
   const pullFiles = async (target: PullTarget) => (await started?.filesFor(target)) ?? null
   const pullWatcher = new PullWatcher({
@@ -160,14 +169,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       })
       return pull ? checkStates(pull.checks, pull.pull?.headSha ?? null) : null
     },
-    pullWorktree: async (projectId, number) => {
-      const key = `${projectId}#${number}`
-      const running = checkingOut.get(key)
-      if (running) return running
-      const task = pullWorktree(live().creating, projectId, number).finally(() => checkingOut.delete(key))
-      checkingOut.set(key, task)
-      return task
-    },
+    pullWorktree: (projectId, number) => pullWorktreeOnce(projectId, number),
     watchPull: (worktreeId) => pullWatcher.watch(worktreeId),
     onPullPoll: (listener) => pullWatcher.onPoll(listener),
     init(ctx) {
@@ -492,6 +494,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       })
       app.get('/v1/projects/:id/parent-remote', async (c) => c.json({ remote: await parentRemote(ctx, client, await accounts.token(), c.req.param('id')) } satisfies ParentRemote))
       app.post('/v1/projects/:id/pulls/:number/checkout', async (c) => c.json(await checkoutPull(creating, c.req.param('id'), Number(c.req.param('number'))), 201))
+      app.post('/v1/github/pulls/open', async (c) => c.json((await openPull({ ctx, links, pullWorktree: pullWorktreeOnce }, await bodyOf(c))) satisfies OpenedPull))
       app.get('/v1/worktrees/:id/pull-request/new', async (c) => c.json(await pullCandidate(ctx, c.req.param('id'), c.req.query('base'))))
       app.post('/v1/worktrees/:id/pull-request', async (c) => {
         const input = (await bodyOf(c)) as CreatePullInput

@@ -185,6 +185,14 @@ export type PrClosed = { worktreeId: string; pr: PullRequestRef; merged: boolean
 export type ReviewRequested = { repo: string; pr: PullRequestRef; fork: boolean }
 /** A pull request's worktree in a project: the live one that has it, or one checked out for it, and whether it's new. */
 export type PullWorktrees = { pullWorktree(projectId: string, number: number): Promise<{ worktree: Worktree; created: boolean }> }
+/**
+ * `POST /v1/github/pulls/open`: the worktree with `repo`'s pull request `number`, in any project of the repo, or else
+ * one checked out for it in the project `projectId` names when it's one of them, or the first. A pull request from a
+ * fork is only checked out with `fork`, and is refused as 409 `pull_from_fork` without it.
+ */
+export type OpenPullInput = { repo: string; number: number; projectId?: string | null; fork?: boolean }
+/** Whether the worktree is new, and whether it's a review, someone else's pull request, which Reviews lists. */
+export type OpenedPull = { worktree: Worktree; created: boolean; review: boolean }
 
 /** A branch in a stack, with its pull request's number once it has one, and whether that merged. */
 export type StackMember = { branch: string; pr: number | null; merged: boolean }

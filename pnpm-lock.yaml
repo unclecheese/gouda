@@ -162,6 +162,15 @@ importers:
         specifier: ^2.11.12
         version: 2.11.14(solid-js@1.9.15)(vite@8.3.3(@types/node@26.6.4))
 
+  apps/extension:
+    devDependencies:
+      jsdom:
+        specifier: ^27.0.0
+        version: 27.4.0
+      vite:
+        specifier: ^8.0.16
+        version: 8.3.3(@types/node@26.6.4)
+
   apps/service:
     dependencies:
       '@gouda/plugin-agents':
