@@ -65,6 +65,7 @@ const commit = read('git', ['log', '-1', '--format=%h %s'], checkout)
 
 run('pnpm', ['install', '--frozen-lockfile'], checkout)
 run('pnpm', ['--filter', '@gouda/desktop', 'build'], checkout)
+run('pnpm', ['--filter', '@gouda/extension', 'build'], checkout)
 
 const built = join(checkout, 'apps/desktop/src-tauri/target/release/bundle/macos/Gouda.app')
 if (!existsSync(built)) fail(`the build finished, but ${built} isn't there.`)
@@ -76,4 +77,7 @@ run('ditto', [built, installed], installDir)
 console.log(`
 Gouda is in ${installed}, built from ${commit}.
 Its service runs from ${checkout}, so leave that checkout where it is.
-Quit Gouda and open it again to run this build.`)
+Quit Gouda and open it again to run this build.
+
+The GitHub extension is in ${join(checkout, 'apps/extension/dist')}. Load it unpacked in chrome://extensions
+the first time, and reload it there after each update.`)

@@ -1,0 +1,45 @@
+.gouda-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--button-default-borderColor-rest, var(--borderColor-default, #d1d9e0));
+  border-radius: 6px;
+  background: var(--button-default-bgColor-rest, #f6f8fa);
+  color: var(--button-default-fgColor-rest, var(--fgColor-default, #25292e));
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  white-space: nowrap;
+  text-decoration: none !important;
+}
+.gouda-open:hover {
+  background: var(--button-default-bgColor-hover, #eff2f5);
+}
+[data-component="TitleArea"] > .gouda-open {
+  align-self: center;
+  margin-left: 8px;
+}
+.gouda-float {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 100;
+  box-shadow: var(--shadow-resting-medium, 0 3px 6px rgba(140, 149, 159, 0.15));
+}
+.gouda-row {
+  display: inline-flex;
+  margin-left: 6px;
+  padding: 2px;
+  border-radius: 4px;
+  vertical-align: middle;
+}
+.gouda-row:hover {
+  background: var(--bgColor-neutral-muted, rgba(175, 184, 193, 0.2));
+}
+.gouda-open svg,
+.gouda-row svg {
+  flex: none;
+  fill: #ff9357;
+}
