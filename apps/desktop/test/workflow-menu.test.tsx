@@ -54,8 +54,9 @@ test('right-clicking a pull request runs a workflow with an input for one straig
     { method: 'POST', path: '/v1/worktrees/main/workflow-runs', body: { workflowId: 'repo:incubate', inputs: { pr_number: '9', depth: 'light' } } },
   ]))
   expect(screen.queryByRole('dialog')).toBeNull()
+  expect(await screen.findByText('Started Incubate a PR on #9 in Main.')).toBeTruthy()
+  expect(screen.getByRole('list', { name: 'Pull requests' })).toBeTruthy()
 
-  fireEvent.click((await screen.findAllByTitle('GitHub')).find((el) => el.classList.contains('section-item'))!)
   fireEvent.contextMenu(await pullRow(7))
   await waitFor(() => expect(menuItems().map((item) => item.textContent)).toEqual(['Run Incubate a PR']))
   fireEvent.click(menuItems()[0]!)
@@ -84,6 +85,9 @@ test('a workflow that needs more than the pull request asks only for the rest', 
   await waitFor(() => expect(runs(fake)).toEqual([
     { method: 'POST', path: '/v1/worktrees/main/workflow-runs', body: { workflowId: 'repo:review', inputs: { pr: '9', focus: 'tests', depth: 'light' } } },
   ]))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(await screen.findByText('Started Review on #9 in Main.')).toBeTruthy()
+  expect(screen.getByRole('list', { name: 'Pull requests' })).toBeTruthy()
 })
 
 test('with no workflow for pull requests, the menu says how to offer one', async () => {
@@ -130,8 +134,8 @@ test('right-clicking an issue runs a workflow with an input for one straight awa
     { method: 'POST', path: '/v1/worktrees/eng-4/workflow-runs', body: { workflowId: 'repo:triage', inputs: { issue: 'ENG-4' } } },
   ]))
   expect(screen.queryByRole('dialog')).toBeNull()
+  expect(await screen.findByText('Started Triage on ENG-4 in ENG-4 Fix login.')).toBeTruthy()
 
-  fireEvent.click((await screen.findAllByTitle('Issues')).find((el) => el.classList.contains('section-item'))!)
   fireEvent.contextMenu(await row('ENG-9'))
   await waitFor(() => expect(menuItems().map((item) => item.textContent)).toEqual(['Run Triage']))
   fireEvent.click(menuItems()[0]!)

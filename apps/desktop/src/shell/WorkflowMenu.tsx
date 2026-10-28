@@ -6,7 +6,7 @@ import { startRun } from '@gouda/plugin-workflows/client/api.ts'
 import { StartDialog } from '@gouda/plugin-workflows/client/StartDialog.tsx'
 import { ContextMenu, type ContextMenuItem } from '@gouda/ui/kit.tsx'
 import type { App } from '../state/app.tsx'
-import { openWorkflowRun } from './Workflows.tsx'
+import { keepWorkflowRun } from './Workflows.tsx'
 
 /** What a workflow runs on from a menu: one of a project's pull requests, or an issue. */
 export type RunTarget = { for: 'pr'; projectId: string; number: number } | { for: 'issue'; projectId: string; item: SourceItemKey }
@@ -44,7 +44,8 @@ const targetName = (target: RunTarget) => (target.for === 'pr' ? `#${target.numb
 /**
  * The menu a right-click on a pull request or an issue opens: the workflows with an input for it. What was clicked
  * fills that input, so a workflow that needs nothing else runs straight away, and one that does asks only for the rest.
- * `open` shows the menu at the click, and `view` draws it and the dialog.
+ * A run starts in the background, leaving you on the list to start more. `open` shows the menu at the click, and `view`
+ * draws it and the dialog.
  */
 export function createWorkflowMenu(app: App) {
   const [menu, setMenu] = createSignal<{ x: number; y: number; items: ContextMenuItem[] } | null>(null)
@@ -66,7 +67,7 @@ export function createWorkflowMenu(app: App) {
       const fixed = valuesFor(workflow, target)
       const defaults = defaultsBeside(workflow, fixed)
       if (!defaults) return { label: `Run ${workflow.name}…`, icon: 'workflows', onSelect: () => setStarting({ worktree, workflow, fixed, on: targetName(target) }) }
-      return { label: `Run ${workflow.name}`, icon: 'workflows', onSelect: () => void start(worktree, workflow, { ...defaults, ...fixed }).catch(app.fail) }
+      return { label: `Run ${workflow.name}`, icon: 'workflows', onSelect: () => void start(worktree, workflow, { ...defaults, ...fixed }, targetName(target)).catch(app.fail) }
     }
     const items: ContextMenuItem[] = offered.length
       ? offered.map(item)
@@ -74,9 +75,10 @@ export function createWorkflowMenu(app: App) {
     setMenu({ ...at, items })
   }
 
-  const start = async (worktree: Worktree, workflow: LoadedWorkflow, inputs: Record<string, WorkflowValue>) => {
+  const start = async (worktree: Worktree, workflow: LoadedWorkflow, inputs: Record<string, WorkflowValue>, on: string) => {
     const run = await startRun(app.api, worktree.id, workflow, inputs)
-    openWorkflowRun(app, worktree.id, run.id)
+    keepWorkflowRun(app, worktree.id, run.id)
+    app.notify('info', `Started ${workflow.name} on ${on} in ${worktree.name}.`)
   }
 
   const view = () => (
@@ -89,7 +91,7 @@ export function createWorkflowMenu(app: App) {
             fixed={pick.fixed}
             on={pick.on}
             where={pick.worktree.name}
-            start={(inputs) => start(pick.worktree, pick.workflow, inputs)}
+            start={(inputs) => start(pick.worktree, pick.workflow, inputs, pick.on)}
             onClose={() => setStarting(null)}
           />
         )}

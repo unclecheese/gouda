@@ -38,12 +38,18 @@ export function openWorktree(app: App, worktreeId: string): void {
   app.setUi('section', null)
 }
 
+/** Notes a run started in the worktree, so its Workflows tool shows, on that run, without going there. */
+export function keepWorkflowRun(app: App, worktreeId: string, runId: string): void {
+  rememberRun(worktreeId, runId)
+  app.noteWorkflowRun(worktreeId)
+}
+
 /** Takes you to a worktree's Workflows tool, showing the run when one is named. */
 export function openWorkflowRun(app: App, worktreeId: string, runId?: string): void {
   const worktree = worktreeOf(app, worktreeId)
   if (!worktree) return
-  if (runId) rememberRun(worktreeId, runId)
-  app.noteWorkflowRun(worktreeId)
+  if (runId) keepWorkflowRun(app, worktreeId, runId)
+  else app.noteWorkflowRun(worktreeId)
   showWorkflows(app, worktree)
 }
 
