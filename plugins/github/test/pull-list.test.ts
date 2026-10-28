@@ -76,7 +76,7 @@ test('sync refreshes the mirror and links worktrees from the same query, with no
   expect(page.pulls).toEqual([expect.objectContaining({ number: 7, worktreeId: feature.id })])
 })
 
-test('mine and user review requests filter the mirror; team requests and mentions come from search', async () => {
+test('mine, others and user review requests filter the mirror; team requests and mentions come from search', async () => {
   const t = await setup([
     { number: 1, title: 'Mine', state: 'open', head: 'a' },
     { number: 2, title: 'Asks me', state: 'open', head: 'b', author: 'ana', reviewRequests: [{ login: 'octocat' }] },
@@ -87,7 +87,9 @@ test('mine and user review requests filter the mirror; team requests and mention
   env.gh.state.myTeams.add('core')
   expect(await t.numbers()).toEqual([1, 2, 3, 4, 5])
   expect(await t.numbers('state=open&filter=mine')).toEqual([1])
+  expect(await t.numbers('state=open&filter=others')).toEqual([2, 3, 4, 5])
   expect(searches()).toEqual([])
+  expect(listQueries()).toHaveLength(1)
 
   expect(await t.numbers('state=open&filter=review')).toEqual([2, 3])
   expect(searches()).toEqual(['repo:acme/widgets is:pr is:open review-requested:@me'])

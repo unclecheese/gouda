@@ -196,7 +196,7 @@ export class PullLists {
     const found = terms ? await this.#paged(repo, state, filter, page, terms) : state === 'open' ? await this.#open(repo, filter, page) : await this.#paged(repo, state, filter, page)
     const heads = new Map((this.#held(key)?.pulls ?? []).filter((p) => !p.fork).map((p) => [p.headRef, p.number]))
     const linked = new Map(worktrees.filter((w) => w.archivedAt == null && w.prNumber != null).map((w) => [w.prNumber!, w.id]))
-    const failure = state === 'open' && filter !== 'others' && !terms ? this.#failures.get(key) : undefined
+    const failure = state === 'open' && !terms ? this.#failures.get(key) : undefined
     const fetchedAt = failure ? this.#fetchedAt(key) : undefined
     return {
       more: found.more,
@@ -240,10 +240,9 @@ export class PullLists {
 
   /**
    * An open page. The mirror holds the first hundred; past them, all pages on from where the mirror stops, and mine
-   * is searched for page by page.
+   * is searched for page by page. Others is only ever what's mirrored.
    */
   async #open(repo: string, filter: PullListFilter, page: number): Promise<{ pulls: MirroredPull[]; more: boolean }> {
-    if (filter === 'others') return page === 1 ? { pulls: (await this.#search(repo, 'open', FILTER_TERMS[filter], null, OPEN_LIMIT)).pulls, more: false } : { pulls: [], more: false }
     const key = repo.toLowerCase()
     const fetchedAt = this.#fetchedAt(key)
     let held = fetchedAt != null ? this.#held(key) : null
@@ -260,6 +259,7 @@ export class PullLists {
       return this.#paged(repo, 'open', filter, page)
     }
     if (filter === 'mine') return after ? this.#paged(repo, 'open', filter, page) : { pulls: pulls.filter((p) => p.author === login), more: false }
+    if (filter === 'others') return { pulls: page === 1 ? pulls.filter((p) => p.author !== login) : [], more: false }
     const searched = (await this.#search(repo, 'open', FILTER_TERMS[filter], null, OPEN_LIMIT)).pulls
     const hits = new Set(searched.map((p) => p.number))
     const kept = pulls.filter((p) => hits.has(p.number) || (filter === 'review' && login != null && p.reviewRequests.includes(login)))
