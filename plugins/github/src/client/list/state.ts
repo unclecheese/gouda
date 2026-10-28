@@ -1,5 +1,5 @@
 import { createEffect, createSignal, on, onCleanup } from 'solid-js'
-import type { ListedPull, PullListFilter, PullListPage, PullListState, PullsChanged } from '../../contract.ts'
+import { viewFilter, type ListedPull, type PullListPage, type PullListState, type PullsChanged } from '../../contract.ts'
 import type { GitHubApi } from '../api.ts'
 import { actionFailure, type ActionFailure } from '../pr/model.ts'
 import { SEARCHED } from './model.ts'
@@ -10,12 +10,14 @@ export type PullListScope = {
   /** `owner/name`. */
   repo: () => string
   state: () => PullListState
-  filter: () => PullListFilter
+  /** The view's GitHub search terms, empty for every pull request, or null until the view is known. */
+  query: () => string | null
 }
 
 /**
- * One project's PR list for a tab and filter, loaded when either changes and page by page after that.
- * Open lists re-read on window focus; those served from Gouda's mirror also re-read when it changes.
+ * One project's PR list for a tab and view, loaded when either changes and page by page after that. A view a filter
+ * answers asks for that filter, which Gouda's mirror may serve; any other searches GitHub with its terms. Open lists
+ * re-read on window focus; those served from the mirror also re-read when it changes.
  */
 export function createPullList(scope: PullListScope) {
   const [pulls, setPulls] = createSignal<ListedPull[] | null>(null)
@@ -29,7 +31,9 @@ export function createPullList(scope: PullListScope) {
     const mine = ++generation
     setLoading(true)
     try {
-      const query = `state=${scope.state()}&filter=${scope.filter()}${n > 1 ? `&page=${n}` : ''}`
+      const terms = scope.query() ?? ''
+      const filter = viewFilter(terms) ?? 'all'
+      const query = `state=${scope.state()}&filter=${filter}${terms && filter === 'all' ? `&q=${encodeURIComponent(terms)}` : ''}${n > 1 ? `&page=${n}` : ''}`
       const got = await scope.api.get<PullListPage>(`/v1/projects/${encodeURIComponent(scope.projectId())}/pulls?${query}`)
       if (mine !== generation) return
       setPulls((held) => (n > 1 ? [...(held ?? []), ...got.pulls] : got.pulls))
@@ -44,14 +48,19 @@ export function createPullList(scope: PullListScope) {
   }
   const reload = () => fetchPage(1)
 
-  createEffect(on([scope.projectId, scope.state, scope.filter], () => {
+  createEffect(on([scope.projectId, scope.state, scope.query], ([, , query]) => {
+    if (query == null) return
     setPulls(null)
     setMore(false)
     void reload()
   }))
 
   const open = () => scope.state() === 'open'
-  const mirrored = () => open() && !SEARCHED.has(scope.filter())
+  const mirrored = () => {
+    const terms = scope.query()
+    const filter = terms ? viewFilter(terms) : 'all'
+    return open() && terms != null && filter != null && !SEARCHED.has(filter)
+  }
   const offPulls = scope.api.on('github:pulls', (payload: PullsChanged) => {
     if (payload?.repo === scope.repo().toLowerCase() && mirrored()) void reload()
   })

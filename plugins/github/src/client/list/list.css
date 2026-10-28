@@ -27,6 +27,15 @@
   padding: 10px 10px 8px;
   border-bottom: 1px solid var(--stroke-soft);
 }
+.gh-list-views {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.gh-list-views select {
+  flex: 1;
+  min-width: 0;
+}
 .gh-list-scroll {
   flex: 1;
   min-height: 0;

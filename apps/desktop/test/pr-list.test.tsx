@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import type { Worktree } from '@gouda/protocol/domain.ts'
-import type { ListedPull, PullListPage } from '@gouda/plugin-github/contract.ts'
+import type { ListedPull, PullListPage, PullView } from '@gouda/plugin-github/contract.ts'
 import { coded, mountShell, pullDetail } from './pr-support.tsx'
 
 beforeEach(() => globalThis.localStorage?.clear?.())
@@ -49,18 +49,29 @@ test('the GitHub section lists open pull requests, each row with what it needs t
   expect(screen.getByText('Pick a pull request to read it here.')).toBeTruthy()
 })
 
-test('tabs and filters ask for their list, and closed and merged load more page by page', async () => {
+const VIEWS: PullView[] = [
+  { id: 'review-requested', name: 'Review requested', query: 'review-requested:@me' },
+  { id: 'product', name: 'Product PRs', query: 'label:"Product PR" draft:false' },
+]
+const viewPicker = () => screen.getByRole('combobox', { name: 'View' }) as HTMLSelectElement
+const pickView = (id: string) => fireEvent.change(viewPicker(), { target: { value: id } })
+const PRODUCT = `q=${encodeURIComponent('label:"Product PR" draft:false')}`
+
+test('tabs and views ask for their list, and closed and merged load more page by page', async () => {
   const fake = mountShell({
+    '/v1/github/views': VIEWS,
     [`${LIST}?state=open&filter=all`]: page([listed(7)]),
     [`${LIST}?state=open&filter=review`]: page([listed(9, { title: 'Review me' })]),
     [`${LIST}?state=merged&filter=review`]: page([listed(30, { state: 'merged', title: 'Old review' })], true),
     [`${LIST}?state=merged&filter=review&page=2`]: page([listed(29, { state: 'merged', title: 'Older review' })]),
     [`${LIST}?state=closed&filter=review`]: page([]),
+    [`${LIST}?state=closed&filter=all&${PRODUCT}`]: page([listed(12, { state: 'closed', title: 'Shelved product' })]),
   })
   await openGitHub()
   await waitFor(() => expect(rowTitles()).toEqual(['Pull 7']))
+  expect([...viewPicker().options].map((option) => option.textContent)).toEqual(['All', 'Review requested', 'Product PRs'])
 
-  fireEvent.click(screen.getByRole('tab', { name: 'Review requested' }))
+  pickView('review-requested')
   await waitFor(() => expect(rowTitles()).toEqual(['Review me']))
   expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
 
@@ -71,10 +82,71 @@ test('tabs and filters ask for their list, and closed and merged load more page 
   expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
 
   fireEvent.click(screen.getByRole('tab', { name: 'Closed' }))
-  await waitFor(() => expect(screen.getByText('No closed pull requests here.')).toBeTruthy())
+  await waitFor(() => expect(screen.getByText('No closed pull requests in Review requested.')).toBeTruthy())
+  pickView('product')
+  await waitFor(() => expect(rowTitles()).toEqual(['Shelved product']))
   expect(requested(fake)).toEqual([
     '?state=open&filter=all', '?state=open&filter=review', '?state=merged&filter=review', '?state=merged&filter=review&page=2', '?state=closed&filter=review',
+    `?state=closed&filter=all&${PRODUCT}`,
   ])
+})
+
+test('the view picked is remembered for the project, and one no longer saved falls back to every pull request', async () => {
+  localStorage.setItem('gouda.github.views', JSON.stringify({ p1: 'product' }))
+  const fake = mountShell({
+    '/v1/github/views': VIEWS,
+    [`${LIST}?state=open&filter=all`]: page([listed(7)]),
+    [`${LIST}?state=open&filter=all&${PRODUCT}`]: page([listed(8, { title: 'Product thing' })]),
+  })
+  await openGitHub()
+  await waitFor(() => expect(rowTitles()).toEqual(['Product thing']))
+  expect(viewPicker().value).toBe('product')
+  expect(requested(fake)).toEqual([`?state=open&filter=all&${PRODUCT}`])
+
+  fake.emit('github:views', VIEWS.slice(0, 1))
+  await waitFor(() => expect(rowTitles()).toEqual(['Pull 7']))
+  expect(viewPicker().value).toBe('')
+})
+
+test('a view is made, edited and deleted from the list, saving every view each time', async () => {
+  let saved: PullView[] = [VIEWS[0]!]
+  const fake = mountShell({
+    '/v1/github/views': saved,
+    'PUT /v1/github/views': (body: Array<Partial<PullView>>) => (saved = body.map((view, i) => ({ id: view.id ?? `new-${i}`, name: view.name!.trim(), query: view.query!.trim() }))),
+    [`${LIST}?state=open&filter=all`]: page([listed(7)]),
+    [`${LIST}?state=open&filter=all&q=${encodeURIComponent('no:assignee draft:false')}`]: page([listed(5, { title: 'Unassigned' })]),
+    [`${LIST}?state=open&filter=all&q=${encodeURIComponent('no:assignee')}`]: page([listed(5, { title: 'Unassigned' }), listed(6, { title: 'Draft' })]),
+  })
+  await openGitHub()
+  await waitFor(() => expect(rowTitles()).toEqual(['Pull 7']))
+  expect((screen.getByRole('button', { name: 'Edit view' }) as HTMLButtonElement).disabled).toBe(true)
+
+  fireEvent.click(screen.getByRole('button', { name: 'New view' }))
+  const made = await screen.findByRole('dialog', { name: 'New view' })
+  fireEvent.input(within(made).getByLabelText('Name'), { target: { value: 'Needs a review' } })
+  fireEvent.input(within(made).getByLabelText('Search terms'), { target: { value: 'no:assignee draft:false' } })
+  fireEvent.click(within(made).getByRole('button', { name: 'Save' }))
+
+  await waitFor(() => expect(rowTitles()).toEqual(['Unassigned']))
+  expect(fake.calls.filter((c) => c.method === 'PUT')).toEqual([
+    { method: 'PUT', path: '/v1/github/views', body: [VIEWS[0], { name: 'Needs a review', query: 'no:assignee draft:false' }] },
+  ])
+  expect(viewPicker().value).toBe('new-1')
+
+  fireEvent.click(screen.getByRole('button', { name: 'Edit view' }))
+  const edit = await screen.findByRole('dialog', { name: 'Edit view' })
+  expect((within(edit).getByLabelText('Name') as HTMLInputElement).value).toBe('Needs a review')
+  fireEvent.input(within(edit).getByLabelText('Search terms'), { target: { value: 'no:assignee' } })
+  fireEvent.keyDown(within(edit).getByLabelText('Search terms'), { key: 'Enter' })
+  await waitFor(() => expect(rowTitles()).toEqual(['Unassigned', 'Draft']))
+
+  fireEvent.click(screen.getByRole('button', { name: 'Edit view' }))
+  const remove = within(await screen.findByRole('dialog', { name: 'Edit view' })).getByRole('button', { name: 'Delete' })
+  fireEvent.click(remove)
+  fireEvent.click(remove)
+  await waitFor(() => expect(rowTitles()).toEqual(['Pull 7']))
+  expect(saved).toEqual([VIEWS[0]])
+  expect(viewPicker().value).toBe('')
 })
 
 test('search narrows the list by number, title, author or branch', async () => {
