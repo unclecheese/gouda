@@ -4,7 +4,7 @@ import { OPEN_PULL_REQUEST } from '@gouda/plugin-github/client/commands.ts'
 
 /** A ⌘ shortcut, as the native menu names it. */
 export type Shortcut = NamedShortcut | ProjectShortcut
-type NamedShortcut = 'palette' | 'settings' | 'new-session' | 'close-session' | 'pull-request' | 'context' | 'editor' | 'database' | 'go-to-file' | 'find-in-files'
+type NamedShortcut = 'home' | 'palette' | 'settings' | 'new-session' | 'close-session' | 'pull-request' | 'context' | 'editor' | 'database' | 'go-to-file' | 'find-in-files'
 /** ⌘1 to ⌘9: the project at that place in the projects rail, top to bottom. */
 type ProjectShortcut = `project-${number}`
 
@@ -17,6 +17,7 @@ const PROJECT_KEYS = 9
  * there's no command to take a title from.
  */
 const SHORTCUTS: Record<NamedShortcut, { keys: string; command?: string; label: string }> = {
+  home: { keys: '0', command: 'home', label: 'Go to Home' },
   palette: { keys: 'k', label: 'Jump to…' },
   settings: { keys: ',', command: 'settings', label: 'Open settings' },
   'new-session': { keys: 't', command: 'new-session', label: 'New session' },

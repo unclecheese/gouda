@@ -15,6 +15,7 @@ import type { WorkflowGraph } from '../store.ts'
 import { workflowTree } from '../tree.ts'
 import { triggerId, triggerInputs } from './definition.ts'
 import { triggerKey, type ScheduleKey, type TriggerStore } from './store.ts'
+import type { UpcomingSchedule } from '../../contract.ts'
 
 const TICK_MS = 30_000
 const FETCH_TIMEOUT_MS = 120_000
@@ -151,15 +152,14 @@ export class Scheduler {
     return (await this.#armedSchedules()).length
   }
 
-  /** The switched-on schedule in a project that isn't paused that's due soonest, once the scheduler has counted it. */
-  async next(): Promise<{ workflow: string; at: number } | null> {
-    let next: { workflow: string; at: number } | null = null
+  /** The switched-on schedules in projects that aren't paused, once the scheduler has counted them, soonest due first. */
+  async upcoming(): Promise<UpcomingSchedule[]> {
+    const upcoming: UpcomingSchedule[] = []
     for (const { key, workflow, trigger, cadence } of await this.#armedSchedules()) {
       const state = this.#options.store.schedule(key)
-      if (state?.cadence !== reading(cadence, triggerTimezone(trigger))) continue
-      if (!next || state.nextDueAt < next.at) next = { workflow: workflow.name, at: state.nextDueAt }
+      if (state?.cadence === reading(cadence, triggerTimezone(trigger))) upcoming.push({ workflow: workflow.name, projectId: key.projectId, at: state.nextDueAt })
     }
-    return next
+    return upcoming.sort((a, b) => a.at - b.at)
   }
 
   async #armedSchedules(): Promise<Armed[]> {

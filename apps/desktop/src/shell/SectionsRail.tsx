@@ -23,8 +23,8 @@ export function SectionsRail(props: { top?: JSX.Element }) {
             type="button"
             class="section-item"
             title={section.label}
-            data-active={app.ui.section === section.id ? '' : undefined}
-            onClick={() => app.setUi('section', (s) => (s === section.id ? null : section.id))}
+            data-active={!app.ui.home && app.ui.section === section.id ? '' : undefined}
+            onClick={() => app.setUi('section', (s) => (s === section.id && !app.ui.home ? null : section.id))}
           >
             <Icon name={section.icon} size={18} />
             <span class="label">{section.label}</span>

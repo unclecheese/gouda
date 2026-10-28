@@ -16,21 +16,31 @@ export function TitleBar(props: { attentionCount: number }) {
       <div class="titlebar-crumbs">
         <span class="gouda-mark">G</span>
         <span class="brand">gouda</span>
-        <Show when={app.project()}>
-          {(p) => (
+        <Show
+          when={!app.ui.home}
+          fallback={
             <>
               <span class="sep">/</span>
-              <span>{p().slug}</span>
+              <span class="strong">home</span>
             </>
-          )}
-        </Show>
-        <Show when={app.worktree()}>
-          {(w) => (
-            <>
-              <span class="sep">/</span>
-              <span class="strong">{w().name}</span>
-            </>
-          )}
+          }
+        >
+          <Show when={app.project()}>
+            {(p) => (
+              <>
+                <span class="sep">/</span>
+                <span>{p().slug}</span>
+              </>
+            )}
+          </Show>
+          <Show when={app.worktree()}>
+            {(w) => (
+              <>
+                <span class="sep">/</span>
+                <span class="strong">{w().name}</span>
+              </>
+            )}
+          </Show>
         </Show>
       </div>
       <div class="titlebar-right">

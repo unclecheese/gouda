@@ -511,13 +511,17 @@ export type SetWorkflowTrigger = { workflowId: string; triggerId: string; enable
 export type PauseWorkflowTriggers = { paused: boolean }
 /** `workflows:triggers-changed`, when a project's trigger switches change, or one of its schedules' slots settles. */
 export type WorkflowTriggersChanged = { projectId: string }
+/** A schedule switched on in a project that isn't paused, by its workflow's name, and when it next runs. */
+export type UpcomingSchedule = { workflow: string; projectId: string; at: number }
 /**
- * `GET /v1/workflows/summary`, for the menu-bar menu: the live runs at the top of their trees, the schedule
- * that runs next in a project that isn't paused, and whether no project, some or all have paused their triggers.
+ * `GET /v1/workflows/summary`, for the menu-bar menu and Home: the live runs at the top of their trees, the schedule
+ * that runs next in a project that isn't paused, and every one in the order they run, and whether no project, some or
+ * all have paused their triggers.
  */
 export type WorkflowsSummary = {
   runs: { id: string; name: string; worktreeId: string }[]
   next: { workflow: string; at: number } | null
+  upcoming: UpcomingSchedule[]
   paused: 'none' | 'some' | 'all'
 }
 /** `POST /v1/workflow-triggers/pause`: stops, or lets back, every trigger in every project. Answers the summary. */

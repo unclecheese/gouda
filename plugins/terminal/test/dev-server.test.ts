@@ -65,6 +65,17 @@ test('a server is ready only once it answers, on the worktree’s own port with 
   expect(await status(svc, worktree)).toEqual(ready)
 })
 
+test('every server that isn’t stopped is listed together, and one stopped leaves the list', async () => {
+  const { svc, worktree } = await setup({ command: serve() })
+  expect((await svc.get('/v1/dev-servers')).body).toEqual([])
+
+  const ready = await start(svc, worktree)
+  expect((await svc.get('/v1/dev-servers')).body).toEqual([ready])
+
+  await svc.post(`/v1/worktrees/${worktree.id}/dev-server/stop`)
+  expect((await svc.get('/v1/dev-servers')).body).toEqual([])
+})
+
 test('the command’s {port} is the worktree’s port, and the URL takes port mode’s path and the ready path', async () => {
   const { svc, worktree } = await setup({ command: serve('--port={port}'), url: '/app', readyPath: 'health' })
 

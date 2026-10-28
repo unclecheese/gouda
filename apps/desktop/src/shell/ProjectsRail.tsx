@@ -21,8 +21,22 @@ export function ProjectsRail(props: { onAdd(): void; onReorder(ids: string[]): v
     props.onReorder(ids)
   }
 
+  const current = () => (app.ui.home ? null : app.project()?.id)
+
   return (
     <nav class="rail" aria-label="Projects">
+      <button
+        type="button"
+        class="home-tile"
+        aria-label="Home"
+        aria-keyshortcuts="Meta+0"
+        title="Home ⌘0"
+        data-active={app.ui.home ? '' : undefined}
+        onClick={() => app.setUi('home', true)}
+      >
+        <Icon name="house" size={18} />
+      </button>
+      <span class="rail-rule" />
       <For each={app.data.projects}>
         {(project, place) => (
           <button
@@ -31,10 +45,10 @@ export function ProjectsRail(props: { onAdd(): void; onReorder(ids: string[]): v
             aria-label={project.name}
             aria-keyshortcuts={projectKey(place()) ? `Meta+${projectKey(place())}` : undefined}
             draggable={true}
-            data-active={app.project()?.id === project.id ? '' : undefined}
+            data-active={current() === project.id ? '' : undefined}
             data-dragging={dragging() === project.id ? '' : undefined}
             data-drop-target={over() === project.id && dragging() !== project.id ? '' : undefined}
-            onClick={() => app.setUi({ projectId: project.id, section: null })}
+            onClick={() => app.setUi({ projectId: project.id, section: null, home: false })}
             onContextMenu={(e) => { e.preventDefault(); props.onContextMenu(project, e) }}
             onDragStart={(e) => { e.dataTransfer?.setData('text/plain', project.id); setDragging(project.id) }}
             onDragOver={(e) => { e.preventDefault(); setOver(project.id) }}
@@ -43,10 +57,10 @@ export function ProjectsRail(props: { onAdd(): void; onReorder(ids: string[]): v
             onDragEnd={() => { setDragging(null); setOver(null) }}
           >
             <ProjectBadge project={project} size={32} />
-            <Show when={app.project()?.id !== project.id && app.projectRunning(project.id)}><span class="g-orbit" /></Show>
+            <Show when={current() !== project.id && app.projectRunning(project.id)}><span class="g-orbit" /></Show>
             <Show
               when={app.projectNeedsInput(project.id)}
-              fallback={<Show when={app.project()?.id !== project.id && unreadProject(app, project.id)}><span class="badge" data-unread title="Unread" /></Show>}
+              fallback={<Show when={current() !== project.id && unreadProject(app, project.id)}><span class="badge" data-unread title="Unread" /></Show>}
             >
               <span class="badge" title="A session needs input" />
             </Show>

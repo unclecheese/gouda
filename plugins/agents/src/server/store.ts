@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import type { PermissionMode, RemoteControl, Session, SessionChoice, SessionOrigin, SessionState, Usage } from '@gouda/protocol/domain.ts'
 import { openDatabase, type Database, type Row } from '@gouda/server/db.ts'
-import type { AgentCommand, AgentEvent, AgentEventRecord } from '../contract/events.ts'
+import type { AgentCommand, AgentEvent, AgentEventRecord, AgentToolCall } from '../contract/events.ts'
+import { glanceTool, planProgress, type SessionGlance } from '../contract/glance.ts'
 import type { PlanLimit } from '../contract/limits.ts'
 
 // Readings of the same window can put its reset this far apart.
@@ -314,6 +315,49 @@ export class SessionStore {
   event(sessionId: string, seq: number): AgentEventRecord | undefined {
     const row = this.db.get<{ payload: string; at: number }>('SELECT payload, at FROM events WHERE session_id = ? AND seq = ?', sessionId, seq)
     return row ? { sessionId, seq, event: JSON.parse(row.payload) as AgentEvent, at: row.at } : undefined
+  }
+
+  /**
+   * What Home shows of the session, read from the end of its transcript rather than all of it. Only one that's working,
+   * waiting, failed or unread says more than when it was last active. `requestSeq` is the row of the request it waits on.
+   */
+  glance(session: Session, requestSeq: number | undefined): SessionGlance {
+    const id = session.id
+    const activeAt = this.db.get<{ at: number }>('SELECT at FROM events WHERE session_id = ? ORDER BY seq DESC LIMIT 1', id)?.at ?? session.createdAt
+    const quiet: SessionGlance = { sessionId: id, activeAt, turnAt: null, endedAt: null, files: 0, tool: null, plan: null, request: null, error: null }
+    if (session.state === 'idle' && !session.unread) return quiet
+    const last = (type: AgentEvent['type']) =>
+      this.db.get<{ seq: number; payload: string; at: number }>(
+        "SELECT seq, payload, at FROM events WHERE session_id = ? AND json_extract(payload, '$.type') = ? ORDER BY seq DESC LIMIT 1",
+        id,
+        type,
+      )
+    const prompt = last('user_message')
+    const since = prompt?.seq ?? 0
+    const ended = last('turn_completed')
+    const working = session.state === 'running' || session.state === 'needs_input'
+    const toolRow = working ? last('tool') : undefined
+    const tool = toolRow && toolRow.seq > since ? (JSON.parse(toolRow.payload) as { tool: AgentToolCall }).tool : null
+    const planRow = working ? last('plan') : undefined
+    const errorRow = session.state === 'error' ? last('error') : undefined
+    const files = session.unread
+      ? (this.db.get<{ n: number }>(
+        "SELECT COUNT(DISTINCT json_extract(payload, '$.path')) AS n FROM events WHERE session_id = ? AND seq > ? AND json_extract(payload, '$.type') = 'file_change'",
+        id,
+        since,
+      )?.n ?? 0)
+      : 0
+    const request = requestSeq == null ? undefined : this.event(id, requestSeq)
+    return {
+      ...quiet,
+      turnAt: prompt?.at ?? null,
+      endedAt: ended && ended.seq > since ? ended.at : null,
+      files,
+      tool: tool && tool.status !== 'completed' && tool.status !== 'failed' ? glanceTool(tool) : null,
+      plan: planRow ? planProgress((JSON.parse(planRow.payload) as { entries: Array<{ status: string }> }).entries) : null,
+      request: request?.event.type === 'request' ? { ...request.event, at: request.at } : null,
+      error: errorRow ? (JSON.parse(errorRow.payload) as { message: string }).message : null,
+    }
   }
 
   append(sessionId: string, event: AgentEvent): AgentEventRecord {

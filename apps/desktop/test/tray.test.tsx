@@ -33,7 +33,7 @@ const worktree = (id: string, name: string): Worktree => ({
 const session = (id: string, worktreeId: string, state: Session['state'], extra: Partial<Session> = {}): Session => ({
   id, worktreeId, title: id, harness: 'claude', acpSessionId: null, state, order: 0, createdAt: 0, closedAt: null, ...extra,
 })
-const idle: WorkflowsSummary = { runs: [], next: null, paused: 'none' }
+const idle: WorkflowsSummary = { runs: [], next: null, upcoming: [], paused: 'none' }
 
 function mount(sessions: Session[], summary: WorkflowsSummary = idle) {
   const fake = fakeApi({
@@ -70,7 +70,7 @@ test('the next line names the workflow and its time, with the weekday when it is
 test('the renderer pushes the menu-bar status, leaving out Claude turns a workflow run started', async () => {
   mount(
     [session('s1', 'w1', 'running'), session('s2', 'w2', 'idle'), session('s3', 'w2', 'running', { origin: { kind: 'workflow', runId: 'r1', stepId: 'a' } })],
-    { runs: [{ id: 'r1', name: 'Nightly', worktreeId: 'w2' }], next: { workflow: 'Nightly', at: Date.now() + 60_000 }, paused: 'some' },
+    { runs: [{ id: 'r1', name: 'Nightly', worktreeId: 'w2' }], next: { workflow: 'Nightly', at: Date.now() + 60_000 }, upcoming: [], paused: 'some' },
   )
 
   await waitFor(() => expect(lastPush()).toMatchObject({ status: 'Claude is working in api-fix · 1 run working', paused: 'some' }))

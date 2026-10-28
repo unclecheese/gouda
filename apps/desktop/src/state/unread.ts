@@ -3,9 +3,9 @@ import type { Session } from '@gouda/protocol/domain.ts'
 import { shownTool } from '../shell/ToolsRail.tsx'
 import { useApp, type App } from './app.tsx'
 
-/** Whether the session's transcript is on screen: the Agent tool shows it, with no section over it. */
+/** Whether the session's transcript is on screen: the Agent tool shows it, with no section or Home over it. */
 const onScreen = (app: App, sessionId: string): boolean =>
-  app.ui.section == null && shownTool(app).id === 'agent' && app.session()?.id === sessionId
+  !app.ui.home && app.ui.section == null && shownTool(app).id === 'agent' && app.session()?.id === sessionId
 
 /** Whether a turn of the session has ended since you last looked at it. The one on screen never is. */
 export const unreadSession = (app: App, session: Session): boolean =>

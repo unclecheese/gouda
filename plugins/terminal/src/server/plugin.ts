@@ -105,6 +105,7 @@ export function terminalPlugin(options: TerminalPluginOptions = {}): TerminalPlu
       app.delete('/v1/terminals/:id', (c) => (terminals.close(c.req.param('id')) ? c.body(null, 204) : c.json({ error: 'not_found', message: 'Terminal not found.' }, 404)))
 
       app.get('/v1/dev-server/configured', (c) => c.json(store.configured() satisfies DevServerConfigured))
+      app.get('/v1/dev-servers', (c) => c.json(devServers.live() satisfies DevServerStatus[]))
       app.get('/v1/projects/:id/dev-server/settings', (c) => c.json(store.settings(ctx.projects.get(c.req.param('id')).id) satisfies DevServerSettings))
       app.patch('/v1/projects/:id/dev-server/settings', async (c) => {
         const { id } = ctx.projects.get(c.req.param('id'))

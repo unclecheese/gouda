@@ -185,6 +185,7 @@ function createApp(api: ApiClient) {
     database,
     devServer,
     issueLinks,
+    sourceLinks,
     stacks,
     workflowRuns,
     noteWorkflowRun,

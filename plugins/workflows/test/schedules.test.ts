@@ -355,16 +355,16 @@ test('the triggers listing says a schedule’s cadence and zone, when it next ru
 test('the summary lists live runs and the schedule that runs next, and pausing from it pauses every project', async () => {
   const t = await setup()
   const summary = async () => (await t.svc.get('/v1/workflows/summary')).body as WorkflowsSummary
-  expect(await summary()).toEqual({ runs: [], next: null, paused: 'none' })
+  expect(await summary()).toEqual({ runs: [], next: null, upcoming: [], paused: 'none' })
 
   await t.switch(true)
   const runId = await t.start(t.write('hang', `format_version = 1\nname = "Long haul"\n${scripted('wait', 'hang = true')}`))
   await t.until(runId, (run) => run.status === 'running')
-  expect(await summary()).toEqual({ runs: [{ id: runId, name: 'Long haul', worktreeId: t.worktree.id }], next: { workflow: 'Nightly', at: MONDAY_8AM + HOUR }, paused: 'none' })
+  expect(await summary()).toEqual({ runs: [{ id: runId, name: 'Long haul', worktreeId: t.worktree.id }], next: { workflow: 'Nightly', at: MONDAY_8AM + HOUR }, upcoming: [{ workflow: 'Nightly', projectId: t.worktree.projectId, at: MONDAY_8AM + HOUR }], paused: 'none' })
 
   const other = await addProject(t.svc, await initRepo())
   await t.pause(true)
-  expect(await summary()).toMatchObject({ next: null, paused: 'some' })
+  expect(await summary()).toMatchObject({ next: null, upcoming: [], paused: 'some' })
 
   const paused = await t.svc.post('/v1/workflow-triggers/pause', { paused: true })
   expect(paused.body).toMatchObject({ next: null, paused: 'all' })

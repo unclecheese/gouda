@@ -110,6 +110,11 @@ export class DevServers {
     return this.#entries.get(worktreeId)?.status ?? stopped(worktreeId)
   }
 
+  /** Every server that isn't stopped, whichever worktree it's in. */
+  live(): DevServerStatus[] {
+    return [...this.#entries.values()].map((entry) => entry.status).filter((status) => status.state !== 'stopped')
+  }
+
   /** Whether the worktree's project has a dev server command. */
   configured(worktreeId: string): boolean {
     return this.#deps.store.settings(this.#deps.worktrees.get(worktreeId).projectId).command.trim() !== ''
