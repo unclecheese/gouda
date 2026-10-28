@@ -8,6 +8,8 @@ export type SettingsPageId = 'general' | 'notifications' | 'shortcuts' | 'claude
 export type ProjectSettingsPageId = 'general' | 'worktrees' | 'remotes' | 'issues' | 'diffs' | 'stacks' | 'title-bar' | 'dev-server' | 'preview' | 'database'
 
 export type UiState = {
+  /** Whether Home shows, in place of the sidebar and the worktree. Going to a project, section or worktree leaves it. */
+  home: boolean
   projectId: string | null
   /** Last selected worktree per project, so switching projects returns to where you were. */
   worktreeByProject: Record<string, string>
@@ -61,7 +63,16 @@ export type UiState = {
 
 const KEY = 'gouda.ui'
 
+const PLACES: ReadonlyArray<keyof UiState> = ['projectId', 'section', 'worktreeByProject']
+
+/** Whether a change to the UI goes somewhere, which leaves Home unless it says to stay. */
+const navigates = (first: unknown): boolean =>
+  typeof first === 'string'
+    ? PLACES.includes(first as keyof UiState)
+    : first != null && typeof first === 'object' && !('home' in first) && PLACES.some((key) => key in first)
+
 const DEFAULTS: UiState = {
+  home: false,
   projectId: null,
   worktreeByProject: {},
   sessionByWorktree: {},
@@ -114,6 +125,7 @@ export function createUiStore() {
   }
   const update: typeof setUi = ((...args: unknown[]) => {
     ;(setUi as (...a: unknown[]) => void)(...args)
+    if (ui.home && navigates(args[0])) setUi('home', false)
     persist()
   }) as typeof setUi
   return [ui, update] as const

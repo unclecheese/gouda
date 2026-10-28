@@ -7,6 +7,7 @@ import type { ProcessRegistry } from '@gouda/server/processes.ts'
 import type { ClaudeGenerator } from '@gouda/server/claude.ts'
 import type { AgentCommand, AgentEvent, AgentEventRecord, AgentToolCall, AgentToolImage, QueueChanged, QueuedPrompt } from '../contract/events.ts'
 import { addUsage, NO_USAGE, type TurnRequest, type TurnResult, type TurnStatus } from '../contract/turns.ts'
+import type { SessionGlance } from '../contract/glance.ts'
 import { RemoteControlUnsupported, startAcpSession, type DriverSession } from './acp-session.ts'
 import type { ImageBlock } from './attachments.ts'
 import type { AcpLaunch } from './harness.ts'
@@ -160,6 +161,14 @@ export class AgentRuntime {
   commands(sessionId: string): AgentCommand[] {
     this.#session(sessionId)
     return this.#deps.store.commands(sessionId)
+  }
+
+  /** What Home shows of each open session. */
+  glances(): SessionGlance[] {
+    return this.#deps.store
+      .list()
+      .filter((session) => session.closedAt == null)
+      .map((session) => this.#deps.store.glance(session, [...(this.#live.get(session.id)?.pending.values() ?? [])].at(-1)))
   }
 
   transcript(sessionId: string): AgentEventRecord[] {

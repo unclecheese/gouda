@@ -90,6 +90,9 @@ const type = (text: string) => {
   fireEvent.keyDown(address(), { key: 'Enter' })
 }
 
+/** The preview's own Home, not the projects rail's. */
+const previewHome = () => screen.getAllByRole('button', { name: 'Home' }).find((button) => !button.closest('nav.rail'))!
+
 test('the preview waits for a home, opens there and shows over the pane', async () => {
   const fake = fakeHost()
   const pane = mountPane(fake.host)
@@ -151,7 +154,7 @@ test('an address typed into the bar loads in the preview, and one it can’t pre
   fireEvent.keyDown(address(), { key: 'Escape' })
   expect(address().value).toBe('http://localhost:4000/admin')
 
-  fireEvent.click(screen.getByRole('button', { name: 'Home' }))
+  fireEvent.click(previewHome())
   await waitFor(() => expect(fake.last()).toEqual(['load', 'w1', 'http://localhost:3000/']))
   expect(screen.queryByRole('alert')).toBeNull()
 
@@ -269,7 +272,7 @@ test('a project with no dev server previews whatever address is typed', async ()
   mountShell({ '/v1/dev-server/configured': [] })
   await openTool()
   expect(await screen.findByText('Nothing to preview')).toBeTruthy()
-  expect((screen.getByRole('button', { name: 'Home' }) as HTMLButtonElement).disabled).toBe(true)
+  expect((previewHome() as HTMLButtonElement).disabled).toBe(true)
 })
 
 test('a project whose previews open at a URL opens it without a dev server', async () => {
@@ -280,7 +283,7 @@ test('a project whose previews open at a URL opens it without a dev server', asy
   await openTool()
   await waitFor(() => expect(host.calls).toContainEqual(['show', 'w1']))
   expect(host.calls).toContainEqual(['open', 'w1', 'http://localhost:8080/'])
-  expect((screen.getByRole('button', { name: 'Home' }) as HTMLButtonElement).disabled).toBe(false)
+  expect((previewHome() as HTMLButtonElement).disabled).toBe(false)
 })
 
 test('a URL command that fails says why, and is asked again on request or when the project’s settings change', async () => {

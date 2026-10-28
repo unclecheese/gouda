@@ -59,6 +59,14 @@ export function coreCommands(): Command<ShellContext>[] {
       when: (ctx) => ctx.worktree != null && !tool.hidden?.(ctx.app) && tool.unavailable?.(ctx.app, ctx.worktree.id) == null,
       run: (ctx) => openTool(ctx.app, tool.id),
     })),
+    {
+      kind: 'action',
+      id: 'home',
+      title: 'Go to Home',
+      keywords: ['inbox', 'dashboard', 'overview'],
+      when: (ctx) => !ctx.app.ui.home,
+      run: (ctx) => ctx.app.setUi('home', true),
+    },
     ...SECTIONS.map((section): Command<ShellContext> => ({
       kind: 'action',
       id: `section.${section.id}`,

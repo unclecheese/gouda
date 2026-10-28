@@ -41,7 +41,7 @@ export type NotifierHost = {
 
 /** Whether you're looking at the session: the window has focus and its transcript is on screen. */
 export const looking = (app: App, host: NotifierHost, sessionId: string): boolean =>
-  host.focused() && app.ui.section == null && shownTool(app).id === 'agent' && app.session()?.id === sessionId
+  host.focused() && !app.ui.home && app.ui.section == null && shownTool(app).id === 'agent' && app.session()?.id === sessionId
 
 /** What a banner's tag says to go to: a worktree, for a workflow's notice, or a session. */
 const WORKTREE_TAG = 'worktree:'

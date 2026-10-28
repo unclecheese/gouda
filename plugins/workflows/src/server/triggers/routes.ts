@@ -19,9 +19,11 @@ export function triggerRoutes(ctx: ServiceContext, { triggers, store, scheduler,
   const summary = async (): Promise<WorkflowsSummary> => {
     const projects = ctx.projects.list()
     const paused = projects.filter((project) => store.paused(project.id)).length
+    const upcoming = await scheduler.upcoming()
     return {
       runs: runner.state.liveRootRuns().map(({ id, name, worktreeId }) => ({ id, name, worktreeId })),
-      next: await scheduler.next(),
+      next: upcoming[0] ? { workflow: upcoming[0].workflow, at: upcoming[0].at } : null,
+      upcoming,
       paused: paused === 0 ? 'none' : paused === projects.length ? 'all' : 'some',
     }
   }

@@ -40,6 +40,8 @@ import { BadgeSettings } from '@gouda/plugin-badges/client/BadgeSettings.tsx'
 import { StackMeasureSettings } from '@gouda/plugin-github/client/stacks/StackMeasureSettings.tsx'
 import { openExternal } from '../state/dialogs.ts'
 import { Footer } from './Footer.tsx'
+import { Home } from './Home.tsx'
+import { createHome } from '../state/home.ts'
 import { MainPanel } from './MainPanel.tsx'
 import { Palette } from './Palette.tsx'
 import { CollapsedProject, ProjectsRail } from './ProjectsRail.tsx'
@@ -51,6 +53,7 @@ import './shell.css'
 
 export function Shell() {
   const app = useApp()
+  const home = createHome(app)
   const [menu, setMenu] = createSignal<{ x: number; y: number; items: ContextMenuItem[] } | null>(null)
   const transcripts = createAgentTranscripts()
   const addProject = () => void pickProject(app)
@@ -75,30 +78,32 @@ export function Shell() {
           />
         </Show>
         <SectionsRail top={app.ui.railCollapsed ? <CollapsedProject onAdd={addProject} /> : undefined} />
-        <Sidebar onNewWorktree={(project) => app.setUi('newWorktreeProjectId', project.id)} onProjectSettings={(project) => app.setUi('projectSettingsId', project.id)} onAddProject={addProject} onWorktreeContextMenu={(worktree, e, stackHome) => { const items = worktreeMenu(app, worktree, stackHome); if (items.length) setMenu({ x: e.clientX, y: e.clientY, items }) }} />
-        <PanelResize id="sidebar" label="Resize the sidebar" min={220} />
-        <MainPanel
-          agent={() => <Agent transcripts={transcripts} />}
-          changes={() => <Changes />}
-          context={() => <Context />}
-          editor={() => <Editor />}
-          github={() => <GitHub />}
-          issues={() => <Issues />}
-          issue={() => <WorktreeIssue />}
-          pullRequest={() => <PullRequest />}
-          terminal={() => <TerminalPanel />}
-          archive={() => <ArchiveView />}
-          docker={() => <Docker />}
-          database={() => <Database />}
-          devServer={() => <DevServer />}
-          badges={() => <TitleBarBadges />}
-          preview={() => <Preview />}
-          workflows={() => <Workflows />}
-          workflowsTool={() => <WorkflowsTool transcripts={transcripts} />}
-          usage={() => <UsageMeter limits={app.limits()} window={app.ui.usageWindow} onWindow={(usageWindow) => app.setUi({ usageWindow })} />}
-        />
+        <Show when={!app.ui.home} fallback={<Home model={home} />}>
+          <Sidebar onNewWorktree={(project) => app.setUi('newWorktreeProjectId', project.id)} onProjectSettings={(project) => app.setUi('projectSettingsId', project.id)} onAddProject={addProject} onWorktreeContextMenu={(worktree, e, stackHome) => { const items = worktreeMenu(app, worktree, stackHome); if (items.length) setMenu({ x: e.clientX, y: e.clientY, items }) }} />
+          <PanelResize id="sidebar" label="Resize the sidebar" min={220} />
+          <MainPanel
+            agent={() => <Agent transcripts={transcripts} />}
+            changes={() => <Changes />}
+            context={() => <Context />}
+            editor={() => <Editor />}
+            github={() => <GitHub />}
+            issues={() => <Issues />}
+            issue={() => <WorktreeIssue />}
+            pullRequest={() => <PullRequest />}
+            terminal={() => <TerminalPanel />}
+            archive={() => <ArchiveView />}
+            docker={() => <Docker />}
+            database={() => <Database />}
+            devServer={() => <DevServer />}
+            badges={() => <TitleBarBadges />}
+            preview={() => <Preview />}
+            workflows={() => <Workflows />}
+            workflowsTool={() => <WorkflowsTool transcripts={transcripts} />}
+            usage={() => <UsageMeter limits={app.limits()} window={app.ui.usageWindow} onWindow={(usageWindow) => app.setUi({ usageWindow })} />}
+          />
+        </Show>
       </div>
-      <Footer />
+      <Footer home={home} />
       <Show when={menu()}>{(m) => <ContextMenu x={m().x} y={m().y} items={m().items} onClose={() => setMenu(null)} />}</Show>
       <ToastStack toasts={app.toasts()} onDismiss={app.dismiss} />
       <ArchiveDialog />

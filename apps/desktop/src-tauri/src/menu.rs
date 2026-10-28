@@ -56,6 +56,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         true,
         &[
             &MenuItem::with_id(app, "palette", "Command Palette…", true, Some("CmdOrCtrl+K"))?,
+            &MenuItem::with_id(app, "home", "Home", true, Some("CmdOrCtrl+0"))?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "pull-request", "Pull Request", true, Some("CmdOrCtrl+Shift+R"))?,
             &MenuItem::with_id(app, "context", "Context", true, Some("CmdOrCtrl+Shift+X"))?,
@@ -88,7 +89,7 @@ pub fn forward<R: Runtime>(app: &AppHandle<R>, id: &str) {
 
 /// Whether a menu item's id is one the renderer runs.
 fn forwarded(id: &str) -> bool {
-    matches!(id, "palette" | "settings" | "new-session" | "close-session" | "pull-request" | "context" | "editor" | "database" | "go-to-file" | "find-in-files")
+    matches!(id, "home" | "palette" | "settings" | "new-session" | "close-session" | "pull-request" | "context" | "editor" | "database" | "go-to-file" | "find-in-files")
         || id.strip_prefix("project-").and_then(|place| place.parse::<u8>().ok()).is_some_and(|place| (1..=PROJECT_KEYS).contains(&place))
 }
 
@@ -99,6 +100,7 @@ mod tests {
     #[test]
     fn the_renderer_hears_its_shortcuts_and_each_project_number() {
         assert!(forwarded("palette"));
+        assert!(forwarded("home"));
         assert!(forwarded("project-1"));
         assert!(forwarded("project-9"));
         assert!(!forwarded("project-0"));

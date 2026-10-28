@@ -178,6 +178,7 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
         })
       })
       app.get('/v1/sessions', (c) => c.json(runtime.list(c.req.query('worktreeId'))))
+      app.get('/v1/sessions/glance', (c) => c.json(runtime.glances()))
       app.get('/v1/usage/limits', (c) => c.json(limits.current()))
       app.post('/v1/worktrees/:id/sessions', async (c) => {
         const worktree = ctx.worktrees.get(c.req.param('id'))

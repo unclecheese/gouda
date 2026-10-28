@@ -44,7 +44,7 @@ async function openSettings() {
   const fake = fakeApi({
     '/v1/projects': [project], '/v1/worktrees': [worktree], '/v1/git/status': {}, '/v1/github/prs': {},
     '/v1/sessions': [], '/v1/github/account': { connected: false }, '/v1/docker/info': { available: false },
-    '/v1/workflows/summary': { runs: [], next: null, paused: 'none' }, '/v1/workflow-runs/worktrees': [],
+    '/v1/workflows/summary': { runs: [], next: null, upcoming: [], paused: 'none' }, '/v1/workflow-runs/worktrees': [],
   })
   render(() => <StaticServiceProvider client={fake.api}><App /></StaticServiceProvider>)
   await screen.findByText('main', { selector: '.wt-name' })

@@ -85,13 +85,14 @@ test('Keyboard shortcuts names each ⌘ shortcut by the command it runs, with it
   fireEvent.click(within(await openSettings()).getByRole('button', { name: 'Keyboard shortcuts' }))
   const rows = [...(await screen.findByRole('region', { name: 'Shortcuts' })).querySelectorAll('.settings-row')]
   const read = rows.map((row) => [row.querySelector('.settings-row-name')!.textContent, row.querySelector('.g-kbd')!.textContent])
+  expect(read).toContainEqual(['Go to Home', '⌘0'])
   expect(read).toContainEqual(['Jump to…', '⌘K'])
   expect(read).toContainEqual(['New session', '⌘T'])
   expect(read).toContainEqual(['Open settings', '⌘,'])
   expect(read).toContainEqual(['Open Context', '⌘⇧X'])
   expect(read).toContainEqual(['Find in files…', '⌘⇧F'])
   expect(read).toContainEqual(['Switch to a project, top to bottom in the rail', '⌘1–⌘9'])
-  expect(read).toHaveLength(11)
+  expect(read).toHaveLength(12)
   expect(within(screen.getByRole('region', { name: 'In a session' })).getByText('Interrupt Claude')).toBeTruthy()
 })
 

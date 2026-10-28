@@ -3,8 +3,9 @@ import { GIT_OPERATION_LABELS } from '@gouda/protocol/domain.ts'
 import { Icon } from '@gouda/ui/kit.tsx'
 import { useService } from '../api/service.tsx'
 import { useApp } from '../state/app.tsx'
+import type { HomeModel } from '../state/home.ts'
 
-export function Footer() {
+export function Footer(props: { home: HomeModel }) {
   const app = useApp()
   const { status } = useService()
   const git = () => {
@@ -19,7 +20,11 @@ export function Footer() {
   }
   return (
     <footer class="footer">
-      <Show when={app.worktree()}>
+      <Show when={app.ui.home}>
+        <span>{props.home.running().length} running · {props.home.needInput()} need input · {props.home.inbox().length} in inbox</span>
+        <span class="footer-keys">⌘0 home · ⌘1–{Math.min(9, Math.max(1, app.data.projects.length))} projects</span>
+      </Show>
+      <Show when={!app.ui.home && app.worktree()}>
         {(w) => (
           <>
             <span class="branch"><Icon name="git-branch" size={12} stroke={2.2} />{git()?.branch ?? w().branch}</span>
