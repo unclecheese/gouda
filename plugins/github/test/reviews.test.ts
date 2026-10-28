@@ -80,7 +80,7 @@ test('a pull request’s reviews are read again only once it has changed', async
   expect(reviewReads(2)).toBe(2)
 })
 
-test('others lists everyone’s open pull requests but yours, from GitHub’s search', async () => {
+test('others lists everyone’s open pull requests but yours, from the mirror', async () => {
   env = await bootGitHub()
   env.gh.state.pulls.set('acme/widgets', [
     { number: 1, title: 'Mine', state: 'open', head: 'mine' },
@@ -94,6 +94,5 @@ test('others lists everyone’s open pull requests but yours, from GitHub’s se
 
   expect(res.status).toBe(200)
   expect((res.body as PullListPage).pulls.map((p) => p.number).sort()).toEqual([2, 3])
-  const searched = graphqlCalls(env.gh).map((r) => JSON.parse(r.body).variables.q as string | undefined)
-  expect(searched).toContain('repo:acme/widgets is:pr is:open -author:@me sort:updated-desc')
+  expect(graphqlCalls(env.gh).filter((r) => r.body.includes('query PullSearch'))).toEqual([])
 })
