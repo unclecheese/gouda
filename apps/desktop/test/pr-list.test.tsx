@@ -12,7 +12,7 @@ const LIST = '/v1/projects/p1/pulls'
 const listed = (number: number, extra: Partial<ListedPull> = {}): ListedPull => ({
   number, title: `Pull ${number}`, url: `https://github.com/acme/widgets/pull/${number}`, state: 'open', draft: false, author: 'octocat',
   headRef: `branch-${number}`, baseRef: 'main', fork: false, updatedAt: Date.now() - 2 * 3_600_000, reviewDecision: null, mergeStateStatus: 'CLEAN',
-  checks: null, reviewRequests: [], teamReviewRequests: [], stackedOn: null, worktreeId: null, ...extra,
+  checks: null, reviewRequests: [], teamReviewRequests: [], stackedOn: null, worktreeId: null, assignees: [], ...extra,
 })
 const page = (pulls: ListedPull[], more = false, stale: PullListPage['stale'] = null): PullListPage => ({ pulls, more, stale })
 
@@ -28,7 +28,7 @@ const requested = (fake: ReturnType<typeof mountShell>) => fake.calls.filter((c)
 test('the GitHub section lists open pull requests, each row with what it needs to scan', async () => {
   mountShell({
     [`${LIST}?state=open&filter=all`]: page([
-      listed(7, { title: 'Add widgets', author: 'ana', checks: 'FAILURE', reviewDecision: 'APPROVED', headRef: 'feature' }),
+      listed(7, { title: 'Add widgets', author: 'ana', assignees: ['bo', 'cy'], checks: 'FAILURE', reviewDecision: 'APPROVED', headRef: 'feature' }),
       listed(8, { title: 'On top', draft: true, checks: 'PENDING', reviewDecision: 'CHANGES_REQUESTED', headRef: 'top', baseRef: 'feature', stackedOn: 7 }),
     ]),
   })
@@ -42,6 +42,8 @@ test('the GitHub section lists open pull requests, each row with what it needs t
   expect(first!.textContent).toContain('feature')
   expect(within(first!).getByTitle('Checks failed')).toBeTruthy()
   expect(within(first!).getByText('Approved')).toBeTruthy()
+  expect(within(first!).getByText('Assigned to bo, cy')).toBeTruthy()
+  expect(within(second!).getByText('Unassigned')).toBeTruthy()
   expect(within(second!).getByText('Draft')).toBeTruthy()
   expect(within(second!).getByTitle('Checks running')).toBeTruthy()
   expect(within(second!).getByText('Changes requested')).toBeTruthy()

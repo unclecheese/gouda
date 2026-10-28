@@ -31,7 +31,7 @@ const glance = (sessionId: string, extra: Partial<SessionGlance> = {}): SessionG
 })
 const pull = (number: number, extra: Partial<ListedPull> = {}): ListedPull => ({
   number, title: `Pull ${number}`, url: `https://github.com/acme/alpha/pull/${number}`, state: 'open', draft: false, author: 'sam', headRef: `branch-${number}`, baseRef: 'main', fork: false,
-  updatedAt: Date.now() - HOUR, reviewDecision: null, mergeStateStatus: 'CLEAN', checks: 'SUCCESS', reviewRequests: [], teamReviewRequests: [], stackedOn: null, worktreeId: null, ...extra,
+  updatedAt: Date.now() - HOUR, reviewDecision: null, mergeStateStatus: 'CLEAN', checks: 'SUCCESS', reviewRequests: [], teamReviewRequests: [], stackedOn: null, worktreeId: null, assignees: [], ...extra,
 })
 const summary: WorkflowsSummary = { runs: [], next: null, upcoming: [], paused: 'none' }
 

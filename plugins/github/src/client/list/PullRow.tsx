@@ -4,7 +4,10 @@ import { Badge, IconButton, StatusDot } from '@gouda/ui/kit.tsx'
 import type { ListedPull } from '../../contract.ts'
 import { checksDot, reviewBadge } from './model.ts'
 
-/** One pull request in a list. Picking the row opens it; `actions` sit at its end, beside Go to worktree when it has one. */
+/**
+ * One pull request in a list: its title, then who opened it and where it stands, then who it's assigned to. Picking the
+ * row opens it; `actions` sit at its end, beside Go to worktree when it has one.
+ */
 export function PullRow(props: {
   pull: ListedPull
   selected?: boolean
@@ -41,6 +44,11 @@ export function PullRow(props: {
             <Show when={review()}>{(r) => <Badge tone={r().tone}>{r().label}</Badge>}</Show>
           </Show>
         </span>
+        <Show when={!props.compact}>
+          <span class="gh-pull-assignees" data-none={props.pull.assignees.length ? undefined : ''}>
+            {props.pull.assignees.length ? `Assigned to ${props.pull.assignees.join(', ')}` : 'Unassigned'}
+          </span>
+        </Show>
       </button>
       <span class="gh-pull-actions">
         {props.actions}

@@ -174,6 +174,7 @@ const pullNode = (repo: string, p: StubPull) => ({
   reviewRequests: { nodes: (p.reviewRequests ?? []).map((r) => ({ requestedReviewer: 'login' in r ? { login: r.login } : { slug: r.team } })) },
   commits: { nodes: [{ commit: { statusCheckRollup: p.checks ? { state: p.checks } : null } }] },
   labels: { nodes: (p.labels ?? []).map((name) => ({ name })) },
+  assignees: { nodes: (p.assignees ?? []).map((login) => ({ login })) },
 })
 
 const stateOf = (p: StubPull) => (p.merged_at ? 'MERGED' : p.state === 'closed' ? 'CLOSED' : 'OPEN')

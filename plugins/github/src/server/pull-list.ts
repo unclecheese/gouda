@@ -37,9 +37,10 @@ type PullNode = {
   reviewRequests: { nodes: Array<{ requestedReviewer: { login?: string; slug?: string } | null } | null> }
   commits: { nodes: Array<{ commit: { statusCheckRollup: { state: string } | null } } | null> }
   labels?: { nodes: Array<{ name: string } | null> } | null
+  assignees?: { nodes: Array<{ login: string } | null> } | null
 }
 /** A closed or merged pull as linking reads it, without what only the list shows. */
-type LinkedNode = Omit<PullNode, 'reviewDecision' | 'mergeStateStatus' | 'commits'>
+type LinkedNode = Omit<PullNode, 'reviewDecision' | 'mergeStateStatus' | 'commits' | 'assignees'>
 type Connection = { pageInfo: { endCursor: string | null; hasNextPage: boolean }; nodes: Array<PullNode | null> }
 
 const LINKED_FIELDS = `number title url state isDraft updatedAt author { login } headRefName baseRefName headRefOid
@@ -47,7 +48,7 @@ const LINKED_FIELDS = `number title url state isDraft updatedAt author { login }
   reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } ... on Team { slug } } } }
   labels(first: 20) { nodes { name } }`
 const PULL_FIELDS = `fragment Listed on PullRequest {
-  ${LINKED_FIELDS} reviewDecision mergeStateStatus
+  ${LINKED_FIELDS} reviewDecision mergeStateStatus assignees(first: 10) { nodes { login } }
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
 }`
 const OPEN_QUERY = `query OpenPulls($owner: String!, $repo: String!, $first: Int!, $after: String) { repository(owner: $owner, name: $repo) {
@@ -97,6 +98,7 @@ const listed = (repo: string, node: PullNode): MirroredPull => {
     state: stateOf(node),
     draft: node.isDraft,
     author: node.author?.login ?? null,
+    assignees: (node.assignees?.nodes ?? []).flatMap((assignee) => (assignee ? [assignee.login] : [])),
     headRef: node.headRefName,
     baseRef: node.baseRefName,
     fork: !ownPull(repoPull(node), repo),
@@ -324,7 +326,10 @@ export class PullLists {
   /** The repo's mirrored open pulls, and the cursor the rest start after when there are more. */
   #held(key: string): { pulls: MirroredPull[]; after: string | null } | null {
     const row = this.#deps.db.get<{ pulls: string; open_after: string | null }>('SELECT pulls, open_after FROM pr_list WHERE repo = ?', key)
-    return row ? { pulls: JSON.parse(row.pulls) as MirroredPull[], after: row.open_after } : null
+    if (!row) return null
+    // A pull mirrored without its assignees reads as having none until the next sync.
+    const pulls = (JSON.parse(row.pulls) as MirroredPull[]).map((pull) => ({ ...pull, assignees: pull.assignees ?? [] }))
+    return { pulls, after: row.open_after }
   }
 
   /** Swaps the repo's open pulls in. Says whether they differ from before. */
