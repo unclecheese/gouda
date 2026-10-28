@@ -127,6 +127,16 @@
 .gh-pull-stacked {
   color: var(--muted);
 }
+.gh-pull-assignees {
+  font-size: 10.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gh-pull-assignees[data-none] {
+  color: var(--faint);
+}
 .gh-pull-actions {
   display: flex;
   align-items: center;

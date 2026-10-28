@@ -27,7 +27,7 @@ const searches = () => graphqlCalls(env.gh).filter((r) => r.body.includes('query
 
 test('open pull requests come from GraphQL, mirrored and served until stale', async () => {
   const t = await setup([
-    { number: 7, title: 'Add widgets', state: 'open', head: 'feature', author: 'ana', reviewDecision: 'APPROVED', checks: 'SUCCESS', updated_at: '2026-10-02T00:00:00Z', reviewRequests: [{ login: 'bo' }, { team: 'core' }] },
+    { number: 7, title: 'Add widgets', state: 'open', head: 'feature', author: 'ana', assignees: ['cy', 'di'], reviewDecision: 'APPROVED', checks: 'SUCCESS', updated_at: '2026-10-02T00:00:00Z', reviewRequests: [{ login: 'bo' }, { team: 'core' }] },
     { number: 8, title: 'Draft', state: 'open', draft: true, head: 'draft' },
     { number: 6, title: 'Done', state: 'closed', merged_at: '2026-10-01T00:00:00Z', head: 'done' },
   ])
@@ -36,11 +36,11 @@ test('open pull requests come from GraphQL, mirrored and served until stale', as
   expect(page.stale).toBeNull()
   expect(page.pulls).toEqual([
     {
-      number: 7, title: 'Add widgets', url: 'https://github.com/acme/widgets/pull/7', state: 'open', draft: false, author: 'ana', headRef: 'feature', baseRef: 'main',
+      number: 7, title: 'Add widgets', url: 'https://github.com/acme/widgets/pull/7', state: 'open', draft: false, author: 'ana', assignees: ['cy', 'di'], headRef: 'feature', baseRef: 'main',
       fork: false, updatedAt: Date.parse('2026-10-02T00:00:00Z'), reviewDecision: 'APPROVED', mergeStateStatus: 'CLEAN', checks: 'SUCCESS',
       reviewRequests: ['bo'], teamReviewRequests: ['core'], stackedOn: null, worktreeId: null,
     } satisfies ListedPull,
-    expect.objectContaining({ number: 8, draft: true, checks: null }),
+    expect.objectContaining({ number: 8, draft: true, checks: null, assignees: [] }),
   ])
   expect(listQueries()).toHaveLength(1)
 

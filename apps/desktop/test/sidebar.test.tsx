@@ -18,7 +18,7 @@ const theirs = (number: number, review: ReviewStatus, extra: Partial<PullRequest
 const listed = (number: number, extra: Partial<ListedPull> = {}): ListedPull => ({
   number, title: `Pull ${number}`, url: `https://github.com/acme/widgets/pull/${number}`, state: 'open', draft: false, author: 'ana',
   headRef: `branch-${number}`, baseRef: 'main', fork: false, updatedAt: Date.now() - 3_600_000, reviewDecision: null, mergeStateStatus: 'CLEAN',
-  checks: null, reviewRequests: [], teamReviewRequests: [], stackedOn: null, worktreeId: null, ...extra,
+  checks: null, reviewRequests: [], teamReviewRequests: [], stackedOn: null, worktreeId: null, assignees: [], ...extra,
 })
 
 const WORKTREES = [

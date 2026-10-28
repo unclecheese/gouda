@@ -27,7 +27,7 @@ const LIST = '/v1/projects/p1/pulls'
 const listed = (number: number, extra: Partial<ListedPull> = {}): ListedPull => ({
   number, title: `Pull ${number}`, url: `https://github.com/acme/widgets/pull/${number}`, state: 'open', draft: false, author: 'octocat',
   headRef: `branch-${number}`, baseRef: 'main', fork: false, updatedAt: Date.now(), reviewDecision: null, mergeStateStatus: 'CLEAN',
-  checks: null, reviewRequests: [], teamReviewRequests: [], stackedOn: null, worktreeId: null, ...extra,
+  checks: null, reviewRequests: [], teamReviewRequests: [], stackedOn: null, worktreeId: null, assignees: [], ...extra,
 })
 const page = (pulls: ListedPull[]): PullListPage => ({ pulls, more: false, stale: null })
 

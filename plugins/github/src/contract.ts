@@ -118,6 +118,8 @@ export type ListedPull = {
   state: PullListState
   draft: boolean
   author: string | null
+  /** Who it's assigned to, by login. */
+  assignees: string[]
   headRef: string
   baseRef: string
   /** Whether its head branch lives in another repo. */
