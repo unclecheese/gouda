@@ -25,7 +25,8 @@ export type UiState = {
   toolByWorktree: Record<string, ToolId>
   section: SectionId | null
   railCollapsed: boolean
-  mode: SidebarMode
+  /** My Work or Reviews, per project. A project not here shows My Work. */
+  modeByProject: Record<string, SidebarMode>
   settingsOpen: boolean
   /** The Settings page last open, which Settings opens at next. */
   settingsPage: SettingsPageId
@@ -82,7 +83,7 @@ const DEFAULTS: UiState = {
   toolByWorktree: {},
   section: null,
   railCollapsed: false,
-  mode: 'mine',
+  modeByProject: {},
   settingsOpen: false,
   settingsPage: 'general',
   palette: null,
@@ -108,7 +109,8 @@ function load(): UiState {
     // The terminal was a tool before it was a panel, and notes were a tool before they were part of Context.
     const terminal = saved.tool === 'terminal'
     const notes = (saved.tool as string) === 'notes'
-    return { ...structuredClone(DEFAULTS), ...saved, ...(terminal ? { tool: 'agent', terminalOpen: true } : {}), ...(notes ? { tool: 'context' } : {}), mode: saved.mode === 'reviews' ? 'reviews' : 'mine', settingsOpen: false, palette: null, projectSettingsId: null, projectSettingsPage: null, newWorktreeProjectId: null, newWorktreeFrom: null, resumeWorktreeId: null, createPullWorktreeId: null, delegateWorktreeId: null, branchPickerWorktreeId: null }
+    const modes = Object.fromEntries(Object.entries(saved.modeByProject ?? {}).filter(([, mode]) => mode === 'reviews' || mode === 'mine'))
+    return { ...structuredClone(DEFAULTS), ...saved, ...(terminal ? { tool: 'agent', terminalOpen: true } : {}), ...(notes ? { tool: 'context' } : {}), modeByProject: modes, settingsOpen: false, palette: null, projectSettingsId: null, projectSettingsPage: null, newWorktreeProjectId: null, newWorktreeFrom: null, resumeWorktreeId: null, createPullWorktreeId: null, delegateWorktreeId: null, branchPickerWorktreeId: null }
   } catch {
     return structuredClone(DEFAULTS)
   }
