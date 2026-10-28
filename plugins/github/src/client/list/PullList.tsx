@@ -1,9 +1,10 @@
 import { createMemo, createSignal, For, Show, type JSX } from 'solid-js'
 import { relativeAge } from '@gouda/ui/age.ts'
 import { Alert, Button, EmptyState, IconButton, Spinner, Tabs, TextInput } from '@gouda/ui/kit.tsx'
-import type { ListedPull, PullListState, PullView } from '../../contract.ts'
+import type { ListedPull, PullView } from '../../contract.ts'
 import type { GitHubApi } from '../api.ts'
 import { actionFailure } from '../pr/model.ts'
+import { createListFilters } from './filters.ts'
 import { matchesSearch, STATES } from './model.ts'
 import { PullRow } from './PullRow.tsx'
 import { createPullList } from './state.ts'
@@ -28,8 +29,7 @@ export type PullListProps = {
 
 /** The project's pull requests: Open, Closed and Merged tabs, the saved views, a search box, and Load more for older pages. */
 export function PullList(props: PullListProps) {
-  const [state, setState] = createSignal<PullListState>('open')
-  const [search, setSearch] = createSignal('')
+  const { state, setState, search, setSearch } = createListFilters(() => props.projectId)
   const views = createPullViews(props.api, () => props.projectId)
   const [editing, setEditing] = createSignal<{ view: PullView | null } | null>(null)
   const list = createPullList({ api: props.api, projectId: () => props.projectId, repo: () => props.repo, state, query: views.query })
@@ -44,7 +44,7 @@ export function PullList(props: PullListProps) {
             <option value="" selected={!views.current()}>All</option>
             <For each={views.list()}>{(view) => <option value={view.id} selected={views.current()?.id === view.id}>{view.name}</option>}</For>
           </select>
-          <IconButton icon="settings" title="Edit view" disabled={!views.current()} onClick={() => setEditing({ view: views.current() })} />
+          <IconButton icon="settings" title="Edit or delete view" disabled={!views.current()} onClick={() => setEditing({ view: views.current() })} />
           <IconButton icon="plus" title="New view" onClick={() => setEditing({ view: null })} />
         </div>
         <TextInput type="search" placeholder="Search by number, title, author or branch" aria-label="Search pull requests" value={search()} onInput={(e) => setSearch(e.currentTarget.value)} />

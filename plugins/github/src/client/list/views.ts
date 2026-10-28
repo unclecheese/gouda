@@ -4,9 +4,10 @@ import type { GitHubApi } from '../api.ts'
 
 const KEY = 'gouda.github.views'
 
-const remembered = (): Record<string, string> => {
+/** What's kept under `key`, by project. */
+export const remembered = <T>(key: string): Record<string, T> => {
   try {
-    return JSON.parse(globalThis.localStorage?.getItem(KEY) ?? '{}') as Record<string, string>
+    return JSON.parse(globalThis.localStorage?.getItem(key) ?? '{}') as Record<string, T>
   } catch {
     return {}
   }
@@ -24,7 +25,7 @@ export function createPullViews(api: GitHubApi, projectId: () => string) {
   api.get<PullView[]>('/v1/github/views').then(setViews, () => setViews([]))
   onCleanup(api.on('github:views', (next: PullView[]) => setViews(next)))
 
-  const [picked, setPicked] = createSignal(remembered())
+  const [picked, setPicked] = createSignal(remembered<string>(KEY))
   const current = () => views()?.find((view) => view.id === picked()[projectId()]) ?? null
   const pick = (id: string) => {
     const next = { ...picked(), [projectId()]: id }

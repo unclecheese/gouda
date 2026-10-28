@@ -119,7 +119,7 @@ test('a view is made, edited and deleted from the list, saving every view each t
   })
   await openGitHub()
   await waitFor(() => expect(rowTitles()).toEqual(['Pull 7']))
-  expect((screen.getByRole('button', { name: 'Edit view' }) as HTMLButtonElement).disabled).toBe(true)
+  expect((screen.getByRole('button', { name: 'Edit or delete view' }) as HTMLButtonElement).disabled).toBe(true)
 
   fireEvent.click(screen.getByRole('button', { name: 'New view' }))
   const made = await screen.findByRole('dialog', { name: 'New view' })
@@ -133,14 +133,14 @@ test('a view is made, edited and deleted from the list, saving every view each t
   ])
   expect(viewPicker().value).toBe('new-1')
 
-  fireEvent.click(screen.getByRole('button', { name: 'Edit view' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Edit or delete view' }))
   const edit = await screen.findByRole('dialog', { name: 'Edit view' })
   expect((within(edit).getByLabelText('Name') as HTMLInputElement).value).toBe('Needs a review')
   fireEvent.input(within(edit).getByLabelText('Search terms'), { target: { value: 'no:assignee' } })
   fireEvent.keyDown(within(edit).getByLabelText('Search terms'), { key: 'Enter' })
   await waitFor(() => expect(rowTitles()).toEqual(['Unassigned', 'Draft']))
 
-  fireEvent.click(screen.getByRole('button', { name: 'Edit view' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Edit or delete view' }))
   const remove = within(await screen.findByRole('dialog', { name: 'Edit view' })).getByRole('button', { name: 'Delete' })
   fireEvent.click(remove)
   fireEvent.click(remove)
@@ -170,6 +170,28 @@ test('search narrows the list by number, title, author or branch', async () => {
   expect(typed('docs-')).toEqual(['Docs'])
   expect(typed('nothing')).toEqual([])
   expect(screen.getByText('No pull requests match “nothing”.')).toBeTruthy()
+})
+
+test('the tab and search the list was left on are there when it’s come back to', async () => {
+  mountShell({
+    '/v1/github/views': VIEWS,
+    [`${LIST}?state=open&filter=all`]: page([listed(7)]),
+    [`${LIST}?state=merged&filter=all`]: page([listed(30, { state: 'merged', title: 'Add widgets' }), listed(31, { state: 'merged', title: 'Fix gears' })]),
+  })
+  await openGitHub()
+  await waitFor(() => expect(rowTitles()).toEqual(['Pull 7']))
+  fireEvent.click(screen.getByRole('tab', { name: 'Merged' }))
+  await waitFor(() => expect(rowTitles()).toEqual(['Add widgets', 'Fix gears']))
+  fireEvent.input(screen.getByRole('searchbox', { name: 'Search pull requests' }), { target: { value: 'gears' } })
+  expect(rowTitles()).toEqual(['Fix gears'])
+
+  await openGitHub()
+  await waitFor(() => expect(screen.queryByRole('list', { name: 'Pull requests' })).toBeNull())
+  await openGitHub()
+  await waitFor(() => expect(rowTitles()).toEqual(['Fix gears']))
+  expect(screen.getByRole('tab', { name: 'Merged' }).getAttribute('aria-selected')).toBe('true')
+  expect((screen.getByRole('searchbox', { name: 'Search pull requests' }) as HTMLInputElement).value).toBe('gears')
+  expect(JSON.parse(localStorage.getItem('gouda.github.list')!)).toEqual({ p1: { state: 'merged', search: 'gears' } })
 })
 
 test('picking a pull request opens it beside the list, and Go to worktree takes you to its worktree', async () => {
