@@ -10,7 +10,7 @@ import { isArchiving } from '../state/worktrees.ts'
 import { relativeTime } from '../views/time.ts'
 
 /** My Work or Reviews. A project that isn't on GitHub has no reviews, so all of it is the user's own work. */
-export const sidebarMode = (app: App, project: Project): SidebarMode => (project.githubRepo ? app.ui.mode : 'mine')
+export const sidebarMode = (app: App, project: Project): SidebarMode => (project.githubRepo ? app.ui.modeByProject[project.id] ?? 'mine' : 'mine')
 
 type Group = { id: SidebarGroup | ReviewGroup; title: string; items: Worktree[] }
 
@@ -45,7 +45,7 @@ export function Sidebar(props: {
     grouped(live().filter(reviewing), REVIEW_GROUP_ORDER, REVIEW_GROUP_TITLE, (w) => reviewGroupOf(app.data.prs[w.id]!)))
   /** Whether one of the worktrees behind the segment not shown passes `test`. Main is My Work's. */
   const behind = (mode: SidebarMode, test: (w: Worktree) => boolean) =>
-    app.ui.mode !== mode && live().some((w) => reviewing(w) === (mode === 'reviews') && test(w))
+    !!app.project() && sidebarMode(app, app.project()!) !== mode && live().some((w) => reviewing(w) === (mode === 'reviews') && test(w))
   const working = (w: Worktree) => app.sessionsFor(w.id).some((s) => s.state === 'running')
   const unread = (w: Worktree) => unreadWorktree(app, w.id)
 
@@ -95,8 +95,8 @@ export function Sidebar(props: {
             <Show when={project().githubRepo}>
               <div class="sidebar-segments">
                 <SegmentedControl
-                  value={app.ui.mode}
-                  onChange={(mode) => app.setUi('mode', mode)}
+                  value={sidebarMode(app, project())}
+                  onChange={(mode) => app.setUi('modeByProject', project().id, mode)}
                   options={[
                     { value: 'mine', label: 'My Work', working: behind('mine', working), unread: behind('mine', unread) },
                     { value: 'reviews', label: 'Reviews', working: behind('reviews', working), unread: behind('reviews', unread) },
