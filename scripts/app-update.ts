@@ -80,4 +80,4 @@ Its service runs from ${checkout}, so leave that checkout where it is.
 Quit Gouda and open it again to run this build.
 
 The GitHub extension is in ${join(checkout, 'apps/extension/dist')}. Load it unpacked in chrome://extensions
-the first time, and reload it there after each update.`)
+(brave://extensions in Brave) the first time, and reload it there after each update.`)
