@@ -36,8 +36,14 @@ export type IssuesSectionProps = {
 export function IssuesSection(props: IssuesSectionProps) {
   const { connections, mapping, providers } = createProjectSources(props.api, () => props.projectId)
   const mapped = createMemo(() => props.views.filter((view) => providers().has(view.provider)))
-  const [chosen, setChosen] = createSignal<string | null>(props.selected?.provider ?? null)
-  createEffect(on(() => props.selected?.provider, (provider) => provider && setChosen(provider), { defer: true }))
+  // A fresh key for each item picked, since a store keeps one object for the pick and changes it in place.
+  const selected = createMemo<SourceItemKey | null>(
+    () => (props.selected ? { provider: props.selected.provider, connectionId: props.selected.connectionId, identifier: props.selected.identifier } : null),
+    null,
+    { equals: (a, b) => a === b || (!!a && !!b && sameItem(a, b)) },
+  )
+  const [chosen, setChosen] = createSignal<string | null>(selected()?.provider ?? null)
+  createEffect(on(() => selected()?.provider, (provider) => provider && setChosen(provider), { defer: true }))
   const view = createMemo(() => mapped().find((v) => v.provider === chosen()) ?? mapped()[0])
   createEffect(() => {
     if (view() && view()!.provider !== chosen()) setChosen(view()!.provider)
@@ -45,7 +51,7 @@ export function IssuesSection(props: IssuesSectionProps) {
   const [starting, setStarting] = createSignal<SourceItemKey | null>(null)
   // An item opened from elsewhere, such as a pull request's linked issues, shows even when the project doesn't map it.
   const unmapped = createMemo(() => {
-    const key = props.selected
+    const key = selected()
     const shown = key && props.views.find((v) => v.provider === key.provider)
     return key && shown && !mapped().includes(shown) ? { key, view: shown } : null
   })
@@ -104,7 +110,7 @@ export function IssuesSection(props: IssuesSectionProps) {
               <PanelResize id="issues-list" label="Resize the issue list" min={260} />
               <div class="src-detail">
                 <Show
-                  when={props.selected?.provider === shown.provider ? props.selected : null}
+                  when={selected()?.provider === shown.provider ? selected() : null}
                   keyed
                   fallback={<EmptyState icon="circle-dot" title="Choose an issue" body="Pick an issue to read it here." />}
                 >
