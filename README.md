@@ -31,7 +31,7 @@ The installed app runs its service from that checkout, so it only changes when y
 
 ## Opening pull requests from GitHub
 
-The Chrome extension in `apps/extension` puts **Review in Gouda** on GitHub's pull requests, which opens one's worktree, or checks it out for review when there's none. `app:update` builds it; see [its README](apps/extension/README.md) to load it.
+The Chrome extension in `apps/extension`, which Brave runs too, puts **Review in Gouda** on GitHub's pull requests, which opens one's worktree, or checks it out for review when there's none. `app:update` builds it; see [its README](apps/extension/README.md) to load it.
 
 ## Letting Claude use a browser
 
