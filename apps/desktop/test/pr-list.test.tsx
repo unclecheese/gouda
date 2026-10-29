@@ -196,6 +196,26 @@ test('the tab and search the list was left on are there when it’s come back to
   expect(JSON.parse(localStorage.getItem('gouda.github.list')!)).toEqual({ p1: { state: 'merged', search: 'gears' } })
 })
 
+test('a search reads on through the list’s pages, so it finds pull requests past the first, with no Load more', async () => {
+  const fake = mountShell({
+    [`${LIST}?state=open&filter=all`]: page([listed(7, { title: 'Add widgets' }), listed(8, { title: 'Fix gears' })], true),
+    [`${LIST}?state=open&filter=all&page=2`]: page([listed(3, { title: 'Security headers' })], true),
+    [`${LIST}?state=open&filter=all&page=3`]: page([listed(2, { title: 'Docs' })]),
+  })
+  await openGitHub()
+  await waitFor(() => expect(rowTitles()).toEqual(['Add widgets', 'Fix gears']))
+  expect(screen.getByRole('button', { name: 'Load more' })).toBeTruthy()
+
+  fireEvent.input(screen.getByRole('searchbox', { name: 'Search pull requests' }), { target: { value: 'security' } })
+  await waitFor(() => expect(requested(fake)).toEqual(['?state=open&filter=all', '?state=open&filter=all&page=2', '?state=open&filter=all&page=3']))
+  await waitFor(() => expect(rowTitles()).toEqual(['Security headers']))
+  expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
+
+  fireEvent.input(screen.getByRole('searchbox', { name: 'Search pull requests' }), { target: { value: 'nothing' } })
+  expect(screen.getByText('No pull requests match “nothing”.')).toBeTruthy()
+  expect(requested(fake)).toHaveLength(3)
+})
+
 test('picking a pull request opens it beside the list, and Go to worktree takes you to its worktree', async () => {
   mountShell({
     [`${LIST}?state=open&filter=all`]: page([listed(7, { title: 'Add widgets', worktreeId: 'feature' }), listed(8)]),

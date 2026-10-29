@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show, type JSX } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Show, type JSX } from 'solid-js'
 import { relativeAge } from '@gouda/ui/age.ts'
 import { Alert, Button, EmptyState, IconButton, Spinner, Tabs, TextInput } from '@gouda/ui/kit.tsx'
 import type { ListedPull, PullView } from '../../contract.ts'
@@ -27,13 +27,23 @@ export type PullListProps = {
   onRowContextMenu?(pull: ListedPull, event: MouseEvent): void
 }
 
-/** The project's pull requests: Open, Closed and Merged tabs, the saved views, a search box, and Load more for older pages. */
+/** How many pull requests a search reads on through the list's pages for, before it waits for Load more. */
+const SEARCH_REACH = 300
+
+/**
+ * The project's pull requests: Open, Closed and Merged tabs, the saved views, a search box, and Load more for older
+ * pages. A search reads on through the pages, up to `SEARCH_REACH` pull requests, so it covers more than the first.
+ */
 export function PullList(props: PullListProps) {
   const { state, setState, search, setSearch } = createListFilters(() => props.projectId)
   const views = createPullViews(props.api, () => props.projectId)
   const [editing, setEditing] = createSignal<{ view: PullView | null } | null>(null)
   const list = createPullList({ api: props.api, projectId: () => props.projectId, repo: () => props.repo, state, query: views.query })
   const shown = createMemo(() => (list.pulls() ?? []).filter((pull) => matchesSearch(pull, search())))
+  const reaching = () => !!search().trim() && list.more() && !list.failure() && (list.pulls()?.length ?? 0) < SEARCH_REACH
+  createEffect(() => {
+    if (reaching() && !list.loading()) void list.loadMore()
+  })
 
   return (
     <section class="gh-list" aria-label="Pull request list">
@@ -92,12 +102,14 @@ export function PullList(props: PullListProps) {
           </div>
           <Show when={!shown().length}>
             <p class="gh-list-empty">
-              {search().trim()
+              {reaching()
+                ? 'Searching older pull requests…'
+                : search().trim()
                 ? `No pull requests match “${search().trim()}”.`
                 : views.current() ? `No ${state()} pull requests in ${views.current()!.name}.` : `No ${state()} pull requests here.`}
             </p>
           </Show>
-          <Show when={list.more()}>
+          <Show when={list.more() && !reaching()}>
             <Button class="gh-list-more" disabled={list.loading()} onClick={() => void list.loadMore()}>Load more</Button>
           </Show>
         </div>
