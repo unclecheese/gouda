@@ -216,6 +216,24 @@ test('a search reads on through the list’s pages, so it finds pull requests pa
   expect(requested(fake)).toHaveLength(3)
 })
 
+test('the list shows as it was when the section opens again, while it’s read afresh', async () => {
+  const fake = mountShell({
+    '/v1/github/views': VIEWS,
+    [`${LIST}?state=open&filter=all`]: page([listed(7), listed(8)]),
+  })
+  await openGitHub()
+  await waitFor(() => expect(rowTitles()).toEqual(['Pull 7', 'Pull 8']))
+  await openGitHub()
+  await waitFor(() => expect(screen.queryByRole('list', { name: 'Pull requests' })).toBeNull())
+
+  fake.routes[`${LIST}?state=open&filter=all`] = page([listed(9), listed(7)])
+  const section = (await screen.findAllByTitle('GitHub')).find((el) => el.classList.contains('section-item'))!
+  fireEvent.click(section)
+  expect(rowTitles()).toEqual(['Pull 7', 'Pull 8'])
+  await waitFor(() => expect(rowTitles()).toEqual(['Pull 9', 'Pull 7']))
+  expect(requested(fake)).toEqual(['?state=open&filter=all', '?state=open&filter=all'])
+})
+
 test('picking a pull request opens it beside the list, and Go to worktree takes you to its worktree', async () => {
   mountShell({
     [`${LIST}?state=open&filter=all`]: page([listed(7, { title: 'Add widgets', worktreeId: 'feature' }), listed(8)]),

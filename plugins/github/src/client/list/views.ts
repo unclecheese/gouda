@@ -1,4 +1,4 @@
-import { createSignal, onCleanup } from 'solid-js'
+import { createMemo, createSignal, onCleanup } from 'solid-js'
 import type { PullView } from '../../contract.ts'
 import type { GitHubApi } from '../api.ts'
 
@@ -16,13 +16,21 @@ export const remembered = <T>(key: string): Record<string, T> => {
 /** A view as the dialog sends it: a new one has no id until it's saved. */
 export type ViewDraft = Omit<PullView, 'id'> & { id?: string }
 
+/** The views as last read, by API client. */
+const known = new WeakMap<GitHubApi, PullView[]>()
+
 /**
  * The PR list's saved views, as the service keeps them for every project, and the one picked in each project, which
- * is remembered. Until they've loaded `query` is null; a view no longer saved falls back to every pull request.
+ * is remembered. Until they've first loaded `query` is null; after that they start as last read while they're read
+ * again. A view no longer saved falls back to every pull request.
  */
 export function createPullViews(api: GitHubApi, projectId: () => string) {
-  const [views, setViews] = createSignal<PullView[] | null>(null)
-  api.get<PullView[]>('/v1/github/views').then(setViews, () => setViews([]))
+  const [views, setKnown] = createSignal<PullView[] | null>(known.get(api) ?? null)
+  const setViews = (next: PullView[]) => {
+    known.set(api, next)
+    setKnown(next)
+  }
+  api.get<PullView[]>('/v1/github/views').then(setViews, () => setViews(views() ?? []))
   onCleanup(api.on('github:views', (next: PullView[]) => setViews(next)))
 
   const [picked, setPicked] = createSignal(remembered<string>(KEY))
@@ -41,7 +49,7 @@ export function createPullViews(api: GitHubApi, projectId: () => string) {
   return {
     list: () => views() ?? [],
     current,
-    query: () => (views() == null ? null : current()?.query ?? ''),
+    query: createMemo(() => (views() == null ? null : current()?.query ?? '')),
     pick,
     save,
   }
