@@ -1,6 +1,6 @@
 import { disable, enable, isEnabled } from '@tauri-apps/plugin-autostart'
 import { createResource, createSignal, For, Match, Show, Switch, type JSX } from 'solid-js'
-import { BYPASS_PERMISSIONS, BYPASS_WARNING, PERMISSION_MODES, permissionModeLabel, type Settings } from '@gouda/protocol/domain.ts'
+import { BYPASS_PERMISSIONS, BYPASS_WARNING, PERMISSION_MODES, permissionModeLabel, type Settings, type SweptWorktree } from '@gouda/protocol/domain.ts'
 import { Button, Dialog, Field, TextInput } from '@gouda/ui/kit.tsx'
 import { useApp } from '../state/app.tsx'
 import { inTauri } from '../state/dialogs.ts'
@@ -154,6 +154,11 @@ export function SettingsDialog(props: { github: () => JSX.Element; services: () 
                 <Field label="Remove worktree command" hint={<>Blank uses <code>git worktree remove {'{path}'}</code>.</>}>
                   <TextInput placeholder="git worktree remove {path}" value={s.removeWorktreeCommand ?? ''} onChange={(e) => save('removeWorktreeCommand', e.currentTarget.value)} />
                 </Field>
+                <label class="g-check">
+                  <input type="checkbox" checked={s.sweepMergedWorktrees !== false} onChange={(e) => save('sweepMergedWorktrees', e.currentTarget.checked)} />
+                  Remove merged worktrees Gouda doesn’t track
+                </label>
+                <CleanUpWorktrees onError={setError} />
               </>
             ))}
           </Match>
@@ -179,6 +184,42 @@ export function SettingsDialog(props: { github: () => JSX.Element; services: () 
 }
 
 /** Whether Gouda opens at login, hidden in the menu bar. The system's login items hold it, not Gouda's settings. */
+/** Sweeps merged worktrees now, and says how many went. */
+function CleanUpWorktrees(props: { onError(message: string | null): void }) {
+  const app = useApp()
+  const [busy, setBusy] = createSignal(false)
+  const [swept, setSwept] = createSignal<SweptWorktree[] | null>(null)
+  const run = async () => {
+    setBusy(true)
+    try {
+      setSwept(await app.api.post<SweptWorktree[]>('/v1/worktrees/sweep'))
+      props.onError(null)
+    } catch (e) {
+      props.onError(`Couldn’t clean up worktrees: ${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div class="settings-sweep">
+      <span class="g-field-hint">
+        Every six hours, from each project’s worktrees folder, once a worktree’s branch is merged into the default branch and git hasn’t touched it for a day. Branches stay, and git keeps
+        any with uncommitted or untracked files. Clean up now takes those untouched for an hour.
+      </span>
+      <div class="settings-sweep-row">
+        <Button disabled={busy()} onClick={run}>{busy() ? 'Cleaning up…' : 'Clean up now'}</Button>
+        <Show when={swept()}>
+          {(list) => (
+            <span role="status" title={list().map((w) => w.path).join('\n')}>
+              {list().length ? `Removed ${list().length} worktree${list().length === 1 ? '' : 's'}.` : 'Nothing to remove.'}
+            </span>
+          )}
+        </Show>
+      </div>
+    </div>
+  )
+}
+
 function OpenAtLogin(props: { onError(message: string | null): void }) {
   const [enabled, { mutate, refetch }] = createResource(() => isEnabled().catch(() => false))
   const save = async (input: HTMLInputElement) => {

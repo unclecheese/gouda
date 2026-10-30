@@ -24,7 +24,7 @@ import { findIcon, iconDataUrl } from './project-icons.ts'
 import { ProjectStore } from './projects.ts'
 import { WorktreeStore } from './worktrees.ts'
 import { GitStatusObserver } from './git-status.ts'
-import { WorktreeOps, type ArchiveHook, type ProjectHook, type WorktreeHook } from './worktree-ops.ts'
+import { CLEAN_UP_IDLE_MS, SWEEP_IDLE_MS, WorktreeOps, type ArchiveHook, type ProjectHook, type WorktreeHook } from './worktree-ops.ts'
 
 export type ServiceContext = {
   app: Hono
@@ -83,6 +83,9 @@ export type ServiceOptions = {
 }
 
 export const VERSION = '0.1.0'
+
+const SWEEP_FIRST_MS = 60_000
+const SWEEP_EVERY_MS = 6 * 60 * 60_000
 
 const tokensMatch = (a: string, b: string): boolean => {
   const left = Buffer.from(a)
@@ -201,7 +204,17 @@ export function createService(options: ServiceOptions) {
   app.get('/v1/worktrees/:id/status', async (c) => c.json(await gitStatus.status(c.req.param('id'))))
   app.get('/v1/git/status', async (c) => c.json(await gitStatus.all()))
   const worktreeOps = new WorktreeOps({ git, projects, worktrees, settings, processes, env: options.env, scriptTimeoutMs: options.scriptTimeoutMs })
-  closers.push(() => worktreeOps.drain())
+  const sweep = () => {
+    if (settings.get().sweepMergedWorktrees !== false) worktreeOps.sweep(SWEEP_IDLE_MS).catch((error) => console.error('Sweeping merged worktrees failed:', error))
+  }
+  const firstSweep = setTimeout(sweep, SWEEP_FIRST_MS).unref()
+  const sweeps = setInterval(sweep, SWEEP_EVERY_MS).unref()
+  closers.push(() => {
+    clearTimeout(firstSweep)
+    clearInterval(sweeps)
+    return worktreeOps.drain()
+  })
+  app.post('/v1/worktrees/sweep', async (c) => c.json(await worktreeOps.sweep(CLEAN_UP_IDLE_MS)))
   app.get('/v1/projects/:id/worktree-choices', async (c) => c.json(await worktreeOps.choices(c.req.param('id'))))
   app.post('/v1/projects/:id/worktrees', async (c) => c.json(await worktreeOps.create(c.req.param('id'), await c.req.json()), 201))
   app.post('/v1/worktrees/:id/archive', async (c) => {
