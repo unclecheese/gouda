@@ -46,7 +46,7 @@ export const linearView: SourceView = {
   provider: 'linear',
   label: 'Linear',
   empty: 'No open issues in the linked Linear projects.',
-  searchPlaceholder: 'Search by title, or ENG-42 or #42',
+  searchPlaceholder: 'Search by title, or ENG-42, #42 or ENG-',
   startsClaude: true,
   Row: LinearRow,
   Status: LinearStatus,
@@ -56,7 +56,8 @@ export const linearView: SourceView = {
     hint: (
       <>
         Search terms, such as <code>assignee:@me is:started</code>, <code>label:"Tech debt" priority:high</code> or <code>cycle:current no:assignee</code>.
-        Also <code>creator:</code>, <code>state:</code>, <code>project:</code> and <code>team:</code>, and words to find in titles. Leave it empty for every open issue.
+        Also <code>creator:</code>, <code>state:</code>, <code>project:</code> and <code>team:</code>, a team's key and a dash such as <code>ENG-</code> for its issues, and
+        words to find in titles. Leave it empty for every open issue.
       </>
     ),
     example: 'assignee:@me is:started',
