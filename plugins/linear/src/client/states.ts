@@ -8,6 +8,7 @@ const STATE_ICONS: Record<LinearStateType, IconName> = {
   started: 'circle-dot',
   completed: 'circle-check',
   canceled: 'circle-x',
+  duplicate: 'circle-x',
 }
 
 export const stateIcon = (type: string): IconName => STATE_ICONS[type as LinearStateType] ?? 'circle'

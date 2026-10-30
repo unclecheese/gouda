@@ -1,6 +1,6 @@
 import type { SourceItem, SourceScope } from '@gouda/plugin-sources/contract.ts'
 import type { LinearIssueSummary, LinearStateType } from '../contract.ts'
-import { termsOf } from './terms.ts'
+import { ACTIVE, termsOf } from './terms.ts'
 
 /** Teams are mapped beside projects, told apart by this prefix on their ids. */
 export const TEAM_PREFIX = 'team:'
@@ -8,8 +8,9 @@ export const TEAM_PREFIX = 'team:'
 export const SCOPES_QUERY = 'query Scopes { teams(first: 250) { nodes { id name } } projects(first: 250) { nodes { id name } } }'
 
 // Labels stay capped at 10: 250 issues with 50 labels each goes over Linear's 10,000-point complexity limit.
-export const ISSUES_QUERY = `query Issues($filter: IssueFilter) {
-  issues(filter: $filter, first: 250) {
+export const ISSUES_QUERY = `query Issues($filter: IssueFilter, $after: String) {
+  issues(filter: $filter, first: 250, after: $after, orderBy: updatedAt) {
+    pageInfo { hasNextPage endCursor }
     nodes {
       id identifier title url branchName priority priorityLabel updatedAt
       state { name type color } assignee { name } labels(first: 10) { nodes { name color } }
@@ -33,7 +34,7 @@ export type IssueNode = {
   labels: { nodes: Array<{ name: string; color: string }> }
 }
 
-export type IssuesData = { issues: { nodes: IssueNode[] } }
+export type IssuesData = { issues: { nodes: IssueNode[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } } }
 
 const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name)
 
@@ -42,7 +43,6 @@ export const scopesOf = (data: ScopesData): SourceScope[] => [
   ...[...data.projects.nodes].sort(byName).map((project) => ({ id: project.id, label: project.name })),
 ]
 
-const ACTIVE = { state: { type: { nin: ['completed', 'canceled'] } } }
 export const IDENTIFIER = /^([a-z][a-z0-9]*)-(\d+)$/i
 const IN_TEXT = /(?<![a-z0-9])([a-z][a-z0-9]*)-(\d+)(?![a-z0-9])/gi
 

@@ -42,7 +42,7 @@ export const STUB_STATES: StubState[] = [
 export type StubWorkspace = {
   teams: Array<{ id: string; name: string }>
   projects: Array<{ id: string; name: string }>
-  /** Answered to every `Issues` query whatever its filter: tests check the filter sent. */
+  /** Answered to every `Issues` query whatever its filter, 250 at a time: tests check the filter sent. */
   issues: StubIssue[]
   states?: StubState[]
 }
@@ -138,7 +138,11 @@ export async function stubLinear() {
       const workspace = state.workspaces.get(authorization) ?? { teams: [], projects: [], issues: [] }
       if (/^\s*query Viewer\b/.test(query)) return send(res, 200, { data: { viewer: state.keys.get(authorization) } })
       if (/^\s*query Scopes\b/.test(query)) return send(res, 200, { data: { teams: { nodes: workspace.teams }, projects: { nodes: workspace.projects } } })
-      if (/^\s*query Issues\b/.test(query)) return send(res, 200, { data: { issues: { nodes: workspace.issues } } })
+      if (/^\s*query Issues\b/.test(query)) {
+        const from = Number(variables.after ?? 0)
+        const nodes = workspace.issues.slice(from, from + 250)
+        return send(res, 200, { data: { issues: { nodes, pageInfo: { hasNextPage: from + nodes.length < workspace.issues.length, endCursor: String(from + nodes.length) } } } })
+      }
       if (/^\s*query IssueDetail\b/.test(query)) {
         const { team, number } = (variables.filter ?? {}) as { team?: { key?: { eqIgnoreCase?: string } }; number?: { eq?: number } }
         const identifier = `${team?.key?.eqIgnoreCase?.toUpperCase()}-${number?.eq}`
