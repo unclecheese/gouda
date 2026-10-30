@@ -1,3 +1,5 @@
+import { request as httpRequest } from 'node:http'
+import { request as httpsRequest } from 'node:https'
 import type { WorkflowRunChanged, WorkflowRunStatus } from '@gouda/plugin-workflows/contract.ts'
 import { isLive } from '@gouda/protocol/domain.ts'
 import { scrubbedEnv } from '@gouda/server/child-env.ts'
@@ -27,6 +29,7 @@ const URL_COMMAND_TIMEOUT_MS = 15_000
 /** How long after a URL command fails it runs again, as one that asks the server, or Docker, can't answer until it's up. */
 const URL_COMMAND_RETRY_MS = 1_000
 const ERROR_TAIL_LINES = 20
+const EXITED_CLEANLY = ' Its command is the server, so it has to keep running: one that starts the server in the background and exits can follow its logs after.'
 const ENDED: ReadonlySet<WorkflowRunStatus> = new Set(['done', 'completed-with-failures', 'failed', 'safety-rail', 'cancelled'])
 const STOPS: ReadonlySet<WorkflowRunStatus> = new Set(['done', 'cancelled'])
 
@@ -49,15 +52,24 @@ export function detectUrl(output: string): string | null {
   return url.pathname === '/' && !url.search ? url.origin : url.href
 }
 
-/** Any HTTP response below 500 means the server is up. */
-async function answers(url: string): Promise<boolean> {
-  try {
-    const res = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) })
-    await res.body?.cancel()
-    return res.status < 500
-  } catch {
-    return false
-  }
+/**
+ * Any HTTP response below 500 means the server is up. A certificate of the server's own, as a local https server has,
+ * is taken as it is, since this only asks whether something answers.
+ */
+function answers(url: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const target = new URL(url)
+    const answered = (res: { statusCode?: number; resume(): void }) => {
+      res.resume()
+      resolve((res.statusCode ?? 500) < 500)
+    }
+    const req = target.protocol === 'https:'
+      ? httpsRequest(target, { rejectUnauthorized: false, timeout: PROBE_TIMEOUT_MS }, answered)
+      : httpRequest(target, { timeout: PROBE_TIMEOUT_MS }, answered)
+    req.on('timeout', () => req.destroy())
+    req.on('error', () => resolve(false))
+    req.end()
+  })
 }
 
 const stopped = (worktreeId: string): DevServerStatus => ({ worktreeId, state: 'stopped', url: null, port: null, terminalId: null, exitCode: null, error: null, tail: null })
@@ -303,7 +315,7 @@ export class DevServers {
     let askedAt = 0
     for (;;) {
       if (!current()) return entry.status
-      if (heard.exited) return failed(`The dev server ${ended()} before it was ready.`)
+      if (heard.exited) return failed(`The dev server ${ended()} before it was ready.${heard.exitCode === 0 ? EXITED_CLEANLY : ''}`)
       if (Date.now() >= deadline) {
         return failed(`The dev server wasn't ready within ${settings.readyTimeoutSeconds}s.${heard.urlError ? ` Its URL command ${heard.urlError}` : ''}`)
       }
