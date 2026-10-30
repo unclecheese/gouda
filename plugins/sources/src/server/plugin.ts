@@ -6,7 +6,7 @@ import type { WorkflowsPlugin } from '@gouda/plugin-workflows/server/plugin.ts'
 import { isLive, type Worktree } from '@gouda/protocol/domain.ts'
 import { badRequest, conflict, HttpError, notFound } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
-import type { CachedSourceDetail, IssueDetection, ProjectSource, ProjectSourcesChanged, SourceItemKey, SourceItemsChanged, SourceProviderInfo } from '../contract.ts'
+import type { CachedSourceDetail, IssueDetection, IssueView, ProjectSource, ProjectSourcesChanged, SourceItemKey, SourceItemsChanged, SourceProviderInfo } from '../contract.ts'
 import { ConnectionStore } from './connections.ts'
 import { issuesSection } from './context.ts'
 import { openSourcesDatabase } from './db.ts'
@@ -17,6 +17,7 @@ import { ProjectSourceStore } from './project-sources.ts'
 import type { SourceConnector, SourceProvider } from './provider.ts'
 import { sourcesService } from './service.ts'
 import { sourceTools, type SourceAccess } from './tools.ts'
+import { IssueViews } from './views.ts'
 import { ISSUE_WORKTREE_KIND, issueWorktreeStep, UPDATE_ISSUE_KIND, updateIssueStep, type IssueStepServices } from './workflow-steps.ts'
 
 const REFRESH_MS = 10 * 60_000
@@ -121,6 +122,7 @@ export function sourcesPlugin(options: SourcesPluginOptions): SourcesPlugin {
       const cache = new ItemCache(db)
       const links = new LinkStore(db)
       const detections = new DetectionStore(db)
+      const views = new IssueViews(db, ctx.events, new Set(providers.map((provider) => provider.id)))
       links.carryBranchChecks((branch) => providers.flatMap((provider) => (provider.refsIn?.(branch) ?? []).map((identifier) => ({ provider: provider.id, identifier }))))
       const service = sourcesService({ ctx, providers, connections, mapping, cache, links, now })
       const { announce, announceLinks, use, gather, listItems, readDetail, seedOf, mappedFor, inProject } = service
@@ -291,6 +293,8 @@ export function sourcesPlugin(options: SourcesPluginOptions): SourcesPlugin {
       })
 
       const { app } = ctx
+      app.get('/v1/sources/views', (c) => c.json(views.list() satisfies IssueView[]))
+      app.put('/v1/sources/views', async (c) => c.json(views.save(await bodyOf(c)) satisfies IssueView[]))
       app.get('/v1/sources/providers', (c) => c.json(providers.map(({ id, label, fields, hint, wholeConnection }): SourceProviderInfo => ({ id, label, fields, hint, ...(wholeConnection ? { wholeConnection } : {}) }))))
       app.get('/v1/sources/connections', (c) => c.json(connections.list()))
       app.post('/v1/sources/connections', async (c) => {

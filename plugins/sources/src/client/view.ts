@@ -35,4 +35,6 @@ export type SourceView = {
   Detail(props: SourceDetailProps): JSX.Element
   /** The items `text` links to, such as the issue URLs in a pull request's description. */
   refsIn?(text: string): SourceRef[]
+  /** What the provider's search terms take, for one whose list saved views can narrow. */
+  terms?: { hint: JSX.Element; example: string; nameExample: string }
 }

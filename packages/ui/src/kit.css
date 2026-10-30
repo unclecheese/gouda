@@ -255,3 +255,6 @@ button.g-chip:disabled { cursor: default; }
 .g-panel-resize:hover, .g-panel-resize:focus-visible { outline: none; background: var(--stroke); }
 [data-panel-resizing], [data-panel-resizing] * { cursor: col-resize !important; user-select: none; }
 [data-panel-resizing] iframe { pointer-events: none; }
+
+.g-views { display: flex; align-items: center; gap: 4px; }
+.g-views select { flex: 1; min-width: 0; }

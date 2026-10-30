@@ -81,6 +81,36 @@ test('the list asks for active issues in the mapped teams and projects only, wit
   }])
 })
 
+test('search terms narrow the list by who, label, state, priority, cycle, project and team, beside any text', async () => {
+  const { svc } = await boot()
+  const conn = await connectLinear(svc)
+  const project = await linearProject(svc)
+  await mapScopes(svc, project, conn, ['team:t-eng'])
+  const scope = { or: [{ team: { id: { in: ['t-eng'] } } }] }
+  const active = { state: { type: { nin: ['completed', 'canceled'] } } }
+
+  await items(project.id, 'assignee:@me label:"Tech debt" priority:high')
+  await items(project.id, 'cycle:current no:assignee project:"Q4 launch" team:ENG')
+  await items(project.id, 'is:started creator:ada login')
+  await items(project.id, 'state:"In Review" fix: header')
+  expect(issueRequests().map((r) => r.variables)).toEqual([
+    { filter: { and: [scope, { assignee: { isMe: { eq: true } } }, { labels: { some: { name: { eqIgnoreCase: 'Tech debt' } } } }, { priority: { eq: 2 } }, active] } },
+    { filter: { and: [scope, { cycle: { isActive: { eq: true } } }, { assignee: { null: true } }, { project: { name: { eqIgnoreCase: 'Q4 launch' } } }, { team: { or: [{ key: { eqIgnoreCase: 'ENG' } }, { name: { eqIgnoreCase: 'ENG' } }] } }, active] } },
+    { filter: { and: [scope, { or: [{ title: { containsIgnoreCase: 'login' } }] }, { state: { type: { eq: 'started' } } }, { creator: { or: [{ name: { containsIgnoreCase: 'ada' } }, { displayName: { eqIgnoreCase: 'ada' } }] } }] } },
+    { filter: { and: [scope, { or: [{ title: { containsIgnoreCase: 'fix: header' } }] }, { state: { name: { eqIgnoreCase: 'In Review' } } }] } },
+  ])
+})
+
+test('a qualifier given a value it doesn’t take is refused, saying what it takes', async () => {
+  const { svc } = await boot()
+  const conn = await connectLinear(svc)
+  const project = await linearProject(svc)
+  await mapScopes(svc, project, conn, ['team:t-eng'])
+  const res = await items(project.id, 'priority:soon')
+  expect([res.status, res.body.error, res.body.message]).toEqual([400, 'bad_terms', 'priority: takes urgent, high, medium, low or none, not “soon”.'])
+  expect(issueRequests()).toEqual([])
+})
+
 test('searching asks for a title match, or a team key and number, or a bare number, within the mapped scopes', async () => {
   const { svc } = await boot()
   const conn = await connectLinear(svc)

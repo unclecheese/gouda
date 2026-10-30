@@ -107,3 +107,10 @@ export type SourceFailure = { connectionId: string; error: string; message: stri
 
 /** A project's items from one source, from every connection it maps that answered. */
 export type SourceItemList = { items: SourceItem[]; failures: SourceFailure[] }
+
+/**
+ * A saved view of one provider's items in the Issues section: a name, and search terms in the provider's own syntax,
+ * which go before what's typed in the search box. `GET` and `PUT /v1/sources/views`, and `sources:views` on a change.
+ */
+export type IssueView = { id: string; provider: string; name: string; query: string }
+export const ISSUE_VIEW_QUERY_MAX = 300

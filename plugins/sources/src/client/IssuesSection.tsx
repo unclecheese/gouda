@@ -1,7 +1,8 @@
 import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from 'solid-js'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import { Alert, Button, EmptyState, IconButton, PanelResize, SegmentedControl, Spinner, TextInput } from '@gouda/ui/kit.tsx'
-import { sameItem, type ProjectSource, type SourceConnection, type SourceFailure, type SourceItem, type SourceItemKey } from '../contract.ts'
+import { createSavedViews, SavedViewDialog, SavedViewPicker } from '@gouda/ui/saved-views.tsx'
+import { sameItem, type IssueView, type ProjectSource, type SourceConnection, type SourceFailure, type SourceItem, type SourceItemKey } from '../contract.ts'
 import type { SourcesApi } from './api.ts'
 import { ItemDetail } from './ItemDetail.tsx'
 import { StartWorktreeDialog } from './StartWorktreeDialog.tsx'
@@ -36,8 +37,14 @@ export type IssuesSectionProps = {
 export function IssuesSection(props: IssuesSectionProps) {
   const { connections, mapping, providers } = createProjectSources(props.api, () => props.projectId)
   const mapped = createMemo(() => props.views.filter((view) => providers().has(view.provider)))
-  const [chosen, setChosen] = createSignal<string | null>(props.selected?.provider ?? null)
-  createEffect(on(() => props.selected?.provider, (provider) => provider && setChosen(provider), { defer: true }))
+  // A fresh key for each item picked, since a store keeps one object for the pick and changes it in place.
+  const selected = createMemo<SourceItemKey | null>(
+    () => (props.selected ? { provider: props.selected.provider, connectionId: props.selected.connectionId, identifier: props.selected.identifier } : null),
+    null,
+    { equals: (a, b) => a === b || (!!a && !!b && sameItem(a, b)) },
+  )
+  const [chosen, setChosen] = createSignal<string | null>(selected()?.provider ?? null)
+  createEffect(on(() => selected()?.provider, (provider) => provider && setChosen(provider), { defer: true }))
   const view = createMemo(() => mapped().find((v) => v.provider === chosen()) ?? mapped()[0])
   createEffect(() => {
     if (view() && view()!.provider !== chosen()) setChosen(view()!.provider)
@@ -45,7 +52,7 @@ export function IssuesSection(props: IssuesSectionProps) {
   const [starting, setStarting] = createSignal<SourceItemKey | null>(null)
   // An item opened from elsewhere, such as a pull request's linked issues, shows even when the project doesn't map it.
   const unmapped = createMemo(() => {
-    const key = props.selected
+    const key = selected()
     const shown = key && props.views.find((v) => v.provider === key.provider)
     return key && shown && !mapped().includes(shown) ? { key, view: shown } : null
   })
@@ -104,7 +111,7 @@ export function IssuesSection(props: IssuesSectionProps) {
               <PanelResize id="issues-list" label="Resize the issue list" min={260} />
               <div class="src-detail">
                 <Show
-                  when={props.selected?.provider === shown.provider ? props.selected : null}
+                  when={selected()?.provider === shown.provider ? selected() : null}
                   keyed
                   fallback={<EmptyState icon="circle-dot" title="Choose an issue" body="Pick an issue to read it here." />}
                 >
@@ -136,11 +143,26 @@ function IssueList(
   props: IssuesSectionProps & { view: SourceView; connections: SourceConnection[]; mapping: ProjectSource[]; switcher: JSX.Element; onStart(item: SourceItemKey): void },
 ) {
   const [search, setSearch] = createSignal('')
+  const views = createSavedViews<IssueView>({
+    api: props.api,
+    path: '/v1/sources/views',
+    channel: 'sources:views',
+    storageKey: 'gouda.issues.views',
+    place: () => `${props.projectId}\n${props.view.provider}`,
+    offers: (view) => view.provider === props.view.provider,
+  })
+  const [editing, setEditing] = createSignal<{ view: IssueView | null } | null>(null)
+  // A saved view's terms go before what's typed, and the list waits for the views when the provider has them.
+  const query = () => {
+    if (!props.view.terms) return search()
+    const terms = views.query()
+    return terms == null ? null : [terms, search()].filter(Boolean).join(' ')
+  }
   const source = createSourceList({
     api: props.api,
     projectId: () => props.projectId,
     provider: () => props.view.provider,
-    query: search,
+    query,
     mapping: () => props.mapping,
   })
   const labelOf = (connectionId: string) => labelIn(props.connections, connectionId)
@@ -154,6 +176,9 @@ function IssueList(
           <span class="src-grow" />
           <IconButton icon="refresh" title="Refresh" size={13} disabled={source.loading()} onClick={() => void source.reload()} />
         </div>
+        <Show when={props.view.terms}>
+          <SavedViewPicker views={views} everything="All open" onEdit={(view) => setEditing({ view })} onNew={() => setEditing({ view: null })} />
+        </Show>
         <TextInput type="search" placeholder={props.view.searchPlaceholder} aria-label={props.view.searchPlaceholder} value={search()} onInput={(e) => setSearch(e.currentTarget.value)} />
       </div>
       <Show
@@ -195,9 +220,28 @@ function IssueList(
               </For>
             </div>
             <Show when={!list().items.length}>
-              <p class="src-empty">{search().trim() ? `No issues match “${search().trim()}”.` : props.view.empty}</p>
+              <p class="src-empty">
+                {search().trim() ? `No issues match “${search().trim()}”.` : views.current() ? `No issues in ${views.current()!.name}.` : props.view.empty}
+              </p>
             </Show>
           </div>
+        )}
+      </Show>
+      <Show when={editing()} keyed>
+        {(open) => (
+          <Show when={props.view.terms}>
+            {(terms) => (
+              <SavedViewDialog
+                view={open.view}
+                views={views}
+                fresh={{ provider: props.view.provider }}
+                hint={terms().hint}
+                namePlaceholder={terms().nameExample}
+                queryPlaceholder={terms().example}
+                onClose={() => setEditing(null)}
+              />
+            )}
+          </Show>
         )}
       </Show>
     </section>
