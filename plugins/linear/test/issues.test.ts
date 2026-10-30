@@ -114,7 +114,7 @@ test('a team’s key and a dash, as its identifiers start, lists the team’s op
   expect(issueRequests().map((r) => r.variables)).toEqual([
     { filter: { and: [scope, { team: { key: { eqIgnoreCase: 'SEC' } } }, { state: { type: { nin: ['completed', 'canceled', 'duplicate'] } } }] } },
     { filter: { and: [scope, { or: [{ title: { containsIgnoreCase: 'login' } }] }, { team: { key: { eqIgnoreCase: 'sec' } } }] } },
-    { filter: { and: [scope, { or: [{ title: { containsIgnoreCase: 'SEC-42' } }, { team: { key: { eqIgnoreCase: 'SEC' } }, number: { eq: 42 } }] }] } },
+    { filter: { and: [scope, { or: [{ title: { containsIgnoreCase: 'SEC-42' } }, { and: [{ team: { key: { eqIgnoreCase: 'SEC' } } }, { number: { eq: 42 } }] }] }] } },
   ])
 })
 
@@ -154,7 +154,7 @@ test('searching asks for a title match, or a team key and number, or a bare numb
   await items(project.id, '#42')
   expect(issueRequests().map((r) => r.variables)).toEqual([
     { filter: { and: [scope, { or: [{ title: { containsIgnoreCase: 'login' } }] }] } },
-    { filter: { and: [scope, { or: [{ title: { containsIgnoreCase: 'eng-42' } }, { team: { key: { eqIgnoreCase: 'eng' } }, number: { eq: 42 } }] }] } },
+    { filter: { and: [scope, { or: [{ title: { containsIgnoreCase: 'eng-42' } }, { and: [{ team: { key: { eqIgnoreCase: 'eng' } } }, { number: { eq: 42 } }] }] }] } },
     { filter: { and: [scope, { or: [{ title: { containsIgnoreCase: '#42' } }, { number: { eq: 42 } }] }] } },
   ])
 })

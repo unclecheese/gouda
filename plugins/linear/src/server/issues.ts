@@ -63,6 +63,12 @@ function scopeFilter(scopes: string[]) {
   }
 }
 
+/**
+ * The issues of the team with `key` whose number is one of `numbers`. Inside an `or`, Linear finds the whole team for an
+ * object holding both fields, so they're joined by an explicit `and`.
+ */
+const teamNumbers = (key: string, numbers: number[]) => ({ and: [{ team: { key: { eqIgnoreCase: key } } }, { number: numbers.length === 1 ? { eq: numbers[0] } : { in: numbers } }] })
+
 /** A title match, or a team key and number (`ENG-42`), or a number alone (`#42`). */
 function searchFilter(query: string) {
   const identifier = IDENTIFIER.exec(query)
@@ -70,7 +76,7 @@ function searchFilter(query: string) {
   return {
     or: [
       { title: { containsIgnoreCase: query } },
-      ...(identifier ? [{ team: { key: { eqIgnoreCase: identifier[1] } }, number: { eq: Number(identifier[2]) } }] : []),
+      ...(identifier ? [teamNumbers(identifier[1]!, [Number(identifier[2])])] : []),
       ...(number ? [{ number: { eq: Number(number[1]) } }] : []),
     ],
   }
@@ -98,7 +104,7 @@ export function lookupFilter(identifiers: string[]) {
     numbers.set(key, (numbers.get(key) ?? new Set()).add(Number(match[2])))
   }
   if (!numbers.size) return null
-  return { or: [...numbers].map(([key, found]) => ({ team: { key: { eqIgnoreCase: key } }, number: { in: [...found] } })) }
+  return { or: [...numbers].map(([key, found]) => teamNumbers(key, [...found])) }
 }
 
 export function issueItem(connectionId: string, node: IssueNode): SourceItem<LinearIssueSummary> {
