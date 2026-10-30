@@ -101,6 +101,23 @@ test('search terms narrow the list by who, label, state, priority, cycle, projec
   ])
 })
 
+test('a team’s key and a dash, as its identifiers start, lists the team’s open issues, and narrows a title search', async () => {
+  const { svc } = await boot()
+  const conn = await connectLinear(svc)
+  const project = await linearProject(svc)
+  await mapScopes(svc, project, conn, ['team:t-eng'])
+  const scope = { or: [{ team: { id: { in: ['t-eng'] } } }] }
+
+  await items(project.id, 'SEC-')
+  await items(project.id, 'sec- login')
+  await items(project.id, 'SEC-42')
+  expect(issueRequests().map((r) => r.variables)).toEqual([
+    { filter: { and: [scope, { team: { key: { eqIgnoreCase: 'SEC' } } }, { state: { type: { nin: ['completed', 'canceled'] } } }] } },
+    { filter: { and: [scope, { or: [{ title: { containsIgnoreCase: 'login' } }] }, { team: { key: { eqIgnoreCase: 'sec' } } }] } },
+    { filter: { and: [scope, { or: [{ title: { containsIgnoreCase: 'SEC-42' } }, { team: { key: { eqIgnoreCase: 'SEC' } }, number: { eq: 42 } }] }] } },
+  ])
+})
+
 test('a qualifier given a value it doesn’t take is refused, saying what it takes', async () => {
   const { svc } = await boot()
   const conn = await connectLinear(svc)

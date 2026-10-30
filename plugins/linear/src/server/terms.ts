@@ -7,6 +7,7 @@ const ACTIVE = { state: { type: { nin: ['completed', 'canceled'] } } }
 const STATE_TYPES = new Set(['triage', 'backlog', 'unstarted', 'started', 'completed', 'canceled'])
 const PRIORITIES: Record<string, number> = { none: 0, urgent: 1, high: 2, medium: 3, normal: 3, low: 4 }
 const TOKEN = /([a-z]+):(?:"([^"]*)"|(\S+))|"([^"]*)"|(\S+)/gi
+const TEAM_KEY = /^([a-z][a-z0-9]*)-$/i
 
 const named = (value: string) => ({ or: [{ name: { containsIgnoreCase: value } }, { displayName: { eqIgnoreCase: value } }] })
 const person = (value: string) => (value === '@me' || value.toLowerCase() === 'me' ? { isMe: { eq: true } } : value.toLowerCase() === 'none' ? { null: true } : named(value))
@@ -61,7 +62,8 @@ const QUALIFIERS: Record<string, { clause(value: string): Record<string, unknown
  * Reads search terms such as `assignee:@me label:"Tech debt" is:started login`: `assignee:` and `creator:` take @me,
  * none or a name; `label:`, `state:`, `project:` and `team:` a name, quoted when it has spaces; `is:` open, closed or a
  * state's type; `priority:` urgent to low or none; `cycle:` current, next, previous or a number; `no:` assignee, cycle
- * or project. Anything else is text to search titles for. A qualifier with a value it doesn't take is refused.
+ * or project. A team's key and a dash, as an identifier starts, such as `ENG-`, is that team's issues. Anything else
+ * is text to search titles for. A qualifier with a value it doesn't take is refused.
  */
 export function termsOf(query: string): Terms {
   const clauses: Array<Record<string, unknown>> = []
@@ -70,10 +72,12 @@ export function termsOf(query: string): Terms {
   for (const match of query.matchAll(TOKEN)) {
     const qualifier = match[1] && QUALIFIERS[match[1].toLowerCase()]
     const value = match[2] ?? match[3]
+    const team = match[5] && TEAM_KEY.exec(match[5])
     if (qualifier && value) {
       clauses.push(qualifier.clause(value))
       stated ||= !!qualifier.stated
-    } else text.push(match[4] ?? match[0])
+    } else if (team) clauses.push({ team: { key: { eqIgnoreCase: team[1] } } })
+    else text.push(match[4] ?? match[0])
   }
   return { clauses, text: text.join(' ').trim(), stated }
 }
