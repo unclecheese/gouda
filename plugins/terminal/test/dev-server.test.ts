@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { basename, join } from 'node:path'
@@ -112,6 +113,25 @@ test('a server that exits before it’s ready fails with its exit code and the e
   expect(failed.error).toBe('The dev server exited with code 3 before it was ready.')
   expect(failed.tail).toMatch(/could not start: config is broken$/)
   expect(await logs(svc, worktree)).toContain('could not start: config is broken')
+})
+
+test('a command that exits cleanly before the server is ready is told it has to keep running', async () => {
+  const { svc, worktree } = await setup({ command: 'echo started in the background' })
+
+  const failed = await start(svc, worktree)
+  expect(failed).toMatchObject({ state: 'failed', exitCode: 0 })
+  expect(failed.error).toBe(
+    'The dev server exited with code 0 before it was ready. Its command is the server, so it has to keep running: one that starts the server in the background and exits can follow its logs after.',
+  )
+})
+
+test('a local https server with a certificate of its own is ready once it answers', async () => {
+  const tls = scratchDir()
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', join(tls, 'key.pem'), '-out', join(tls, 'cert.pem'), '-days', '1', '-subj', '/CN=127.0.0.1'], { stdio: 'ignore' })
+  const { svc, worktree } = await setup({ command: serve(`--tls=${tls}`), urlMode: 'command', urlCommand: 'echo https://127.0.0.1:{port}' })
+
+  const ready = await start(svc, worktree)
+  expect(ready).toMatchObject({ state: 'ready', url: `https://127.0.0.1:${ready.port}` })
 })
 
 test('a server that never answers fails at the timeout, and its process group is stopped', async () => {

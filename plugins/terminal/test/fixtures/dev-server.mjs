@@ -3,10 +3,11 @@
 // --crash-after=ms exits 4 once up, --port=n or --own-port listen elsewhere, --pidfile=path records its pid,
 // --grandchild=path starts a child and records its pid, the child touching path.up once it runs, and --stubborn
 // makes that child ignore SIGTERM and SIGHUP. --slow-stop=ms takes that long to exit on SIGTERM, touching
-// --stopping=path first.
+// --stopping=path first. --tls=dir serves https with dir's key.pem and cert.pem.
 import { spawn } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { createServer as createTlsServer } from 'node:https'
 
 const flags = Object.fromEntries(process.argv.slice(2).map((arg) => {
   const [name, value] = arg.replace(/^--/, '').split('=')
@@ -31,7 +32,8 @@ if (flags.exit) {
 
 let busy = Number(flags.busy ?? 0)
 let hits = 0
-const server = createServer((req, res) => {
+const tls = flags.tls ? { key: readFileSync(`${flags.tls}/key.pem`), cert: readFileSync(`${flags.tls}/cert.pem`) } : null
+const server = (tls ? (handler) => createTlsServer(tls, handler) : createServer)((req, res) => {
   hits++
   if (busy > 0) {
     busy--
@@ -45,7 +47,7 @@ setTimeout(() => {
   const port = flags['own-port'] ? 0 : Number(flags.port ?? process.env.PORT)
   server.listen(port, '127.0.0.1', () => {
     const { port: bound } = server.address()
-    console.log(`  \x1b[32m➜\x1b[39m  \x1b[1mLocal\x1b[22m:   \x1b[36mhttp://localhost:\x1b[1m${bound}\x1b[22m/\x1b[39m`)
+    console.log(`  \x1b[32m➜\x1b[39m  \x1b[1mLocal\x1b[22m:   \x1b[36m${tls ? 'https' : 'http'}://localhost:\x1b[1m${bound}\x1b[22m/\x1b[39m`)
     if (flags['crash-after']) setTimeout(() => {
       console.error('fatal: out of cheese')
       process.exit(4)
