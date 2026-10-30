@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, For, Show, type JSX } from 'solid-js'
 import { relativeAge } from '@gouda/ui/age.ts'
-import { Alert, Button, EmptyState, IconButton, Spinner, Tabs, TextInput } from '@gouda/ui/kit.tsx'
+import { Alert, Button, EmptyState, Spinner, Tabs, TextInput } from '@gouda/ui/kit.tsx'
+import { SavedViewDialog, SavedViewPicker } from '@gouda/ui/saved-views.tsx'
 import type { ListedPull, PullView } from '../../contract.ts'
 import type { GitHubApi } from '../api.ts'
 import { actionFailure } from '../pr/model.ts'
@@ -8,7 +9,6 @@ import { createListFilters } from './filters.ts'
 import { matchesSearch, STATES } from './model.ts'
 import { PullRow } from './PullRow.tsx'
 import { createPullList } from './state.ts'
-import { ViewDialog } from './ViewDialog.tsx'
 import { createPullViews } from './views.ts'
 import './list.css'
 
@@ -49,14 +49,7 @@ export function PullList(props: PullListProps) {
     <section class="gh-list" aria-label="Pull request list">
       <div class="gh-list-bar">
         <Tabs label="Pull request state" tabs={STATES} active={state()} onChange={setState} />
-        <div class="gh-list-views">
-          <select class="g-input" aria-label="View" title={views.current()?.query || 'Every pull request'} onChange={(e) => views.pick(e.currentTarget.value)}>
-            <option value="" selected={!views.current()}>All</option>
-            <For each={views.list()}>{(view) => <option value={view.id} selected={views.current()?.id === view.id}>{view.name}</option>}</For>
-          </select>
-          <IconButton icon="settings" title="Edit or delete view" disabled={!views.current()} onClick={() => setEditing({ view: views.current() })} />
-          <IconButton icon="plus" title="New view" onClick={() => setEditing({ view: null })} />
-        </div>
+        <SavedViewPicker views={views} everything="All" onEdit={(view) => setEditing({ view })} onNew={() => setEditing({ view: null })} />
         <TextInput type="search" placeholder="Search by number, title, author or branch" aria-label="Search pull requests" value={search()} onInput={(e) => setSearch(e.currentTarget.value)} />
       </div>
       <Show
@@ -115,7 +108,16 @@ export function PullList(props: PullListProps) {
         </div>
       </Show>
       <Show when={editing()}>
-        {(open) => <ViewDialog view={open().view} views={views.list()} save={views.save} onSaved={views.pick} onClose={() => setEditing(null)} />}
+        {(open) => (
+          <SavedViewDialog
+            view={open().view}
+            views={views}
+            hint={<>GitHub search terms, such as <code>no:assignee draft:false review:none</code> or <code>label:"Product PR"</code>. Leave it empty for every pull request.</>}
+            namePlaceholder="Needs a review"
+            queryPlaceholder="draft:false review:none"
+            onClose={() => setEditing(null)}
+          />
+        )}
       </Show>
     </section>
   )

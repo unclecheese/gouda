@@ -1,5 +1,6 @@
 import type { SourceItem, SourceScope } from '@gouda/plugin-sources/contract.ts'
 import type { LinearIssueSummary, LinearStateType } from '../contract.ts'
+import { termsOf } from './terms.ts'
 
 /** Teams are mapped beside projects, told apart by this prefix on their ids. */
 export const TEAM_PREFIX = 'team:'
@@ -75,8 +76,14 @@ function searchFilter(query: string) {
   }
 }
 
-/** The active issues in `scopes`, or with `query`, any issue in them that matches it. */
-export const issuesFilter = (scopes: string[], query?: string) => ({ and: [scopeFilter(scopes), query ? searchFilter(query) : ACTIVE] })
+/**
+ * The issues in `scopes` that `query`'s terms ask for, as `termsOf` reads them: any whose title matches its text, or
+ * only the active ones when it has no text and doesn't say which states.
+ */
+export function issuesFilter(scopes: string[], query = '') {
+  const { clauses, text, stated } = termsOf(query)
+  return { and: [scopeFilter(scopes), ...(text ? [searchFilter(text)] : []), ...clauses, ...(text || stated ? [] : [ACTIVE])] }
+}
 
 /** The active issues in `scopes` assigned to whoever the key belongs to. */
 export const myIssuesFilter = (scopes: string[]) => ({ and: [scopeFilter(scopes), { assignee: { isMe: { eq: true } } }, ACTIVE] })

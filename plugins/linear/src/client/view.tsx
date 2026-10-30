@@ -52,4 +52,14 @@ export const linearView: SourceView = {
   Status: LinearStatus,
   Detail: LinearDetail,
   refsIn: linearRefs,
+  terms: {
+    hint: (
+      <>
+        Search terms, such as <code>assignee:@me is:started</code>, <code>label:"Tech debt" priority:high</code> or <code>cycle:current no:assignee</code>.
+        Also <code>creator:</code>, <code>state:</code>, <code>project:</code> and <code>team:</code>, and words to find in titles. Leave it empty for every open issue.
+      </>
+    ),
+    example: 'assignee:@me is:started',
+    nameExample: 'In progress for me',
+  },
 }

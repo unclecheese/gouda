@@ -1,7 +1,8 @@
 import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from 'solid-js'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import { Alert, Button, EmptyState, IconButton, PanelResize, SegmentedControl, Spinner, TextInput } from '@gouda/ui/kit.tsx'
-import { sameItem, type ProjectSource, type SourceConnection, type SourceFailure, type SourceItem, type SourceItemKey } from '../contract.ts'
+import { createSavedViews, SavedViewDialog, SavedViewPicker } from '@gouda/ui/saved-views.tsx'
+import { sameItem, type IssueView, type ProjectSource, type SourceConnection, type SourceFailure, type SourceItem, type SourceItemKey } from '../contract.ts'
 import type { SourcesApi } from './api.ts'
 import { ItemDetail } from './ItemDetail.tsx'
 import { StartWorktreeDialog } from './StartWorktreeDialog.tsx'
@@ -142,11 +143,26 @@ function IssueList(
   props: IssuesSectionProps & { view: SourceView; connections: SourceConnection[]; mapping: ProjectSource[]; switcher: JSX.Element; onStart(item: SourceItemKey): void },
 ) {
   const [search, setSearch] = createSignal('')
+  const views = createSavedViews<IssueView>({
+    api: props.api,
+    path: '/v1/sources/views',
+    channel: 'sources:views',
+    storageKey: 'gouda.issues.views',
+    place: () => `${props.projectId}\n${props.view.provider}`,
+    offers: (view) => view.provider === props.view.provider,
+  })
+  const [editing, setEditing] = createSignal<{ view: IssueView | null } | null>(null)
+  // A saved view's terms go before what's typed, and the list waits for the views when the provider has them.
+  const query = () => {
+    if (!props.view.terms) return search()
+    const terms = views.query()
+    return terms == null ? null : [terms, search()].filter(Boolean).join(' ')
+  }
   const source = createSourceList({
     api: props.api,
     projectId: () => props.projectId,
     provider: () => props.view.provider,
-    query: search,
+    query,
     mapping: () => props.mapping,
   })
   const labelOf = (connectionId: string) => labelIn(props.connections, connectionId)
@@ -160,6 +176,9 @@ function IssueList(
           <span class="src-grow" />
           <IconButton icon="refresh" title="Refresh" size={13} disabled={source.loading()} onClick={() => void source.reload()} />
         </div>
+        <Show when={props.view.terms}>
+          <SavedViewPicker views={views} everything="All open" onEdit={(view) => setEditing({ view })} onNew={() => setEditing({ view: null })} />
+        </Show>
         <TextInput type="search" placeholder={props.view.searchPlaceholder} aria-label={props.view.searchPlaceholder} value={search()} onInput={(e) => setSearch(e.currentTarget.value)} />
       </div>
       <Show
@@ -201,9 +220,28 @@ function IssueList(
               </For>
             </div>
             <Show when={!list().items.length}>
-              <p class="src-empty">{search().trim() ? `No issues match “${search().trim()}”.` : props.view.empty}</p>
+              <p class="src-empty">
+                {search().trim() ? `No issues match “${search().trim()}”.` : views.current() ? `No issues in ${views.current()!.name}.` : props.view.empty}
+              </p>
             </Show>
           </div>
+        )}
+      </Show>
+      <Show when={editing()} keyed>
+        {(open) => (
+          <Show when={props.view.terms}>
+            {(terms) => (
+              <SavedViewDialog
+                view={open.view}
+                views={views}
+                fresh={{ provider: props.view.provider }}
+                hint={terms().hint}
+                namePlaceholder={terms().nameExample}
+                queryPlaceholder={terms().example}
+                onClose={() => setEditing(null)}
+              />
+            )}
+          </Show>
         )}
       </Show>
     </section>

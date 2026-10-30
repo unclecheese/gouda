@@ -55,6 +55,11 @@ const MIGRATIONS = [
     title INTEGER NOT NULL,
     description INTEGER NOT NULL
   )`,
+  `CREATE TABLE issue_views (id TEXT PRIMARY KEY, position INTEGER NOT NULL, provider TEXT NOT NULL, name TEXT NOT NULL, query TEXT NOT NULL);
+  INSERT INTO issue_views (id, position, provider, name, query) VALUES
+    ('linear-mine', 0, 'linear', 'Assigned to me', 'assignee:@me'),
+    ('linear-cycle', 1, 'linear', 'Current cycle', 'cycle:current'),
+    ('linear-unassigned', 2, 'linear', 'Unassigned', 'no:assignee');`,
 ]
 
 export const openSourcesDatabase = (dataDir: string): Database => openDatabase(dataDir, 'sources.sqlite', MIGRATIONS)

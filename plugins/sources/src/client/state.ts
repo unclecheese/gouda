@@ -38,13 +38,14 @@ export function createProjectSources(api: SourcesApi, projectId: () => string) {
 /**
  * One project's items from one provider, or with `mine` just those assigned to whoever connected, read on
  * opening, when the search or mapping changes, on window focus (throttled) and on `reload`. A total failure
- * replaces the list rather than emptying it.
+ * replaces the list rather than emptying it. While `query` is null nothing is read; the first one it gives is read
+ * straight away, and each after that once typing pauses.
  */
 export function createSourceList(scope: {
   api: SourcesApi
   projectId: () => string
   provider: () => string
-  query: () => string
+  query: () => string | null
   mine?: boolean
   /** Changes whenever the project's mapping does. */
   mapping: () => unknown
@@ -52,7 +53,7 @@ export function createSourceList(scope: {
   const [list, setList] = createSignal<SourceItemList | null>(null)
   const [failure, setFailure] = createSignal<ListFailure | null>(null)
   const [loading, setLoading] = createSignal(false)
-  const [searched, setSearched] = createSignal(scope.query().trim())
+  const [searched, setSearched] = createSignal(scope.query()?.trim() ?? null)
   let generation = 0
   let loadedAt = 0
 
@@ -60,7 +61,7 @@ export function createSourceList(scope: {
     const mine = ++generation
     setLoading(true)
     loadedAt = Date.now()
-    const q = searched()
+    const q = searched() ?? ''
     try {
       const base = `/v1/projects/${encodeURIComponent(scope.projectId())}/sources/${encodeURIComponent(scope.provider())}`
       const got = await scope.api.get<SourceItemList>(scope.mine ? `${base}/mine` : `${base}/items${q ? `?q=${encodeURIComponent(q)}` : ''}`)
@@ -79,17 +80,19 @@ export function createSourceList(scope: {
   let timer: ReturnType<typeof setTimeout> | undefined
   createEffect(on(scope.query, (query) => {
     clearTimeout(timer)
-    timer = setTimeout(() => setSearched(query.trim()), SEARCH_DELAY_MS)
+    if (query == null) return
+    if (searched() == null) setSearched(query.trim())
+    else timer = setTimeout(() => setSearched(query.trim()), SEARCH_DELAY_MS)
   }, { defer: true }))
 
   createEffect(on([scope.projectId, scope.provider], () => {
     setList(null)
     setFailure(null)
   }))
-  createEffect(on([scope.projectId, scope.provider, searched, scope.mapping], () => void reload()))
+  createEffect(on([scope.projectId, scope.provider, searched, scope.mapping], () => searched() != null && void reload()))
 
   const onFocus = () => {
-    if (Date.now() - loadedAt >= FOCUS_THROTTLE_MS) void reload()
+    if (searched() != null && Date.now() - loadedAt >= FOCUS_THROTTLE_MS) void reload()
   }
   window.addEventListener('focus', onFocus)
   // A key replaced in Settings may be what the list was waiting on.

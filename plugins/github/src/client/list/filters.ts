@@ -1,7 +1,7 @@
 import { createMemo, createSignal } from 'solid-js'
 import type { PullListState } from '../../contract.ts'
 import { STATES } from './model.ts'
-import { remembered } from './views.ts'
+import { remembered } from '@gouda/ui/saved-views.tsx'
 
 const KEY = 'gouda.github.list'
 
