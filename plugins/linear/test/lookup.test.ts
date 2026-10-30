@@ -38,7 +38,7 @@ test('a batch lookup asks each workspace once, by team key and numbers, and keep
     [acme.id, 'ENG-42', 'Acme login'],
     [globex.id, 'ENG-42', 'Globex billing'],
   ].sort())
-  const filter = { or: [{ team: { key: { eqIgnoreCase: 'ENG' } }, number: { in: [42, 4] } }, { team: { key: { eqIgnoreCase: 'DES' } }, number: { in: [7] } }] }
+  const filter = { or: [{ and: [{ team: { key: { eqIgnoreCase: 'ENG' } } }, { number: { in: [42, 4] } }] }, { and: [{ team: { key: { eqIgnoreCase: 'DES' } } }, { number: { eq: 7 } }] }] }
   expect(issueRequests().map((r) => [r.authorization, r.variables]).sort()).toEqual([
     ['lin_api_acme', { filter }],
     ['lin_api_globex', { filter }],
