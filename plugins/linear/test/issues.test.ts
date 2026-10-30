@@ -76,7 +76,7 @@ test('the list asks for active issues in the mapped teams and projects only, wit
   await items(project.id)
   expect(issueRequests()).toEqual([{
     query: expect.stringContaining('labels(first: 10)'),
-    variables: { filter: { and: [{ or: [{ team: { id: { in: ['t-eng'] } } }, { project: { id: { in: ['p-web'] } } }] }, { state: { type: { nin: ['completed', 'canceled'] } } }] } },
+    variables: { filter: { and: [{ or: [{ team: { id: { in: ['t-eng'] } } }, { project: { id: { in: ['p-web'] } } }] }, { state: { type: { nin: ['completed', 'canceled', 'duplicate'] } } }] } },
     authorization: 'lin_api_acme',
   }])
 })
@@ -87,7 +87,7 @@ test('search terms narrow the list by who, label, state, priority, cycle, projec
   const project = await linearProject(svc)
   await mapScopes(svc, project, conn, ['team:t-eng'])
   const scope = { or: [{ team: { id: { in: ['t-eng'] } } }] }
-  const active = { state: { type: { nin: ['completed', 'canceled'] } } }
+  const active = { state: { type: { nin: ['completed', 'canceled', 'duplicate'] } } }
 
   await items(project.id, 'assignee:@me label:"Tech debt" priority:high')
   await items(project.id, 'cycle:current no:assignee project:"Q4 launch" team:ENG')
@@ -112,7 +112,7 @@ test('a team’s key and a dash, as its identifiers start, lists the team’s op
   await items(project.id, 'sec- login')
   await items(project.id, 'SEC-42')
   expect(issueRequests().map((r) => r.variables)).toEqual([
-    { filter: { and: [scope, { team: { key: { eqIgnoreCase: 'SEC' } } }, { state: { type: { nin: ['completed', 'canceled'] } } }] } },
+    { filter: { and: [scope, { team: { key: { eqIgnoreCase: 'SEC' } } }, { state: { type: { nin: ['completed', 'canceled', 'duplicate'] } } }] } },
     { filter: { and: [scope, { or: [{ title: { containsIgnoreCase: 'login' } }] }, { team: { key: { eqIgnoreCase: 'sec' } } }] } },
     { filter: { and: [scope, { or: [{ title: { containsIgnoreCase: 'SEC-42' } }, { team: { key: { eqIgnoreCase: 'SEC' } }, number: { eq: 42 } }] }] } },
   ])
@@ -126,6 +126,20 @@ test('a qualifier given a value it doesn’t take is refused, saying what it tak
   const res = await items(project.id, 'priority:soon')
   expect([res.status, res.body.error, res.body.message]).toEqual([400, 'bad_terms', 'priority: takes urgent, high, medium, low or none, not “soon”.'])
   expect(issueRequests()).toEqual([])
+})
+
+test('a list past one page of Linear’s reads on, most recently updated first, up to 1,000 issues', async () => {
+  const many = Array.from({ length: 1_100 }, (_, i) => stubIssue({ identifier: `ENG-${i + 1}`, title: `Issue ${i + 1}` }))
+  const { svc } = await boot()
+  booted!.linear.state.workspaces.get('lin_api_acme')!.issues = many
+  const conn = await connectLinear(svc)
+  const project = await linearProject(svc)
+  await mapScopes(svc, project, conn, ['team:t-eng'])
+
+  const res = await items(project.id)
+  expect((res.body as SourceItemList).items).toHaveLength(1_000)
+  expect(issueRequests().map((r) => r.variables.after ?? null)).toEqual([null, '250', '500', '750'])
+  expect(issueRequests()[0]!.query).toContain('orderBy: updatedAt')
 })
 
 test('searching asks for a title match, or a team key and number, or a bare number, within the mapped scopes', async () => {
@@ -161,7 +175,7 @@ test('my issues ask for active issues assigned to whoever connected, in the mapp
       and: [
         { or: [{ team: { id: { in: ['t-eng'] } } }, { project: { id: { in: ['p-web'] } } }] },
         { assignee: { isMe: { eq: true } } },
-        { state: { type: { nin: ['completed', 'canceled'] } } },
+        { state: { type: { nin: ['completed', 'canceled', 'duplicate'] } } },
       ],
     },
   }])

@@ -9,14 +9,14 @@ import { stateIcon } from './states.ts'
 
 type Tab = 'overview' | 'activity' | 'comments'
 
-const STATE_TONES: Partial<Record<LinearStateType, Tone>> = { triage: 'warn', started: 'accent', completed: 'ok', canceled: 'muted' }
+const STATE_TONES: Partial<Record<LinearStateType, Tone>> = { triage: 'warn', started: 'accent', completed: 'ok', canceled: 'muted', duplicate: 'muted' }
 
 const ACTIVITY_ICONS: Record<LinearActivityKind, IconName> = { created: 'plus', state: 'circle-dot', assignee: 'history', label: 'paperclip', title: 'square-pen' }
 
 // An attachment's source, named when it's one people know by name.
 const SOURCE_NAMES: Record<string, string> = { github: 'GitHub', gitlab: 'GitLab', slack: 'Slack', figma: 'Figma' }
 
-const isDone = (issue: LinearRelatedIssue) => issue.state?.type === 'completed' || issue.state?.type === 'canceled'
+const isDone = (issue: LinearRelatedIssue) => issue.state?.type === 'completed' || issue.state?.type === 'canceled' || issue.state?.type === 'duplicate'
 
 /** A date alone (`2026-10-31`) is that day where you are, not midnight in Greenwich. */
 const dayOf = (value: string | number) =>

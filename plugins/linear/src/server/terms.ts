@@ -3,8 +3,10 @@ import { badRequest } from '@gouda/server/http.ts'
 /** What search terms ask of Linear: a filter for each qualifier, the rest as text, and whether one says which states. */
 export type Terms = { clauses: Array<Record<string, unknown>>; text: string; stated: boolean }
 
-const ACTIVE = { state: { type: { nin: ['completed', 'canceled'] } } }
-const STATE_TYPES = new Set(['triage', 'backlog', 'unstarted', 'started', 'completed', 'canceled'])
+/** The kinds of state an issue is done in: finished, dropped, or folded into another. */
+const CLOSED = ['completed', 'canceled', 'duplicate']
+export const ACTIVE = { state: { type: { nin: CLOSED } } }
+const STATE_TYPES = new Set(['triage', 'backlog', 'unstarted', 'started', ...CLOSED])
 const PRIORITIES: Record<string, number> = { none: 0, urgent: 1, high: 2, medium: 3, normal: 3, low: 4 }
 const TOKEN = /([a-z]+):(?:"([^"]*)"|(\S+))|"([^"]*)"|(\S+)/gi
 const TEAM_KEY = /^([a-z][a-z0-9]*)-$/i
@@ -15,9 +17,9 @@ const person = (value: string) => (value === '@me' || value.toLowerCase() === 'm
 function isTerm(value: string): Record<string, unknown> {
   const wanted = value.toLowerCase()
   if (wanted === 'open' || wanted === 'active') return ACTIVE
-  if (wanted === 'closed' || wanted === 'done') return { state: { type: { in: ['completed', 'canceled'] } } }
+  if (wanted === 'closed' || wanted === 'done') return { state: { type: { in: CLOSED } } }
   if (STATE_TYPES.has(wanted)) return { state: { type: { eq: wanted } } }
-  throw badRequest('bad_terms', `is: takes open, closed, triage, backlog, unstarted, started, completed or canceled, not “${value}”.`)
+  throw badRequest('bad_terms', `is: takes open, closed, triage, backlog, unstarted, started, completed, canceled or duplicate, not “${value}”.`)
 }
 
 function priorityTerm(value: string): Record<string, unknown> {

@@ -5,7 +5,7 @@ import type { SourceProvider } from '@gouda/plugin-sources/server/provider.ts'
 import type { LinearIssueDetail, LinearIssueSummary } from '../contract.ts'
 import { linearQuery } from './client.ts'
 import { COMMENT_MUTATION, DETAIL_QUERY, identifierFilter, issueDetail, UPDATE_MUTATION, UPDATE_TARGETS_QUERY, type DetailData } from './detail.ts'
-import { compareIssues, IDENTIFIER, issueItem, issuesFilter, ISSUES_QUERY, lookupFilter, myIssuesFilter, refsIn, scopesOf, SCOPES_QUERY, type IssuesData, type ScopesData } from './issues.ts'
+import { compareIssues, IDENTIFIER, issueItem, issuesFilter, ISSUES_QUERY, lookupFilter, myIssuesFilter, refsIn, scopesOf, SCOPES_QUERY, type IssueNode, type IssuesData, type ScopesData } from './issues.ts'
 
 /** Linear's detail stays this fresh before it's read again. */
 export const DETAIL_TTL_MS = 600_000
@@ -37,7 +37,7 @@ type TargetsData = { viewer: { id: string }; issue: { state: { type: string }; t
 type UpdateData = { issueUpdate: { success: boolean; issue: { state: { name: string } | null; assignee: { name: string } | null } | null } }
 
 /** The kinds of state every Linear team has, each with states of its own. */
-export const LINEAR_STATE_TYPES = ['triage', 'backlog', 'unstarted', 'started', 'completed', 'canceled']
+export const LINEAR_STATE_TYPES = ['triage', 'backlog', 'unstarted', 'started', 'completed', 'canceled', 'duplicate']
 
 /**
  * The id of the state `wanted` names among a team's: its first state of a type, such as `started`, or the state with
@@ -57,6 +57,21 @@ export function linearStateFor(wanted: string, currentType: string, states: Line
 }
 
 type Viewer = { viewer: { name: string; organization: { name: string } } | null }
+
+/** How many issues a list reads at most, a page of 250 at a time. */
+export const LIST_LIMIT = 1_000
+
+/** The issues `filter` matches, most recently updated first, read page by page up to `LIST_LIMIT`. */
+async function issuesWhere(apiBase: string, secret: string, filter: unknown): Promise<IssueNode[]> {
+  const nodes: IssueNode[] = []
+  let after: string | null = null
+  do {
+    const { issues }: IssuesData = await linearQuery<IssuesData>(apiBase, secret, ISSUES_QUERY, { filter, ...(after ? { after } : {}) })
+    nodes.push(...issues.nodes)
+    after = issues.pageInfo?.hasNextPage ? issues.pageInfo.endCursor : null
+  } while (after && nodes.length < LIST_LIMIT)
+  return nodes.slice(0, LIST_LIMIT)
+}
 
 export type LinearSourceOptions = {
   apiBase?: string
@@ -79,18 +94,15 @@ export function linearSource(options: LinearSourceOptions = {}): SourceProvider<
       return scopesOf(await linearQuery<ScopesData>(apiBase, conn.secret, SCOPES_QUERY))
     },
     async list(conn, scopes, query) {
-      const { issues } = await linearQuery<IssuesData>(apiBase, conn.secret, ISSUES_QUERY, { filter: issuesFilter(scopes, query) })
-      return issues.nodes.map((node) => issueItem(conn.id, node))
+      return (await issuesWhere(apiBase, conn.secret, issuesFilter(scopes, query))).map((node) => issueItem(conn.id, node))
     },
     async mine(conn, scopes) {
-      const { issues } = await linearQuery<IssuesData>(apiBase, conn.secret, ISSUES_QUERY, { filter: myIssuesFilter(scopes) })
-      return issues.nodes.map((node) => issueItem(conn.id, node))
+      return (await issuesWhere(apiBase, conn.secret, myIssuesFilter(scopes))).map((node) => issueItem(conn.id, node))
     },
     async lookup(conn, identifiers) {
       const filter = lookupFilter(identifiers)
       if (!filter) return []
-      const { issues } = await linearQuery<IssuesData>(apiBase, conn.secret, ISSUES_QUERY, { filter })
-      return issues.nodes.map((node) => issueItem(conn.id, node))
+      return (await issuesWhere(apiBase, conn.secret, filter)).map((node) => issueItem(conn.id, node))
     },
     compare: compareIssues,
     refsIn,

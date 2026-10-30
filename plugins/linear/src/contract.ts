@@ -1,5 +1,5 @@
 /** Linear's workflow state types. */
-export type LinearStateType = 'triage' | 'backlog' | 'unstarted' | 'started' | 'completed' | 'canceled'
+export type LinearStateType = 'triage' | 'backlog' | 'unstarted' | 'started' | 'completed' | 'canceled' | 'duplicate'
 
 export type LinearState = { name: string; type: LinearStateType; color: string }
 
