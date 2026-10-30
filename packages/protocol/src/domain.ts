@@ -93,6 +93,9 @@ export const WORKTREE_OWNED = 'A workflow or a schedule made this worktree, so i
 /** `POST /v1/worktrees/:id/archive`: the archived worktree, and why its folder is still on disk when git couldn't remove it. */
 export type ArchivedWorktree = Worktree & { folderKept?: string }
 
+/** `POST /v1/worktrees/sweep`: a merged worktree Gouda didn't hold, whose folder the sweep removed. */
+export type SweptWorktree = { projectId: string; path: string; branch: string }
+
 /** `worktrees:followed`, when a worktree's branch follows a checkout from the branch it was on. */
 export type WorktreeFollowed = { projectId: string; worktreeId: string; branch: string; from: string }
 
@@ -261,6 +264,8 @@ export type Settings = {
   claudePath: string | null
   createWorktreeCommand: string | null
   removeWorktreeCommand: string | null
+  /** Remove merged worktrees Gouda doesn't hold from each project's worktrees folder. Null means the default, on. */
+  sweepMergedWorktrees: boolean | null
   /** Chime when a session starts waiting on you. Null means the default, on. */
   needsInputSound: boolean | null
   /** Destructive Docker actions arm before they act. Null means the default, on. */

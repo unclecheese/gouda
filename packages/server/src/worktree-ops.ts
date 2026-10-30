@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, realpathSync } from 'node:fs'
+import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
-import { isProjectFolder, MAIN, type ArchivedWorktree, type Project, type Worktree, type WorktreeOrigin } from '@gouda/protocol/domain.ts'
+import { isProjectFolder, MAIN, type ArchivedWorktree, type Project, type SweptWorktree, type Worktree, type WorktreeOrigin } from '@gouda/protocol/domain.ts'
 import { baseBranchChoices } from '@gouda/core/command/base-choices.ts'
 import { branchFromName } from '@gouda/core/command/branch-name.ts'
 import type { CommandContext } from '@gouda/core/command/context.ts'
@@ -18,6 +18,12 @@ import type { WorktreeStore } from './worktrees.ts'
 const MAX_LOG = 64 * 1024
 const LOG_FLUSH_MS = 300
 const SCRIPT_TIMEOUT_MS = 30 * 60_000
+/** How long a worktree goes untouched before the regular sweep takes it. */
+export const SWEEP_IDLE_MS = 24 * 60 * 60_000
+/** How long a worktree goes untouched before Clean up now takes it. */
+export const CLEAN_UP_IDLE_MS = 60 * 60_000
+/** A worktree's folder can hold gigabytes of dependencies and builds. */
+const SWEEP_REMOVE_TIMEOUT_MS = 10 * 60_000
 
 export type WorktreeHook = (worktree: Worktree) => void | Promise<void>
 export type ProjectHook = (project: Project) => void | Promise<void>
@@ -77,6 +83,7 @@ export class WorktreeOps {
   readonly #scriptTimeoutMs: number
   readonly #stopping = new AbortController()
   readonly #pending = new Map<string, Promise<Provisioned>>()
+  #sweeping: Promise<unknown> = Promise.resolve()
 
   constructor(deps: {
     git: Git
@@ -364,7 +371,50 @@ export class WorktreeOps {
   /** Stops the project's commands still running, then waits for in-flight provisioning, so shutdown doesn't cut a git command short. */
   async drain(): Promise<void> {
     this.#stopping.abort()
-    await Promise.all(this.#pending.values())
+    await Promise.all([...this.#pending.values(), this.#sweeping])
+  }
+
+  /**
+   * Removes the worktrees in each project's worktrees folder that Gouda doesn't hold, once their branch is merged into
+   * the default branch and git hasn't touched them for `idleMs`. Their branches stay. Git keeps any with uncommitted or
+   * untracked files, or that are locked. One sweep runs at a time.
+   */
+  sweep(idleMs: number): Promise<SweptWorktree[]> {
+    const run = this.#sweeping.then(() => this.#sweep(idleMs))
+    this.#sweeping = run.catch(() => undefined)
+    return run
+  }
+
+  async #sweep(idleMs: number): Promise<SweptWorktree[]> {
+    const swept: SweptWorktree[] = []
+    for (const project of this.#projects.list()) {
+      const folder = `${canonical(dirname(worktreePath(project.repoPath, '-')))}/`
+      const held = () => new Set(this.#worktrees.list(project.id).filter((w) => w.archivedAt == null).map((w) => canonical(w.path)))
+      const found = (await this.#git.worktrees(project.repoPath)).filter((w) => !w.bare && !w.prunable && w.branch != null && w.branch !== project.defaultBranch)
+      const before = swept.length
+      for (const { path, branch } of found) {
+        if (this.#stopping.signal.aborted) return swept
+        if (!canonical(path).startsWith(folder) || !(await this.#merged(project, branch!)) || !(await this.#idle(path, idleMs)) || held().has(canonical(path))) continue
+        if (!(await this.#git.run(project.repoPath, ['worktree', 'remove', path], { timeoutMs: SWEEP_REMOVE_TIMEOUT_MS }).then(() => true, () => false))) continue
+        swept.push({ projectId: project.id, path, branch: branch! })
+      }
+      if (swept.length > before) await this.#git.tryRun(project.repoPath, ['worktree', 'prune'])
+    }
+    return swept
+  }
+
+  async #merged(project: Project, branch: string): Promise<boolean> {
+    for (const into of [`refs/heads/${project.defaultBranch}`, `refs/remotes/${project.baseRemote}/${project.defaultBranch}`]) {
+      if ((await this.#git.tryRun(project.repoPath, ['merge-base', '--is-ancestor', `refs/heads/${branch}`, into])) != null) return true
+    }
+    return false
+  }
+
+  /** Whether git's index for the worktree at `path` has gone unwritten for `idleMs`. */
+  async #idle(path: string, idleMs: number): Promise<boolean> {
+    const index = await this.#git.tryRun(path, ['rev-parse', '--path-format=absolute', '--git-path', 'index'])
+    const written = index ? statSync(index, { throwIfNoEntry: false })?.mtimeMs : undefined
+    return written != null && Date.now() - written >= idleMs
   }
 
   /** One of the project's own commands, which can't outlive its timeout or shutdown. */
