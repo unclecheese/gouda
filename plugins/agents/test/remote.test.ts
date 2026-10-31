@@ -26,7 +26,7 @@ test('Remote Control shares a session to claude.ai, keeps its Claude running whi
   ;({ svc, agentState } = await bootWithAgents({ idleMs: 150 }))
   const session = await newSession(svc, await primaryWorktree(svc))
   await turn(svc, session.id, 'title Fix the login')
-  expect(sessionStarts(agentState)[0]!.meta).toMatchObject({ claudeCode: { emitRawSDKMessages: [{ type: 'system', subtype: 'bridge_state' }] } })
+  expect(sessionStarts(agentState)[0]!.meta).toMatchObject({ claudeCode: { emitRawSDKMessages: expect.arrayContaining([{ type: 'system', subtype: 'bridge_state' }]) } })
   const events = await svc.events()
 
   const shared = await share(session.id, true)

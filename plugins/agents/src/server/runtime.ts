@@ -65,6 +65,11 @@ type Live = {
   bridge: string | null
   /** Told to Claude with the session's next prompt: that it branched off a session still working. */
   note: string | null
+  /**
+   * What keeps the driver running between Gouda's turns: a turn Claude started itself, its background tasks, and the
+   * wakeups or crons it has set. Each driver starts with none.
+   */
+  claude: { working: boolean; taskIds: Set<string>; crons: number }
 }
 
 export type RuntimeDeps = {
@@ -606,7 +611,7 @@ export class AgentRuntime {
   #liveFor(sessionId: string): Live {
     let live = this.#live.get(sessionId)
     if (!live) {
-      live = { driver: null, access: null, stopped: false, starting: null, releasing: null, turn: false, ending: null, spent: NO_USAGE, late: null, completed: null, cancelled: false, pending: new Map(), asks: new Map(), queue: [], error: false, message: null, tools: new Map(), changes: new Map(), planSeq: null, remote: false, bridge: null, note: null }
+      live = { driver: null, access: null, stopped: false, starting: null, releasing: null, turn: false, ending: null, spent: NO_USAGE, late: null, completed: null, cancelled: false, pending: new Map(), asks: new Map(), queue: [], error: false, message: null, tools: new Map(), changes: new Map(), planSeq: null, remote: false, bridge: null, note: null, claude: { working: false, taskIds: new Set(), crons: 0 } }
       this.#live.set(sessionId, live)
     }
     return live
@@ -756,6 +761,7 @@ export class AgentRuntime {
         this.#revoke(live)
         throw error
       }
+      live.claude = { working: false, taskIds: new Set(), crons: 0 }
       live.driver = driver
       if (driver.acpSessionId !== session.acpSessionId) {
         // A new Claude session's running cost starts from nothing.
@@ -796,7 +802,8 @@ export class AgentRuntime {
 
   /** Nothing the driver is doing or waiting on: not shared, no turn, no prompt queued and no request or card open. */
   #idle(live: Live | undefined): boolean {
-    return live?.driver != null && !live.stopped && !live.remote && !live.turn && !live.queue.length && !live.pending.size && !live.asks.size
+    if (live?.driver == null || live.stopped || live.remote || live.turn || live.queue.length || live.pending.size || live.asks.size) return false
+    return !live.claude.working && !live.claude.taskIds.size && !live.claude.crons
   }
 
   /**
@@ -816,6 +823,11 @@ export class AgentRuntime {
       live.releasing = null
     })
     await live.releasing
+  }
+
+  /** Puts off stopping the driver while Claude has work of its own, and starts the idle clock again once it has none. */
+  #claudeChanged(sessionId: string, live: Live): void {
+    if (live.driver) this.#eviction.idleLater(sessionId)
   }
 
   #revoke(live: Live): void {
@@ -847,6 +859,20 @@ export class AgentRuntime {
         if (remote && remote.state !== event.state) this.#publishSession(this.#deps.store.setRemote(sessionId, { ...remote, state: event.state }))
         return
       }
+      case 'claude_working':
+        live.claude.working = event.working
+        this.#claudeChanged(sessionId, live)
+        return
+      case 'background_task':
+        if (event.running) live.claude.taskIds.add(event.taskId)
+        else live.claude.taskIds.delete(event.taskId)
+        this.#claudeChanged(sessionId, live)
+        return
+      case 'waiting_on':
+        live.claude.taskIds = new Set(event.taskIds)
+        live.claude.crons = event.crons
+        this.#claudeChanged(sessionId, live)
+        return
       case 'session_config':
         this.#publishSession(this.#deps.store.setConfig(sessionId, {
           model: event.model, models: event.models, effort: event.effort, efforts: event.efforts.length ? event.efforts : null,

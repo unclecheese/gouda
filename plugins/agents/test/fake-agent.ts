@@ -179,7 +179,16 @@ class FakeAgent implements acp.Agent {
   }
 
   #bridge(sessionId: string, state: string): Promise<void> {
-    return this.#conn.extNotification('_claude/sdkMessage', { sessionId, message: { type: 'system', subtype: 'bridge_state', state } }).catch(() => undefined)
+    return this.#system(sessionId, { subtype: 'bridge_state', state })
+  }
+
+  #system(sessionId: string, message: Record<string, unknown>): Promise<void> {
+    return this.#conn.extNotification('_claude/sdkMessage', { sessionId, message: { type: 'system', ...message } }).catch(() => undefined)
+  }
+
+  /** What Claude's Stop hook reports as the turn ends: background tasks still going, and wakeups or crons set. */
+  #waiting(sessionId: string, tasks: string[], crons: number): Promise<void> {
+    return this.#conn.extNotification('_gouda/waiting', { sessionId, tasks, crons }).catch(() => undefined)
   }
 
   async newSession(params: acp.NewSessionRequest): Promise<acp.NewSessionResponse> {
@@ -454,6 +463,20 @@ class FakeAgent implements acp.Agent {
           break
         case 'bridge':
           await this.#bridge(sessionId, arg)
+          break
+        case 'background': {
+          const [taskId, settleMs] = rest
+          await this.#system(sessionId, { subtype: 'task_started', task_id: taskId, description: 'sleep' })
+          await this.#waiting(sessionId, [taskId!], 0)
+          setTimeout(() => void this.#system(sessionId, { subtype: 'task_notification', task_id: taskId, status: 'completed', summary: 'done' }), Number(settleMs))
+          break
+        }
+        case 'wakeup':
+          await this.#waiting(sessionId, [], 1)
+          break
+        case 'own-turn':
+          setTimeout(() => void this.#system(sessionId, { subtype: 'session_state_changed', state: 'running' }), 20)
+          setTimeout(() => void this.#system(sessionId, { subtype: 'session_state_changed', state: 'idle' }), Number(arg))
           break
         case 'crash':
           process.stdout.end(() => {
