@@ -82,6 +82,12 @@ export type AgentEvent =
   | { type: 'session_config'; model: string; models: SessionChoice[]; effort: string | null; efforts: SessionChoice[] }
   /** The state Remote Control's connection to claude.ai is in, as Claude reports it. */
   | { type: 'remote_state'; state: string }
+  /** Whether Claude is working on a turn of its own, such as one a background task finishing started. */
+  | { type: 'claude_working'; working: boolean }
+  /** A background task, such as a shell command or a subagent, starting or settling. */
+  | { type: 'background_task'; taskId: string; running: boolean }
+  /** What will wake Claude after its turn: the background tasks still going, and how many wakeups or crons it has set. */
+  | { type: 'waiting_on'; taskIds: string[]; crons: number }
   /** `usage` is what the turn spent, a cost Claude reports after it ended included. */
   | { type: 'turn_completed'; stopReason?: string; usage?: Usage }
   | { type: 'error'; code: string; message: string }

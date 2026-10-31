@@ -132,3 +132,53 @@ test('the cap never stops a Claude mid-turn or waiting on an answer', async () =
   expect(await sessionState(svc, busy.id)).toBe('running')
   expect(await sessionState(svc, asking.id)).toBe('needs_input')
 })
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+test('a Claude with a background task runs on past the idle time, and stops once the task settles', async () => {
+  let agentState: string
+  ;({ svc, agentState } = await bootWithAgents({ idleMs: 100 }))
+  const session = await newSession(svc, await primaryWorktree(svc))
+  await turn(svc, session.id, 'background task-1 2000')
+  await sleep(1200)
+  expect(await running(agentState, session.id)).toBe(true)
+
+  await stopped(agentState, session.id)
+})
+
+test('a Claude with a wakeup or cron set runs on past the idle time', async () => {
+  let agentState: string
+  ;({ svc, agentState } = await bootWithAgents({ idleMs: 100 }))
+  const session = await newSession(svc, await primaryWorktree(svc))
+  await turn(svc, session.id, 'wakeup')
+  await sleep(1200)
+
+  expect(await running(agentState, session.id)).toBe(true)
+})
+
+test('a turn Claude starts itself keeps it running past the idle time, until it ends', async () => {
+  let agentState: string
+  ;({ svc, agentState } = await bootWithAgents({ idleMs: 100 }))
+  const session = await newSession(svc, await primaryWorktree(svc))
+  await turn(svc, session.id, 'own-turn 2000')
+  await sleep(1200)
+  expect(await running(agentState, session.id)).toBe(true)
+
+  await stopped(agentState, session.id)
+})
+
+test('the cap never stops a Claude with background work', async () => {
+  let agentState: string
+  ;({ svc, agentState } = await bootWithAgents({ maxDrivers: 1 }))
+  const worktree = await primaryWorktree(svc)
+  const waiting = await newSession(svc, worktree)
+  await turn(svc, waiting.id, 'wakeup')
+  const idle = await newSession(svc, worktree)
+  await turn(svc, idle.id, 'echo idle')
+
+  const latest = await newSession(svc, worktree)
+  await turn(svc, latest.id, 'echo latest')
+
+  await stopped(agentState, idle.id)
+  expect(await running(agentState, waiting.id)).toBe(true)
+})

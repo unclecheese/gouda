@@ -19,7 +19,31 @@ const ACP_METHOD_NOT_FOUND = -32601
 /** Gouda's request to Claude's ACP adapter, which its patch adds, turning Remote Control on or off for a session. */
 const REMOTE_CONTROL = '_gouda/remote_control'
 /** The raw messages the adapter passes on: Remote Control's connection state. */
-const RAW_MESSAGES = [{ type: 'system', subtype: 'bridge_state' }]
+const RAW_MESSAGES = ['bridge_state', 'session_state_changed', 'task_started', 'task_notification', 'task_updated'].map((subtype) => ({ type: 'system', subtype }))
+const WAITING = '_gouda/waiting'
+/** How a background task's `task_updated` reads once it has settled. */
+const SETTLED = new Set(['completed', 'failed', 'killed'])
+
+type RawMessage = { type?: unknown; subtype?: unknown; state?: unknown; task_id?: unknown; patch?: { status?: unknown } }
+
+/** What one of Claude's raw SDK messages tells Gouda, if anything. */
+function rawEvent(message: RawMessage): AgentEvent | null {
+  const taskId = typeof message.task_id === 'string' ? message.task_id : null
+  switch (message.subtype) {
+    case 'bridge_state':
+      return typeof message.state === 'string' ? { type: 'remote_state', state: message.state } : null
+    case 'session_state_changed':
+      return typeof message.state === 'string' ? { type: 'claude_working', working: message.state !== 'idle' } : null
+    case 'task_started':
+      return taskId ? { type: 'background_task', taskId, running: true } : null
+    case 'task_notification':
+      return taskId ? { type: 'background_task', taskId, running: false } : null
+    case 'task_updated':
+      return taskId && SETTLED.has(message.patch?.status as string) ? { type: 'background_task', taskId, running: false } : null
+    default:
+      return null
+  }
+}
 const EXIT_GRACE_MS = 5000
 // How long a stopping agent gets to leave on its stdin closing before its group is signalled.
 const STDIN_GRACE_MS = 500
@@ -153,10 +177,14 @@ export async function startAcpSession(launch: AcpLaunch, options: DriverOptions)
       for (const event of normalizeAcpUpdate(params.update, options.saveImage)) await options.onEvent(event)
     },
     async extNotification(method: string, params: Record<string, unknown>) {
-      const message = method === '_claude/sdkMessage' ? (params.message as { type?: unknown; subtype?: unknown; state?: unknown } | undefined) : undefined
-      if (message?.type === 'system' && message.subtype === 'bridge_state' && typeof message.state === 'string') {
-        await options.onEvent({ type: 'remote_state', state: message.state })
+      if (method === WAITING) {
+        const taskIds = Array.isArray(params.tasks) ? params.tasks.filter((id): id is string => typeof id === 'string') : []
+        await options.onEvent({ type: 'waiting_on', taskIds, crons: typeof params.crons === 'number' ? params.crons : 0 })
+        return
       }
+      const message = method === '_claude/sdkMessage' ? (params.message as RawMessage | undefined) : undefined
+      const event = message?.type === 'system' ? rawEvent(message) : null
+      if (event) await options.onEvent(event)
     },
   }
   // Claude Code's AskUserQuestion arrives as a form elicitation. Older SDKs name the hook unstable_.

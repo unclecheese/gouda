@@ -1,5 +1,5 @@
 diff --git a/dist/acp-agent.js b/dist/acp-agent.js
-index e6f2b278744de4765381e304197fe8d8ab99210b..2cfd5f95b0224254d6751bed301c60b686234b62 100644
+index e6f2b278744de4765381e304197fe8d8ab99210b..bbbb871fefed2a81cd72cd780b0d15cccaf040af 100644
 --- a/dist/acp-agent.js
 +++ b/dist/acp-agent.js
 @@ -287,6 +287,20 @@ class ClientConnection {
@@ -23,7 +23,32 @@ index e6f2b278744de4765381e304197fe8d8ab99210b..2cfd5f95b0224254d6751bed301c60b6
      sessions;
      client;
      clientCapabilities;
-@@ -3925,6 +3939,7 @@ export function runAcp() {
+@@ -2633,6 +2647,24 @@ export class ClaudeAcpAgent {
+                         ],
+                     },
+                 ],
++                // Added by Gouda: what will wake the session after its turn, so the client keeps Claude running for it.
++                Stop: [
++                    ...(userProvidedOptions?.hooks?.Stop || []),
++                    {
++                        hooks: [
++                            async (input) => {
++                                await this.client
++                                    .extNotification("_gouda/waiting", {
++                                    sessionId,
++                                    tasks: (input.background_tasks ?? []).map((task) => task.id),
++                                    crons: (input.session_crons ?? []).length,
++                                })
++                                    .catch(() => { });
++                                return {};
++                            },
++                        ],
++                    },
++                ],
+                 TaskCompleted: [
+                     ...(userProvidedOptions?.hooks?.TaskCompleted || []),
+                     {
+@@ -3925,6 +3957,7 @@ export function runAcp() {
          .onRequest(methods.agent.logout, (ctx) => agent.logout(ctx.params))
          .onRequest(methods.agent.session.prompt, (ctx) => runPromptWithCancellation(agent, ctx.params, ctx.signal))
          .onNotification(methods.agent.session.cancel, (ctx) => agent.cancel(ctx.params))
