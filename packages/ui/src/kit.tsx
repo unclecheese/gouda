@@ -93,8 +93,11 @@ export function PillAction(props: ButtonAttrs & { icon: IconName; title: string 
   )
 }
 
-/** A segment `working` has the orbit round it, for an agent working behind it, and one `unread` a dot for what an agent said there. */
-export type SegmentOption<T extends string> = { value: T; label: JSX.Element; working?: boolean; unread?: boolean }
+/**
+ * A segment `working` has the orbit round it, for an agent working behind it. One `needsInput` has the needs-input dot,
+ * for an agent waiting on you there, and otherwise one `unread` a dot for what an agent said there.
+ */
+export type SegmentOption<T extends string> = { value: T; label: JSX.Element; working?: boolean; needsInput?: boolean; unread?: boolean }
 
 export function SegmentedControl<T extends string>(props: { options: SegmentOption<T>[]; value: T; onChange(value: T): void }) {
   return (
@@ -110,7 +113,7 @@ export function SegmentedControl<T extends string>(props: { options: SegmentOpti
             onClick={() => props.onChange(option.value)}
           >
             {option.label}
-            <Show when={option.unread}><UnreadDot /></Show>
+            <Show when={option.needsInput} fallback={<Show when={option.unread}><UnreadDot /></Show>}><StateDot state="needs_input" title="Needs input" /></Show>
             <Show when={option.working}><span class="g-orbit" /></Show>
           </button>
         )}
