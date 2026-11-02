@@ -204,9 +204,9 @@ test('queued prompts show after the turn as queued, and each can be removed', ()
 })
 
 test('a transcript at its end stays there as its turns settle their size, and one scrolled up is left where it is', () => {
-  let resized = () => {}
+  let resized: (entries: ResizeObserverEntry[]) => void = () => {}
   vi.stubGlobal('ResizeObserver', class {
-    constructor(callback: () => void) {
+    constructor(callback: (entries: ResizeObserverEntry[]) => void) {
       resized = callback
     }
     observe() {}
@@ -220,13 +220,13 @@ test('a transcript at its end stays there as its turns settle their size, and on
   Object.defineProperty(scroller, 'scrollHeight', { get: () => height })
   Object.defineProperty(scroller, 'clientHeight', { get: () => 500 })
 
-  resized()
+  resized([])
   expect(scroller.scrollTop).toBe(5000)
 
   scroller.scrollTop = 1000
   fireEvent.scroll(scroller)
   height = 7000
-  resized()
+  resized([])
   expect(scroller.scrollTop).toBe(1000)
   vi.unstubAllGlobals()
 })

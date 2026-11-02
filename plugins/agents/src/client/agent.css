@@ -14,6 +14,7 @@
 .turn { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 0 14px; }
 /* A long transcript lays out only the turns in view, which is what makes opening one quick. */
 .transcript-inner > .turn { content-visibility: auto; contain-intrinsic-size: auto 400px; }
+.transcript-inner > .turn[data-near] { content-visibility: visible; }
 .turn-time { font-size: 11px; color: var(--faint); padding-top: 3px; }
 .turn-body { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .speaker { font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
