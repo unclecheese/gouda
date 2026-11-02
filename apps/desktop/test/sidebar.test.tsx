@@ -122,6 +122,29 @@ test('the segment not shown circles while an agent works in one of its worktrees
   await waitFor(() => expect(orbits()).toEqual([]))
 })
 
+test('the segment not shown has the needs-input dot while an agent behind it waits on you, in place of its unread dot', async () => {
+  const fake = mountShell({
+    '/v1/worktrees': WORKTREES,
+    '/v1/github/prs': PRS,
+    '/v1/sessions': [session('s1', 'fresh', 'needs_input'), session('s2', 'feedback', 'idle', { unread: true })],
+    '/v1/sessions/s3/events': [],
+    '/v1/sessions/s3/commands': [],
+    '/v1/sessions/s3/queue': [],
+  })
+  const waiting = () => screen.getAllByRole('tab').filter((tab) => tab.querySelector('.g-dot[data-state="needs_input"]')).map((tab) => tab.textContent)
+  const tab = (name: string) => screen.getByRole('tab', { name })
+
+  await waitFor(() => expect(waiting()).toEqual(['Reviews']))
+  expect(tab('Reviews').querySelector('.g-unread')).toBeNull()
+  fireEvent.click(tab('Reviews'))
+  expect(waiting()).toEqual([])
+
+  fake.emit('agents:session', session('s3', 'main', 'needs_input'))
+  await waitFor(() => expect(waiting()).toEqual(['My Work']))
+  fake.emit('agents:session', session('s3', 'main', 'idle'))
+  await waitFor(() => expect(waiting()).toEqual([]))
+})
+
 const transcriptRoutes = (...ids: string[]) =>
   Object.fromEntries(ids.flatMap((id) => [[`/v1/sessions/${id}/events`, []], [`/v1/sessions/${id}/commands`, []], [`/v1/sessions/${id}/queue`, []]]))
 const unreadSegments = () => screen.getAllByRole('tab').filter((tab) => tab.querySelector('.g-unread')).map((tab) => tab.textContent)

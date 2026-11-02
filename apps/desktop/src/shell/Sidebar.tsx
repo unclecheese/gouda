@@ -48,6 +48,7 @@ export function Sidebar(props: {
     !!app.project() && sidebarMode(app, app.project()!) !== mode && live().some((w) => reviewing(w) === (mode === 'reviews') && test(w))
   const working = (w: Worktree) => app.sessionsFor(w.id).some((s) => s.state === 'running')
   const unread = (w: Worktree) => unreadWorktree(app, w.id)
+  const waiting = (w: Worktree) => app.stateOf(w.id) === 'needs_input'
 
   const groups = (list: Group[]) => (
     <For each={list}>
@@ -98,8 +99,8 @@ export function Sidebar(props: {
                   value={sidebarMode(app, project())}
                   onChange={(mode) => app.setUi('modeByProject', project().id, mode)}
                   options={[
-                    { value: 'mine', label: 'My Work', working: behind('mine', working), unread: behind('mine', unread) },
-                    { value: 'reviews', label: 'Reviews', working: behind('reviews', working), unread: behind('reviews', unread) },
+                    { value: 'mine', label: 'My Work', working: behind('mine', working), needsInput: behind('mine', waiting), unread: behind('mine', unread) },
+                    { value: 'reviews', label: 'Reviews', working: behind('reviews', working), needsInput: behind('reviews', waiting), unread: behind('reviews', unread) },
                   ]}
                 />
               </div>
