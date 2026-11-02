@@ -24,9 +24,15 @@ export type NotesPlugin = ServerPlugin & {
   /** Adds a paragraph to the end of a note, starting it as `writer`'s if it doesn't exist yet. */
   append(worktreeId: string, slug: string, text: string, writer: NoteWriter): Promise<void>
   setIncluded(worktreeId: string, slug: string, included: boolean): Promise<void>
+  remove(worktreeId: string, slug: string): Promise<void>
 }
 
-export function notesPlugin(): NotesPlugin {
+/** How long a handoff note a finished run set aside is kept, for a retry to give back. */
+const HANDOFFS_KEPT_MS = 3 * 24 * 60 * 60_000
+const SWEEP_FIRST_MS = 60_000
+const SWEEP_EVERY_MS = 6 * 60 * 60_000
+
+export function notesPlugin(options: { handoffsKeptMs?: number; sweepEveryMs?: number } = {}): NotesPlugin {
   let store: NotesStore | null = null
   let started: ServiceContext | null = null
   const ready = (): NotesStore => {
@@ -50,6 +56,7 @@ export function notesPlugin(): NotesPlugin {
     }),
     append,
     setIncluded: (worktreeId, slug, included) => ready().setIncluded(worktreeId, slug, included),
+    remove: (worktreeId, slug) => ready().remove(worktreeId, slug),
     async init(ctx) {
       const root = join(ctx.dataDir, 'notes')
       const notes = new NotesStore(root, (worktreeId) => ctx.events.publish('notes:changed', { worktreeId } satisfies NotesChanged))
@@ -102,6 +109,18 @@ export function notesPlugin(): NotesPlugin {
       })
 
       ctx.onDelete((worktree) => notes.clear(worktree.id))
+
+      let sweeping: Promise<void> = Promise.resolve()
+      const sweep = () => {
+        sweeping = notes.removeSetAside('handoff', Date.now() - (options.handoffsKeptMs ?? HANDOFFS_KEPT_MS)).catch(() => {})
+      }
+      const firstSweep = setTimeout(sweep, Math.min(SWEEP_FIRST_MS, options.sweepEveryMs ?? SWEEP_FIRST_MS)).unref()
+      const sweeps = setInterval(sweep, options.sweepEveryMs ?? SWEEP_EVERY_MS).unref()
+      ctx.onClose(async () => {
+        clearTimeout(firstSweep)
+        clearInterval(sweeps)
+        await sweeping
+      })
     },
   }
 }

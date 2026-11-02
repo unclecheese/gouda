@@ -339,7 +339,7 @@ export class WorkflowRunner {
     this.#stopSessions(runId)
     // Whatever stops a run stops the child runs its steps started.
     if (stopped) await this.#termination.cancelChildren(runId, error ?? 'The run stopped.')
-    await this.#handoffs.finish(run)
+    await this.#handoffs.finish(run, status)
     // A child run's ending is told through the run that started it.
     const notice = run.parentRunId ? undefined : FINISHED_NOTICE[status]
     if (notice) this.state.notify({ worktreeId: run.worktreeId, runId, kind: notice[0], message: `${run.name} ${notice[1]}` })

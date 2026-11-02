@@ -262,7 +262,7 @@ test('ticking an inherited note whose section is off turns the section back on',
   expect(fake.calls).toContainEqual({ method: 'PUT', path: `${CONTEXT}/selection`, body: { 'project-notes/shell': true, 'project-notes': true } })
 })
 
-test('Main inherits the global context, ticked by default, and says when there is nothing to inherit', async () => {
+test('Main inherits the global context, ticked by default, and lists it as not set when it is empty', async () => {
   const fake = mount({ [MAIN_CONTEXT]: { ...context([notes(), global]), worktree: { id: 'w1', name: 'Main', repo: 'Alpha', branch: 'main' } } }, 'w1')
   const box = await screen.findByRole('checkbox', { name: "Include Global context from Settings in Claude's context" }) as HTMLInputElement
   expect(box.checked).toBe(true)
@@ -271,7 +271,17 @@ test('Main inherits the global context, ticked by default, and says when there i
 
   cleanup()
   mount({ [MAIN_CONTEXT]: { ...context([notes(), section('global', 'Global context')]), worktree: { id: 'w1', name: 'Main', repo: 'Alpha', branch: 'main' } } }, 'w1')
-  expect(within(await region('Inherited')).getByText('Nothing inherited.')).toBeTruthy()
+  const unset = await inheritedRow('Global context')
+  expect(unset.textContent).toBe('Global contextNot set')
+  expect(within(await region('Inherited')).queryByText('Nothing inherited.')).toBeNull()
+  fireEvent.click(unset)
+  expect(await screen.findByRole('region', { name: 'Global context' })).toBeTruthy()
+})
+
+test('a worktree lists the global context as not set beside what it inherits from Main', async () => {
+  mount({ [CONTEXT]: context([notes(), projectNotes(), section('global', 'Global context')]) })
+  const inherited = await region('Inherited')
+  await waitFor(() => expect(within(inherited).getAllByRole('button').map((row) => row.textContent)).toEqual(['ConventionsMain', 'ShellMain', 'Global contextNot set']))
 })
 
 test('Refresh, a change to notes and a change to settings read the context again', async () => {

@@ -48,7 +48,10 @@ function WorktreeContext(props: { worktreeId: string; isMain: boolean; mainName:
         editor: () => <NoteEditor model={model} />,
       }}
       lede={props.isMain ? 'Notes here go to every workspace in this project, as well as to this one.' : undefined}
-      inherited={[{ section: 'project-notes', from: props.mainName }, { section: 'global', from: 'Settings' }]}
+      inherited={[
+        { section: 'project-notes', from: props.mainName },
+        { section: 'global', from: 'Settings', unset: { label: 'Global context', jump: { tool: 'settings', label: 'Write it in Settings', id: 'context' } } },
+      ]}
       onJump={props.onJump}
       onNotify={(message) => app.notify('info', message)}
     />

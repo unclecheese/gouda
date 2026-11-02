@@ -45,8 +45,11 @@ export function ContextView(props: {
   notes?: { section: string; actions(): JSX.Element; list(): JSX.Element; editor(): JSX.Element }
   /** A line above the left pane. */
   lede?: string
-  /** Sections handed down from elsewhere, listed item by item with where each comes from. Each item can be left out here. */
-  inherited?: Array<{ section: string; from: string }>
+  /**
+   * Sections handed down from elsewhere, listed item by item with where each comes from. Each item can be left out
+   * here. One with `unset` is listed as not set while it hands nothing down, opening where it's set.
+   */
+  inherited?: Array<{ section: string; from: string; unset?: { label: string; jump: ContextJump } }>
   onJump(jump: ContextJump): void
   onNotify(message: string): void
 }) {
@@ -133,6 +136,8 @@ export function ContextView(props: {
       const section = context()?.sections.find((each) => each.id === id)
       return section?.items.map((item) => ({ section, item, from, key: itemKey(id, item.id) })) ?? []
     })
+  const unset = () =>
+    (props.inherited ?? []).flatMap(({ section: id, unset }) => (unset && !context()?.sections.find((each) => each.id === id)?.items.length ? [unset] : []))
   const sources = () => shown().filter((section) => section.id !== props.notes?.section && !props.inherited?.some((each) => each.section === section.id))
   const pickedInherited = () => inherited().find((row) => row.key === props.source)
   const picked = () => (pickedInherited() ? undefined : (sources().find((section) => section.id === props.source) ?? (props.notes ? undefined : sources()[0])))
@@ -227,6 +232,20 @@ export function ContextView(props: {
     </div>
   )
 
+  const UnsetRow = (row: { label: string; jump: ContextJump }) => (
+    <div
+      class="context-source"
+      role="button"
+      tabindex="0"
+      title={row.jump.label}
+      onClick={() => props.onJump(row.jump)}
+      onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && e.currentTarget.click()}
+    >
+      <span class="context-source-label">{row.label}</span>
+      <span class="context-from">Not set</span>
+    </div>
+  )
+
   const InheritedDetail = (detail: { row: Inherited }) => (
     <section class="context-detail-pane" aria-label={detail.row.item.label}>
       <div class="context-detail-head">
@@ -285,7 +304,9 @@ export function ContextView(props: {
             <section class="context-group" aria-label="Inherited">
               <div class="context-group-head"><Label>Inherited</Label></div>
               <Show when={context()}>
-                <For each={inherited()} fallback={<p class="context-empty">Nothing inherited.</p>}>{(row) => <InheritedRow row={row} />}</For>
+                <For each={inherited()}>{(row) => <InheritedRow row={row} />}</For>
+                <For each={unset()}>{(row) => <UnsetRow {...row} />}</For>
+                <Show when={!inherited().length && !unset().length}><p class="context-empty">Nothing inherited.</p></Show>
               </Show>
             </section>
           </Show>

@@ -243,6 +243,16 @@ export class NotesStore {
     this.#changed(worktreeId)
   }
 
+  /** Removes, from every worktree, the notes of `kind` set aside and untouched since before `before`. */
+  async removeSetAside(kind: NoteKind, before: number): Promise<void> {
+    for (const worktreeId of await readdir(join(this.#root, 'worktree')).catch(() => [] as string[])) {
+      if (!isValidDirKey(worktreeId)) continue
+      for (const note of await this.list(worktreeId)) {
+        if (note.kind === kind && !note.included && note.updatedAt < before) await this.remove(worktreeId, note.slug)
+      }
+    }
+  }
+
   /** Drops every note in a worktree. */
   async clear(worktreeId: string): Promise<void> {
     await rm(this.dir(worktreeId), { recursive: true, force: true })
