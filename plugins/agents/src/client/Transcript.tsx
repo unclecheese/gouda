@@ -10,6 +10,7 @@ import type { PeekTarget } from './peek.ts'
 import { isImage } from './promptFiles.ts'
 import { currentActivity, formatDuration, lastPromptAt, pendingRequest, reuseBlocks, toBlocks, toolSubject, toolVerb, type AgentItem, type Block } from './model.ts'
 import { RequestCard, resolutionLabel } from './RequestCard.tsx'
+import { followScroll, type ScrollFollow } from './scrollFollow.ts'
 import { ToolImages } from './ToolImages.tsx'
 
 type UserBlock = Extract<Block, { kind: 'user' }>
@@ -40,7 +41,8 @@ export function Transcript(props: {
   onOpenUrl(url: string): void
 }) {
   let scroller: HTMLDivElement | undefined
-  let pinned = true
+  let inner: HTMLDivElement | undefined
+  let scroll: ScrollFollow | undefined
   // Each event redraws only the turns and items it changed: unchanged ones keep their objects, and turns and
   // items are drawn by position, so a long session costs no more to update than a short one.
   const blocks = createMemo<Block[]>((previous) => reuseBlocks(previous, toBlocks(props.records)), [])
@@ -49,25 +51,14 @@ export function Transcript(props: {
   const tick = setInterval(() => setNow(Date.now()), 1000)
   onCleanup(() => clearInterval(tick))
 
-  const onScroll = () => {
-    if (scroller) pinned = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80
-  }
-  createEffect(on(() => [props.records.length, props.records.at(-1), props.session.state, props.queued?.length], () => {
-    if (pinned && scroller) queueMicrotask(() => scroller && (scroller.scrollTop = scroller.scrollHeight))
-  }))
-  createEffect(on(() => props.session.id, () => {
-    pinned = true
-  }))
-  // Turns off screen are laid out only as they come into view, so a transcript's height settles after it's drawn,
-  // and one pinned to the bottom follows it there.
-  let inner: HTMLDivElement | undefined
   onMount(() => {
-    const observer = new ResizeObserver(() => {
-      if (pinned && scroller) scroller.scrollTop = scroller.scrollHeight
-    })
-    observer.observe(inner!)
-    onCleanup(() => observer.disconnect())
+    scroll = followScroll(scroller!, inner!)
+    onCleanup(() => scroll!.dispose())
   })
+  createEffect(on(() => [props.records.length, props.records.at(-1), props.session.state, props.queued?.length], () => {
+    queueMicrotask(() => scroll?.follow())
+  }))
+  createEffect(on(() => props.session.id, () => scroll?.pin(), { defer: true }))
 
   // Links never navigate the app: file links open the peek and web links open outside it.
   const onClick = (event: MouseEvent) => {
@@ -87,7 +78,7 @@ export function Transcript(props: {
   }
 
   return (
-    <div class="transcript" ref={scroller} onScroll={onScroll} onClick={onClick}>
+    <div class="transcript" ref={scroller} onClick={onClick}>
       <div class="transcript-inner" ref={inner}>
         <div class="session-line">session · {props.session.title} · started {clock(props.session.createdAt)}</div>
         <Index each={blocks()}>

@@ -8,7 +8,7 @@
   margin-left: auto; align-self: center; min-width: 0; padding: 0 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums;
 }
-.transcript { flex: 1; min-height: 0; overflow: auto; padding: 22px 28px 10px; user-select: text; }
+.transcript { flex: 1; min-height: 0; overflow: auto; overflow-anchor: none; padding: 22px 28px 10px; user-select: text; }
 .transcript-inner { max-width: 880px; display: flex; flex-direction: column; gap: 22px; }
 .session-line { font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--faint); }
 .turn { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 0 14px; }
