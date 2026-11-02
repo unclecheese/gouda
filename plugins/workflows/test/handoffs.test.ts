@@ -29,7 +29,7 @@ async function boot() {
   return { ...booted, handoffs, release }
 }
 
-test('each agent step adds its output to the run’s handoff note, which Claude stops being given once the run ends', async () => {
+test('each agent step adds its output to the run’s handoff note, which goes once the run is done', async () => {
   const { worktree, write, start, handoffs, release, settled } = await boot()
   write('ship', [
     'format_version = 1', 'name = "Ship it"',
@@ -51,8 +51,7 @@ test('each agent step adds its output to the run’s handoff note, which Claude 
   release()
 
   expect((await settled(runId)).status).toBe('done')
-  await waitFor(async () => (await handoffs(runId))?.included === false)
-  expect((await handoffs(runId))!.body).toBe('## Plan\nthe plan is ready\n\n## Build\nbuilt it\n')
+  await waitFor(async () => (await handoffs(runId)) === null)
 })
 
 test('a run that fails still sets its handoff note aside, and a failed step adds nothing to it', async () => {
@@ -70,17 +69,19 @@ test('a run that fails still sets its handoff note aside, and a failed step adds
 })
 
 test('a step with a schema adds its value to the handoff note', async () => {
-  const { write, start, handoffs, settled } = await boot()
+  const { write, start, handoffs, release, settled } = await boot()
   write('judge', [
     'format_version = 1', 'name = "Judge"',
     '[[steps]]', 'id = "judge"', 'name = "Judge"', `prompt = 'json {"verdict":"ship"}'`,
     `schema_json = '{"type":"object","properties":{"verdict":{"type":"string"}},"required":["verdict"]}'`,
+    '[[steps]]', 'id = "hold"', 'name = "Hold"', 'kind = "test:hold"',
   ].join('\n'))
   const runId = await start('repo:judge')
 
+  const note = await waitFor(() => handoffs(runId))
+  expect(note.body).toBe('## Judge\n{\n  "verdict": "ship"\n}\n')
+  release()
   expect((await settled(runId)).status).toBe('done')
-  await waitFor(async () => (await handoffs(runId))?.included === false)
-  expect((await handoffs(runId))!.body).toBe('## Judge\n{\n  "verdict": "ship"\n}\n')
 })
 
 test('a run with no agent step leaves no handoff note', async () => {
@@ -115,5 +116,5 @@ test('a retry that puts the run back to running gives Claude its handoff note ag
   expect(during).toMatchObject({ included: true, body: '## Plan\nplanned\n\n## Try\nfixed\n' })
   release()
   expect((await settled(runId)).status).toBe('done')
-  await waitFor(async () => (await handoffs(runId))?.included === false)
+  await waitFor(async () => (await handoffs(runId)) === null)
 })
