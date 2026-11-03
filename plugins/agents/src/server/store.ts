@@ -312,6 +312,11 @@ export class SessionStore {
       .map((row) => ({ sessionId, seq: row.seq, event: JSON.parse(row.payload) as AgentEvent, at: row.at }))
   }
 
+  /** When anything last happened in the session's transcript, or null before anything has. */
+  lastActivity(sessionId: string): number | null {
+    return this.db.get<{ at: number | null }>('SELECT MAX(at) AS at FROM events WHERE session_id = ?', sessionId)?.at ?? null
+  }
+
   event(sessionId: string, seq: number): AgentEventRecord | undefined {
     const row = this.db.get<{ payload: string; at: number }>('SELECT payload, at FROM events WHERE session_id = ? AND seq = ?', sessionId, seq)
     return row ? { sessionId, seq, event: JSON.parse(row.payload) as AgentEvent, at: row.at } : undefined
