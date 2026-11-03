@@ -28,6 +28,10 @@ import { messageOf } from '@gouda/ui/errors.ts'
 import { ARCHIVE_KIND, archiveStep, deferredArchives, type ArchiveServices } from './steps/archive.ts'
 import { CHECKOUT_KIND, checkoutStep, type CheckoutServices } from './steps/checkout.ts'
 import { notifyStep } from './steps/notify.ts'
+import { closeFinishedRunSessions, RUN_SESSIONS_KEPT_MS, type RunSessions } from './runs/session-sweep.ts'
+
+/** How often finished runs' sessions are looked for to close. */
+const RUN_SESSION_SWEEP_MS = 15 * 60_000
 
 export type WorkflowsPluginOptions = {
   /** The folder whose `.gouda/workflows` holds personal workflows. Defaults to the home folder. */
@@ -48,7 +52,11 @@ export type WorkflowsPluginOptions = {
   /** How often a waiting `gate-policy` reads checks that the github plugin's watch hasn't said settled. */
   gatePollMs?: number
   /** Runs the steps that ask Claude, and stops their sessions when a run ends. Without it, a workflow with one can be listed but not run. */
-  agents?: Pick<AgentsPlugin, 'executeTurn' | 'stopRunSessions'>
+  agents?: Pick<AgentsPlugin, 'executeTurn' | 'stopRunSessions'> & Partial<RunSessions>
+  /** How long a finished run's sessions stay open as tabs. */
+  runSessionsKeptMs?: number
+  /** How often finished runs' sessions are looked for to close. */
+  runSessionSweepMs?: number
   /** Where each run's handoff note is kept. Without it, runs keep no handoff note. */
   notes?: HandoffNotes
   /** Asks Claude to write or revise a workflow in the editor. Defaults to the Claude CLI; tests answer from a script. */
@@ -174,6 +182,23 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
         }
       })
       ctx.onClose(stopArchives)
+
+      const agents = options.agents
+      if (agents?.openRunSessions && agents.closeRunSessions) {
+        const sessions: RunSessions = { openRunSessions: agents.openRunSessions, closeRunSessions: agents.closeRunSessions }
+        let sweeping: Promise<void> = Promise.resolve()
+        const sweep = () => {
+          sweeping = closeFinishedRunSessions(sessions, (runId) => runner.state.run(runId), options.runSessionsKeptMs ?? RUN_SESSIONS_KEPT_MS).catch((error: unknown) => console.error(error))
+        }
+        const every = options.runSessionSweepMs ?? RUN_SESSION_SWEEP_MS
+        const firstSweep = setTimeout(sweep, Math.min(every, 60_000)).unref()
+        const sweeps = setInterval(sweep, every).unref()
+        ctx.onClose(async () => {
+          clearTimeout(firstSweep)
+          clearInterval(sweeps)
+          await sweeping
+        })
+      }
       ctx.onDelete((worktree) => {
         runner.deleteWorktreeRuns(worktree.id)
         drafts.removeWorktree(worktree.id)
