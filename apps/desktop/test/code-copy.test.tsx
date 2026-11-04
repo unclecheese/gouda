@@ -31,3 +31,26 @@ test('a code block’s file paths stay plain, and the button sits beside the cod
   expect(document.querySelector('pre .code-copy')).toBeNull()
   expect(document.querySelector('pre a')).toBeNull()
 })
+
+const TABLE = ['| File | Change |', '| --- | :-: |', '| `src/a.ts` | **added** |', '| [b](https://example.com) | a \\| b |'].join('\n')
+
+test('each table has a button that copies it as the Markdown it was written in, inside a list too', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+  render(() => <Markdown text={`Here's what changed:\n\n${TABLE}\n\n- and in a list:\n\n  | A | B |\n  | - | - |\n  | 1 | 2 |\n`} files />)
+  const buttons = screen.getAllByRole('button', { name: 'copy' })
+  expect(buttons.map((button) => button.title)).toEqual(['Copy as Markdown', 'Copy as Markdown'])
+  expect(document.querySelectorAll('.table-block table')).toHaveLength(2)
+
+  fireEvent.click(buttons[0]!)
+  expect(writeText).toHaveBeenCalledWith(TABLE)
+  await waitFor(() => expect(buttons[0]!.textContent).toBe('copied'))
+  fireEvent.click(buttons[1]!)
+  expect(writeText).toHaveBeenLastCalledWith('| A | B |\n| - | - |\n| 1 | 2 |')
+})
+
+test('while a table is written as HTML, no table has a button, since its Markdown can’t be told apart', () => {
+  render(() => <Markdown text={`<table><tr><td>raw</td></tr></table>\n\n${TABLE}\n`} />)
+  expect(document.querySelectorAll('table')).toHaveLength(2)
+  expect(screen.queryByRole('button', { name: 'copy' })).toBeNull()
+})

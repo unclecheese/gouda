@@ -173,7 +173,11 @@
   position: absolute; top: 6px; right: 6px; height: 22px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--stroke-soft);
   background: var(--surface-high); color: var(--muted); font-size: 11px; opacity: 0; transition: opacity var(--ease), color var(--ease);
 }
-.code-block:hover .code-copy, .code-copy:focus-visible, .code-copy[data-copied] { opacity: 1; }
+/* A table's copy button sits in room kept beside it, rather than over its last heading. */
+.g-markdown .table-block { position: relative; box-sizing: border-box; width: fit-content; max-width: 100%; padding-right: 52px; margin: 0 0 10px; }
+.g-markdown .table-block table { display: block; overflow-x: auto; margin: 0; }
+.g-markdown .table-block .code-copy { top: 2px; right: 0; }
+.code-block:hover .code-copy, .table-block:hover .code-copy, .code-copy:focus-visible, .code-copy[data-copied] { opacity: 1; }
 .code-copy:hover { color: var(--ink); }
 .code-copy[data-copied] { color: var(--good); }
 .g-markdown ul, .g-markdown ol { margin: 0 0 10px; padding-left: 22px; }
