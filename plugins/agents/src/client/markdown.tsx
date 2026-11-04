@@ -16,7 +16,20 @@ const FOREIGN_TAGS = ['style', 'form', 'input', 'button', 'video', 'audio', 'sou
  * breaks, can't style the page, and has its images made links to them, so nothing loads from it at all.
  */
 export function safeMarkdown(text: string, options: { foreign?: boolean } = {}): string {
-  const html = marked.parse(text, { async: false, ...(options.foreign ? { breaks: true } : {}) }) as string
+  return sanitized(marked.parse(text, { async: false, ...(options.foreign ? { breaks: true } : {}) }) as string, options)
+}
+
+/** Markdown as safe HTML, with the Markdown each of its tables was written as, in order. */
+export function markdownWithTables(text: string): { html: string; tables: string[] } {
+  const tokens = marked.lexer(text)
+  const tables: string[] = []
+  marked.walkTokens(tokens, (token) => {
+    if (token.type === 'table') tables.push(token.raw.trim())
+  })
+  return { html: sanitized(marked.parser(tokens), {}), tables }
+}
+
+function sanitized(html: string, options: { foreign?: boolean }): string {
   const safe = DOMPurify.sanitize(html, {
     ALLOW_DATA_ATTR: false,
     FORBID_ATTR: options.foreign ? ['style', ...LOADING_ATTRS] : LOADING_ATTRS,
@@ -102,30 +115,39 @@ export function linkFiles(html: string, resolve?: (relative: string) => string |
 /** How long a copy button says it copied. */
 const COPIED_MS = 1500
 
-/** Puts each code block in a frame with a button that copies it, which `copyCode` answers. */
-export function withCopyButtons(html: string): string {
+/** Puts `block` in a frame of `kind` with a button that copies it, which `copyCode` answers, as `copy` when given. */
+function framed(block: Element, kind: string, title: string, copy?: string): void {
+  const frame = document.createElement('div')
+  frame.className = kind
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.className = 'code-copy'
+  button.title = title
+  button.textContent = 'copy'
+  if (copy != null) button.dataset.copy = copy
+  block.replaceWith(frame)
+  frame.append(block, button)
+}
+
+/**
+ * Gives each code block a button that copies it, and each table one that copies the Markdown in `tables` it was
+ * written as. Tables written as HTML have no Markdown to copy, so while there are any, no table has a button.
+ */
+export function withCopyButtons(html: string, tables: string[] = []): string {
   const template = document.createElement('template')
   template.innerHTML = html
-  for (const pre of template.content.querySelectorAll('pre')) {
-    const frame = document.createElement('div')
-    frame.className = 'code-block'
-    const button = document.createElement('button')
-    button.type = 'button'
-    button.className = 'code-copy'
-    button.title = 'Copy to clipboard'
-    button.textContent = 'copy'
-    pre.replaceWith(frame)
-    frame.append(pre, button)
-  }
+  for (const pre of template.content.querySelectorAll('pre')) framed(pre, 'code-block', 'Copy to clipboard')
+  const found = template.content.querySelectorAll('table')
+  if (found.length === tables.length) found.forEach((table, index) => framed(table, 'table-block', 'Copy as Markdown', tables[index]))
   return template.innerHTML
 }
 
-/** Copies the code block whose button was clicked, saying so on the button for a moment. */
+/** Copies the code block or table whose button was clicked, saying so on the button for a moment. */
 function copyCode(event: MouseEvent, timers: Set<ReturnType<typeof setTimeout>>): void {
   const button = (event.target as Element).closest<HTMLButtonElement>('.code-copy')
-  const code = button?.parentElement?.querySelector('pre')
-  if (!button || !code) return
-  void navigator.clipboard?.writeText(code.textContent ?? '').then(() => {
+  const text = button?.dataset.copy ?? button?.parentElement?.querySelector('pre')?.textContent
+  if (!button || text == null) return
+  void navigator.clipboard?.writeText(text).then(() => {
     button.textContent = 'copied'
     button.dataset.copied = ''
     const timer = setTimeout(() => {
@@ -138,13 +160,13 @@ function copyCode(event: MouseEvent, timers: Set<ReturnType<typeof setTimeout>>)
 }
 
 /**
- * Rendered markdown, each code block with a button that copies it. With `files`, file paths in it become links,
- * relative ones as `resolve` finds them (see `linkFiles`).
+ * Rendered markdown, each code block with a button that copies it, and each table one that copies it as Markdown.
+ * With `files`, file paths in it become links, relative ones as `resolve` finds them (see `linkFiles`).
  */
 export function Markdown(props: { text: string; class?: string; files?: boolean; resolve?(relative: string): string | undefined }) {
   const html = createMemo(() => {
-    const safe = safeMarkdown(props.text)
-    return withCopyButtons(props.files ? linkFiles(safe, props.resolve) : safe)
+    const { html: safe, tables } = markdownWithTables(props.text)
+    return withCopyButtons(props.files ? linkFiles(safe, props.resolve) : safe, tables)
   })
   const timers = new Set<ReturnType<typeof setTimeout>>()
   onCleanup(() => timers.forEach(clearTimeout))
