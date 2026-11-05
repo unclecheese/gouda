@@ -18,6 +18,8 @@ import { openPull } from './open-pull.ts'
 import { createWorktreePull, pullBase, pullCandidate, type WorktreePullDeps } from './create-pull.ts'
 import { pullRequestSection, type ContextPull } from './context.ts'
 import { openGitHubDatabase } from './db.ts'
+import { Guides, type GuideTurns } from './guide/guides.ts'
+import { guideRoutes } from './guide/routes.ts'
 import { noGitHubRepo } from './errors.ts'
 import { pullRequestRanges, type PullPatch } from './line-markers.ts'
 import { MergeSettingsCache } from './merge-settings.ts'
@@ -64,6 +66,8 @@ export type GitHubPluginOptions = {
   badges?: BadgeLinks
   /** How long one sample of Measure across the stack may run. */
   measureSampleMs?: number
+  /** Claude's turns, which write review guides. Asked when one is written, so it can name a plugin made later. */
+  turns?: () => GuideTurns | null
 }
 
 export type GitHubPlugin = ServerPlugin & PullWorktrees & {
@@ -304,6 +308,21 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       const writes = new PullWrites(pulls, links)
       const mergeSettings = new MergeSettingsCache(pulls, () => accounts.login(), now)
       started = { writes, mirror, creating, pullFor, pullText, markersFor, detailFor, mirroredFor, filesFor, mergeSettings, stacks: stackAccess }
+      const guides = new Guides({
+        db,
+        git: ctx.git,
+        events: ctx.events,
+        pathOf: (worktreeId) => ctx.worktrees.get(worktreeId).path,
+        pullOf: async (worktreeId, fresh) => {
+          const detail = fresh ? await detailFor({ worktreeId }, { force: false }).catch(() => mirroredFor({ worktreeId })) : mirroredFor({ worktreeId })
+          const baseRef = detail?.pull?.baseRef
+          if (!detail || !baseRef) return null
+          const { baseRemote } = ctx.projects.get(ctx.worktrees.get(worktreeId).projectId)
+          return { number: detail.number, baseRef, remote: baseRemote, headSha: detail.pull?.headSha ?? null }
+        },
+        turns: () => options.turns?.() ?? null,
+      })
+      ctx.onDelete((worktree) => guides.forget(worktree.id))
       const announce = () => ctx.events.publish('github:account', accounts.account())
 
       const disconnect = () => {
@@ -407,6 +426,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       pullWatcher.start(ctx.events)
       stacks.start()
       ctx.onClose(async () => {
+        await guides.close()
         await pullWatcher.stop()
         await stacks.stop()
         await stackOps.drain()
@@ -503,6 +523,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       pullRoutes(ctx, pulls, writes, new PendingComments(db, accounts, now))
       actionsRoutes(ctx, pulls)
       repoRoutes(ctx, pulls, mergeSettings)
+      guideRoutes(app, guides)
     },
   }
 }

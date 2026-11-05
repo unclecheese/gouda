@@ -39,6 +39,15 @@
   display: flex;
   flex-direction: column;
 }
+.pr-main-pane {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.pr-main-pane[hidden] {
+  display: none;
+}
 .pr-overview {
   display: flex;
   flex-direction: column;

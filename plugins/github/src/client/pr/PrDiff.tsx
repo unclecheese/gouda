@@ -31,7 +31,7 @@ function fileRows(file: PullFile, expanded: Record<number, DiffLine[]> | undefin
  * The pull request's whole diff, one section per file, each drawn once it comes near the screen. While tests are hidden
  * it leaves them out, and shows them again when one is asked for.
  */
-export function PrDiff(props: { pull: Pull; extras?(file: PullFile): LineExtras; onOpenInEditor?: OpenInEditor; tests?: TestFilter }) {
+export function PrDiff(props: { pull: Pull; extras?(file: PullFile): LineExtras; onOpenInEditor?: OpenInEditor; tests?: TestFilter; heading?: JSX.Element }) {
   const [expanded, setExpanded] = createStore<Record<string, Record<number, DiffLine[]>>>({})
   const [findOpen, setFindOpen] = createSignal(false)
   const [query, setQuery] = createSignal('')
@@ -108,7 +108,7 @@ export function PrDiff(props: { pull: Pull; extras?(file: PullFile): LineExtras;
     <div class="pr-diff" onKeyDown={onKey} tabIndex={-1}>
       <div class="pr-diff-bar">
         <span class="pr-diff-title">
-          <span class="g-label">Diff</span>
+          {props.heading ?? <span class="g-label">Diff</span>}
           <Show when={props.pull.files().length}>
             <FileCount shown={listed().shown.length} hidden={listed().hidden} />
           </Show>

@@ -112,6 +112,21 @@ const MIGRATIONS = [
     ('review-requested', 1, 'Review requested', 'review-requested:@me'),
     ('mentioned', 2, 'Mentioned', 'mentions:@me'),
     ('needs-review', 3, 'Needs a review', 'no:assignee draft:false review:none');`,
+  `CREATE TABLE review_guides (
+    worktree_id TEXT PRIMARY KEY,
+    pull_number INTEGER NOT NULL,
+    base_ref TEXT NOT NULL,
+    base_sha TEXT NOT NULL,
+    head_sha TEXT NOT NULL,
+    status TEXT NOT NULL,
+    guide TEXT,
+    error TEXT,
+    session_id TEXT,
+    progress TEXT,
+    cost_usd REAL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`,
 ]
 
 export const openGitHubDatabase = (dataDir: string): Database => openDatabase(dataDir, 'github.sqlite', MIGRATIONS)

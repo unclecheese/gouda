@@ -216,6 +216,7 @@
   background: var(--accent-soft); transition: color var(--ease);
 }
 .tab .tab-badge:hover { color: var(--accent-hover); }
+span.tab-badge { line-height: 16px; }
 .tab .tab-close { width: 16px; height: 16px; display: grid; place-items: center; border-radius: 4px; color: var(--faint); opacity: 0; transition: all var(--ease); }
 .tab:hover .tab-close, .tab[data-active] .tab-close { opacity: 1; }
 .tab .tab-close:hover { background: var(--surface-high); color: var(--ink); }

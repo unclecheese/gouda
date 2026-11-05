@@ -123,6 +123,8 @@ const READ_TOOLS = ['Read', 'Grep', 'Glob']
 const ended = (sessionId: string, status: TurnStatus, fields: Partial<Omit<TurnResult, 'status' | 'sessionId'>> = {}): TurnResult =>
   ({ status, text: '', structured: null, sessionId, usage: NO_USAGE, ...fields })
 
+const startedByRun = (session: Session, runId: string) => session.origin?.kind === 'workflow' && session.origin.runId === runId
+
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
 const defined = <T extends object>(value: T): Partial<T> =>
@@ -585,12 +587,12 @@ export class AgentRuntime {
 
   /** Closes the sessions a workflow run started, other than one working or waiting on an answer. A later turn opens one again. */
   async closeRunSessions(runId: string): Promise<void> {
-    const open = this.#deps.store.list().filter((session) => session.origin?.runId === runId && session.closedAt == null)
+    const open = this.#deps.store.list().filter((session) => startedByRun(session, runId) && session.closedAt == null)
     await Promise.all(open.filter((session) => session.state !== 'running' && session.state !== 'needs_input').map((session) => this.close(session.id)))
   }
 
   async stopRunSessions(runId: string): Promise<void> {
-    const sessions = this.#deps.store.list().filter((session) => session.origin?.runId === runId)
+    const sessions = this.#deps.store.list().filter((session) => startedByRun(session, runId))
     await Promise.all(sessions.map(async ({ id }) => {
       const live = this.#live.get(id)
       if (!live) return

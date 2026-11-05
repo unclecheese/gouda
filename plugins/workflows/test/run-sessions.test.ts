@@ -21,7 +21,7 @@ async function boot(options: WorkflowsPluginOptions) {
       return []
     },
   })
-  const sessions = async (runId: string) => ((await booted.svc.get('/v1/sessions')).body as Session[]).filter((session) => session.origin?.runId === runId)
+  const sessions = async (runId: string) => ((await booted.svc.get('/v1/sessions')).body as Session[]).filter((session) => session.origin?.kind === 'workflow' && session.origin.runId === runId)
   return { ...booted, release, sessions }
 }
 
