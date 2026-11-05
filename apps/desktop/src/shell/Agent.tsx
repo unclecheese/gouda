@@ -53,7 +53,7 @@ export function Agent(props: { transcripts: ReturnType<typeof createTranscripts>
           onFork={(id) => void forkSession(app, id).catch(app.fail)}
           onBranch={(id, promptId) => void branchQueued(app, id, promptId).catch(app.fail)}
           onBranchPrompt={(id, text, files) => branchPrompt(app, id, text, files)}
-          onOpenOrigin={(session) => session.origin && openWorkflowRun(app, session.worktreeId, session.origin.runId)}
+          onOpenOrigin={(session) => session.origin?.kind === 'workflow' && openWorkflowRun(app, session.worktreeId, session.origin.runId)}
           onError={app.fail}
           peek={peek}
           onOpenUrl={(url) => void openExternal(url).catch(app.fail)}

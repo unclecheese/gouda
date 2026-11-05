@@ -51,6 +51,8 @@ export type AgentsPlugin = ServerPlugin & {
   openRunSessions(): Array<{ runId: string; activeAt: number }>
   /** Closes the sessions a workflow run started, other than one still working. A later turn in one opens it again. */
   closeRunSessions(runId: string): Promise<void>
+  /** Closes one session, stopping its Claude process. A later turn in it opens it again. */
+  closeSession(sessionId: string): Promise<void>
   /** Says so when a Claude turn, a person's or a workflow step's, is running in the worktree, or waiting on them mid-turn. */
   busy(worktreeId: string): string | null
 }
@@ -77,10 +79,14 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
     stopRunSessions: async (runId) => ready().stopRunSessions(runId),
     openRunSessions: () => started?.openRunSessions() ?? [],
     closeRunSessions: async (runId) => ready().closeRunSessions(runId),
+    closeSession: async (sessionId) => {
+      await ready().close(sessionId)
+    },
     busy: (worktreeId) => {
       const working = started?.list(worktreeId).filter((s) => s.state === 'running' || s.state === 'needs_input') ?? []
       if (working.some(startedByPerson)) return 'Claude is working in this worktree.'
-      return working.length ? 'A workflow step’s Claude is working in this worktree.' : null
+      if (working.some((s) => s.origin?.kind === 'workflow')) return 'A workflow step’s Claude is working in this worktree.'
+      return working.length ? 'Claude is writing a review guide in this worktree.' : null
     },
     init(ctx) {
       const store = new SessionStore(ctx.dataDir)

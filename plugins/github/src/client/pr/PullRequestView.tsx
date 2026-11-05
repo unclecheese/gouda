@@ -1,8 +1,9 @@
 import { createSignal, Show, type JSX } from 'solid-js'
-import { Button, EmptyState, IconButton, PanelResize, Spinner } from '@gouda/ui/kit.tsx'
+import { Button, EmptyState, IconButton, PanelResize, SegmentedControl, Spinner } from '@gouda/ui/kit.tsx'
 import type { TestFilter } from '@gouda/core/test-files.ts'
 import type { OpenInEditor } from '@gouda/plugin-changes/client/OpenInEditor.tsx'
 import type { GitHubApi } from '../api.ts'
+import { GuideTab } from './guide/GuideTab.tsx'
 import { Overview } from './Overview.tsx'
 import { PrDiff } from './PrDiff.tsx'
 import type { ResolveInWorktreeHandler } from './ResolveInWorktree.tsx'
@@ -15,6 +16,11 @@ const COLLAPSED_KEY = 'gouda.pr.sectionsCollapsed'
 
 /** Where each pull's sections column was scrolled to, for as long as the app is open. */
 const scrollMemory = new Map<string, number>()
+
+type MainTab = 'diff' | 'guide'
+
+/** Whether each pull showed its diff or its guide, for as long as the app is open. */
+const tabMemory = new Map<string, MainTab>()
 
 const readCollapsed = () => {
   try {
@@ -40,6 +46,8 @@ export type PullRequestViewProps = {
   linkedIssues?(body: () => string | null): JSX.Element
   /** Which files are tests, which the diff and the Files list leave out while tests are hidden. */
   tests?: TestFilter
+  /** The worktree whose review guide the Guide tab shows, beside the diff. Absent leaves the tab out. */
+  guide?: { worktreeId: string; onOpenSession?(sessionId: string): void }
 }
 
 /** The Pull request tool: the overview and sections in a column beside the diff. */
@@ -48,6 +56,21 @@ export function PullRequestView(props: PullRequestViewProps) {
   const extras = createThreadExtras(pull, props.onOpen)
   const memory = `${props.repo.toLowerCase()}#${props.number}`
   const [collapsed, setCollapsed] = createSignal(readCollapsed())
+  const [chosen, setTab] = createSignal<MainTab>(tabMemory.get(memory) ?? 'diff')
+  const tab = (): MainTab => (props.guide ? chosen() : 'diff')
+  const show = (next: MainTab) => {
+    setTab(next)
+    tabMemory.set(memory, next)
+  }
+  const switcher = () => (
+    <div class="pr-main-switch">
+      <SegmentedControl options={[{ value: 'diff', label: 'Diff' }, { value: 'guide', label: 'Guide' }]} value={tab()} onChange={show} />
+    </div>
+  )
+  const showInDiff = (path: string, side: 'old' | 'new', line?: number) => {
+    show('diff')
+    pull.openFile(path, line ? { side: side === 'old' ? 'LEFT' : 'RIGHT', number: line } : undefined)
+  }
   const toggle = () => {
     setCollapsed(!collapsed())
     try {
@@ -95,7 +118,12 @@ export function PullRequestView(props: PullRequestViewProps) {
           <PanelResize id="pr-nav" label="Resize the pull request details" min={280} />
         </Show>
         <div class="pr-main">
-          <PrDiff pull={pull} extras={extras} onOpenInEditor={props.onOpenInEditor} tests={props.tests} />
+          <div class="pr-main-pane" hidden={tab() !== 'diff'}>
+            <PrDiff pull={pull} extras={extras} onOpenInEditor={props.onOpenInEditor} tests={props.tests} heading={props.guide ? switcher() : undefined} />
+          </div>
+          <Show when={tab() === 'guide' ? props.guide : null}>
+            {(guide) => <GuideTab api={props.api} worktreeId={guide().worktreeId} switcher={switcher()} onShowInDiff={showInDiff} onOpenSession={guide().onOpenSession} />}
+          </Show>
         </div>
       </div>
     </Show>

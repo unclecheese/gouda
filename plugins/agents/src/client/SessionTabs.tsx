@@ -78,6 +78,9 @@ export function SessionTabs(props: {
                 Workflow
               </button>
             </Show>
+            <Show when={session.origin?.kind === 'guide'}>
+              <span class="tab-badge" title="Writing the pull request's review guide">Guide</span>
+            </Show>
             <button type="button" class="tab-close" title="Close session (⌘W)" onClick={(e) => { e.stopPropagation(); props.onClose(session.id) }}>
               <Icon name="x" size={10} stroke={2.4} />
             </button>

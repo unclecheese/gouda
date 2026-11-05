@@ -134,7 +134,7 @@ test('a run’s open sessions are listed with when they were last used, and clos
 
   await agents.closeRunSessions('run-1')
 
-  expect((await sessions()).map((session) => [session.origin?.runId, session.closedAt != null]).sort()).toEqual([['run-1', true], ['run-1', true], ['run-2', false]])
+  expect((await sessions()).map((session) => [session.origin?.kind === 'workflow' && session.origin.runId, session.closedAt != null]).sort()).toEqual([['run-1', true], ['run-1', true], ['run-2', false]])
   expect(agents.openRunSessions().map((run) => run.runId)).toEqual(['run-2'])
   expect(await agents.executeTurn(request('echo again', { sessionId: first.sessionId }))).toMatchObject({ status: 'ok', text: 'again' })
   expect((await sessions()).find((session) => session.id === first.sessionId)?.closedAt).toBeNull()

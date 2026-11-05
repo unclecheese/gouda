@@ -6,6 +6,7 @@ import { PullRequestView } from '@gouda/plugin-github/client/pr/PullRequestView.
 import { openExternal } from '../state/dialogs.ts'
 import { useApp } from '../state/app.tsx'
 import { openInEditor } from '../state/editor.ts'
+import { goToSession } from '../state/notifications.ts'
 import { openMembers, shownPull, stackOf } from '../state/stacks.ts'
 import { createTestFilter } from '../state/tests.ts'
 import { archiveWorktree, resolveInWorktree } from '../state/worktrees.ts'
@@ -74,6 +75,7 @@ export function PullRequest() {
             onResolve={t.own && isLive(t.worktree) ? (way, base, force) => resolveInWorktree(app, t.worktree, way, base, force) : undefined}
             linkedIssues={(body) => <PullLinkedIssues projectId={t.worktree.projectId} worktreeId={t.worktree.id} body={body()} />}
             tests={tests}
+            guide={t.own ? { worktreeId: t.worktree.id, onOpenSession: (sessionId) => goToSession(app, sessionId) } : undefined}
           />
         )}
       </Show>

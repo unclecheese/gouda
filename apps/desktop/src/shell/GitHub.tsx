@@ -1,5 +1,6 @@
 import { Show } from 'solid-js'
 import { isLive } from '@gouda/protocol/domain.ts'
+import type { PullRequestViewProps } from '@gouda/plugin-github/client/pr/PullRequestView.tsx'
 import type { ResolveInWorktreeHandler } from '@gouda/plugin-github/client/pr/ResolveInWorktree.tsx'
 import { EmptyState } from '@gouda/ui/kit.tsx'
 import { CheckoutAction } from '@gouda/plugin-github/client/list/CheckoutAction.tsx'
@@ -7,6 +8,7 @@ import { GitHubSection } from '@gouda/plugin-github/client/list/GitHubSection.ts
 import { useApp, type App } from '../state/app.tsx'
 import { openExternal } from '../state/dialogs.ts'
 import { openInEditor } from '../state/editor.ts'
+import { goToSession } from '../state/notifications.ts'
 import { createTestFilter } from '../state/tests.ts'
 import { archiveWorktree, resolveInWorktree } from '../state/worktrees.ts'
 import { PullLinkedIssues } from './Issues.tsx'
@@ -34,6 +36,11 @@ function resolveFor(app: App, projectId: string, number: number): ResolveInWorkt
 }
 
 /** The worktree pull request `number` is checked out in, a live one before an archived one. */
+function guideFor(app: App, projectId: string, number: number): PullRequestViewProps['guide'] {
+  const worktree = app.data.worktrees.find((w) => w.projectId === projectId && w.archivedAt == null && app.data.prs[w.id]?.number === number)
+  return worktree && { worktreeId: worktree.id, onOpenSession: (sessionId) => goToSession(app, sessionId) }
+}
+
 function worktreeFor(app: App, projectId: string, number: number): string | null {
   const held = app.data.worktrees.filter((w) => w.projectId === projectId && app.data.prs[w.id]?.number === number)
   return (held.find((w) => w.archivedAt == null) ?? held[0])?.id ?? null
@@ -62,6 +69,7 @@ export function GitHub() {
             onGoToWorktree={(id) => goToWorktree(app, id)}
             archiveFor={(number) => archiveFor(app, project.id, number)}
             resolveFor={(number) => resolveFor(app, project.id, number)}
+            guideFor={(number) => guideFor(app, project.id, number)}
             linkedIssues={(number, body) => <PullLinkedIssues projectId={project.id} worktreeId={worktreeFor(app, project.id, number)} body={body()} />}
             tests={tests}
             rowActions={(pull) => (
