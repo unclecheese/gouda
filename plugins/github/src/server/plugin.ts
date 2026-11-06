@@ -5,6 +5,7 @@ import type { LineRange } from '@gouda/plugin-editor/contract/markers.ts'
 import type { LineMarkerProvider } from '@gouda/plugin-editor/server/plugin.ts'
 import { conflict, HttpError } from '@gouda/server/http.ts'
 import type { ServerPlugin } from '@gouda/server/service.ts'
+import type { WorkflowsPlugin } from '@gouda/plugin-workflows/server/plugin.ts'
 import type { AgentTool } from '@gouda/plugin-agents/server/tools.ts'
 import type { WorktreeBusy } from '@gouda/plugin-changes/server/guards.ts'
 import type { CreatePullInput, DevicePoll, OpenedPull, ParentRemote, PullDetail, PullFiles, PullView, PullWorktrees, StackCandidate, StackMeasureRun, StackMeasureSettings } from '../contract.ts'
@@ -20,6 +21,7 @@ import { pullRequestSection, type ContextPull } from './context.ts'
 import { openGitHubDatabase } from './db.ts'
 import { Guides, type GuideTurns } from './guide/guides.ts'
 import { guideRoutes } from './guide/routes.ts'
+import { GUIDE_KIND, guideStep } from './guide/step.ts'
 import { noGitHubRepo } from './errors.ts'
 import { pullRequestRanges, type PullPatch } from './line-markers.ts'
 import { MergeSettingsCache } from './merge-settings.ts'
@@ -89,6 +91,8 @@ export type GitHubPlugin = ServerPlugin & PullWorktrees & {
   onPullPoll(listener: () => void): () => void
   /** The title and description, as written, of the worktree's pull request, as Gouda last read it, or null when it has none. */
   pullText(worktreeId: string): { title: string; body: string | null } | null
+  /** Adds the step kind that writes a pull request's review guide to workflows. */
+  offerSteps(workflows: Pick<WorkflowsPlugin, 'register'>): void
 }
 
 /** Published when what `pullText` answers may have changed: a worktree's pull request, or a pull request read again. */
@@ -111,6 +115,7 @@ type Started = {
 
 export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
   let started: Started | null = null
+  let guides: Guides | null = null
   const live = () => {
     if (!started) throw new Error('The github plugin has not started.')
     return started
@@ -166,6 +171,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       threadPlace: (threadId) => started?.mirror.threadPlace(threadId) ?? null,
     }), ...stackTools(() => live().stacks)],
     pullText: (worktreeId) => started?.pullText(worktreeId) ?? null,
+    offerSteps: (workflows) => workflows.register(GUIDE_KIND, guideStep(() => guides)),
     checkStates: async (worktreeId) => {
       const pull = await pullDetail({ worktreeId }).catch((error: unknown) => {
         if (error instanceof HttpError && error.code === 'pull_not_found') return null
@@ -308,7 +314,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       const writes = new PullWrites(pulls, links)
       const mergeSettings = new MergeSettingsCache(pulls, () => accounts.login(), now)
       started = { writes, mirror, creating, pullFor, pullText, markersFor, detailFor, mirroredFor, filesFor, mergeSettings, stacks: stackAccess }
-      const guides = new Guides({
+      const guideWriter = new Guides({
         db,
         git: ctx.git,
         events: ctx.events,
@@ -322,7 +328,8 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         },
         turns: () => options.turns?.() ?? null,
       })
-      ctx.onDelete((worktree) => guides.forget(worktree.id))
+      guides = guideWriter
+      ctx.onDelete((worktree) => guideWriter.forget(worktree.id))
       const announce = () => ctx.events.publish('github:account', accounts.account())
 
       const disconnect = () => {
@@ -426,7 +433,8 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       pullWatcher.start(ctx.events)
       stacks.start()
       ctx.onClose(async () => {
-        await guides.close()
+        await guides?.close()
+        guides = null
         await pullWatcher.stop()
         await stacks.stop()
         await stackOps.drain()
@@ -523,7 +531,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       pullRoutes(ctx, pulls, writes, new PendingComments(db, accounts, now))
       actionsRoutes(ctx, pulls)
       repoRoutes(ctx, pulls, mergeSettings)
-      guideRoutes(app, guides)
+      guideRoutes(app, guideWriter)
     },
   }
 }

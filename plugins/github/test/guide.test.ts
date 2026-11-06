@@ -1,105 +1,18 @@
-import { mkdtempSync } from 'node:fs'
-import { mkdir, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
-import type { TurnRequest, TurnResult } from '@gouda/plugin-agents/contract/turns.ts'
-import { EventBus } from '@gouda/server/events.ts'
-import { Git } from '@gouda/server/git.ts'
-import { HttpError } from '@gouda/server/http.ts'
+import type { TurnResult } from '@gouda/plugin-agents/contract/turns.ts'
+import type { HttpError } from '@gouda/server/http.ts'
 import { waitFor } from '@gouda/server/test/helpers.ts'
-import { git, initRepo } from '@gouda/server/test/repos.ts'
-import type { Database } from '@gouda/server/db.ts'
+import { git } from '@gouda/server/test/repos.ts'
 import type { Worktree } from '@gouda/protocol/domain.ts'
-import { GUIDE_CHANGED, stepPage, type GuideView } from '../src/guide/model.ts'
-import { openGitHubDatabase } from '../src/server/db.ts'
-import { Guides, type GuidePull } from '../src/server/guide/guides.ts'
-import { GUIDE_SCHEMA, type GuideAnswer } from '../src/server/guide/prompt.ts'
+import { stepPage, type GuideView } from '../src/guide/model.ts'
+import { GUIDE_SCHEMA } from '../src/server/guide/prompt.ts'
+import { closeGuides, closing, setupGuides } from './guide-support.ts'
 import { bootGitHub, widgetsProject } from './support.ts'
 
-const USAGE = { inputTokens: 10, cacheReadTokens: 0, outputTokens: 5, costUsd: 0.12, turns: 1 }
-
-const ANSWER: GuideAnswer = {
-  summary: 'Adds a greeting.',
-  steps: [
-    {
-      title: 'The greeting',
-      why: 'Says hello.',
-      kind: 'core',
-      hunks: ['src/greet.ts#1'],
-      notes: [{ hunk: 'src/greet.ts#1', side: 'new', line: 2, text: "  return 'hello'", tone: 'risk', title: 'No name', body: 'It ignores who.' }],
-    },
-  ],
-}
-
-let closing: Array<() => Promise<void>> = []
-afterEach(async () => {
-  for (const close of closing.splice(0)) await close()
-})
-
-/** A repo whose `feature` branch changes a file, deletes one and adds one, a guide service over it, and a Claude that answers when told to. */
-async function setup(options: { answer?: () => Partial<TurnResult> } = {}) {
-  const repo = await initRepo()
-  await writeFile(join(repo, 'notes.md'), 'one\n')
-  await writeFile(join(repo, 'old.ts'), 'gone\n')
-  git(repo, 'add', '.')
-  git(repo, 'commit', '-q', '-m', 'notes')
-  git(repo, 'switch', '-q', '-c', 'feature')
-  await writeFile(join(repo, 'notes.md'), 'one\ntwo\n')
-  git(repo, 'rm', '-q', 'old.ts')
-  await mkdir(join(repo, 'src'))
-  await writeFile(join(repo, 'src', 'greet.ts'), "export function greet(who: string) {\n  return 'hello'\n}\n")
-  git(repo, 'add', '.')
-  git(repo, 'commit', '-q', '-m', 'greet')
-  const head = git(repo, 'rev-parse', 'HEAD')
-
-  const db: Database = openGitHubDatabase(mkdtempSync(join(tmpdir(), 'gouda-guide-')))
-  const events = new EventBus()
-  const changes: string[] = []
-  events.subscribe((channel, payload) => channel === GUIDE_CHANGED && changes.push((payload as { worktreeId: string }).worktreeId))
-  const asked: TurnRequest[] = []
-  const closed: string[] = []
-  let release: () => void = () => undefined
-  let held = false
-  const turns = {
-    executeTurn: async (request: TurnRequest): Promise<TurnResult> => {
-      asked.push(request)
-      const sessionId = request.sessionId ?? `s${asked.length}`
-      request.onEvent?.({ sessionId, seq: 1, at: 0, event: { type: 'user_message', text: request.prompt } })
-      if (held) {
-        await new Promise<void>((resolve) => {
-          release = resolve
-          request.signal.addEventListener('abort', () => resolve(), { once: true })
-        })
-      }
-      if (request.signal.aborted) return { status: 'cancelled', text: '', structured: null, sessionId, usage: USAGE }
-      return { status: 'ok', text: '', structured: ANSWER, sessionId, usage: USAGE, ...options.answer?.() }
-    },
-    closeSession: async (sessionId: string) => {
-      closed.push(sessionId)
-    },
-  }
-  let pull: GuidePull | null = { number: 7, baseRef: 'main', remote: 'origin', headSha: head }
-  const make = () => new Guides({ db, git: new Git(process.env), events, pathOf: () => repo, pullOf: async () => pull, turns: () => turns })
-  const guides = make()
-  closing.push(async () => {
-    await guides.close()
-    db.close()
-  })
-  const settled = () => waitFor(async () => {
-    const view = await guides.view('wt')
-    return view.guide?.status !== 'generating' && view
-  })
-  return {
-    repo, head, db, guides, asked, closed, changes, make, settled,
-    hold: () => (held = true),
-    release: () => release(),
-    setPull: (next: GuidePull | null) => (pull = next),
-  }
-}
+afterEach(closeGuides)
 
 test('a guide is one read-only turn over every hunk, stored after the coverage and note checks', async () => {
-  const t = await setup()
+  const t = await setupGuides()
   t.hold()
 
   const started = await t.guides.generate('wt', { focus: 'The greeting matters most.' })
@@ -123,7 +36,7 @@ test('a guide is one read-only turn over every hunk, stored after the coverage a
 })
 
 test('asking again while a guide is being written joins it', async () => {
-  const t = await setup()
+  const t = await setupGuides()
   t.hold()
 
   await t.guides.generate('wt')
@@ -137,7 +50,7 @@ test('asking again while a guide is being written joins it', async () => {
 })
 
 test('a stopped turn leaves the guide failed, and trying again on the same commits carries on in its session', async () => {
-  const t = await setup()
+  const t = await setupGuides()
   t.hold()
   await t.guides.generate('wt')
   await waitFor(async () => (await t.guides.view('wt')).guide?.sessionId === 's1')
@@ -154,7 +67,7 @@ test('a stopped turn leaves the guide failed, and trying again on the same commi
 })
 
 test("a turn that doesn't answer leaves the guide failed with Claude's error", async () => {
-  const t = await setup({ answer: () => ({ status: 'malformed', structured: null, error: 'No JSON.' }) })
+  const t = await setupGuides({ answer: () => ({ status: 'malformed', structured: null, error: 'No JSON.' }) })
 
   await t.guides.generate('wt')
 
@@ -162,7 +75,7 @@ test("a turn that doesn't answer leaves the guide failed with Claude's error", a
 })
 
 test('a new commit makes the guide stale, and only a guide on the pull request head matches it', async () => {
-  const t = await setup()
+  const t = await setupGuides()
   await t.guides.generate('wt')
   await t.settled()
 
@@ -173,7 +86,7 @@ test('a new commit makes the guide stale, and only a guide on the pull request h
 })
 
 test('progress marks the pages and notes the guide has, undoes them, and refuses the rest', async () => {
-  const t = await setup()
+  const t = await setupGuides()
   const refused = (work: Promise<unknown>) => work.then(() => null, (error: HttpError) => error.status)
   expect(await refused(t.guides.mark('wt', { page: 'overview', done: true }))).toBe(409)
   await t.guides.generate('wt')
@@ -190,7 +103,7 @@ test('progress marks the pages and notes the guide has, undoes them, and refuses
 })
 
 test("a worktree with no pull request, or one that changes nothing, can't have a guide, and asking doesn't hold the next try", async () => {
-  const t = await setup()
+  const t = await setupGuides()
   const refused = (work: Promise<unknown>) => work.then(() => null, (error: HttpError) => [error.status, error.message])
 
   t.setPull(null)
@@ -205,7 +118,7 @@ test("a worktree with no pull request, or one that changes nothing, can't have a
 })
 
 test('a guide being written when Gouda restarts reads as failed, and a deleted worktree takes its guide with it', async () => {
-  const t = await setup()
+  const t = await setupGuides()
   t.hold()
   await t.guides.generate('wt')
 
