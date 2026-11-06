@@ -1,11 +1,15 @@
-import { createSignal, Show, type JSX } from 'solid-js'
+import { createMemo, createSignal, Show, untrack, type JSX } from 'solid-js'
 import { Button, EmptyState, IconButton, PanelResize, SegmentedControl, Spinner } from '@gouda/ui/kit.tsx'
 import type { TestFilter } from '@gouda/core/test-files.ts'
 import type { OpenInEditor } from '@gouda/plugin-changes/client/OpenInEditor.tsx'
+import type { PullFile } from '../../contract.ts'
 import type { GitHubApi } from '../api.ts'
+import { createGuideNoteExtras } from './guide/diffNotes.tsx'
+import { openGuideAt } from './guide/GuidePath.tsx'
 import { GuideTab } from './guide/GuideTab.tsx'
+import { createGuide, guidePlace } from './guide/state.ts'
 import { Overview } from './Overview.tsx'
-import { PrDiff } from './PrDiff.tsx'
+import { PrDiff, type LineExtras } from './PrDiff.tsx'
 import type { ResolveInWorktreeHandler } from './ResolveInWorktree.tsx'
 import { Sections } from './Sections.tsx'
 import { createPull } from './state.ts'
@@ -53,11 +57,29 @@ export type PullRequestViewProps = {
 /** The Pull request tool: the overview and sections in a column beside the diff. */
 export function PullRequestView(props: PullRequestViewProps) {
   const pull = createPull({ api: props.api, repo: props.repo, number: props.number })
-  const extras = createThreadExtras(pull, props.onOpen)
+  const guideWorktree = createMemo(() => props.guide?.worktreeId ?? null)
+  const guide = createMemo(() => {
+    const worktreeId = guideWorktree()
+    return worktreeId ? untrack(() => createGuide(props.api, worktreeId)) : null
+  })
+  const threadExtras = createThreadExtras(pull, props.onOpen)
+  const noteExtras = createGuideNoteExtras(guide, (note, step) => {
+    const place = guidePlace(guide()!)
+    if (place) openGuideAt(place, step, note.key)
+    show('guide')
+  })
+  const extras = (file: PullFile): LineExtras => {
+    const threads = threadExtras(file)
+    const notes = noteExtras(file)
+    return {
+      gutter: (line) => <>{notes.gutter?.(line)}{threads.gutter?.(line)}</>,
+      below: (line) => <>{threads.below?.(line)}{notes.below?.(line)}</>,
+    }
+  }
   const memory = `${props.repo.toLowerCase()}#${props.number}`
   const [collapsed, setCollapsed] = createSignal(readCollapsed())
   const [chosen, setTab] = createSignal<MainTab>(tabMemory.get(memory) ?? 'diff')
-  const tab = (): MainTab => (props.guide ? chosen() : 'diff')
+  const tab = (): MainTab => (guide() ? chosen() : 'diff')
   const show = (next: MainTab) => {
     setTab(next)
     tabMemory.set(memory, next)
@@ -119,10 +141,10 @@ export function PullRequestView(props: PullRequestViewProps) {
         </Show>
         <div class="pr-main">
           <div class="pr-main-pane" hidden={tab() !== 'diff'}>
-            <PrDiff pull={pull} extras={extras} onOpenInEditor={props.onOpenInEditor} tests={props.tests} heading={props.guide ? switcher() : undefined} />
+            <PrDiff pull={pull} extras={extras} onOpenInEditor={props.onOpenInEditor} tests={props.tests} heading={guide() ? switcher() : undefined} />
           </div>
-          <Show when={tab() === 'guide' ? props.guide : null}>
-            {(guide) => <GuideTab api={props.api} worktreeId={guide().worktreeId} switcher={switcher()} onShowInDiff={showInDiff} onOpenSession={guide().onOpenSession} />}
+          <Show when={tab() === 'guide' ? guide() : null}>
+            {(state) => <GuideTab guide={state()} switcher={switcher()} onShowInDiff={showInDiff} onOpenSession={props.guide?.onOpenSession} />}
           </Show>
         </div>
       </div>

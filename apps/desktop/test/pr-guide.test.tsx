@@ -139,3 +139,84 @@ test('a stale guide or one off the pull request’s head says so, and a failed o
   fireEvent.click(screen.getByText('Try again…'))
   expect(screen.getByText('Regenerate the review guide')).toBeTruthy()
 })
+
+const openDiff = async (routes: Record<string, unknown>) => {
+  const fake = await openPr({ ...filesRoute([prFile('src/a.ts', { patch: '@@ -1,2 +1,2 @@\n context\n-old\n+new' })]), ...routes })
+  fireEvent.click(screen.getByRole('tab', { name: 'Diff' }))
+  await waitFor(() => expect(document.querySelector('.pr-diff section[aria-label="src/a.ts"] .diff-line')).not.toBeNull())
+  return fake
+}
+const diffFile = () => document.querySelector('.pr-diff section[aria-label="src/a.ts"]') as HTMLElement
+
+test("the diff shows the guide's notes under their lines, with a dot beside each, while the guide is on the pull request's head", async () => {
+  await openDiff({ [GUIDE_PATH]: view(stored({ createdAt: 30 })) })
+
+  const note = await waitFor(() => {
+    const found = diffFile().querySelector('.guide-note[data-tone="risk"]') as HTMLElement
+    expect(found).not.toBeNull()
+    return found
+  })
+  expect(note.previousElementSibling?.textContent).toContain('new')
+  expect(within(note).getByText('Off by one')).toBeTruthy()
+  const dotted = [...diffFile().querySelectorAll('.diff-line')].filter((line) => line.querySelector('.guide-gutter-dot'))
+  expect(dotted.map((line) => line.textContent)).toEqual([expect.stringContaining('new')])
+  expect(dotted[0]!.querySelector('.guide-gutter-dot')!.getAttribute('data-tone')).toBe('risk')
+})
+
+test("a guide written for another commit puts nothing on the diff", async () => {
+  await openDiff({ [GUIDE_PATH]: view(stored({ createdAt: 31 }), { matchesPull: false, pull: { number: 7, headSha: 'def456' } }) })
+
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(diffFile().querySelector('.guide-note')).toBeNull()
+  expect(diffFile().querySelector('.guide-gutter-dot')).toBeNull()
+})
+
+test('a note checked on the diff is checked in the guide, and Open in guide goes to its step with it in view', async () => {
+  const fake = await openDiff({
+    [GUIDE_PATH]: view(stored({ createdAt: 32, progress: { pages: ['overview', 'step-1', 'step-2'], notes: [] } })),
+    [`POST ${GUIDE_PATH}/progress`]: (mark: { note: string; done: boolean }) => view(stored({ createdAt: 32, progress: { pages: ['overview', 'step-1', 'step-2'], notes: mark.done ? [mark.note] : [] } })),
+  })
+  const note = await waitFor(() => {
+    const found = diffFile().querySelector('.guide-note') as HTMLElement
+    expect(found).not.toBeNull()
+    return found
+  })
+
+  fireEvent.click(within(note).getByText('Mark checked'))
+  expect(fake.calls).toContainEqual({ method: 'POST', path: `${GUIDE_PATH}/progress`, body: { note: 'src/a.ts#1:new:2', done: true } })
+  await waitFor(() => expect(note.hasAttribute('data-checked')).toBe(true))
+  fireEvent.click(within(note).getByText('Uncheck'))
+  await waitFor(() => expect(note.hasAttribute('data-checked')).toBe(false))
+  fireEvent.click(within(note).getByText('Open in guide'))
+
+  const guideNote = await waitFor(() => {
+    const found = page()?.querySelector('[data-note="src/a.ts#1:new:2"]') as HTMLElement | undefined
+    expect(found).toBeTruthy()
+    return found
+  })
+  expect(within(page()).getByText('Step 1 of 3')).toBeTruthy()
+  await waitFor(() => expect(scrolled).toContain(guideNote))
+})
+
+test('a read of the guide while a mark is on its way leaves the mark shown', async () => {
+  let answer: (next: GuideView) => void = () => undefined
+  const fake = await openDiff({
+    [GUIDE_PATH]: view(stored({ createdAt: 33 })),
+    [`POST ${GUIDE_PATH}/progress`]: () => new Promise<GuideView>((resolve) => (answer = resolve)),
+  })
+  const note = await waitFor(() => {
+    const found = diffFile().querySelector('.guide-note') as HTMLElement
+    expect(found).not.toBeNull()
+    return found
+  })
+
+  fireEvent.click(within(note).getByText('Mark checked'))
+  fake.emit('github:guide-changed', { worktreeId: 'feature' })
+  await waitFor(() => expect(fake.calls.filter((call) => call.path === GUIDE_PATH).length).toBeGreaterThan(1))
+  await new Promise((resolve) => setTimeout(resolve, 20))
+
+  expect(note.hasAttribute('data-checked')).toBe(true)
+  answer(view(stored({ createdAt: 33, progress: { pages: [], notes: ['src/a.ts#1:new:2'] } })))
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(note.hasAttribute('data-checked')).toBe(true)
+})

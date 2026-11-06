@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show, untrack, type JSX } from 'solid-js'
+import { createMemo, createSignal, For, onMount, Show, untrack, type JSX } from 'solid-js'
 import { diffLines, type DiffLine } from '@gouda/core/diff-lines.ts'
 import { Markdown } from '@gouda/plugin-agents/client/markdown.tsx'
 import { DiffLines } from '@gouda/plugin-changes/client/DiffLines.tsx'
@@ -39,6 +39,14 @@ const onRow = (note: PathNote, row: DiffLine) =>
 
 // The page each guide had open, by worktree and when the guide was written, so leaving the tab and coming back keeps the reader's place.
 const openPages = new Map<string, number>()
+// A note the guide scrolls to the next time it's drawn, by the same key.
+const focusNotes = new Map<string, string>()
+
+/** Opens the guide named `place` on a note's page, with the note in view, the next time it's drawn. */
+export function openGuideAt(place: string, page: number, note: string): void {
+  openPages.set(place, page)
+  focusNotes.set(place, note)
+}
 
 /** The guide as a path: an overview, one page per step and a wrap-up, with a rail of them beside the open page. Page 0 is the overview and the wrap-up is the last. */
 export function GuidePath(props: {
@@ -52,6 +60,8 @@ export function GuidePath(props: {
   costUsd: number | null
   onShowInDiff: ShowInDiff
   onMark(mark: ProgressMark): void
+  folded(key: string): boolean
+  onFold(key: string, fold: boolean): void
 }) {
   const path = createMemo(() => guidePath(props.guide))
   const last = () => path().length + 1
@@ -79,19 +89,19 @@ export function GuidePath(props: {
     go(open() + 1)
   }
 
-  const [folded, setFolded] = createSignal<ReadonlySet<string>>(new Set())
   const notes: NoteControls = {
     checked: (key) => props.progress.notes.includes(key),
-    folded: (key) => folded().has(key),
+    folded: (key) => props.folded(key),
     onCheck: (key, done) => props.onMark({ note: key, done }),
-    onFold: (key, fold) => setFolded((current) => {
-      const next = new Set(current)
-      if (fold) next.add(key)
-      else next.delete(key)
-      return next
-    }),
+    onFold: (key, fold) => props.onFold(key, fold),
     onShowInDiff: props.onShowInDiff,
   }
+  onMount(() => {
+    const key = focusNotes.get(props.place)
+    if (key == null) return
+    focusNotes.delete(props.place)
+    requestAnimationFrame(() => [...(scroller?.querySelectorAll<HTMLElement>('[data-note]') ?? [])].find((el) => el.dataset.note === key)?.scrollIntoView?.({ block: 'center' }))
+  })
 
   return (
     <div class="guide-path">
@@ -224,12 +234,14 @@ function Overview(props: { guide: Guide; path: PathStep[]; minutes: number; cost
   )
 }
 
-type NoteControls = {
+/** What a note card shows and does: whether it's checked or folded, and where its links go. */
+export type NoteControls = {
   checked(key: string): boolean
   folded(key: string): boolean
   onCheck(key: string, done: boolean): void
   onFold(key: string, fold: boolean): void
-  onShowInDiff: ShowInDiff
+  onShowInDiff?: ShowInDiff
+  onOpenInGuide?(note: PathNote): void
 }
 
 function StepPage(props: { step: PathStep; total: number; next: string; done: boolean; notes: NoteControls; onBack(): void; onContinue(): void; onUndo(): void }) {
@@ -259,7 +271,7 @@ function StepPage(props: { step: PathStep; total: number; next: string; done: bo
 function Hunk(props: { item: DiffItem; notes: PathNote[]; controls: NoteControls }) {
   const start = () => hunkStart(props.item.patch)
   const rows = createMemo(() => diffLines(props.item.patch))
-  const show = () => props.controls.onShowInDiff(props.item.path, start()?.side ?? 'new', start()?.line)
+  const show = () => props.controls.onShowInDiff?.(props.item.path, start()?.side ?? 'new', start()?.line)
   return (
     <div class="guide-hunk">
       <button type="button" class="guide-hunk-head" title="Show in the diff" onClick={show}>
@@ -281,12 +293,13 @@ function Hunk(props: { item: DiffItem; notes: PathNote[]; controls: NoteControls
   )
 }
 
-function NoteCard(props: { note: PathNote; controls: NoteControls }) {
+/** A guide note under its line: its tone, title and body, folded once it's checked or, for an Explains note, once it's been read. */
+export function NoteCard(props: { note: PathNote; controls: NoteControls }) {
   const explains = () => props.note.tone === 'explain'
   const checked = () => (explains() ? props.controls.folded(props.note.key) : props.controls.checked(props.note.key))
   const toggle = () => (explains() ? props.controls.onFold(props.note.key, !checked()) : props.controls.onCheck(props.note.key, !checked()))
   return (
-    <div class="guide-note" data-tone={props.note.tone} data-checked={checked() ? '' : undefined}>
+    <div class="guide-note" data-tone={props.note.tone} data-checked={checked() ? '' : undefined} data-note={props.note.key}>
       <div class="guide-note-head">
         <Badge tone={TONES[props.note.tone].tone}>{TONE_LABELS[props.note.tone]}</Badge>
         <span class="guide-note-title">{props.note.title}</span>
@@ -295,7 +308,8 @@ function NoteCard(props: { note: PathNote; controls: NoteControls }) {
       <Show when={!checked()}>
         <Markdown class="guide-note-body" text={props.note.body} />
         <div class="guide-note-actions">
-          <Button variant="quiet" onClick={() => props.controls.onShowInDiff(props.note.path, props.note.side, props.note.line)}>Show in diff</Button>
+          <Show when={props.controls.onOpenInGuide}>{(open) => <Button variant="quiet" onClick={() => open()(props.note)}>Open in guide</Button>}</Show>
+          <Show when={props.controls.onShowInDiff}>{(show) => <Button variant="quiet" onClick={() => show()(props.note.path, props.note.side, props.note.line)}>Show in diff</Button>}</Show>
           <Button variant="outline" onClick={toggle}>{explains() ? 'Got it' : 'Mark checked'}</Button>
         </div>
       </Show>
@@ -328,7 +342,7 @@ function WrapUp(props: { path: PathStep[]; progress: GuideProgress; notes: NoteC
               </label>
               <span class="guide-question-meta">
                 <Badge tone={TONES[note.tone].tone}>{TONE_LABELS[note.tone]}</Badge>
-                <button type="button" class="guide-link" onClick={() => props.notes.onShowInDiff(note.path, note.side, note.line)}>{noteLine(note)}</button>
+                <button type="button" class="guide-link" onClick={() => props.notes.onShowInDiff?.(note.path, note.side, note.line)}>{noteLine(note)}</button>
                 <button type="button" class="guide-link" onClick={() => props.onGo(step.number)}>Step {step.number}</button>
               </span>
             </li>
