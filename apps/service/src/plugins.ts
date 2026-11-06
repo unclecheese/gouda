@@ -29,6 +29,7 @@ export const plugins = (): ServerPlugin[] => {
     readUsage: (ctx) => claudeUsageReader(ctx.env, () => ctx.settings.get().claudePath),
   })
   const workflows = workflowsPlugin({ github, agents, notes })
+  github.offerSteps(workflows)
   terminal.offerSteps(workflows)
   sources.offerSteps(workflows)
   return [agents, changesPlugin({ busy: [agents.busy, workflows.busy] }), terminal, browser, github, notes, sources, dockerPlugin(), editorPlugin({ markers: [github.lineMarkers], terminals: terminal.terminals }), databasePlugin({ workflows }), previewPlugin(), badges, workflows]

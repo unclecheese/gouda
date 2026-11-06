@@ -1,4 +1,6 @@
+import { NO_USAGE, type TurnRequest } from '@gouda/plugin-agents/contract/turns.ts'
 import type { AgentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
+import type { Usage } from '@gouda/protocol/domain.ts'
 import { isSafeBranchName } from '@gouda/core/command/ref-safety.ts'
 import type { Database } from '@gouda/server/db.ts'
 import type { EventBus } from '@gouda/server/events.ts'
@@ -28,6 +30,26 @@ export type GuideDeps = {
 }
 
 type Change = { baseRef: string; baseSha: string; headSha: string; items: DiffItem[] }
+
+/** What a guide is asked to cover beyond the change itself, and how its turn runs for a caller other than the Guide tab. */
+export type GuideRequest = {
+  /** What the person asked the guide to focus on. */
+  focus?: string
+  /** Why the change exists, such as a workflow's plan or an earlier step's report. */
+  background?: string
+  /** Keeps a guide already written for the same commits rather than writing it again. */
+  reuse?: boolean
+  /** The turn's session and what it hears, for a workflow step. Its session is then left for its run to close. */
+  turn?: Partial<Pick<TurnRequest, 'origin' | 'title' | 'onEvent' | 'onLateUsage'>>
+}
+
+/** How writing a guide ended. A guide kept as it was spent nothing. */
+export type GuideOutcome = { status: 'ready' | 'failed' | 'stopped'; guide: Guide | null; error: string | null; sessionId: string | null; usage: Usage }
+
+/** A guide being written, or kept: whether this call started its turn, and how it ends. */
+export type GuideRun = { started: boolean; finished: Promise<GuideOutcome> }
+
+const failedOutcome = (error: unknown): GuideOutcome => ({ status: 'failed', guide: null, error: error instanceof Error ? error.message : String(error), sessionId: null, usage: NO_USAGE })
 
 type Row = {
   worktree_id: string
@@ -71,7 +93,7 @@ const stored = (row: Row): StoredGuide => ({
  */
 export class Guides {
   readonly #deps: GuideDeps
-  readonly #running = new Map<string, { controller: AbortController; finished: Promise<void> }>()
+  readonly #running = new Map<string, { controller: AbortController; finished: Promise<GuideOutcome> }>()
 
   constructor(deps: GuideDeps) {
     this.#deps = deps
@@ -108,18 +130,33 @@ export class Guides {
     }
   }
 
-  /** Starts writing the worktree's guide, or joins the one being written. */
+  /** Starts writing the worktree's guide, or joins the one being written, and answers the view. */
   async generate(worktreeId: string, options: { focus?: string } = {}): Promise<GuideView> {
+    await this.start(worktreeId, options)
+    return this.view(worktreeId)
+  }
+
+  /**
+   * Starts writing the worktree's guide, or joins the one being written. With `reuse`, a guide already written for the
+   * same commits is kept rather than written again. `started` says whether this call began a turn of its own.
+   */
+  async start(worktreeId: string, options: GuideRequest = {}): Promise<GuideRun> {
     const focus = options.focus?.trim() || undefined
     if (focus && focus.length > GUIDE_FOCUS_MAX_CHARS) throw badRequest('focus_too_long', `Keep what the guide should focus on to ${GUIDE_FOCUS_MAX_CHARS} characters.`)
-    if (this.#running.has(worktreeId)) return this.view(worktreeId)
+    const joined = this.#running.get(worktreeId)
+    if (joined) return { started: false, finished: joined.finished }
     const path = this.#deps.pathOf(worktreeId)
     const turns = this.#deps.turns()
     if (!turns) throw new HttpError(503, 'agents_unavailable', 'Claude isn’t available to write the guide.')
     const controller = new AbortController()
-    let settle!: () => void
+    let settle!: (outcome: GuideOutcome) => void
+    const finished = new Promise<GuideOutcome>((resolve) => (settle = resolve))
     // Held before the first await, so a second request joins this one.
-    this.#running.set(worktreeId, { controller, finished: new Promise<void>((resolve) => (settle = resolve)) })
+    this.#running.set(worktreeId, { controller, finished })
+    const end = (outcome: GuideOutcome) => {
+      this.#running.delete(worktreeId)
+      settle(outcome)
+    }
     let pull: GuidePull
     let change: Change
     try {
@@ -128,12 +165,15 @@ export class Guides {
       pull = found
       change = await this.#readChange(path, pull)
     } catch (error) {
-      this.#running.delete(worktreeId)
-      settle()
+      end(failedOutcome(error))
       throw error
     }
     const before = this.#row(worktreeId)
     const sameCommits = before?.base_sha === change.baseSha && before.head_sha === change.headSha
+    if (options.reuse && sameCommits && before.status === 'ready' && before.guide) {
+      end({ status: 'ready', guide: JSON.parse(before.guide) as Guide, error: null, sessionId: before.session_id, usage: NO_USAGE })
+      return { started: false, finished }
+    }
     const sessionId = sameCommits && before.status === 'failed' ? before.session_id : null
     const createdAt = this.#now()
     this.#db.run(
@@ -145,14 +185,16 @@ export class Guides {
       worktreeId, pull.number, change.baseRef, change.baseSha, change.headSha, sessionId, createdAt, createdAt,
     )
     this.#changed(worktreeId)
-    void this.#write(worktreeId, createdAt, change, { focus, sessionId, signal: controller.signal, turns, pull: pull.number }).finally(() => {
-      this.#running.delete(worktreeId)
-      settle()
-    })
-    return this.view(worktreeId)
+    void this.#write(worktreeId, createdAt, change, { ...options, focus, sessionId, signal: controller.signal, turns, pull: pull.number }).then(end)
+    return { started: true, finished }
   }
 
-  async #write(worktreeId: string, createdAt: number, change: Change, request: { focus?: string; sessionId: string | null; signal: AbortSignal; turns: GuideTurns; pull: number }) {
+  async #write(
+    worktreeId: string,
+    createdAt: number,
+    change: Change,
+    request: GuideRequest & { sessionId: string | null; signal: AbortSignal; turns: GuideTurns; pull: number },
+  ): Promise<GuideOutcome> {
     const save = (fields: Partial<Pick<Row, 'status' | 'guide' | 'error' | 'session_id' | 'cost_usd'>>) => {
       const entries = Object.entries(fields)
       this.#db.run(
@@ -163,7 +205,7 @@ export class Guides {
     }
     let sessionKnown = request.sessionId != null
     try {
-      const { prompt, context } = guideTurn(change, request.focus)
+      const { prompt, context } = guideTurn(change, { focus: request.focus, background: request.background })
       const turn = await request.turns.executeTurn({
         worktreeId,
         prompt,
@@ -172,24 +214,32 @@ export class Guides {
         readOnly: true,
         title: `Review guide · #${request.pull}`,
         origin: { kind: 'guide' },
+        ...request.turn,
         signal: request.signal,
         ...(request.sessionId ? { sessionId: request.sessionId } : {}),
         onEvent: (record) => {
+          request.turn?.onEvent?.(record)
           if (sessionKnown) return
           sessionKnown = true
           save({ session_id: record.sessionId })
         },
       })
       const cost = turn.usage.costUsd
+      const sessionId = turn.sessionId || null
       if (turn.status !== 'ok') {
-        save({ status: 'failed', error: turn.status === 'cancelled' ? STOPPED : turn.error ?? `Claude's turn ended ${turn.status}.`, session_id: turn.sessionId || null, cost_usd: cost })
-        return
+        const error = turn.status === 'cancelled' ? STOPPED : turn.error ?? `Claude's turn ended ${turn.status}.`
+        save({ status: 'failed', error, session_id: sessionId, cost_usd: cost })
+        return { status: turn.status === 'cancelled' ? 'stopped' : 'failed', guide: null, error, sessionId, usage: turn.usage }
       }
       const guide = checkNotes(checkCoverage(turn.structured as GuideAnswer, change.items))
-      save({ status: 'ready', guide: JSON.stringify(guide), session_id: turn.sessionId, cost_usd: cost })
-      await request.turns.closeSession(turn.sessionId).catch(() => undefined)
+      save({ status: 'ready', guide: JSON.stringify(guide), session_id: sessionId, cost_usd: cost })
+      // A workflow step's session is its run's to close.
+      if (!request.turn?.origin) await request.turns.closeSession(turn.sessionId).catch(() => undefined)
+      return { status: 'ready', guide, error: null, sessionId, usage: turn.usage }
     } catch (error) {
-      save({ status: 'failed', error: error instanceof Error ? error.message : String(error) })
+      const outcome = failedOutcome(error)
+      save({ status: 'failed', error: outcome.error })
+      return outcome
     }
   }
 
