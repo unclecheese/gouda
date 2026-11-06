@@ -1,16 +1,15 @@
 import { createSignal, Match, Show, Switch, type JSX } from 'solid-js'
 import { Alert, Button, Dialog, EmptyState, Field, Kbd, Spinner } from '@gouda/ui/kit.tsx'
 import { GUIDE_FOCUS_MAX_CHARS, type GuideView } from '../../../guide/model.ts'
-import type { GitHubApi } from '../../api.ts'
 import { GuidePath, type ShowInDiff } from './GuidePath.tsx'
-import { createGuide } from './state.ts'
+import { guidePlace, type GuideState } from './state.ts'
 import './guide.css'
 
 const ABOUT = 'Claude reads the change and lays it out as a path to review: where it starts, core changes first, with notes on the lines worth stopping at. Every hunk is on one page, so nothing is left out.'
 
 /** The pull request's Guide tab: its worktree's review guide, written on request. `switcher` is the Diff | Guide control, drawn in the bar. */
-export function GuideTab(props: { api: GitHubApi; worktreeId: string; switcher: JSX.Element; onShowInDiff: ShowInDiff; onOpenSession?(sessionId: string): void }) {
-  const guide = createGuide(props.api, props.worktreeId)
+export function GuideTab(props: { guide: GuideState; switcher: JSX.Element; onShowInDiff: ShowInDiff; onOpenSession?(sessionId: string): void }) {
+  const guide = props.guide
   const [asking, setAsking] = createSignal(false)
   const stored = () => guide.view()?.guide ?? null
   const status = () => stored()?.status ?? null
@@ -51,7 +50,7 @@ export function GuideTab(props: { api: GitHubApi; worktreeId: string; switcher: 
         </Match>
         <Match when={status() === 'ready' && stored()!.guide}>
           {(ready) => (
-            <Show when={`${props.worktreeId}:${stored()!.createdAt}`} keyed>
+            <Show when={guidePlace(guide)} keyed>
               {(place) => (
                 <GuidePath
                   guide={ready()}
@@ -61,6 +60,8 @@ export function GuideTab(props: { api: GitHubApi; worktreeId: string; switcher: 
                   notices={<Notices view={guide.view()!} onRegenerate={() => setAsking(true)} />}
                   onShowInDiff={props.onShowInDiff}
                   onMark={guide.mark}
+                  folded={guide.folded}
+                  onFold={guide.fold}
                 />
               )}
             </Show>

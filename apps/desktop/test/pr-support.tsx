@@ -55,6 +55,7 @@ export function mountShell(routes: Record<string, unknown> = {}, options: { tool
     [MERGE_SETTINGS_PATH]: mergeSettings(),
     [`${PR_PATH}/files`]: { files: [], completeness: { kind: 'complete' } },
     [`${PR_PATH}/pending-comments`]: [],
+    '/v1/worktrees/feature/guide': { pull: null, guide: null, stale: false, matchesPull: false },
     ...routes,
   })
   render(() => (
