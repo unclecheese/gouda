@@ -3,7 +3,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import type { Usage } from '@gouda/protocol/domain.ts'
-import type { StepHandlerContext, StepHandlerOutcome } from '@gouda/plugin-workflows/contract.ts'
+import type { JsonValue, StepHandlerContext, StepHandlerOutcome, WorkflowStep } from '@gouda/plugin-workflows/contract.ts'
+import { stepOutput } from '@gouda/plugin-workflows/server/steps/prepare.ts'
+import { renderTemplate } from '@gouda/plugin-workflows/server/templates.ts'
 import { workflowsPlugin } from '@gouda/plugin-workflows/server/plugin.ts'
 import { waitFor } from '@gouda/server/test/helpers.ts'
 import { GUIDE_KIND, guideStep } from '../src/server/guide/step.ts'
@@ -50,7 +52,7 @@ test("the step writes the worktree's guide in a session of the run's, under its 
   expect(outcome).toEqual({
     status: 'done',
     result: 'Adds a greeting.\n\n- The greeting',
-    structured: { summary: 'Adds a greeting.', steps: ['The greeting'], risks: 1, lookClosely: 0, explains: 0, uncovered: 2 },
+    structured: { summary: 'Adds a greeting.', outline: 'Adds a greeting.\n\n- The greeting', steps: ['The greeting'], risks: 1, lookClosely: 0, explains: 0, uncovered: 2 },
     sessionId: 's1',
   })
   const [request] = t.asked
@@ -150,4 +152,16 @@ test('workflows take the step kind, and refuse a written focus longer than a gui
   const validate = (focus: string) => contribution.validate!({ id: 'g', name: 'g', kind: GUIDE_KIND, with: { focus } } as never, { label: "Step 'g'" } as never)
   expect(validate('x'.repeat(2_001))).toEqual(["Step 'g' has a focus over 2,000 characters. Put longer context in its background."])
   expect(validate('${steps.plan.output}')).toEqual([])
+})
+
+test("a later step reads the outline as text and the counts as fields, as the runner renders the step's output", async () => {
+  const t = await setupGuides()
+  const outcome = await runStep(() => t.guides, stepContext().ctx)
+  if (outcome.status !== 'done') throw new Error(outcome.status)
+  const row = { result: outcome.result, structured: outcome.structured } as Pick<WorkflowStep, 'result' | 'structured'>
+  const steps = [{ stepId: 'guide', status: 'done' as const, output: stepOutput(row), structured: outcome.structured as JsonValue }]
+
+  expect(renderTemplate('${steps.guide.output.outline}', steps)).toBe('Adds a greeting.\n\n- The greeting')
+  expect(renderTemplate('${steps.guide.output.risks}', steps)).toBe('1')
+  expect(JSON.parse(renderTemplate('${steps.guide.output}', steps))).toMatchObject({ summary: 'Adds a greeting.' })
 })
