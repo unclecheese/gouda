@@ -14,13 +14,14 @@ const GUIDE_OUTPUT_SCHEMA = {
   type: 'object',
   properties: {
     summary: { type: 'string' },
+    outline: { type: 'string' },
     steps: { type: 'array', items: { type: 'string' } },
     risks: { type: 'number' },
     lookClosely: { type: 'number' },
     explains: { type: 'number' },
     uncovered: { type: 'number' },
   },
-  required: ['summary', 'steps', 'risks', 'lookClosely', 'explains', 'uncovered'],
+  required: ['summary', 'outline', 'steps', 'risks', 'lookClosely', 'explains', 'uncovered'],
 }
 
 const validate: StepValidator = (step, { label }) => {
@@ -30,14 +31,16 @@ const validate: StepValidator = (step, { label }) => {
     : []
 }
 
-/** What the step hands on: the summary, then a line per step, and counts a condition can branch on. */
+/** What the step hands on: the summary and a line per step as text, and counts a condition can branch on. */
 function guideOutput(guide: Guide) {
   const notes = guidePath(guide).flatMap((step) => step.notes)
   const count = (tone: string) => notes.filter((note) => note.tone === tone).length
+  const outline = [guide.summary, '', ...guide.steps.map((step) => `- ${step.title}`)].join('\n')
   return {
-    result: [guide.summary, '', ...guide.steps.map((step) => `- ${step.title}`)].join('\n'),
+    result: outline,
     structured: {
       summary: guide.summary,
+      outline,
       steps: guide.steps.map((step) => step.title),
       risks: count('risk'),
       lookClosely: count('attention'),
@@ -71,7 +74,7 @@ export function guideStep(guides: () => Guides | null): StepKindContribution {
         },
       ],
       output: {
-        description: 'The guide’s summary, then a line per step. Its fields count the notes by tone and the hunks the guide left out.',
+        description: 'The guide’s `summary`; its `outline`, the summary then a line per step, as text for a later prompt; the step titles; and counts a condition can branch on: `risks`, `lookClosely` and `explains` notes, and the hunks it left `uncovered`.',
         schema: GUIDE_OUTPUT_SCHEMA,
       },
     },
