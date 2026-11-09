@@ -283,6 +283,7 @@ function Hunk(props: { item: DiffItem; notes: PathNote[]; controls: NoteControls
         <div class="diff-body guide-diff">
           <DiffLines
             rows={rows()}
+            path={props.item.path}
             below={(row) => (
               <For each={props.notes.filter((note) => onRow(note, row))}>{(note) => <NoteCard note={note} controls={props.controls} />}</For>
             )}

@@ -36,7 +36,7 @@ const chrome = EditorView.theme(
 )
 
 // Plain identifiers and punctuation keep the text colour, so code doesn't turn into a rainbow.
-const syntax = HighlightStyle.define([
+export const codeSyntax = HighlightStyle.define([
   { tag: t.comment, color: 'var(--faint)', fontStyle: 'italic' },
   { tag: [t.keyword, t.controlKeyword, t.definitionKeyword, t.moduleKeyword, t.operatorKeyword, t.modifier], color: 'var(--accent)' },
   { tag: [t.string, t.special(t.string), t.regexp, t.character, t.escape, t.inserted], color: 'var(--good)' },
@@ -54,4 +54,4 @@ const syntax = HighlightStyle.define([
 ])
 
 /** The editor's look, drawn from the DESIGN.md tokens. */
-export const codeTheme: Extension = [chrome, syntaxHighlighting(syntax)]
+export const codeTheme: Extension = [chrome, syntaxHighlighting(codeSyntax)]
