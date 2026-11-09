@@ -205,6 +205,7 @@ function FileDiff(props: {
           <div class="diff-body pr-diff-body">
             <DiffLines
               rows={props.rows}
+              path={props.file.path}
               find={props.find}
               current={props.current}
               onExpand={props.file.sha ? props.onExpand : undefined}

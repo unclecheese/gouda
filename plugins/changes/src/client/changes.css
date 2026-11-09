@@ -588,6 +588,9 @@
   background: var(--warn);
   color: var(--on-accent);
 }
+.diff-match span {
+  color: inherit;
+}
 .history {
   flex: 1;
   min-height: 0;
