@@ -34,6 +34,7 @@ macOS app for managing agentic coding sessions across projects and worktrees. Bu
 | `accent` | `#ff9357` | Primary actions, agent running, active tab/rail bar, links |
 | `accent-hover` | `#ffa877` | Filled button hover |
 | `accent-soft` | `rgba(255,147,87,.10)` | RUNNING tag bg |
+| `selection` | `rgba(255,147,87,.32)` | Selected text, in the app and the code editor |
 | `on-accent` | `#111318` | Text on accent fills |
 
 ### Status
