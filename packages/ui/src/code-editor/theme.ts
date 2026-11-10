@@ -13,8 +13,8 @@ const chrome = EditorView.theme(
     // The selection layer sits under the text, so an opaque active line would hide a selection
     // inside one line. The base theme spells out the focused selector in full, and only the same
     // shape outranks it.
-    '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': { backgroundColor: 'var(--surface-high)' },
-    '.cm-selectionBackground': { backgroundColor: 'var(--surface-high)' },
+    '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': { backgroundColor: 'var(--selection)' },
+    '.cm-selectionBackground': { backgroundColor: 'var(--selection)' },
     '.cm-selectionMatch': { backgroundColor: 'var(--accent-soft)' },
     '.cm-activeLine': { backgroundColor: 'var(--surface-low)' },
     '&:has(.cm-selectionBackground) .cm-activeLine': { backgroundColor: 'transparent' },
