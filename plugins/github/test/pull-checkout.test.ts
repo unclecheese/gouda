@@ -192,6 +192,25 @@ test('someone else’s pull request opens as a review', async () => {
   expect([opened.created, opened.review]).toEqual([true, true])
 })
 
+test('a pull request checked out while a sync is reading GitHub stays linked, and a review, when that sync lands', async () => {
+  const t = await setup()
+  const pulls = env.gh.state.pulls.get('acme/widgets')!
+  pulls[0] = { ...pulls[0]!, author: 'hubot' }
+  let release!: () => void
+  env.gh.state.holdLists = new Promise((resolve) => (release = resolve))
+  const syncing = env.svc.post('/v1/github/sync', {})
+  await waitFor(async () => env.gh.state.requests.some((r) => r.body.includes('query OpenPulls')))
+
+  const opened = (await open({ repo: 'acme/widgets', number: 7, projectId: t.project.id })).body as OpenedPull
+  expect([opened.created, opened.review]).toEqual([true, true])
+  release()
+  await syncing
+
+  const prs = (await env.svc.get('/v1/github/prs')).body as Record<string, PullRequest>
+  expect(prs[opened.worktree.id]).toMatchObject({ number: 7, mine: false })
+  expect((await t.worktrees()).find((w) => w.id === opened.worktree.id)!.prNumber).toBe(7)
+})
+
 test('a fork’s pull request is checked out only when asked to, and refused with its title before', async () => {
   const t = await setup()
   const refused = await open({ repo: 'acme/widgets', number: 8 })

@@ -224,6 +224,8 @@ export async function stubGitHub() {
     failures: [] as Failure[],
     /** Holds detail queries until it settles, for tests that need a refresh in flight. */
     hold: null as Promise<void> | null,
+    /** Holds pull list queries until it settles, for tests that need a sync in flight. */
+    holdLists: null as Promise<void> | null,
     requests: [] as Array<{ method: string; path: string; auth?: string; body: string }>,
   }
   const send = (res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) => {
@@ -311,6 +313,7 @@ export async function stubGitHub() {
       })
     }
     if (query.startsWith('query OpenPulls') || query.startsWith('query PullsDone')) {
+      await state.holdLists
       const repo = `${variables.owner}/${variables.repo}`
       if (state.failingRepos.has(repo) || state.failingLists.has(repo)) return send(res, 502, { message: 'Bad gateway' })
       const wanted = query.startsWith('query OpenPulls') ? ['OPEN'] : ['CLOSED', 'MERGED']
