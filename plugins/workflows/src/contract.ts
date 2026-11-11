@@ -72,7 +72,7 @@ export type WorkflowBudget = {
 }
 
 /** What starts a workflow on its own, as a `[[triggers]]` table names it. */
-export type WorkflowTriggerOn = 'checks-failed' | 'pr-conflicted' | 'pr-opened' | 'pr-merged' | 'pr-closed' | 'review-requested' | 'worktree-created' | 'schedule'
+export type WorkflowTriggerOn = 'checks-failed' | 'pr-conflicted' | 'pr-opened' | 'pr-merged' | 'pr-closed' | 'review-requested' | 'review-opened' | 'worktree-created' | 'schedule'
 
 /**
  * `[[triggers]]`: starts the workflow when `on` happens in a worktree whose branch matches one of
@@ -86,6 +86,10 @@ export type WorkflowTriggerOn = 'checks-failed' | 'pr-conflicted' | 'pr-opened' 
  * `review-requested` fires when a pull request newly asks your review, in the worktree that has it, checked
  * out first when none does, its `branches` matching the pull request's. Like a schedule, it runs the workflow
  * as the default branch has it, never as the pull request does. One from a fork never fires.
+ *
+ * `review-opened` fires when you check someone else's pull request out to review it, from its page on GitHub
+ * or in Gouda, once its worktree is ready, and runs there, never when a workflow checks one out. It runs the
+ * workflow as the default branch has it too, its `branches` matching the pull request's.
  *
  * A `schedule` names no branches and exactly one cadence: `every` a duration such as `"30m"`, `daily`
  * a time such as `"09:00"`, or `weekly` a day and time such as `"mon 09:00"`, in `timezone`, an IANA
