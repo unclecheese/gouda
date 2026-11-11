@@ -345,13 +345,15 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
           const token = await accounts.token()
           if (!token) return links.replace({})
           await client.user(token)
-          const projects = ctx.projects.list().filter((p) => p.githubRepo)
           const next: Record<string, RepoPull> = {}
           const looked = new Map<string, string>()
           const unknown = new Set<string>()
-          for (const project of projects) {
-            const repo = project.githubRepo!
+          const read = new Set<string>()
+          for (const project of ctx.projects.list()) {
             const worktrees = ctx.worktrees.list(project.id)
+            for (const worktree of worktrees) read.add(worktree.id)
+            const repo = project.githubRepo
+            if (!repo) continue
             const branches = worktrees.filter((w) => w.archivedAt == null).map((w) => w.branch)
             let heads: Map<string, string | null> | null = null
             try {
@@ -378,7 +380,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
             }
           }
           const login = accounts.login()
-          links.replace(login ? await reviews.annotate(next, login, (repo, number) => client.reviews(token, repo, number)) : next, { looked, unknown })
+          links.replace(login ? await reviews.annotate(next, login, (repo, number) => client.reviews(token, repo, number)) : next, { looked, unknown, read })
           void stackOps.syncMerged(async (repo, number) => (await client.pull(token, repo, number)).state === 'merged')
         } catch (error) {
           if (error instanceof GitHubUnauthorized) disconnect()

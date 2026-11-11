@@ -185,11 +185,17 @@ export class PrLinks {
    * `looked` names the branch each worktree's link was looked up for. A lookup for a branch the worktree
    * has since left keeps the link it has; one for the branch it switched to settles the switch. `unknown` names
    * worktrees whose link couldn't be checked: one `found` has nothing for keeps the pull request number on its row.
-   * `via` says how a new link arose, by worktree.
+   * `read`, from a sync, names every worktree it read: one made since, such as a pull request checked out while it
+   * was asking GitHub, keeps the link it has. `via` says how a new link arose, by worktree.
    */
   replace(
     found: Record<string, RepoPull>,
-    { looked = new Map(), unknown = new Set(), via = {} }: { looked?: ReadonlyMap<string, string>; unknown?: ReadonlySet<string>; via?: Record<string, PrLinkVia> } = {},
+    { looked = new Map(), unknown = new Set(), read, via = {} }: {
+      looked?: ReadonlyMap<string, string>
+      unknown?: ReadonlySet<string>
+      read?: ReadonlySet<string>
+      via?: Record<string, PrLinkVia>
+    } = {},
   ): void {
     const pulls = { ...found }
     const opened: PrLinked[] = []
@@ -197,7 +203,7 @@ export class PrLinks {
     for (const project of this.#ctx.projects.list()) {
       for (const worktree of this.#ctx.worktrees.list(project.id)) {
         const branch = looked.get(worktree.id)
-        if (branch != null && branch !== worktree.branch) {
+        if ((read && !read.has(worktree.id)) || (branch != null && branch !== worktree.branch)) {
           if (this.#pulls[worktree.id]) pulls[worktree.id] = this.#pulls[worktree.id]!
           else delete pulls[worktree.id]
         }
