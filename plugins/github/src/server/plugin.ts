@@ -15,7 +15,7 @@ import { BlobStore } from './blobs.ts'
 import { checkStates, settledChecks, type CheckStates } from './checks.ts'
 import { PullWatcher, type PullReading } from './pull-watch.ts'
 import { checkoutPull, pullWorktree, type CheckoutOptions } from './checkout.ts'
-import { openPull } from './open-pull.ts'
+import { announceReview, openPull } from './open-pull.ts'
 import { createWorktreePull, pullBase, pullCandidate, type WorktreePullDeps } from './create-pull.ts'
 import { pullRequestSection, type ContextPull } from './context.ts'
 import { openGitHubDatabase } from './db.ts'
@@ -523,7 +523,11 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         return c.json(await lists.page(project.githubRepo, ctx.worktrees.list(project.id), own, listQuery((name) => c.req.query(name))))
       })
       app.get('/v1/projects/:id/parent-remote', async (c) => c.json({ remote: await parentRemote(ctx, client, await accounts.token(), c.req.param('id')) } satisfies ParentRemote))
-      app.post('/v1/projects/:id/pulls/:number/checkout', async (c) => c.json(await checkoutPull(creating, c.req.param('id'), Number(c.req.param('number'))), 201))
+      app.post('/v1/projects/:id/pulls/:number/checkout', async (c) => {
+        const worktree = await checkoutPull(creating, c.req.param('id'), Number(c.req.param('number')))
+        announceReview({ ctx, links }, worktree)
+        return c.json(worktree, 201)
+      })
       app.post('/v1/github/pulls/open', async (c) => c.json((await openPull({ ctx, links, pullWorktree: pullWorktreeOnce }, await bodyOf(c))) satisfies OpenedPull))
       app.get('/v1/worktrees/:id/pull-request/new', async (c) => c.json(await pullCandidate(ctx, c.req.param('id'), c.req.query('base'))))
       app.post('/v1/worktrees/:id/pull-request', async (c) => {

@@ -185,6 +185,11 @@ export type PrClosed = { worktreeId: string; pr: PullRequestRef; merged: boolean
  * user's review. `fork` says its head is outside the repo.
  */
 export type ReviewRequested = { repo: string; pr: PullRequestRef; fork: boolean }
+/**
+ * `github:review-opened`, when a person checks someone else's pull request out to review it, from its page on GitHub
+ * or in Gouda, once its worktree is ready. A workflow's checkouts never announce it.
+ */
+export type ReviewOpened = { worktreeId: string; pr: PullRequestRef }
 /** A pull request's worktree in a project: the live one that has it, or one checked out for it, and whether it's new. */
 export type PullWorktrees = { pullWorktree(projectId: string, number: number): Promise<{ worktree: Worktree; created: boolean }> }
 /**

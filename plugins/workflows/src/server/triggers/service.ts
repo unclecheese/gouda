@@ -1,4 +1,4 @@
-import type { ChecksSettled, PrClosed, PrConflicted, PrLinked, PullWatch, ReviewRequested } from '@gouda/plugin-github/contract.ts'
+import type { ChecksSettled, PrClosed, PrConflicted, PrLinked, PullWatch, ReviewOpened, ReviewRequested } from '@gouda/plugin-github/contract.ts'
 import { isProjectFolder, type Project, type Worktree, type WorktreeCreated, type WorktreeOrigin } from '@gouda/protocol/domain.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
@@ -27,6 +27,7 @@ const SOURCES: Record<string, (payload: never, worktree: Worktree) => TriggerEve
   'github:checks-settled': ({ worktreeId, pr, headSha, state, failing }: ChecksSettled) =>
     state === 'red' ? { on: 'checks-failed', worktreeId, subject: headSha, cause: `checks failed on #${pr.number}`, event: { pr, failing } } : null,
   'github:pr-conflicted': ({ worktreeId, pr, headSha }: PrConflicted) => ({ on: 'pr-conflicted', worktreeId, subject: headSha, cause: `#${pr.number} conflicts with ${pr.base ?? 'its base'}`, event: { pr } }),
+  'github:review-opened': ({ worktreeId, pr }: ReviewOpened) => ({ on: 'review-opened', worktreeId, subject: String(pr.number), cause: `#${pr.number} opened to review`, event: { pr } }),
   // A worktree a workflow or a schedule made is left alone, so fan-out can't set off more workflows.
   'worktrees:created': ({ worktreeId, origin, base }: WorktreeCreated, { name, branch }: Worktree) =>
     personMade(origin)
@@ -35,7 +36,7 @@ const SOURCES: Record<string, (payload: never, worktree: Worktree) => TriggerEve
 }
 
 /** The triggers that run a workflow as the project's default branch has it, rather than as the worktree's branch does. */
-const FROM_DEFAULT_BRANCH: ReadonlySet<WorkflowTriggerOn> = new Set(['schedule', 'review-requested'])
+const FROM_DEFAULT_BRANCH: ReadonlySet<WorkflowTriggerOn> = new Set(['schedule', 'review-requested', 'review-opened'])
 
 /** The triggers that wait on a worktree's pull request being watched. */
 const WATCHED: ReadonlySet<WorkflowTriggerOn> = new Set(['checks-failed', 'pr-conflicted'])
@@ -152,7 +153,7 @@ export class TriggerService {
   }
 
   async fire(event: TriggerEvent): Promise<void> {
-    const { ctx, store, runner, listing } = this.#options
+    const { ctx, store, runner, listing, scheduled } = this.#options
     await runner.reconciled
     let worktree: Worktree
     try {
@@ -162,7 +163,8 @@ export class TriggerService {
     }
     if (worktree.archivedAt != null || worktree.provisioning || store.paused(worktree.projectId)) return
     const enabled = store.enabled(worktree.projectId)
-    const loaded = listing(worktree.path)
+    const loaded = FROM_DEFAULT_BRANCH.has(event.on) ? await scheduled?.(ctx.projects.get(worktree.projectId)) : listing(worktree.path)
+    if (!loaded) return
     for (const workflow of loaded.workflows) {
       const { graph } = workflowTree(workflow, loaded)
       for (const trigger of workflow.triggers ?? []) {
@@ -279,7 +281,7 @@ export class TriggerService {
             enabled: on,
             problem,
             ...(standing ? { schedule: standing } : {}),
-            ...(trigger.on === 'review-requested' ? { runsFrom: { branch: project.defaultBranch, there: onDefaultBranch(workflow.id, id) } } : {}),
+            ...(trigger.on !== 'schedule' && FROM_DEFAULT_BRANCH.has(trigger.on) ? { runsFrom: { branch: project.defaultBranch, there: onDefaultBranch(workflow.id, id) } } : {}),
           }
         })
       }),

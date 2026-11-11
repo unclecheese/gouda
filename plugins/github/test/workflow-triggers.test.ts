@@ -8,6 +8,7 @@ import type { WorkflowRun, WorkflowRunDetail, WorkflowTriggers } from '@gouda/pl
 import { workflowsPlugin } from '@gouda/plugin-workflows/server/plugin.ts'
 import { followed, waitFor } from '@gouda/server/test/helpers.ts'
 import { git } from '@gouda/server/test/repos.ts'
+import type { OpenedPull } from '../src/contract.ts'
 import { bootGitHub, graphqlCalls, widgetsProject } from './support.ts'
 import { stubDetail, type StubContext, type StubPull } from './stub-github.ts'
 
@@ -253,9 +254,11 @@ test('a pull request a branch switch links starts no pr-opened run, while one op
   expect(run!.trigger).toMatchObject({ on: 'pr-opened', event: { pr: { head: 'mine' } } })
 })
 
-test('a pull request checked out into a worktree starts no pr-opened run there', async () => {
-  const t = await setup()
-  await t.switchOn()
+/**
+ * Gives acme/widgets a bare origin with the review workflow committed on main, and #9 open from `theirs`, written by
+ * `author`, whose branch has the workflow as `theirs` rewrites it when given.
+ */
+function withTheirs(t: Awaited<ReturnType<typeof setup>>, author = 'octocat', theirs?: string) {
   const origin = mkdtempSync(join(tmpdir(), 'gouda-origin-'))
   homes.push(origin)
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin])
@@ -265,16 +268,69 @@ test('a pull request checked out into a worktree starts no pr-opened run there',
   git(repo, 'commit', '-q', '-m', 'Review workflow')
   git(repo, 'push', '-q', 'origin', 'main')
   git(repo, 'switch', '-q', '-c', 'theirs')
-  git(repo, 'commit', '-q', '--allow-empty', '-m', 'Theirs')
+  if (theirs != null) writeFileSync(t.file, theirs)
+  git(repo, 'commit', '-q', '-a', '--allow-empty', '-m', 'Theirs')
   git(repo, 'push', '-q', 'origin', 'theirs')
   git(repo, 'switch', '-q', 'main')
-  env.gh.state.pulls.set('acme/widgets', [{ number: 9, title: 'Theirs', state: 'open', head: 'theirs', sha: 'sha9' }])
+  env.gh.state.pulls.set('acme/widgets', [{ number: 9, title: 'Theirs', state: 'open', head: 'theirs', sha: 'sha9', author }])
+}
+
+const runsIn = async (worktreeId: string) => (await env.svc.get(`/v1/worktrees/${worktreeId}/workflow-runs`)).body as WorkflowRun[]
+const ready = (projectId: string, worktreeId: string) =>
+  waitFor(async () => ((await env.svc.get(`/v1/worktrees?projectId=${projectId}`)).body as Worktree[]).find((w) => w.id === worktreeId && !w.provisioning))
+
+test('someone else’s pull request opened from its page starts its review-opened run there once ready, as main has the workflow, and only when it’s checked out', async () => {
+  const t = await setup(review(onPr('review-opened')))
+  await t.switchOn()
+  withTheirs(t, 'hubot', review(onPr('review-opened')).replace('name = "Review"', 'name = "Rewritten by them"'))
+  expect((await t.triggers()).triggers[0]).toMatchObject({ on: 'review-opened', enabled: true, runsFrom: { branch: 'main' } })
+
+  const events = await env.svc.events()
+  const opened = (await env.svc.post('/v1/github/pulls/open', { repo: 'acme/widgets', number: 9 })).body as OpenedPull
+  expect([opened.created, opened.review]).toEqual([true, true])
+  expect((await events.next((m) => m.channel === 'github:review-opened')).payload).toMatchObject({ worktreeId: opened.worktree.id, pr: { number: 9, author: 'hubot' } })
+  const [run] = await waitFor(async () => ((await runsIn(opened.worktree.id)).length ? runsIn(opened.worktree.id) : null))
+  expect(run).toMatchObject({ workflowId: 'repo:review', name: 'Review', trigger: { on: 'review-opened', cause: '#9 opened to review' } })
+  expect(((await env.svc.get(`/v1/workflow-runs/${run!.id}`)).body as WorkflowRunDetail).inputs).toEqual({ pr: '9' })
+
+  expect(((await env.svc.post('/v1/github/pulls/open', { repo: 'acme/widgets', number: 9 })).body as OpenedPull).created).toBe(false)
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  expect(events.received.filter((m) => m.channel === 'github:review-opened')).toEqual([])
+  events.close()
+})
+
+test('a review checked out in Gouda starts its review-opened run too, while my own pull request starts none', async () => {
+  const t = await setup(review(onPr('review-opened')))
+  await t.switchOn()
+  withTheirs(t, 'hubot')
+  const made = (await env.svc.post(`/v1/projects/${t.worktree.projectId}/pulls/9/checkout`, {})).body as Worktree
+  const [run] = await waitFor(async () => ((await runsIn(made.id)).length ? runsIn(made.id) : null))
+  expect(run).toMatchObject({ trigger: { on: 'review-opened' } })
+
+  await env.close()
+  const mine = await setup(review(onPr('review-opened')))
+  await mine.switchOn()
+  withTheirs(mine)
+  const events = await env.svc.events()
+  const opened = (await env.svc.post('/v1/github/pulls/open', { repo: 'acme/widgets', number: 9 })).body as OpenedPull
+  expect([opened.created, opened.review]).toEqual([true, false])
+  await ready(mine.worktree.projectId, opened.worktree.id)
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  expect(events.received.filter((m) => m.channel === 'github:review-opened')).toEqual([])
+  expect(await runsIn(opened.worktree.id)).toEqual([])
+  events.close()
+})
+
+test('a pull request checked out into a worktree starts no pr-opened run there', async () => {
+  const t = await setup()
+  await t.switchOn()
+  withTheirs(t)
 
   const events = await env.svc.events()
   const made = (await env.svc.post(`/v1/projects/${t.worktree.projectId}/pulls/9/checkout`, {})).body as Worktree
   expect((await events.next((m) => m.channel === 'github:pr-linked')).payload).toMatchObject({ worktreeId: made.id, via: 'checkout' })
   events.close()
-  await waitFor(async () => ((await env.svc.get(`/v1/worktrees?projectId=${t.worktree.projectId}`)).body as Worktree[]).find((w) => w.id === made.id && !w.provisioning))
+  await ready(t.worktree.projectId, made.id)
   expect((await env.svc.get(`/v1/worktrees/${made.id}/workflow-triggers`)).body).toMatchObject({ triggers: [{ on: 'pr-opened', enabled: true }] })
   expect((await env.svc.get(`/v1/worktrees/${made.id}/workflow-runs`)).body).toEqual([])
 })

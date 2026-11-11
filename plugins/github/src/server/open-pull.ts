@@ -2,9 +2,9 @@ import { isReview } from '@gouda/core/grouping.ts'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import { badRequest, HttpError } from '@gouda/server/http.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
-import type { OpenedPull, OpenPullInput } from '../contract.ts'
+import type { OpenedPull, OpenPullInput, ReviewOpened } from '../contract.ts'
 import type { CheckoutOptions } from './checkout.ts'
-import type { PrLinks } from './pr-sync.ts'
+import { repoPullRef, type PrLinks } from './pr-sync.ts'
 
 const REPO = /^[\w.-]+\/[\w.-]+$/
 
@@ -33,5 +33,15 @@ export async function openPull(deps: OpenPullDeps, given: unknown): Promise<Open
     .flatMap((project) => deps.ctx.worktrees.list(project.id))
     .find((worktree) => worktree.archivedAt == null && (worktree.prNumber === input.number || linked[worktree.id]?.number === input.number))
   const { worktree, created } = held ? { worktree: held, created: false } : await deps.pullWorktree(projects[0]!.id, input.number, { forks: input.fork })
+  if (created) announceReview(deps, worktree)
   return { worktree, created, review: isReview(worktree, deps.links.all()[worktree.id]) }
+}
+
+/** Announces `github:review-opened` for a worktree a person just checked out, once it's ready, when it's someone else's pull request. */
+export function announceReview({ ctx, links }: Pick<OpenPullDeps, 'ctx' | 'links'>, worktree: Worktree): void {
+  const pr = links.pulls()[worktree.id]
+  if (!pr || !isReview(worktree, links.all()[worktree.id])) return
+  void ctx.worktreeOps.provisioned(worktree.id).then((done) => {
+    if (done.status === 'ready') ctx.events.publish('github:review-opened', { worktreeId: worktree.id, pr: repoPullRef(pr) } satisfies ReviewOpened)
+  })
 }
