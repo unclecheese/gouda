@@ -1,8 +1,9 @@
 import type { CommandContext } from '@gouda/core/command/context.ts'
 import { commandEnv, substituteCommand } from '@gouda/core/command/template.ts'
-import type { Project, Worktree } from '@gouda/protocol/domain.ts'
+import type { Worktree } from '@gouda/protocol/domain.ts'
 import { previewableUrl, urlInOutput } from '@gouda/plugin-preview/server/home.ts'
 import { scrubbedEnv } from '@gouda/server/child-env.ts'
+import { worktreeCommandContext } from '@gouda/server/command-context.ts'
 import { runShell, type ShellResult } from '@gouda/server/exec.ts'
 import type { ProcessRegistry } from '@gouda/server/processes.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
@@ -32,19 +33,7 @@ const STATUS_CAP = 60
 const ANSI = /\x1b(?:\[[0-9;?]*[A-Za-z]|\(B)/g
 
 /** The worktree's values a badge's URL and commands can hold. */
-export function badgeContext(project: Project, worktree: Worktree): CommandContext {
-  const pr = worktree.prNumber
-  return {
-    branch: worktree.branch,
-    path: worktree.path,
-    repo_path: project.repoPath,
-    color: project.colour,
-    pr_number: pr ? String(pr) : '',
-    pr_url: pr && project.githubRepo ? `https://github.com/${project.githubRepo}/pull/${pr}` : '',
-    repo: project.githubRepo ?? '',
-    base: project.defaultBranch,
-  }
-}
+export const badgeContext = worktreeCommandContext
 
 const fill = (template: string, ctx: CommandContext, url: string | null) => substituteCommand(template, ctx).split('{url}').join(url ?? '')
 

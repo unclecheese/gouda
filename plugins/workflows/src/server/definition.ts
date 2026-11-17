@@ -24,6 +24,9 @@ export const TEMPLATE_RE = /\$\{steps\.([^}.]+)\.output((?:\.[^}.]+)*)\}/g
 const STEP_TEMPLATE_TOKEN_RE = /\$\{steps\.[^}]*\}/g
 export const INPUT_RE = /\$\{inputs\.([^}]+)\}/g
 const INPUT_TOKEN_RE = /\$\{inputs\.[^}]*\}/g
+/** `${worktree.path}`, `${worktree.branch}` and `${pr.number}`: the worktree the run works in, and its pull request. */
+export const PLACE_RE = /\$\{(worktree\.path|worktree\.branch|pr\.number)\}/g
+const PLACE_TOKEN_RE = /\$\{(?:worktree|pr)\.[^}]*\}/g
 const INPUT_NAME_RE = /^[A-Za-z][A-Za-z0-9_]*$/
 
 /** What an input `for` an item takes, in words, and the schema types that can hold it. */
@@ -102,6 +105,7 @@ function invalidTemplateExpressions(text: string | undefined): string[] {
   return [
     ...(text.match(STEP_TEMPLATE_TOKEN_RE) ?? []).filter((token) => !/^\$\{steps\.[^}.]+\.output(?:\.[^}.]+)*\}$/.test(token)),
     ...(text.match(INPUT_TOKEN_RE) ?? []).filter((token) => !/^\$\{inputs\.[^}]+\}$/.test(token)),
+    ...(text.match(PLACE_TOKEN_RE) ?? []).filter((token) => !/^\$\{(?:worktree\.(?:path|branch)|pr\.number)\}$/.test(token)),
   ]
 }
 
@@ -110,6 +114,10 @@ function invalidTemplateExpressions(text: string | undefined): string[] {
 function templatedStrings(step: WorkflowStepDef): (string | undefined)[] {
   return [step.prompt, ...Object.values(step.with ?? {}).filter((value): value is string => typeof value === 'string')]
 }
+
+/** Whether a step reads the pull request's number as `${pr.number}`, so the workflow can't run where there's none. */
+export const readsPullRequest = (steps: readonly WorkflowStepDef[]): boolean =>
+  steps.some((step) => templatedStrings(step).some((text) => text?.includes('${pr.number}')))
 
 /** What is wrong with an input's schema, if anything. */
 export function inputSchemaProblem(schema: unknown): string | null {

@@ -75,7 +75,8 @@ export type WorkflowsPlugin = ServerPlugin & {
   busy(worktreeId: string): string | null
   /**
    * Starts a workflow in the worktree by its id or file name, as `POST /v1/worktrees/:id/workflow-runs` does, and answers
-   * with the run's id. With `pr`, an input `for` a pull request that `inputs` leaves out takes its number.
+   * with the run's id. With `pr`, an input `for` a pull request that `inputs` leaves out takes its number. One whose
+   * steps read `${pr.number}` is refused in a worktree with no pull request.
    */
   start(worktreeId: string, workflow: string, inputs?: Record<string, WorkflowValue>, pr?: number | null): Promise<string>
 }

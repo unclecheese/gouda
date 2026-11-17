@@ -12,6 +12,7 @@ import { readBinding } from '../bindings.ts'
 import { ownerOf, type IsolatedWorktree, type IsolationOwner } from '../runs/isolation.ts'
 import { Semaphore } from '../runs/semaphore.ts'
 import { chosenBranch, unmatchedVerdict } from './decide.ts'
+import type { RunPlace } from '../templates.ts'
 import { prepareStep, type PreparedStep } from './prepare.ts'
 
 /** How many steps run at once across the service. A workflow's `max_concurrency` can only lower it. */
@@ -28,6 +29,8 @@ type ExecutionServices = {
   isolate(worktreeId: string, owner: IsolationOwner, signal: AbortSignal): Promise<IsolatedWorktree>
   /** The ready worktree `target` of `worktreeId`'s project. Throws with the reason when it isn't one. */
   named(worktreeId: string, target: string, signal: AbortSignal): Promise<IsolatedWorktree>
+  /** The run's worktree and its pull request, as templates read them, or undefined when it's gone. */
+  place(worktreeId: string): RunPlace | undefined
 }
 
 /**
@@ -93,7 +96,7 @@ export class StepExecution {
     }
     let prepared
     try {
-      prepared = prepareStep(run, def, rows, edges)
+      prepared = prepareStep(run, def, rows, edges, this.#services.place(run.worktreeId))
     } catch (error) {
       const message = messageOf(error, 'The step could not start.')
       state.setStep(step.id, { status: 'failed', error: message })

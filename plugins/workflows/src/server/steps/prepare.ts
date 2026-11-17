@@ -4,7 +4,7 @@ import { stepValues } from '../bindings.ts'
 import { workflowAncestors } from '../definition.ts'
 import type { RunRecord } from '../store.ts'
 import { CHILD_KINDS } from '../tree.ts'
-import { renderTemplate, renderWith } from '../templates.ts'
+import { renderTemplate, renderWith, type RunPlace } from '../templates.ts'
 
 /**
  * A step's output as text: its structured value when it has one, its result otherwise. An isolated
@@ -26,18 +26,18 @@ export type PreparedStep = {
   values: Record<string, JsonValue>
 }
 
-/** Everything a step reads from the run before its handler starts. Throws with the reason when the step can't start. */
-export function prepareStep(run: RunRecord, def: WorkflowStepDef, rows: readonly WorkflowStep[], edges: ReadonlyMap<string, string[]>): PreparedStep {
+/** Everything a step reads from the run, and the worktree it works in, before its handler starts. Throws with the reason when the step can't start. */
+export function prepareStep(run: RunRecord, def: WorkflowStepDef, rows: readonly WorkflowStep[], edges: ReadonlyMap<string, string[]>, place?: RunPlace): PreparedStep {
   const defs = new Map(run.def.steps.map((step) => [step.id, step]))
   const upstream = (edges.get(def.id) ?? []).flatMap((id) => {
     const row = rows.find((candidate) => candidate.stepId === id)
     return row && FINISHED_STEP.has(row.status) ? [{ id, name: row.name, output: stepOutput(row, defs.get(id)) }] : []
   })
   const steps = rows.map((row) => ({ stepId: row.stepId, status: row.status, output: stepOutput(row, defs.get(row.stepId)), structured: row.structured as JsonValue | null }))
-  const rendered = renderWith(def.with, steps, run.inputs)
+  const rendered = renderWith(def.with, steps, run.inputs, place)
   return {
     def: rendered ? { ...def, with: rendered } : def,
-    renderedPrompt: renderTemplate(def.prompt, steps, run.inputs),
+    renderedPrompt: renderTemplate(def.prompt, steps, run.inputs, place),
     inputs: run.inputs,
     upstream,
     values: stepValues(rows, workflowAncestors(edges, def.id) ?? new Set()),

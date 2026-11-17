@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { renderTemplate, renderWith, type TemplateStep } from './templates.ts'
+import { renderTemplate, renderWith, type RunPlace, type TemplateStep } from './templates.ts'
 
 const steps: TemplateStep[] = [
   { stepId: 'plan', status: 'done', output: 'Fix the parser' },
@@ -7,6 +7,15 @@ const steps: TemplateStep[] = [
 ]
 
 describe('rendering a template', () => {
+  it('reads the run’s worktree and its pull request, and fails a step that reads a pull request there isn’t', () => {
+    const place: RunPlace = { path: '/work/feature', branch: 'feature/x', pr: 7 }
+    expect(renderTemplate('cd ${worktree.path} on ${worktree.branch} for #${pr.number}', steps, {}, place)).toBe('cd /work/feature on feature/x for #7')
+    expect(renderWith({ command: 'gh pr view ${pr.number}' }, [], {}, place)).toEqual({ command: 'gh pr view 7' })
+    expect(() => renderTemplate('gh pr view ${pr.number}', steps, {}, { ...place, pr: null })).toThrow("'${pr.number}' reads the pull request’s number, and the worktree has none")
+    expect(() => renderTemplate('${worktree.path}', steps)).toThrow('reads the run’s worktree')
+    expect(renderTemplate('${steps.plan.output} said ${inputs.x}', [{ stepId: 'plan', status: 'done', output: '${worktree.path}' }], { x: '${pr.number}' }, { ...place, pr: null })).toBe('${worktree.path} said ${pr.number}')
+  })
+
   it('substitutes step outputs and inputs, with anything but a string as JSON', () => {
     expect(renderTemplate('Do ${steps.plan.output} on ${inputs.branch}, ${inputs.tries} tries, dry ${inputs.dry}', steps, { branch: 'main', tries: 3, dry: false }))
       .toBe('Do Fix the parser on main, 3 tries, dry false')

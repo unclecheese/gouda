@@ -1,10 +1,13 @@
 // The step kinds this plugin adds to workflows. `terminal:command` runs a captured child process rather
 // than a PTY: a clean stdout can't be read back out of a terminal, and nobody may be watching.
 import { cancelledOutcome, type StepKindContribution, type StepValidator } from '@gouda/plugin-workflows/contract.ts'
+import type { Worktree } from '@gouda/protocol/domain.ts'
 import { scrubbedEnv } from '@gouda/server/child-env.ts'
+import { worktreeCommandEnv } from '@gouda/server/command-context.ts'
 import type { EventBus } from '@gouda/server/events.ts'
 import { runShell } from '@gouda/server/exec.ts'
 import type { ProcessRegistry } from '@gouda/server/processes.ts'
+import type { ProjectStore } from '@gouda/server/projects.ts'
 import type { WorktreeStore } from '@gouda/server/worktrees.ts'
 import type { DevServerStatus } from '../contract.ts'
 import type { DevServers } from './dev-servers.ts'
@@ -56,14 +59,14 @@ const COMMAND_OUTPUT_SCHEMA = {
   required: ['exitCode', 'passed', 'stdout', 'stderr', 'truncated'],
 }
 
-export type CommandStepServices = { worktrees: WorktreeStore; env: NodeJS.ProcessEnv; processes: ProcessRegistry }
+export type CommandStepServices = { worktrees: WorktreeStore; projects: Pick<ProjectStore, 'get'>; env: NodeJS.ProcessEnv; processes: ProcessRegistry }
 
 /** `terminal:command`: one shell command in the worktree, streamed and captured. `services` is null until the plugin inits. */
 export function commandStep(services: () => CommandStepServices | null): StepKindContribution {
   return {
     describe: {
       label: 'Run a command',
-      description: 'Run one shell command in the worktree and hand its output to the next step.',
+      description: 'Run one shell command in the worktree and hand its output to the next step. It gets the worktree as GOUDA_PATH, GOUDA_BRANCH, GOUDA_PR_NUMBER and so on.',
       icon: 'terminal',
       body: 'command',
       defaultTimeoutMs: COMMAND_TIMEOUT_MS,
@@ -84,17 +87,17 @@ export function commandStep(services: () => CommandStepServices | null): StepKin
       if (!command.trim()) return { status: 'failed', error: 'This step has no command.' }
       const ready = services()
       if (!ready) return { status: 'failed', error: 'The terminal plugin has not started.' }
-      let cwd: string
+      let worktree: Worktree
       try {
-        cwd = ready.worktrees.get(ctx.run.worktreeId).path
+        worktree = ready.worktrees.get(ctx.run.worktreeId)
       } catch {
         return { status: 'failed', error: 'The run has no worktree to run in.' }
       }
       const extra = typeof config.env === 'string' ? parseEnvLines(config.env).env : {}
       const started = Date.now()
       const result = await runShell(command, {
-        cwd,
-        env: { ...scrubbedEnv(ready.env), ...extra },
+        cwd: worktree.path,
+        env: { ...scrubbedEnv(ready.env), ...worktreeCommandEnv(ready.projects.get(worktree.projectId), worktree), ...extra },
         signal: ctx.signal,
         processes: ready.processes,
         onStdout: (text) => ctx.emit({ at: Date.now(), event: { type: 'stdout', text } }),

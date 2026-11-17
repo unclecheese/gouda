@@ -6,7 +6,8 @@ import type { Worktree } from '@gouda/protocol/domain.ts'
 import type { WorkflowListing, WorkflowRunDetail } from '@gouda/plugin-workflows/contract.ts'
 import { workflowsPlugin } from '@gouda/plugin-workflows/server/plugin.ts'
 import { addProject, waitFor } from '@gouda/server/test/helpers.ts'
-import { initRepo } from '@gouda/server/test/repos.ts'
+import { git, initRepo } from '@gouda/server/test/repos.ts'
+import type { ServiceContext } from '@gouda/server/service.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
 import { terminalPlugin } from '../src/server/plugin.ts'
 
@@ -251,4 +252,30 @@ test('a command step whose plugin never started says so', async () => {
 
   const detail = await run(svc, worktree, workflow(worktree, 'early', [{ id: 'echo', with: 'command = "echo hi"' }]))
   expect(detail.steps.map((s) => [s.status, s.error])).toEqual([['failed', 'The terminal plugin has not started.']])
+})
+
+test('a command reads its worktree and pull request as templates and GOUDA_ variables, and one that reads the pull request needs one', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'gouda-home-'))
+  homes.push(home)
+  let ctx!: ServiceContext
+  const workflows = workflowsPlugin({ home })
+  const svc = await bootService({ killGraceMs: 200, plugins: [terminalPlugin({ workflows }), workflows, { id: 'grab', init: (c) => void (ctx = c) }], env: { ...process.env, SHELL: '/bin/sh' } })
+  running.push(svc)
+  const repo = await initRepo()
+  git(repo, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git')
+  const project = await addProject(svc, repo)
+  const first = ((await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[])[0]!
+  const id = workflow(first, 'place', [
+    { id: 'where', with: "command = '''printf '%s|%s|%s|%s' \"${worktree.path}\" \"${worktree.branch}\" \"${pr.number}\" \"$GOUDA_PATH $GOUDA_BRANCH $GOUDA_PR_NUMBER $GOUDA_PR_URL\"'''" },
+  ])
+
+  const refused = await svc.post(`/v1/worktrees/${first.id}/workflow-runs`, { workflowId: id })
+  expect(refused).toMatchObject({ status: 409, body: { error: 'no_pull_request' } })
+  expect(JSON.stringify(refused.body)).toContain(`place reads the pull request’s number, and ${first.name} has no pull request.`)
+
+  const worktree = ctx.worktrees.update(first.id, { prNumber: 7 })
+  const detail = await run(svc, worktree, id)
+  expect(detail.status).toBe('done')
+  const { path, branch } = worktree
+  expect(detail.steps[0]!.structured).toMatchObject({ stdout: `${path}|${branch}|7|${path} ${branch} 7 https://github.com/acme/widgets/pull/7` })
 })
