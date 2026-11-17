@@ -18,6 +18,11 @@ check = "link"                # up while the link answers
 label = "Restart"
 command = "heroku ps:restart -a myapp-pr-{pr_number}"
 
+[[badges.actions]]
+label = "Seed"
+workflow = "seed-review-app"   # a workflow's file name; its pull request input takes the worktree's
+inputs = { size = "small" }    # any others it needs
+
 [[badges]]
 label = "Review DB"
 shows = "pr"
@@ -50,7 +55,11 @@ function Summary(props: { badge: Badge }) {
         {(action) => (
           <>
             <dt>{action.label}</dt>
-            <dd><code>{action.command}</code></dd>
+            <dd>
+              <Show when={'workflow' in action && action} fallback={<code>{'command' in action && action.command}</code>}>
+                {(run) => <>runs the <code>{run().workflow}</code> workflow</>}
+              </Show>
+            </dd>
           </>
         )}
       </For>

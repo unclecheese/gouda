@@ -5,7 +5,7 @@ import { isTable } from '@gouda/core/values.ts'
 import type { Project } from '@gouda/protocol/domain.ts'
 import type { Git } from '@gouda/server/git.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
-import type { Badge, BadgeAction, BadgeProblem, BadgeShows, BadgeSource, ProjectBadges } from '../contract.ts'
+import type { Badge, BadgeAction, BadgeInput, BadgeProblem, BadgeShows, BadgeSource, ProjectBadges } from '../contract.ts'
 
 /** The repo's badge file, read from its default branch so a pull request checked out can't run its own commands. */
 export const REPO_BADGES = '.gouda/badges.toml'
@@ -19,7 +19,7 @@ const TEXT_CAP = 4000
 const ID = /^[a-z0-9-]{1,40}$/
 const SHOWS: readonly BadgeShows[] = ['all', 'pr']
 const BADGE_KEYS = new Set(['id', 'label', 'projects', 'shows', 'link', 'link_command', 'check', 'status', 'actions'])
-const ACTION_KEYS = new Set(['id', 'label', 'command'])
+const ACTION_KEYS = new Set(['id', 'label', 'command', 'workflow', 'inputs'])
 
 class Refused extends Error {}
 
@@ -56,8 +56,17 @@ function action(input: unknown, badge: string, index: number): BadgeAction {
   const what = `${badge}’s ${label} action`
   known(input, ACTION_KEYS, what)
   const command = text(input, 'command', `${what}’s command`)
-  if (!command) throw new Refused(`${what} needs a command.`)
-  return { id: idOf(input, label, what), label, command }
+  const workflow = text(input, 'workflow', `${what}’s workflow`)
+  if (command && workflow) throw new Refused(`${what} has a command and a workflow. Give it one.`)
+  if (!command && !workflow) throw new Refused(`${what} needs a command or a workflow.`)
+  if (command && input.inputs != null) throw new Refused(`${what} has inputs, which only a workflow takes.`)
+  const id = idOf(input, label, what)
+  if (command) return { id, label, command }
+  const inputs = input.inputs ?? {}
+  if (!isTable(inputs)) throw new Refused(`${what}’s inputs are a table, as inputs = { name = "value" }.`)
+  const odd = Object.entries(inputs).find(([, value]) => !['string', 'number', 'boolean'].includes(typeof value))
+  if (odd) throw new Refused(`${what}’s ${odd[0]} input is text, a number, or true or false.`)
+  return { id, label, workflow, inputs: inputs as Record<string, BadgeInput> }
 }
 
 /** Whether a personal badge's `projects` names `project`, by its GitHub repo or its name. */

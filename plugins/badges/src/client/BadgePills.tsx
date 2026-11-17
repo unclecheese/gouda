@@ -9,6 +9,18 @@ import './badges.css'
 const HURRY_EVERY_MS = 15_000
 const HURRY_FOR_MS = 3 * 60_000
 
+/** A workflow run's status edge, as `workflows:run-changed` says it. */
+type RunChanged = { runId: string; rootRunId: string; status: string }
+
+/** How a workflow run that ended ended, and what to say about it, if anything. */
+const ENDINGS: Record<string, string | null> = {
+  done: null,
+  cancelled: null,
+  'completed-with-failures': 'finished with failures',
+  failed: 'failed',
+  'safety-rail': 'stopped at a safety rail',
+}
+
 type PillProps = { api: BadgesApi; worktreeId: string; onOpen(url: string): void; onError(error: unknown): void }
 
 /**
@@ -62,8 +74,9 @@ const TONES: Record<BadgeTone, Tone> = { success: 'ok', error: 'danger', warn: '
 
 /**
  * One badge: its label, opening its link, and its status in its colour, opening a menu of its actions. A badge with no
- * status keeps its actions behind a menu button. It checks when it's drawn, then every few minutes, and every few
- * seconds for a while after an action until its status is green.
+ * status keeps its actions behind a menu button. An action shows as running until its command exits or its workflow's
+ * run ends. It checks when it's drawn, then every few minutes, and every few seconds for a while after an action until
+ * its status is green.
  */
 function BadgePill(props: PillProps & { badge: Badge }) {
   const base = () => `/v1/worktrees/${props.worktreeId}/badges/${props.badge.id}`
@@ -74,6 +87,19 @@ function BadgePill(props: PillProps & { badge: Badge }) {
   let timer: ReturnType<typeof setTimeout> | undefined
   let hurryUntil = 0
   let gone = false
+  // A run can end before its start is answered, so endings are kept from before then.
+  const ended = new Map<string, string>()
+  const waiting = new Map<string, (status: string) => void>()
+  onCleanup(props.api.on('workflows:run-changed', (payload: RunChanged) => {
+    if (payload.runId !== payload.rootRunId || !(payload.status in ENDINGS)) return
+    ended.set(payload.runId, payload.status)
+    waiting.get(payload.runId)?.(payload.status)
+  }))
+  const end = (runId: string) => new Promise<string>((resolve) => {
+    const status = ended.get(runId)
+    if (status) resolve(status)
+    else waiting.set(runId, resolve)
+  })
 
   const check = async () => {
     clearTimeout(timer)
@@ -96,8 +122,13 @@ function BadgePill(props: PillProps & { badge: Badge }) {
     setRunning(action)
     try {
       const result = await props.api.post<BadgeActionResult>(`${base()}/actions/${action.id}`)
-      if (result.ok) hurryUntil = Date.now() + HURRY_FOR_MS
-      else props.onError(new Error(result.error ?? `${action.label} failed.`))
+      if (!result.ok) props.onError(new Error(result.error ?? `${action.label} failed.`))
+      else {
+        const status = result.runId ? await end(result.runId) : 'done'
+        const ending = ENDINGS[status]
+        if (ending) props.onError(new Error(`${props.badge.label}: ${action.label} ${ending}. Its run is in Workflows.`))
+        hurryUntil = Date.now() + HURRY_FOR_MS
+      }
     } catch (error) {
       props.onError(error)
     } finally {

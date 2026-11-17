@@ -14,7 +14,7 @@ import type { Badge, BadgeActionResult, BadgeState, BadgeStatus, PersonalBadgeFi
 import { parseBadgeFile, personalBadges } from '../src/server/files.ts'
 import { moveLegacyBadges, tomlString } from '../src/server/legacy.ts'
 import { badgesPlugin } from '../src/server/plugin.ts'
-import { statusOf } from '../src/server/state.ts'
+import { statusOf, type BadgeWorkflows } from '../src/server/state.ts'
 
 let svc: TestService | undefined
 let site: Server | undefined
@@ -28,11 +28,11 @@ afterEach(async () => {
 const tempDir = () => mkdtempSync(join(tmpdir(), 'gouda-badges-'))
 
 /** A service with badges and its own home folder, and acme/widgets with its first worktree on pull request #7. */
-async function setup() {
+async function setup(workflows?: BadgeWorkflows) {
   let ctx!: ServiceContext
   const home = tempDir()
   svc = await bootService({
-    plugins: [badgesPlugin({ home, timeouts: { commandMs: 5_000, answerMs: 1_000, actionMs: 5_000 } }), { id: 'grab', init: (c) => void (ctx = c) }],
+    plugins: [badgesPlugin({ home, workflows, timeouts: { commandMs: 5_000, answerMs: 1_000, actionMs: 5_000 } }), { id: 'grab', init: (c) => void (ctx = c) }],
     env: { ...process.env, SHELL: '/bin/sh' },
   })
   const repo = await initRepo()
@@ -175,6 +175,27 @@ id = "app"
 label = "Clash"
 
 [[badges]]
+label = "Both ways"
+[[badges.actions]]
+label = "Go"
+command = "x"
+workflow = "y"
+
+[[badges]]
+label = "Command inputs"
+[[badges.actions]]
+label = "Go"
+command = "x"
+inputs = { a = "b" }
+
+[[badges]]
+label = "Odd inputs"
+[[badges.actions]]
+label = "Go"
+workflow = "y"
+inputs = { list = [1, 2] }
+
+[[badges]]
 label = "Broken elsewhere"
 projects = ["other/repo"]
 shows = "never"
@@ -190,8 +211,11 @@ shows = "never"
     { source: 'user', message: 'Nothing to check checks its link, but has no link or link_command.' },
     { source: 'user', message: 'Checks twice has a check and a status. Give it one.' },
     { source: 'user', message: 'Shows’s shows is "all" or "pr".' },
-    { source: 'user', message: 'Quiet’s Go action needs a command.' },
+    { source: 'user', message: 'Quiet’s Go action needs a command or a workflow.' },
     { source: 'user', message: 'Give !!! an id, as its label has no letters or digits to make one from.' },
+    { source: 'user', message: 'Both ways’s Go action has a command and a workflow. Give it one.' },
+    { source: 'user', message: 'Command inputs’s Go action has inputs, which only a workflow takes.' },
+    { source: 'user', message: 'Odd inputs’s Go action’s list input is text, a number, or true or false.' },
     { source: 'user', message: 'Clash has the id app, as App does. Give one of them another id.' },
   ])
   expect(found.problems.some((problem) => problem.message.includes('Broken elsewhere'))).toBe(false)
@@ -287,6 +311,46 @@ command = 'echo "no such app" >&2; exit 2'
 
   expect((await svc!.post(`/v1/worktrees/${worktree.id}/badges/review-app/actions/nope`)).status).toBe(404)
   expect((await svc!.get(`/v1/worktrees/${worktree.id}/badges/nope/state`)).status).toBe(404)
+})
+
+test('a workflow action starts its workflow in the worktree with its inputs filled in, and says why one couldn’t', async () => {
+  const started: unknown[][] = []
+  const { home, worktree } = await setup({
+    start: async (...args) => {
+      started.push(args)
+      if (args[1] === 'missing') throw new Error('Workflow not found.')
+      return 'run-1'
+    },
+  })
+  personal(home, `
+[[badges]]
+label = "Review DB"
+link = "https://db-{pr_number}.test"
+
+[[badges.actions]]
+label = "Seed"
+workflow = "seed-review-db"
+inputs = { size = "small", at = "{url}/seed on {branch}", rows = 3, fresh = true }
+
+[[badges.actions]]
+label = "Gone"
+workflow = "missing"
+`)
+  const [badge] = (await list({ id: worktree.projectId } as Project)).badges
+  expect(badge!.actions).toEqual([
+    { id: 'seed', label: 'Seed', workflow: 'seed-review-db', inputs: { size: 'small', at: '{url}/seed on {branch}', rows: 3, fresh: true } },
+    { id: 'gone', label: 'Gone', workflow: 'missing', inputs: {} },
+  ])
+
+  expect(await act(worktree, 'review-db', 'seed')).toEqual({ ok: true, error: null, runId: 'run-1' })
+  expect(started).toEqual([[worktree.id, 'seed-review-db', { size: 'small', at: `https://db-7.test/seed on ${worktree.branch}`, rows: 3, fresh: true }, 7]])
+  expect(await act(worktree, 'review-db', 'gone')).toEqual({ ok: false, error: 'Review DB: Gone couldn’t start missing. Workflow not found.' })
+})
+
+test('a workflow action says so where workflows can’t run', async () => {
+  const { home, worktree } = await setup()
+  personal(home, '[[badges]]\nlabel = "DB"\n[[badges.actions]]\nlabel = "Seed"\nworkflow = "seed"\n')
+  expect(await act(worktree, 'db', 'seed')).toEqual({ ok: false, error: 'DB: Seed starts a workflow, and workflows can’t run here.' })
 })
 
 test('badges saved in Project settings move to the end of your file, kept to their project and keeping their ids', async () => {

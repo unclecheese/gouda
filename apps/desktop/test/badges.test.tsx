@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import type { Badge, BadgeState, ProjectBadges } from '@gouda/plugin-badges/contract.ts'
+import type { Badge, BadgeState, BadgeStatus, ProjectBadges } from '@gouda/plugin-badges/contract.ts'
 import { mountShell } from './pr-support.tsx'
 
 beforeEach(() => globalThis.localStorage?.clear?.())
@@ -106,6 +106,34 @@ test('a status command’s text shows in its tone, and a badge with no status ke
 
   fireEvent.click(within(header()).getByRole('button', { name: 'Links actions' }))
   await waitFor(() => expect(within(screen.getByRole('menu')).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Copy']))
+})
+
+test('a workflow action shows as running until its run ends, then checks again, and a run that failed says so', async () => {
+  const db: Badge = { ...DOCS, id: 'db', label: 'Review DB', linkKind: 'none', link: '', check: 'command', checkCommand: 'db-tier', actions: [{ id: 'seed', label: 'Seed', workflow: 'seed', inputs: {} }] }
+  const said = (text: string, tone: BadgeStatus['tone']): BadgeState => ({ url: null, status: { text, tone }, detail: null })
+  const ran = (runId: string, status: string) => ({ worktreeId: 'feature', runId, rootRunId: runId, status })
+  const fake = mountShell({
+    [BADGES]: listed([db]),
+    [stateOf('feature', 'db')]: said('empty', 'warn'),
+    'POST /v1/worktrees/feature/badges/db/actions/seed': { ok: true, error: null, runId: 'r1' },
+  })
+  await openWorktree('feature')
+  fireEvent.click(await within(header()).findByRole('button', { name: 'Review DB: empty' }))
+  fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Seed' }))
+  await within(header()).findByRole('button', { name: 'Review DB: Seed…' })
+  fake.routes[stateOf('feature', 'db')] = said('seeded', 'success')
+  fake.emit('workflows:run-changed', ran('r1', 'running'))
+  fake.emit('workflows:run-changed', ran('child', 'done'))
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(within(header()).getByRole('button', { name: 'Review DB: Seed…' })).toBeTruthy()
+  fake.emit('workflows:run-changed', ran('r1', 'done'))
+  await within(header()).findByRole('button', { name: 'Review DB: seeded' })
+
+  fake.routes['POST /v1/worktrees/feature/badges/db/actions/seed'] = { ok: true, error: null, runId: 'r2' }
+  fireEvent.click(within(header()).getByRole('button', { name: 'Review DB: seeded' }))
+  fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Seed' }))
+  fake.emit('workflows:run-changed', ran('r2', 'failed'))
+  expect(await screen.findByText('Review DB: Seed failed. Its run is in Workflows.')).toBeTruthy()
 })
 
 /** Opens Project settings at its Title bar page. */

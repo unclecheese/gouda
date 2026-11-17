@@ -10,8 +10,14 @@ export type BadgeLinkKind = 'none' | 'url' | 'command'
 /** How a badge gets its status: it has none, its link answers below 400 or doesn't, or a command says. */
 export type BadgeCheck = 'none' | 'link' | 'command'
 
-/** A command a badge offers in its menu, run in the worktree. */
-export type BadgeAction = { id: string; label: string; command: string }
+/** A value a badge gives a workflow's input. Text can hold the worktree's values, as a command can. */
+export type BadgeInput = string | number | boolean
+
+/**
+ * Something a badge offers in its menu: a command run in the worktree, or a workflow started there, by its id or file
+ * name, with `inputs`. A workflow's input `for` a pull request takes the worktree's when `inputs` leaves it out.
+ */
+export type BadgeAction = { id: string; label: string } & ({ command: string } | { workflow: string; inputs: Record<string, BadgeInput> })
 
 /**
  * A badge in the title bar of a project's worktrees, as a badge file has it. `link` is a URL with `linkKind` `url` and a
@@ -58,8 +64,11 @@ export type BadgeStatus = { text: string; tone: BadgeTone }
  */
 export type BadgeState = { url: string | null; status: BadgeStatus | null; detail: string | null }
 
-/** `POST /v1/worktrees/:id/badges/:badge/actions/:action`: whether the action's command exited 0, and if not, why. */
-export type BadgeActionResult = { ok: boolean; error: string | null }
+/**
+ * `POST /v1/worktrees/:id/badges/:badge/actions/:action`: whether the action's command exited 0, or its workflow
+ * started, as the run `runId`, and if not, why.
+ */
+export type BadgeActionResult = { ok: boolean; error: string | null; runId?: string }
 
 /** How often a badge is checked while its worktree is showing. */
 export const BADGE_CHECK_EVERY_MS = 5 * 60_000

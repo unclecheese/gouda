@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname, join } from 'node:path'
 import type { Project } from '@gouda/protocol/domain.ts'
 import { openDatabase } from '@gouda/server/db.ts'
-import type { BadgeAction, BadgeCheck, BadgeLinkKind, BadgeShows } from '../contract.ts'
+import type { BadgeCheck, BadgeLinkKind, BadgeShows } from '../contract.ts'
 import { personalBadges } from './files.ts'
 
 const LEGACY_FILE = 'badges.sqlite'
@@ -14,7 +14,7 @@ const MIGRATIONS = [
   );`,
 ]
 
-type LegacyBadge = { id: string; label: string; shows: BadgeShows; linkKind: BadgeLinkKind; link: string; check: BadgeCheck; checkCommand: string; actions: BadgeAction[] }
+type LegacyBadge = { id: string; label: string; shows: BadgeShows; linkKind: BadgeLinkKind; link: string; check: BadgeCheck; checkCommand: string; actions: Array<{ label: string; command: string }> }
 
 // oxlint-disable-next-line no-control-regex
 const CONTROL = /[\x00-\x08\x0b-\x1f\x7f]/

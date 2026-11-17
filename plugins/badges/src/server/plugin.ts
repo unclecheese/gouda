@@ -8,13 +8,15 @@ import type { ServerPlugin, ServiceContext } from '@gouda/server/service.ts'
 import type { Badge, BadgeActionResult, BadgeState, PersonalBadgeFile, ProjectBadges } from '../contract.ts'
 import { personalBadges, personalTemplate, readBadges } from './files.ts'
 import { moveLegacyBadges } from './legacy.ts'
-import { badgeContext, badgeLink, badgeState, DEFAULT_TIMEOUTS, runBadgeAction, type BadgeRunner, type BadgeTimeouts } from './state.ts'
+import { badgeContext, badgeLink, badgeState, DEFAULT_TIMEOUTS, runBadgeAction, type BadgeRunner, type BadgeTimeouts, type BadgeWorkflows } from './state.ts'
 
 export type BadgesPluginOptions = {
   /** Shorter limits, for tests. */
   timeouts?: Partial<BadgeTimeouts>
   /** The folder whose `.gouda/badges.toml` holds personal badges. Defaults to the home folder. */
   home?: string
+  /** Starts the workflows that workflow actions name. Without it, those actions say workflows can't run. */
+  workflows?: BadgeWorkflows
 }
 
 /** Where one of a project's badges links for `context`, its link command run in `cwd`, or why it has no link there. */
@@ -53,7 +55,7 @@ export function badgesPlugin(options: BadgesPluginOptions = {}): BadgesPlugin {
       } catch (error) {
         console.error('Couldn’t move the badges saved in Project settings to ~/.gouda/badges.toml:', error)
       }
-      const runner: BadgeRunner = { env: ctx.env, processes: ctx.processes, timeouts: { ...DEFAULT_TIMEOUTS, ...options.timeouts } }
+      const runner: BadgeRunner = { env: ctx.env, processes: ctx.processes, timeouts: { ...DEFAULT_TIMEOUTS, ...options.timeouts }, workflows: options.workflows }
       started = { ctx, runner }
       ctx.onClose(() => {
         started = null

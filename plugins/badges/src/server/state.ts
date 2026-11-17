@@ -5,7 +5,8 @@ import { previewableUrl, urlInOutput } from '@gouda/plugin-preview/server/home.t
 import { scrubbedEnv } from '@gouda/server/child-env.ts'
 import { runShell, type ShellResult } from '@gouda/server/exec.ts'
 import type { ProcessRegistry } from '@gouda/server/processes.ts'
-import { BADGE_TONES, type Badge, type BadgeAction, type BadgeActionResult, type BadgeState, type BadgeStatus, type BadgeTone } from '../contract.ts'
+import { messageOf } from '@gouda/ui/errors.ts'
+import { BADGE_TONES, type Badge, type BadgeAction, type BadgeActionResult, type BadgeInput, type BadgeState, type BadgeStatus, type BadgeTone } from '../contract.ts'
 
 export type BadgeTimeouts = {
   /** How long a link or check command may run. */
@@ -18,7 +19,10 @@ export type BadgeTimeouts = {
 
 export const DEFAULT_TIMEOUTS: BadgeTimeouts = { commandMs: 15_000, answerMs: 10_000, actionMs: 120_000 }
 
-export type BadgeRunner = { env: NodeJS.ProcessEnv; processes?: ProcessRegistry; timeouts: BadgeTimeouts }
+/** Starts a workflow action's workflow in a worktree, as the workflows plugin does, and answers with its run's id. */
+export type BadgeWorkflows = { start(worktreeId: string, workflow: string, inputs: Record<string, BadgeInput>, pr: number | null): Promise<string> }
+
+export type BadgeRunner = { env: NodeJS.ProcessEnv; processes?: ProcessRegistry; timeouts: BadgeTimeouts; workflows?: BadgeWorkflows }
 
 const MAX_OUTPUT_BYTES = 64 * 1024
 const TAIL = 300
@@ -136,8 +140,23 @@ export async function badgeState(badge: Badge, ctx: CommandContext, worktree: Wo
   return { url: link.url, status: said.status, detail: said.detail ?? link.error }
 }
 
-/** Runs one of the badge's actions in the worktree, with its link in `{url}` when it has one. */
+/** Starts a workflow action's workflow in the worktree, its text inputs holding the worktree's values and the badge's link. */
+async function startWorkflow(badge: Badge, action: Extract<BadgeAction, { workflow: string }>, ctx: CommandContext, worktree: Worktree, runner: BadgeRunner): Promise<BadgeActionResult> {
+  const what = `${badge.label}: ${action.label}`
+  if (!runner.workflows) return { ok: false, error: `${what} starts a workflow, and workflows can’t run here.` }
+  const linked = Object.values(action.inputs).some((value) => typeof value === 'string' && value.includes('{url}'))
+  const url = linked ? (await badgeLink(badge, ctx, worktree, runner)).url : null
+  const inputs = Object.fromEntries(Object.entries(action.inputs).map(([name, value]) => [name, typeof value === 'string' ? fill(value, ctx, url) : value]))
+  try {
+    return { ok: true, error: null, runId: await runner.workflows.start(worktree.id, action.workflow, inputs, worktree.prNumber ?? null) }
+  } catch (error) {
+    return { ok: false, error: `${what} couldn’t start ${action.workflow}. ${messageOf(error)}` }
+  }
+}
+
+/** Runs one of the badge's actions in the worktree: its command, with the badge's link in `{url}` when it has one, or its workflow. */
 export async function runBadgeAction(badge: Badge, action: BadgeAction, ctx: CommandContext, worktree: Worktree, runner: BadgeRunner): Promise<BadgeActionResult> {
+  if ('workflow' in action) return startWorkflow(badge, action, ctx, worktree, runner)
   const { url } = await badgeLink(badge, ctx, worktree, runner)
   const result = await shell(action.command, ctx, url, worktree, runner, runner.timeouts.actionMs)
   if (result.code === 0 && !result.timedOut) return { ok: true, error: null }

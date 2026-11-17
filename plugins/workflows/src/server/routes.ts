@@ -5,12 +5,11 @@ import type { Worktree } from '@gouda/protocol/domain.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
 import { type CreateWorkflowSource, type SaveWorkflowDraft, type SaveWorkflowSource, type StartWorkflowRun, type WorkflowGateAnswer, type WorkflowLayer, type WorkflowListing } from '../contract.ts'
 import { requestPrompt, systemPrompt, writeInput, writeWithClaude } from './claude.ts'
-import { resolveWorkflowInputs, WorkflowValidationError } from './definition.ts'
 import { draftBody, type DraftStore } from './drafts.ts'
 import { loadWorkflowFiles, readWorkflowFiles } from './files.ts'
-import { unavailableSteps, validationCatalog, workflowCatalog, type StepKindEntry } from './kinds.ts'
+import { validationCatalog, workflowCatalog, type StepKindEntry } from './kinds.ts'
 import { otherLayer, WorkflowSources, workflowRef } from './sources.ts'
-import { workflowTree } from './tree.ts'
+import { startRun } from './start.ts'
 import type { WorkflowRunner } from './runs/runner.ts'
 
 const RECENT_RUNS = 20
@@ -135,32 +134,11 @@ export function workflowRoutes(ctx: ServiceContext, { kinds, runner, drafts, hom
   app.get('/v1/worktrees/:id/workflows', (c) => c.json(listing(ctx.worktrees.get(c.req.param('id')).path)))
 
   app.post('/v1/worktrees/:id/workflow-runs', async (c) => {
-    await runner.reconciled
     const worktree = ctx.worktrees.get(c.req.param('id'))
     const body = (await c.req.json().catch(() => ({}))) as Partial<StartWorkflowRun>
     if (typeof body.workflowId !== 'string' || !body.workflowId) throw badRequest('invalid_body', 'Say which workflow to run.')
-    if (worktree.archivedAt != null || worktree.provisioning) throw conflict('worktree_unavailable', 'That worktree is archived or still being created.')
-    const loaded = listing(worktree.path)
-    const workflow = loaded.workflows.find((candidate) => candidate.id === body.workflowId)
-    if (!workflow) {
-      const unreadable = loaded.errors.find((candidate) => candidate.id === body.workflowId)
-      if (unreadable) throw badRequest('workflow_unreadable', unreadable.message)
-      throw notFound('Workflow')
-    }
-    // The whole tree is checked and frozen now, so a child file edited mid-run changes nothing.
-    const { graph, problems } = workflowTree(workflow, loaded)
-    if (problems.length) throw badRequest('workflow_unreadable', problems.join('\n'))
-    const unavailable = unavailableSteps(workflow, kinds, graph)
-    if (unavailable.length) throw conflict('step_kind_unavailable', unavailable.join('\n'))
     if (body.inputs != null && (typeof body.inputs !== 'object' || Array.isArray(body.inputs))) throw badRequest('invalid_body', 'Inputs must be an object.')
-    let inputs
-    try {
-      inputs = resolveWorkflowInputs(workflow, body.inputs ?? undefined)
-    } catch (error) {
-      if (error instanceof WorkflowValidationError) throw badRequest('invalid_inputs', error.message)
-      throw error
-    }
-    const runId = runner.start(worktree.id, workflow, inputs, { graph })
+    const runId = await startRun({ ctx, kinds, runner, listing }, worktree.id, body.workflowId, body.inputs ?? undefined)
     return c.json(runner.detail(runId), 201)
   })
 
