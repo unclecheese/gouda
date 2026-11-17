@@ -12,11 +12,17 @@ label = "Review app"
 projects = ["acme/widgets"]   # personal badges only; leave it out for every project
 shows = "pr"                  # or "all", the default
 link = "https://myapp-pr-{pr_number}.herokuapp.com"   # or link_command = "…"
-check = "link"                # up when the link answers, or status = "a command that exits 0 when up"
+check = "link"                # up while the link answers
 
 [[badges.actions]]
 label = "Restart"
-command = "heroku ps:restart -a myapp-pr-{pr_number}"`
+command = "heroku ps:restart -a myapp-pr-{pr_number}"
+
+[[badges]]
+label = "Review DB"
+shows = "pr"
+status = "myapp db-tier {pr_number}"   # its last line, green on exit 0 and red otherwise,
+                                       # or {"text": "standard-6", "tone": "info"}: success, error, warn or info`
 
 function Summary(props: { badge: Badge }) {
   const badge = () => props.badge
@@ -33,10 +39,10 @@ function Summary(props: { badge: Badge }) {
         </dd>
       </Show>
       <Show when={badge().check !== 'none'}>
-        <dt>Up when</dt>
+        <dt>Status</dt>
         <dd>
-          <Show when={badge().check === 'command'} fallback="the link answers below 400">
-            <code>{badge().checkCommand}</code> exits 0
+          <Show when={badge().check === 'command'} fallback="up while the link answers below 400">
+            what <code>{badge().checkCommand}</code> prints last
           </Show>
         </dd>
       </Show>
@@ -117,8 +123,9 @@ export function BadgeSettings(props: { api: BadgesApi; projectId: string; onReve
               <pre class="badge-example">{EXAMPLE}</pre>
               <span class="g-field-hint">
                 Links and commands can use <code>{'{pr_number}'}</code>, <code>{'{pr_url}'}</code>, <code>{'{branch}'}</code>, <code>{'{path}'}</code> and{' '}
-                <code>{'{repo}'}</code>, and checks and actions the link as <code>{'{url}'}</code>. Commands run in the worktree and get the same values
-                as <code>GOUDA_PR_NUMBER</code>, <code>GOUDA_URL</code> and so on. A badge checks when its worktree opens, then every 5 minutes.
+                <code>{'{repo}'}</code>, and status commands and actions the link as <code>{'{url}'}</code>. Commands run in the worktree and get the same
+                values as <code>GOUDA_PR_NUMBER</code>, <code>GOUDA_URL</code> and so on. A badge checks when its worktree opens, then every 5 minutes.
+                Clicking its status opens its actions.
               </span>
             </div>
           </>

@@ -10,10 +10,11 @@ import type { ServiceContext } from '@gouda/server/service.ts'
 import { addProject } from '@gouda/server/test/helpers.ts'
 import { git, initRepo } from '@gouda/server/test/repos.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
-import type { Badge, BadgeActionResult, BadgeState, PersonalBadgeFile, ProjectBadges } from '../src/contract.ts'
+import type { Badge, BadgeActionResult, BadgeState, BadgeStatus, PersonalBadgeFile, ProjectBadges } from '../src/contract.ts'
 import { parseBadgeFile, personalBadges } from '../src/server/files.ts'
 import { moveLegacyBadges, tomlString } from '../src/server/legacy.ts'
 import { badgesPlugin } from '../src/server/plugin.ts'
+import { statusOf } from '../src/server/state.ts'
 
 let svc: TestService | undefined
 let site: Server | undefined
@@ -62,6 +63,9 @@ async function serve(statuses: Record<string, number>) {
   await new Promise<void>((resolve) => site!.listen(0, '127.0.0.1', resolve))
   return `http://127.0.0.1:${(site.address() as AddressInfo).port}`
 }
+
+const UP: BadgeStatus = { text: 'up', tone: 'success' }
+const DOWN: BadgeStatus = { text: 'down', tone: 'error' }
 
 const list = async (project: Project) => (await svc!.get(`/v1/projects/${project.id}/badges`)).body as ProjectBadges
 const state = async (worktree: Worktree, id: string) => (await svc!.get(`/v1/worktrees/${worktree.id}/badges/${id}/state`)).body as BadgeState
@@ -221,13 +225,13 @@ test('a badge links to its URL with the worktree’s values in, and is up while 
     return `[[badges]]\nlabel = "${label}"\nlink = "${base}${path}"\ncheck = "link"\n`
   }).join('\n') + '\n[[badges]]\nlabel = "Gone"\nlink = "http://127.0.0.1:9/"\ncheck = "link"\n')
 
-  expect(await state(worktree, 'up')).toEqual({ url: `${base}/pr-7`, up: true, detail: 'It answered 200.' })
-  expect(await state(worktree, 'moved')).toEqual({ url: `${base}/pr-7/moved`, up: true, detail: 'It answered 302.' })
-  expect(await state(worktree, 'down')).toEqual({ url: `${base}/pr-7/down`, up: false, detail: 'It answered 503.' })
-  expect(await state(worktree, 'gone')).toEqual({ url: 'http://127.0.0.1:9/', up: false, detail: expect.stringMatching(/^It couldn’t be reached: /) })
+  expect(await state(worktree, 'up')).toEqual({ url: `${base}/pr-7`, status: UP, detail: 'It answered 200.' })
+  expect(await state(worktree, 'moved')).toEqual({ url: `${base}/pr-7/moved`, status: UP, detail: 'It answered 302.' })
+  expect(await state(worktree, 'down')).toEqual({ url: `${base}/pr-7/down`, status: DOWN, detail: 'It answered 503.' })
+  expect(await state(worktree, 'gone')).toEqual({ url: 'http://127.0.0.1:9/', status: DOWN, detail: expect.stringMatching(/^It couldn’t be reached: /) })
 })
 
-test('a link command’s first URL is the link, and a status command is up when it exits 0', async () => {
+test('a link command’s first URL is the link, and a status command’s last line is its status', async () => {
   const { home, worktree } = await setup()
   personal(home, `
 [[badges]]
@@ -248,12 +252,17 @@ status = '''test "$GOUDA_URL" = "{url}" && echo "dynos up" || { echo "web crashe
 label = "Failing"
 link = "https://app-{branch}.test"
 status = 'echo "web crashed" >&2; exit 3'
+
+[[badges]]
+label = "Tier"
+status = '''echo "Reading the tier…"; echo '{"text": "standard-6 (4h 36m left)", "tone": "info"}''''
 `)
 
-  expect(await state(worktree, 'found')).toEqual({ url: 'https://app-pr-7.test/', up: null, detail: null })
-  expect(await state(worktree, 'missing')).toEqual({ url: null, up: false, detail: 'The link command printed no http or https URL.' })
-  expect(await state(worktree, 'checked')).toEqual({ url: `https://app-${worktree.branch}.test`, up: true, detail: 'dynos up' })
-  expect(await state(worktree, 'failing')).toEqual({ url: `https://app-${worktree.branch}.test`, up: false, detail: 'The check exited with code 3. web crashed' })
+  expect(await state(worktree, 'found')).toEqual({ url: 'https://app-pr-7.test/', status: null, detail: null })
+  expect(await state(worktree, 'missing')).toEqual({ url: null, status: DOWN, detail: 'The link command printed no http or https URL.' })
+  expect(await state(worktree, 'checked')).toEqual({ url: `https://app-${worktree.branch}.test`, status: { text: 'dynos up', tone: 'success' }, detail: null })
+  expect(await state(worktree, 'failing')).toEqual({ url: `https://app-${worktree.branch}.test`, status: DOWN, detail: 'The status command exited with code 3. web crashed' })
+  expect(await state(worktree, 'tier')).toEqual({ url: null, status: { text: 'standard-6 (4h 36m left)', tone: 'info' }, detail: null })
 })
 
 test('an action runs in the worktree with the link, and says why it failed', async () => {
@@ -323,4 +332,19 @@ test('a TOML string reads back as written, quotes, backslashes and newlines incl
     const [badge] = parseBadgeFile(`[[badges]]\nlabel = "B"\nstatus = ${tomlString(value)}\n`, 'user', project).badges
     expect(badge?.checkCommand, value).toBe(value.trim())
   }
+})
+
+test('a status is a command’s last line, green on exit 0 and red otherwise, or a JSON line’s text and tone', () => {
+  const ran = (stdout: string, code = 0, stderr = '') => statusOf({ stdout, stderr, code, timedOut: false } as never, 15_000)
+  expect(ran('Scaling…\n\x1b[32mUP\x1b[0m\n')).toEqual({ status: { text: 'UP', tone: 'success' }, detail: null })
+  expect(ran('', 0)).toEqual({ status: UP, detail: null })
+  expect(ran('', 2, 'no such app')).toEqual({ status: DOWN, detail: 'The status command exited with code 2. no such app' })
+  expect(ran('crashed', 1)).toEqual({ status: { text: 'crashed', tone: 'error' }, detail: 'The status command exited with code 1. crashed' })
+  expect(ran('{"text": "essential-0", "tone": "warn"}')).toEqual({ status: { text: 'essential-0', tone: 'warn' }, detail: null })
+  expect(ran('{"text": "gone", "tone": "info"}', 1)).toEqual({ status: { text: 'gone', tone: 'info' }, detail: expect.stringMatching(/^The status command exited with code 1/) })
+  expect(ran('{"text": "standard-6", "tone": "purple"}')).toEqual({ status: { text: 'standard-6', tone: 'success' }, detail: null })
+  expect(ran('{"tone": "warn"}')).toEqual({ status: { text: '{"tone": "warn"}', tone: 'success' }, detail: null })
+  expect(ran('{not json')).toEqual({ status: { text: '{not json', tone: 'success' }, detail: null })
+  expect(ran('x'.repeat(80)).status.text).toBe(`${'x'.repeat(59)}…`)
+  expect(statusOf({ stdout: 'half', stderr: '', code: null, timedOut: true } as never, 15_000)).toEqual({ status: { text: 'timed out', tone: 'error' }, detail: 'The status command didn’t finish within 15 seconds.' })
 })

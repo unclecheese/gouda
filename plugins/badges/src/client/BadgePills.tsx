@@ -1,7 +1,7 @@
 import { createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import { messageOf } from '@gouda/ui/errors.ts'
-import { ContextMenu, Pill, PillAction, PillSegment, StatusDot, type ContextMenuItem, type Tone } from '@gouda/ui/kit.tsx'
-import { BADGE_CHECK_EVERY_MS, type Badge, type BadgeAction, type BadgeActionResult, type BadgeState, type ProjectBadges } from '../contract.ts'
+import { Badge as Tag, ContextMenu, Pill, PillAction, PillSegment, StatusDot, type ContextMenuItem, type Tone } from '@gouda/ui/kit.tsx'
+import { BADGE_CHECK_EVERY_MS, type Badge, type BadgeAction, type BadgeActionResult, type BadgeState, type BadgeTone, type ProjectBadges } from '../contract.ts'
 import type { BadgesApi } from './api.ts'
 import './badges.css'
 
@@ -58,9 +58,12 @@ export function BadgePills(props: PillProps & { projectId: string; hasPullReques
   )
 }
 
+const TONES: Record<BadgeTone, Tone> = { success: 'ok', error: 'danger', warn: 'warn', info: 'neutral' }
+
 /**
- * One badge: its label and whether it's up, opening its link, with a menu of its actions. It checks when it's
- * drawn, then every few minutes, and every few seconds for a while after an action until it's up.
+ * One badge: its label, opening its link, and its status in its colour, opening a menu of its actions. A badge with no
+ * status keeps its actions behind a menu button. It checks when it's drawn, then every few minutes, and every few
+ * seconds for a while after an action until its status is green.
  */
 function BadgePill(props: PillProps & { badge: Badge }) {
   const base = () => `/v1/worktrees/${props.worktreeId}/badges/${props.badge.id}`
@@ -77,10 +80,10 @@ function BadgePill(props: PillProps & { badge: Badge }) {
     try {
       setState(await props.api.get<BadgeState>(`${base()}/state`))
     } catch (error) {
-      setState({ url: state()?.url ?? null, up: checks() ? false : null, detail: messageOf(error) })
+      setState({ url: state()?.url ?? null, status: checks() ? { text: 'down', tone: 'error' } : null, detail: messageOf(error) })
     }
     if (gone || (!checks() && props.badge.linkKind !== 'command')) return
-    const hurry = Date.now() < hurryUntil && state()?.up !== true
+    const hurry = Date.now() < hurryUntil && state()?.status?.tone !== 'success'
     timer = setTimeout(() => void check(), hurry ? HURRY_EVERY_MS : BADGE_CHECK_EVERY_MS)
   }
   onMount(() => void check())
@@ -103,17 +106,12 @@ function BadgePill(props: PillProps & { badge: Badge }) {
     if (!gone) void check()
   }
 
-  const tone = (): Tone => {
-    if (running()) return 'accent'
-    const up = state()?.up
-    return up == null ? 'muted' : up ? 'ok' : 'danger'
-  }
-  const word = () => {
+  const status = (): { text: string; tone: Tone } | null => {
     const action = running()
-    if (action) return `${action.label}…`
+    if (action) return { text: `${action.label}…`, tone: 'accent' }
     if (!checks()) return null
-    const up = state()?.up
-    return up == null ? 'checking' : up ? 'up' : 'down'
+    const now = state()?.status
+    return now ? { text: now.text, tone: TONES[now.tone] } : { text: 'checking', tone: 'muted' }
   }
   const items = (): ContextMenuItem[] => {
     const actions = props.badge.actions.map((action): ContextMenuItem => ({ label: action.label, icon: 'play', disabled: running() != null, onSelect: () => void act(action) }))
@@ -132,21 +130,24 @@ function BadgePill(props: PillProps & { badge: Badge }) {
           <button
             type="button"
             class="badge-pill"
-            aria-label={word() ? `${props.badge.label}: ${word()}` : props.badge.label}
+            aria-label={props.badge.label}
             onClick={() => {
               const url = state()?.url
               if (url) props.onOpen(url)
               else void check()
             }}
           >
-            <Show when={checks() || running()}><StatusDot tone={tone()} /></Show>
-            <Show when={word()} fallback={<span class="strong">{props.badge.label}</span>}>
-              <span class="muted">{props.badge.label}</span>
-              <span class="strong">{word()}</span>
-            </Show>
+            <span class={status() ? 'muted' : 'strong'}>{props.badge.label}</span>
           </button>
+          <Show when={status()}>
+            {(now) => (
+              <button type="button" class="badge-status" aria-label={`${props.badge.label}: ${now().text}`} aria-haspopup="menu" onClick={openMenu}>
+                <Tag tone={now().tone}>{now().text}</Tag>
+              </button>
+            )}
+          </Show>
         </PillSegment>
-        <Show when={items().length}>
+        <Show when={!status() && items().length}>
           <PillAction icon="ellipsis" title={`${props.badge.label} actions`} onClick={openMenu} />
         </Show>
       </Pill>

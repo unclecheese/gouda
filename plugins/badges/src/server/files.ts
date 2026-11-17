@@ -182,7 +182,9 @@ export function personalTemplate(project: Project): string {
   const name = project.githubRepo ?? project.name
   return `# Your own badges in the title bar of your worktrees, beside any the repo has in .gouda/badges.toml.
 # Commands run in the worktree. They and links can use {pr_number}, {pr_url}, {branch}, {path} and {repo},
-# and checks and actions the badge's link as {url}. Commands also get them as GOUDA_PR_NUMBER, GOUDA_URL and so on.
+# and status commands and actions the badge's link as {url}. Commands also get them as GOUDA_PR_NUMBER, GOUDA_URL and so on.
+# A status command's last line is the badge's status, green when it exits 0 and red when not, or a line like
+# {"text": "standard-6", "tone": "info"} gives both. The tones are success, error, warn and info.
 
 # [[badges]]
 # label = "Review app"

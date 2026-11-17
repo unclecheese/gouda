@@ -5,7 +5,7 @@ import { previewableUrl, urlInOutput } from '@gouda/plugin-preview/server/home.t
 import { scrubbedEnv } from '@gouda/server/child-env.ts'
 import { runShell, type ShellResult } from '@gouda/server/exec.ts'
 import type { ProcessRegistry } from '@gouda/server/processes.ts'
-import type { Badge, BadgeAction, BadgeActionResult, BadgeState } from '../contract.ts'
+import { BADGE_TONES, type Badge, type BadgeAction, type BadgeActionResult, type BadgeState, type BadgeStatus, type BadgeTone } from '../contract.ts'
 
 export type BadgeTimeouts = {
   /** How long a link or check command may run. */
@@ -22,6 +22,7 @@ export type BadgeRunner = { env: NodeJS.ProcessEnv; processes?: ProcessRegistry;
 
 const MAX_OUTPUT_BYTES = 64 * 1024
 const TAIL = 300
+const STATUS_CAP = 60
 
 // oxlint-disable-next-line no-control-regex
 const ANSI = /\x1b(?:\[[0-9;?]*[A-Za-z]|\(B)/g
@@ -84,27 +85,55 @@ export async function badgeLink(badge: Badge, ctx: CommandContext, worktree: Pic
   return url ? { url, error: null } : { url: null, error: 'The link command printed no http or https URL.' }
 }
 
+const UP: BadgeStatus = { text: 'up', tone: 'success' }
+const DOWN: BadgeStatus = { text: 'down', tone: 'error' }
+
 /** Whether `url` answers with a status below 400, not following redirects. */
-async function answers(url: string, timeoutMs: number): Promise<{ up: boolean; detail: string }> {
+async function answers(url: string, timeoutMs: number): Promise<{ status: BadgeStatus; detail: string }> {
   try {
     const response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) })
     await response.body?.cancel()
-    return { up: response.status < 400, detail: `It answered ${response.status}.` }
+    return { status: response.status < 400 ? UP : DOWN, detail: `It answered ${response.status}.` }
   } catch (error) {
-    if (error instanceof Error && error.name === 'TimeoutError') return { up: false, detail: `It didn’t answer within ${seconds(timeoutMs)}.` }
+    if (error instanceof Error && error.name === 'TimeoutError') return { status: DOWN, detail: `It didn’t answer within ${seconds(timeoutMs)}.` }
     const cause = error instanceof Error && error.cause instanceof Error ? error.cause.message : error instanceof Error ? error.message : String(error)
-    return { up: false, detail: `It couldn’t be reached: ${cause}` }
+    return { status: DOWN, detail: `It couldn’t be reached: ${cause}` }
   }
 }
 
-/** Where the badge links in the worktree, and whether it's up, by its check. */
+const capped = (text: string) => (text.length > STATUS_CAP ? `${text.slice(0, STATUS_CAP - 1)}…` : text)
+
+/**
+ * What a status command says: its last line, green when it exits 0 and red when not, or a `{"text": …, "tone": …}`
+ * last line, which says both. With nothing printed, it's up or down.
+ */
+export function statusOf(result: ShellResult, timeoutMs: number): { status: BadgeStatus; detail: string | null } {
+  const failed = result.code !== 0 || result.timedOut
+  const detail = failed ? failure('The status command', result, timeoutMs) : null
+  if (result.timedOut) return { status: { text: 'timed out', tone: 'error' }, detail }
+  const last = result.stdout.replace(ANSI, '').trim().split('\n').at(-1)!.trim()
+  const tone: BadgeTone = failed ? 'error' : 'success'
+  if (last.startsWith('{')) {
+    try {
+      const said = JSON.parse(last) as { text?: unknown; tone?: unknown }
+      const text = typeof said.text === 'string' && said.text.trim() ? capped(said.text.trim()) : null
+      const toned = BADGE_TONES.includes(said.tone as BadgeTone) ? (said.tone as BadgeTone) : tone
+      if (text) return { status: { text, tone: toned }, detail }
+    } catch {
+      // Not JSON after all, so the line is the text.
+    }
+  }
+  return { status: last ? { text: capped(last), tone } : failed ? DOWN : UP, detail }
+}
+
+/** Where the badge links in the worktree, and its status there. */
 export async function badgeState(badge: Badge, ctx: CommandContext, worktree: Worktree, runner: BadgeRunner): Promise<BadgeState> {
   const link = await badgeLink(badge, ctx, worktree, runner)
-  if (badge.check === 'none') return { url: link.url, up: null, detail: link.error }
-  if (badge.check === 'link') return link.url ? { url: link.url, ...(await answers(link.url, runner.timeouts.answerMs)) } : { url: null, up: false, detail: link.error }
+  if (badge.check === 'none') return { url: link.url, status: null, detail: link.error }
+  if (badge.check === 'link') return link.url ? { url: link.url, ...(await answers(link.url, runner.timeouts.answerMs)) } : { url: null, status: DOWN, detail: link.error }
   const result = await shell(badge.checkCommand, ctx, link.url, worktree, runner, runner.timeouts.commandMs)
-  if (result.code === 0 && !result.timedOut) return { url: link.url, up: true, detail: said(result).split('\n').at(-1) || null }
-  return { url: link.url, up: false, detail: failure('The check', result, runner.timeouts.commandMs) }
+  const said = statusOf(result, runner.timeouts.commandMs)
+  return { url: link.url, status: said.status, detail: said.detail ?? link.error }
 }
 
 /** Runs one of the badge's actions in the worktree, with its link in `{url}` when it has one. */

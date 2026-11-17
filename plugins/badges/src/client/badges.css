@@ -10,8 +10,20 @@
   font: inherit;
   cursor: pointer;
 }
-.badge-pill:hover .strong {
+.badge-pill:hover > span {
   color: var(--ink);
+}
+.badge-status {
+  display: flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+.badge-status:hover .g-badge {
+  filter: brightness(1.15);
 }
 
 .badge-cards {

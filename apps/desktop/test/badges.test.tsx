@@ -21,9 +21,9 @@ const listed = (badges: Badge[], problems: ProjectBadges['problems'] = []): Proj
   files: { repo: { path: '.gouda/badges.toml', ref: 'origin/main' }, user: { path: '/Users/me/.gouda/badges.toml' } },
 })
 const stateOf = (worktree: string, badge: string) => `/v1/worktrees/${worktree}/badges/${badge}/state`
-const up: BadgeState = { url: 'https://app-pr-7.test', up: true, detail: 'It answered 200.' }
-const down: BadgeState = { url: 'https://app-pr-7.test', up: false, detail: 'It answered 404.' }
-const docs: BadgeState = { url: 'https://docs.test', up: null, detail: null }
+const up: BadgeState = { url: 'https://app-pr-7.test', status: { text: 'up', tone: 'success' }, detail: 'It answered 200.' }
+const down: BadgeState = { url: 'https://app-pr-7.test', status: { text: 'down', tone: 'error' }, detail: 'It answered 404.' }
+const docs: BadgeState = { url: 'https://docs.test', status: null, detail: null }
 
 const find = <T,>(query: () => T | null | undefined) =>
   waitFor(() => {
@@ -46,8 +46,9 @@ test('the title bar shows the project’s badges, those for pull requests only w
   })
 
   await openWorktree('feature')
-  await waitFor(() => expect(pills()).toEqual(expect.arrayContaining(['Review app: up', 'Review app actions', 'Docs'])))
-  fireEvent.click(within(header()).getByRole('button', { name: 'Review app: up' }))
+  await waitFor(() => expect(pills()).toEqual(expect.arrayContaining(['Review app', 'Review app: up', 'Docs'])))
+  expect(pills()).not.toContain('Review app actions')
+  fireEvent.click(within(header()).getByRole('button', { name: 'Review app' }))
   expect(opened).toHaveBeenCalledWith('https://app-pr-7.test', '_blank', 'noopener')
 
   await openWorktree('lonely')
@@ -65,7 +66,7 @@ test('the title bar shows the project’s badges, those for pull requests only w
   expect(checks()).toBe(before)
 })
 
-test('a badge’s action runs from its menu and checks again, and a failed one says why', async () => {
+test('a badge’s status opens its actions, one runs and checks again, and a failed one says why', async () => {
   const fake = mountShell({
     [BADGES]: listed([REVIEW]),
     [stateOf('feature', 'review')]: down,
@@ -74,7 +75,8 @@ test('a badge’s action runs from its menu and checks again, and a failed one s
   await openWorktree('feature')
   await within(header()).findByRole('button', { name: 'Review app: down' })
 
-  fireEvent.click(within(header()).getByRole('button', { name: 'Review app actions' }))
+  expect(within(header()).getByRole('button', { name: 'Review app: down' }).querySelector('.g-badge')!.getAttribute('data-tone')).toBe('danger')
+  fireEvent.click(within(header()).getByRole('button', { name: 'Review app: down' }))
   expect(within(screen.getByRole('menu')).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Restart', 'Check now'])
   fake.routes[stateOf('feature', 'review')] = up
   fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Restart' }))
@@ -82,9 +84,28 @@ test('a badge’s action runs from its menu and checks again, and a failed one s
   expect(fake.calls.filter((call) => call.method === 'POST')).toEqual([{ method: 'POST', path: '/v1/worktrees/feature/badges/review/actions/restart', body: undefined }])
 
   fake.routes['POST /v1/worktrees/feature/badges/review/actions/restart'] = { ok: false, error: 'Review app: Restart exited with code 1. no such app' }
-  fireEvent.click(within(header()).getByRole('button', { name: 'Review app actions' }))
+  fireEvent.click(within(header()).getByRole('button', { name: 'Review app: up' }))
   fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Restart' }))
   expect(await screen.findByText('Review app: Restart exited with code 1. no such app')).toBeTruthy()
+})
+
+test('a status command’s text shows in its tone, and a badge with no status keeps its actions behind a menu button', async () => {
+  const tier: Badge = { ...DOCS, id: 'tier', label: 'Review DB', linkKind: 'none', link: '', check: 'command', checkCommand: 'runn review-app db-tier' }
+  const links: Badge = { ...DOCS, id: 'links', label: 'Links', actions: [{ id: 'copy', label: 'Copy', command: 'pbcopy' }] }
+  mountShell({
+    [BADGES]: listed([tier, links]),
+    [stateOf('feature', 'tier')]: { url: null, status: { text: 'standard-6 (4h 36m left)', tone: 'info' }, detail: null } satisfies BadgeState,
+    [stateOf('feature', 'links')]: docs,
+  })
+  await openWorktree('feature')
+  const status = await within(header()).findByRole('button', { name: 'Review DB: standard-6 (4h 36m left)' })
+  expect(status.querySelector('.g-badge')!.getAttribute('data-tone')).toBe('neutral')
+  fireEvent.click(status)
+  expect(within(screen.getByRole('menu')).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Check now'])
+  fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
+
+  fireEvent.click(within(header()).getByRole('button', { name: 'Links actions' }))
+  await waitFor(() => expect(within(screen.getByRole('menu')).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Copy']))
 })
 
 /** Opens Project settings at its Title bar page. */
@@ -117,7 +138,7 @@ test('the Title bar page lists each badge with where it comes from and what it d
   const review = await within(page).findByRole('group', { name: 'Review app' })
   expect(within(review).getByText('yours')).toBeTruthy()
   expect(review.querySelector('.badge-summary')!.textContent).toBe(
-    'Shows onworktrees with a pull requestLinks tothe first URL gh pr view {pr_number} printsUp whenthe link answers below 400Restartheroku ps:restart',
+    'Shows onworktrees with a pull requestLinks tothe first URL gh pr view {pr_number} printsStatusup while the link answers below 400Restartheroku ps:restart',
   )
   expect(within(within(page).getByRole('group', { name: 'Docs' })).getByText('repo')).toBeTruthy()
   expect(page.textContent).toContain('read from origin/main')
