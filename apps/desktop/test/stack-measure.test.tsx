@@ -8,7 +8,7 @@ beforeEach(() => localStorage.clear())
 afterEach(cleanup)
 
 const SETTINGS: StackMeasureSettings = { command: 'time-it {url}', unit: 'ms', samples: 2, badgeId: 'b1' }
-const badge = (id: string, label: string, linkKind: Badge['linkKind']): Badge => ({ id, label, source: 'user', shows: 'all', linkKind, link: 'https://x', check: 'none', checkCommand: '', actions: [] })
+const badge = (id: string, label: string, linkKind: Badge['linkKind']): Badge => ({ id, label, source: 'user', shows: 'all', linkKind, link: 'https://x', check: 'none', checkCommand: '', needs: null, actions: [] })
 
 test('the Stacks page of Project settings saves the measure command Claude runs, and the badge it runs against', async () => {
   const { calls } = mountShell({

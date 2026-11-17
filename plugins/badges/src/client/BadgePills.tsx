@@ -1,4 +1,4 @@
-import { createSignal, For, onCleanup, onMount, Show } from 'solid-js'
+import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import { messageOf } from '@gouda/ui/errors.ts'
 import { Badge as Tag, ContextMenu, Pill, PillAction, PillSegment, StatusDot, type ContextMenuItem, type Tone } from '@gouda/ui/kit.tsx'
 import { BADGE_CHECK_EVERY_MS, type Badge, type BadgeAction, type BadgeActionResult, type BadgeParamValues, type BadgeState, type BadgeTone, type ProjectBadges, type RunBadgeAction } from '../contract.ts'
@@ -24,11 +24,14 @@ const ENDINGS: Record<string, string | null> = {
 
 type PillProps = { api: BadgesApi; worktreeId: string; onOpen(url: string): void; onError(error: unknown): void }
 
+/** What a drawn pill says of itself: its status's tone once it has one, and whether an action of its is running. */
+type PillReport = { tone: BadgeTone | null; busy: boolean }
+
 /**
- * The project's badges in a worktree's title bar, leaving out those for pull requests while it has none. They're read
- * again whenever the window comes back to the front, as a badge file is edited elsewhere, and a badge that didn't
- * change keeps its pill and its last check. A file Gouda couldn't use all of shows as a warning that opens the Title
- * bar settings.
+ * The project's badges in a worktree's title bar, leaving out those for pull requests while it has none, and those
+ * that need a badge whose status isn't one they show by. They're read again whenever the window comes back to the
+ * front, as a badge file is edited elsewhere, and a badge that didn't change keeps its pill and its last check. A file
+ * Gouda couldn't use all of shows as a warning that opens the Title bar settings.
  */
 export function BadgePills(props: PillProps & { projectId: string; hasPullRequest: boolean; onSettings(): void }) {
   const [found, setFound] = createSignal<ProjectBadges | null>(null)
@@ -52,7 +55,18 @@ export function BadgePills(props: PillProps & { projectId: string; hasPullReques
   const again = () => void load(true)
   window.addEventListener('focus', again)
   onCleanup(() => window.removeEventListener('focus', again))
-  const shown = () => (found()?.badges ?? []).filter((badge) => badge.shows === 'all' || props.hasPullRequest)
+  const [reports, setReports] = createSignal<Record<string, PillReport>>({})
+  const report = (id: string, next: PillReport | null) =>
+    setReports((all) => {
+      const { [id]: _, ...rest } = all
+      return next ? { ...rest, [id]: next } : rest
+    })
+  const met = (badge: Badge) => {
+    if (!badge.needs || reports()[badge.id]?.busy) return true
+    const tone = reports()[badge.needs.badge]?.tone
+    return tone != null && badge.needs.tones.includes(tone)
+  }
+  const shown = () => (found()?.badges ?? []).filter((badge) => (badge.shows === 'all' || props.hasPullRequest) && met(badge))
   const problems = () => found()?.problems ?? []
   return (
     <>
@@ -66,7 +80,7 @@ export function BadgePills(props: PillProps & { projectId: string; hasPullReques
           </PillSegment>
         </Pill>
       </Show>
-      <For each={shown()}>{(badge) => <BadgePill {...props} badge={badge} />}</For>
+      <For each={shown()}>{(badge) => <BadgePill {...props} badge={badge} onReport={(next) => report(badge.id, next)} />}</For>
     </>
   )
 }
@@ -79,7 +93,7 @@ const TONES: Record<BadgeTone, Tone> = { success: 'ok', error: 'danger', warn: '
  * run ends. It checks when it's drawn, then every few minutes, and every few seconds for a while after an action until
  * its status is green.
  */
-function BadgePill(props: PillProps & { badge: Badge }) {
+function BadgePill(props: PillProps & { badge: Badge; onReport(report: PillReport | null): void }) {
   const base = () => `/v1/worktrees/${props.worktreeId}/badges/${props.badge.id}`
   const [state, setState] = createSignal<BadgeState | null>(null)
   const [running, setRunning] = createSignal<BadgeAction | null>(null)
@@ -115,9 +129,11 @@ function BadgePill(props: PillProps & { badge: Badge }) {
     timer = setTimeout(() => void check(), hurry ? HURRY_EVERY_MS : BADGE_CHECK_EVERY_MS)
   }
   onMount(() => void check())
+  createEffect(() => props.onReport({ tone: state()?.status?.tone ?? null, busy: running() != null }))
   onCleanup(() => {
     gone = true
     clearTimeout(timer)
+    props.onReport(null)
   })
 
   const act = async (action: BadgeAction, params?: BadgeParamValues) => {

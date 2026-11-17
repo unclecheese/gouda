@@ -35,6 +35,12 @@ export type BadgeAction = { id: string; label: string; params: BadgeParam[] } & 
 export type RunBadgeAction = { params?: BadgeParamValues }
 
 /**
+ * Another of the project's badges that a badge shows by: it's left out of the title bar while that badge's status isn't
+ * one of `tones`, unless one of its own actions is running.
+ */
+export type BadgeNeeds = { badge: string; tones: BadgeTone[] }
+
+/**
  * A badge in the title bar of a project's worktrees, as a badge file has it. `link` is a URL with `linkKind` `url` and a
  * command with `command`. With `check` `command`, `checkCommand` is its status command: the last line it prints is the
  * status, green when it exits 0 and red when not, or a `{"text": …, "tone": …}` line says both. Commands and the URL
@@ -50,6 +56,7 @@ export type Badge = {
   link: string
   check: BadgeCheck
   checkCommand: string
+  needs: BadgeNeeds | null
   actions: BadgeAction[]
 }
 

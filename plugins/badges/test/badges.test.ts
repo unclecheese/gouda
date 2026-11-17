@@ -107,12 +107,12 @@ label = "Elsewhere"
 projects = ["other/repo"]
 `)
 
-  const docs: Badge = { id: 'docs', label: 'Docs', source: 'repo', shows: 'all', linkKind: 'url', link: 'https://docs.test', check: 'none', checkCommand: '', actions: [] }
+  const docs: Badge = { id: 'docs', label: 'Docs', source: 'repo', shows: 'all', linkKind: 'url', link: 'https://docs.test', check: 'none', checkCommand: '', needs: null, actions: [] }
   expect(await list(project)).toEqual({
     badges: [
       docs,
-      { id: 'review-app', label: 'Review App', source: 'user', shows: 'pr', linkKind: 'command', link: 'gh pr view {pr_number}', check: 'link', checkCommand: '', actions: [{ id: 'restart', label: 'Restart', params: [], command: 'heroku ps:restart' }] },
-      { id: 'db', label: 'Review DB', source: 'user', shows: 'all', linkKind: 'none', link: '', check: 'command', checkCommand: 'runn review-app db-tier', actions: [] },
+      { id: 'review-app', label: 'Review App', source: 'user', shows: 'pr', linkKind: 'command', link: 'gh pr view {pr_number}', check: 'link', checkCommand: '', needs: null, actions: [{ id: 'restart', label: 'Restart', params: [], command: 'heroku ps:restart' }] },
+      { id: 'db', label: 'Review DB', source: 'user', shows: 'all', linkKind: 'none', link: '', check: 'command', checkCommand: 'runn review-app db-tier', needs: null, actions: [] },
       expect.objectContaining({ id: 'everywhere', source: 'user' }),
     ],
     problems: [],
@@ -226,6 +226,70 @@ shows = "never"
   expect(await yours()).toEqual([{ source: 'user', message: 'It isn’t valid TOML at line 2: expected end of table array declaration.' }])
   personal(home, 'label = "x"\n')
   expect(await yours()).toEqual([{ source: 'user', message: 'It has label, but a badge file holds only [[badges]].' }])
+})
+
+test('a badge can need another to show, by its id for while it’s green or with the tones it shows during', async () => {
+  const { home, repo, project } = await setup()
+  commitBadges(repo, '[[badges]]\nid = "app"\nlabel = "App"\nlink = "https://app.test"\ncheck = "link"\n')
+  personal(home, `
+[[badges]]
+id = "db"
+label = "DB"
+status = "true"
+needs = { badge = "app", tones = ["success", "error", "error"] }
+
+[[badges]]
+label = "Green only"
+needs = "app"
+
+[[badges]]
+label = "Docs"
+link = "https://docs.test"
+
+[[badges]]
+label = "Self"
+needs = "self"
+
+[[badges]]
+label = "Shapeless"
+needs = 3
+
+[[badges]]
+label = "Odd tones"
+needs = { badge = "app", tones = ["red"] }
+
+[[badges]]
+label = "Extra"
+needs = { badge = "app", when = "up" }
+
+[[badges]]
+label = "Missing"
+needs = "nowhere"
+
+[[badges]]
+label = "Chain"
+needs = "db"
+
+[[badges]]
+label = "Silent"
+needs = "docs"
+`)
+  const found = await list(project)
+  expect(found.badges.map((badge) => [badge.id, badge.needs])).toEqual([
+    ['app', null],
+    ['db', { badge: 'app', tones: ['success', 'error'] }],
+    ['green-only', { badge: 'app', tones: ['success'] }],
+    ['docs', null],
+  ])
+  expect(found.problems).toEqual([
+    { source: 'user', message: 'Self needs itself. Name another badge.' },
+    { source: 'user', message: 'Shapeless’s needs is a badge’s id, or a table as needs = { badge = "review-app", tones = ["success", "error"] }.' },
+    { source: 'user', message: 'Odd tones’s needs tones are a list of success, error, warn and info.' },
+    { source: 'user', message: 'Extra’s needs has no setting called when.' },
+    { source: 'user', message: 'Missing needs nowhere, which isn’t one of the project’s badges.' },
+    { source: 'user', message: 'Chain needs DB, which needs another badge itself. Name one that needs none.' },
+    { source: 'user', message: 'Silent needs Docs, which has no status to go by.' },
+  ])
 })
 
 test('asking for your badge file writes an example for the project when there isn’t one, and leaves one that’s there', async () => {
@@ -483,8 +547,8 @@ test('badges saved in Project settings move to the end of your file, kept to the
   expect(parseBadgeFile(text, 'user', project)).toEqual({
     badges: [
       expect.objectContaining({ label: 'Already' }),
-      { id: '0a5d5111', label: 'Review App', source: 'user', shows: 'pr', linkKind: 'command', link, check: 'link', checkCommand: '', actions: [{ id: 'restart', label: 'Restart', params: [], command: restart }] },
-      { id: 'up', label: 'Up', source: 'user', shows: 'all', linkKind: 'url', link: 'https://up.test', check: 'command', checkCommand: 'true', actions: [] },
+      { id: '0a5d5111', label: 'Review App', source: 'user', shows: 'pr', linkKind: 'command', link, check: 'link', checkCommand: '', needs: null, actions: [{ id: 'restart', label: 'Restart', params: [], command: restart }] },
+      { id: 'up', label: 'Up', source: 'user', shows: 'all', linkKind: 'url', link: 'https://up.test', check: 'command', checkCommand: 'true', needs: null, actions: [] },
     ],
     problems: [],
   })

@@ -10,10 +10,10 @@ afterEach(() => {
 })
 
 const REVIEW: Badge = {
-  id: 'review', label: 'Review app', source: 'user', shows: 'pr', linkKind: 'url', link: 'https://app-pr-{pr_number}.test', check: 'link', checkCommand: '',
+  id: 'review', label: 'Review app', source: 'user', shows: 'pr', linkKind: 'url', link: 'https://app-pr-{pr_number}.test', check: 'link', checkCommand: '', needs: null,
   actions: [{ id: 'restart', label: 'Restart', params: [], command: 'heroku ps:restart' }],
 }
-const DOCS: Badge = { id: 'docs', label: 'Docs', source: 'repo', shows: 'all', linkKind: 'url', link: 'https://docs.test', check: 'none', checkCommand: '', actions: [] }
+const DOCS: Badge = { id: 'docs', label: 'Docs', source: 'repo', shows: 'all', linkKind: 'url', link: 'https://docs.test', check: 'none', checkCommand: '', needs: null, actions: [] }
 const BADGES = '/v1/projects/p1/badges'
 const listed = (badges: Badge[], problems: ProjectBadges['problems'] = []): ProjectBadges => ({
   badges,
@@ -134,6 +134,41 @@ test('a workflow action shows as running until its run ends, then checks again, 
   fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Seed' }))
   fake.emit('workflows:run-changed', ran('r2', 'failed'))
   expect(await screen.findByText('Review DB: Seed failed. Its run is in Workflows.')).toBeTruthy()
+})
+
+test('a badge that needs another shows while that one’s status is a tone it shows by, and stays while its action runs', async () => {
+  const db: Badge = {
+    ...DOCS, id: 'db', label: 'Review DB', linkKind: 'none', link: '', check: 'command', checkCommand: 'db-tier',
+    needs: { badge: 'review', tones: ['success', 'error'] }, actions: [{ id: 'seed', label: 'Seed', params: [], workflow: 'seed', inputs: {} }],
+  }
+  const absent: BadgeState = { url: null, status: { text: 'not deployed', tone: 'warn' }, detail: null }
+  const fake = mountShell({
+    [BADGES]: listed([REVIEW, db]),
+    [stateOf('feature', 'review')]: absent,
+    [stateOf('feature', 'db')]: { url: null, status: { text: 'crunchy', tone: 'success' }, detail: null } satisfies BadgeState,
+    'POST /v1/worktrees/feature/badges/db/actions/seed': { ok: true, error: null, runId: 'r1' },
+  })
+  const recheckReview = async (from: string, to: string) => {
+    fireEvent.click(within(header()).getByRole('button', { name: `Review app: ${from}` }))
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Check now' }))
+    await within(header()).findByRole('button', { name: `Review app: ${to}` })
+  }
+  await openWorktree('feature')
+  await within(header()).findByRole('button', { name: 'Review app: not deployed' })
+  expect(pills()).not.toContain('Review DB')
+  expect(fake.calls.some((call) => call.path === stateOf('feature', 'db'))).toBe(false)
+
+  fake.routes[stateOf('feature', 'review')] = down
+  await recheckReview('not deployed', 'down')
+  fireEvent.click(await within(header()).findByRole('button', { name: 'Review DB: crunchy' }))
+  fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Seed' }))
+  await within(header()).findByRole('button', { name: 'Review DB: Seed…' })
+
+  fake.routes[stateOf('feature', 'review')] = absent
+  await recheckReview('down', 'not deployed')
+  expect(within(header()).getByRole('button', { name: 'Review DB: Seed…' })).toBeTruthy()
+  fake.emit('workflows:run-changed', { worktreeId: 'feature', runId: 'r1', rootRunId: 'r1', status: 'done' })
+  await waitFor(() => expect(pills()).not.toContain('Review DB'))
 })
 
 test('an action with params asks for them first, and runs with what was chosen', async () => {
