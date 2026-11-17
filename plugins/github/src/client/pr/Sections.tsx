@@ -12,6 +12,7 @@ import { ThreadSnippet } from './Threads.tsx'
 import { checksDot, checksSummary, conversationEntries, hasRenderableBody } from './model.ts'
 import { HtmlBody, htmlText } from './HtmlBody.tsx'
 import { createDraft, createKept } from './lazy.ts'
+import { MentionTextarea } from './Mentions.tsx'
 import type { Pull } from './state.ts'
 
 /** The folds under the overview. A section with nothing to say is left out. Files leaves out tests while they're hidden. */
@@ -74,7 +75,8 @@ function Description(props: { pull: Pull; onOpen(url: string): void }) {
         }
       >
         <div class="pr-composer">
-          <textarea
+          <MentionTextarea
+            pull={props.pull}
             class="pr-textarea pr-description-box"
             rows={8}
             aria-label="Description"

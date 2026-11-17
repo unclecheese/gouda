@@ -205,6 +205,8 @@ export async function stubGitHub() {
     blobs: new Map<string, string>(),
     labels: new Map<string, Array<{ name: string; color: string }>>(),
     mentionable: new Map<string, string[]>(),
+    /** People's names, by login, which mentionable users carry and a mention search also matches. */
+    names: new Map<string, string>(),
     /** The slugs of octocat's teams, whose review requests search counts as octocat's. */
     myTeams: new Set<string>(),
     /** An org's teams, by org login. An owner with none set isn't an org. */
@@ -335,8 +337,11 @@ export async function stubGitHub() {
       return send(res, 200, { data: { search: { pageInfo, nodes: nodes.map((p) => pullNode(repo, p)) } } })
     }
     if (query.includes('mentionableUsers')) {
-      const logins = state.mentionable.get(`${variables.owner}/${variables.repo}`) ?? []
-      return send(res, 200, { data: { repository: { mentionableUsers: { nodes: logins.map((login) => ({ login })) } } } })
+      const wanted = typeof variables.query === 'string' ? variables.query.toLowerCase() : ''
+      const logins = (state.mentionable.get(`${variables.owner}/${variables.repo}`) ?? [])
+        .filter((login) => `${login} ${state.names.get(login) ?? ''}`.toLowerCase().includes(wanted))
+        .slice(0, variables.first ?? 100)
+      return send(res, 200, { data: { repository: { mentionableUsers: { nodes: logins.map((login) => ({ login, name: state.names.get(login) ?? null })) } } } })
     }
     if (query.startsWith('query Page')) {
       const field = /page: (\w+)\(/.exec(query)![1]!

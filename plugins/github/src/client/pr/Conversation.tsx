@@ -4,6 +4,7 @@ import { Avatar, Badge, Button, IconButton, Kbd } from '@gouda/ui/kit.tsx'
 import type { PullCommit, ReviewEvent, Thread, ThreadComment } from '../../contract.ts'
 import { HtmlBody, htmlText } from './HtmlBody.tsx'
 import { createDraft, createNear } from './lazy.ts'
+import { MentionTextarea } from './Mentions.tsx'
 import { avatarUrl, conversationEntries, hasRenderableBody, pendingPlace, reviewAction, threadComments, type ConversationEntry } from './model.ts'
 import type { Pull } from './state.ts'
 
@@ -36,7 +37,7 @@ export function Conversation(props: { pull: Pull; onOpen(url: string): void; sni
 
   return (
     <div class="pr-conversation">
-      <Composer placeholder="Leave a comment…" value={comment()} onInput={setComment} onSubmit={() => void submitComment()} busy={busy()}>
+      <Composer pull={props.pull} placeholder="Leave a comment…" value={comment()} onInput={setComment} onSubmit={() => void submitComment()} busy={busy()}>
         <Button variant="filled" disabled={busy() || !comment().trim()} onClick={() => void submitComment()}>Comment</Button>
       </Composer>
       <div class="pr-review" role="group" aria-label="Your review">
@@ -58,7 +59,7 @@ export function Conversation(props: { pull: Pull; onOpen(url: string): void; sni
             </ul>
           </div>
         </Show>
-        <Composer placeholder="Leave a review comment…" value={review()} onInput={setReview} onSubmit={() => void submitReview('COMMENT')} busy={busy()}>
+        <Composer pull={props.pull} placeholder="Leave a review comment…" value={review()} onInput={setReview} onSubmit={() => void submitReview('COMMENT')} busy={busy()}>
           <Button disabled={busy()} onClick={() => void submitReview('APPROVE')}>Approve</Button>
           <Button disabled={busy() || !canSay()} onClick={() => void submitReview('REQUEST_CHANGES')}>Request changes</Button>
           <Button variant="filled" disabled={busy() || !canSay()} onClick={() => void submitReview('COMMENT')}>Comment</Button>
@@ -77,10 +78,11 @@ export function Conversation(props: { pull: Pull; onOpen(url: string): void; sni
   )
 }
 
-function Composer(props: { placeholder: string; value: string; onInput(value: string): void; onSubmit(): void; busy: boolean; children: JSX.Element }) {
+function Composer(props: { pull: Pull; placeholder: string; value: string; onInput(value: string): void; onSubmit(): void; busy: boolean; children: JSX.Element }) {
   return (
     <div class="pr-composer">
-      <textarea
+      <MentionTextarea
+        pull={props.pull}
         class="pr-textarea"
         rows={3}
         placeholder={props.placeholder}

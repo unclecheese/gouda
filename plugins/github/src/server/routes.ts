@@ -2,7 +2,7 @@ import { exec } from '@gouda/server/exec.ts'
 import { NO_EXT_TRANSPORT } from '@gouda/server/git.ts'
 import { badRequest } from '@gouda/server/http.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
-import { MERGE_METHODS, REVIEW_EVENTS, SIDES, type Label, type MergeMethod, type PullConflicts, type PullText, type ReviewEvent, type RunJob, type Side, type Team } from '../contract.ts'
+import { MERGE_METHODS, REVIEW_EVENTS, SIDES, type Label, type Mentionable, type MergeMethod, type PullConflicts, type PullText, type ReviewEvent, type RunJob, type Side, type Team } from '../contract.ts'
 import { failure, ghError } from './errors.ts'
 import type { NewPendingComment, PendingComments } from './pending.ts'
 import type { PullService } from './pulls.ts'
@@ -12,6 +12,10 @@ import type { PullWrites } from './writes.ts'
 
 type RouteContext = { req: { param(name: string): string | undefined; json(): Promise<unknown>; query(name: string): string | undefined } }
 
+/** How many people a mention search answers with. */
+const MENTIONS_SHOWN = 10
+/** A GitHub login's longest, past which a mention search's terms are cut. */
+const MENTION_QUERY_MAX = 39
 
 /** The pull a route names, as the mirror keys it: lower-case `owner/name` and a number. */
 export function pullOf(c: RouteContext): { repo: string; number: number } {
@@ -311,5 +315,15 @@ export function repoRoutes(ctx: ServiceContext, pulls: PullService, mergeSetting
     )
     const logins = (data?.repository?.mentionableUsers?.nodes ?? []).flatMap((n) => (n?.login ? [n.login] : []))
     return c.json(logins.sort((a, b) => a.localeCompare(b)))
+  })
+  app.get(`${base}/mentions`, async (c) => {
+    const query = (c.req.query('q') ?? '').trim().slice(0, MENTION_QUERY_MAX)
+    const data = await pulls.client.graphql<{ repository?: { mentionableUsers?: { nodes?: Array<{ login: string; name: string | null } | null> } } | null }>(
+      await pulls.token(),
+      'query($owner: String!, $repo: String!, $first: Int!, $query: String) { repository(owner: $owner, name: $repo) { mentionableUsers(first: $first, query: $query) { nodes { login name } } } }',
+      { owner: c.req.param('owner'), repo: c.req.param('repo'), first: MENTIONS_SHOWN, query: query || null },
+    )
+    const people = (data?.repository?.mentionableUsers?.nodes ?? []).flatMap((n) => (n?.login ? [{ login: n.login, name: n.name || null }] : []))
+    return c.json(people satisfies Mentionable[])
   })
 }

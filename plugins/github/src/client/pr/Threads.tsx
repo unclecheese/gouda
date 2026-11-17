@@ -6,6 +6,7 @@ import { withGaps, type DiffRow } from '@gouda/plugin-changes/client/model.ts'
 import type { PendingComment, PullFile, Side, Thread } from '../../contract.ts'
 import { HtmlBody } from './HtmlBody.tsx'
 import { createDraft } from './lazy.ts'
+import { MentionTextarea } from './Mentions.tsx'
 import { avatarUrl, hasRenderableBody, threadComments } from './model.ts'
 import type { LineExtras } from './PrDiff.tsx'
 import type { Pull } from './state.ts'
@@ -167,7 +168,8 @@ function InlineThread(props: { pull: Pull; thread: Thread; resolved: boolean; on
             </div>
           )}
         </For>
-        <textarea
+        <MentionTextarea
+          pull={props.pull}
           class="pr-textarea"
           rows={2}
           placeholder="Reply…"
@@ -231,7 +233,8 @@ function LineComposer(props: { pull: Pull; path: string; side: Side; line: numbe
   }
   return (
     <div class="pr-thread">
-      <textarea
+      <MentionTextarea
+        pull={props.pull}
         class="pr-textarea"
         rows={3}
         placeholder="Comment on this line…"

@@ -345,6 +345,51 @@
 .pr-textarea::placeholder {
   color: var(--faint);
 }
+.pr-mention {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+.pr-mention-list {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 20;
+  min-width: 240px;
+  max-width: 100%;
+  max-height: 264px;
+  overflow-y: auto;
+  padding: 4px;
+  background: var(--surface-low);
+  border: 1px solid var(--stroke);
+  border-radius: 10px;
+  box-shadow: var(--menu-shadow);
+}
+.pr-mention-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.pr-mention-row[aria-selected='true'] {
+  background: var(--surface-high);
+}
+.pr-mention-login {
+  flex: none;
+  color: var(--ink);
+  font-weight: 600;
+}
+.pr-mention-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .pr-review {
   display: flex;
   flex-direction: column;
