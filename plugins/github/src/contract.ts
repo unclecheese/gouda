@@ -39,6 +39,8 @@ export type Check = { name: string; status: string | null; url: string | null; r
 export type Label = { name: string; color: string | null }
 /** An org team, as a reviewer request names it. */
 export type Team = { slug: string; name: string }
+/** `GET …/repos/:owner/:repo/mentions?q=`: someone GitHub says a comment in the repo can mention, found by login or name. */
+export type Mentionable = { login: string; name: string | null }
 /** The people and teams a pull request waits on for review. */
 export type RequestedReviewers = { reviewers: string[]; teams: Team[] }
 export type ThreadComment = { id: string; databaseId: number | null; author: string | null; body: string | null; createdAt: number | null }

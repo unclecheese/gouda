@@ -33,6 +33,17 @@ test("the repo's labels come sorted by name, and its mentionable users by login"
   expect((await env.svc.get(`${REPO}/mentionable`)).body).toEqual(['ana', 'bo', 'zed'])
 })
 
+test('people to mention are found by login or name, with their names, a few at a time', async () => {
+  await mirrored()
+  env.gh.state.mentionable.set('acme/widgets', ['zed', 'ana', 'bo', 'felipesk'])
+  env.gh.state.names.set('felipesk', 'Felipe').set('ana', 'Ana Lima')
+  expect((await env.svc.get(`${REPO}/mentions?q=fel`)).body).toEqual([{ login: 'felipesk', name: 'Felipe' }])
+  expect((await env.svc.get(`${REPO}/mentions?q=lima`)).body).toEqual([{ login: 'ana', name: 'Ana Lima' }])
+  expect((await env.svc.get(`${REPO}/mentions`)).body).toEqual([
+    { login: 'zed', name: null }, { login: 'ana', name: 'Ana Lima' }, { login: 'bo', name: null }, { login: 'felipesk', name: 'Felipe' },
+  ])
+})
+
 test("labels are added and removed, and the mirror takes GitHub's answer", async () => {
   await mirrored()
   const added = await synced(() => env.svc.post(`${PR}/7/labels`, { name: 'ui' }))
