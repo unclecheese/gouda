@@ -69,6 +69,7 @@ export class WorkflowRunner {
       settleChildren: (runId, stepId) => this.children.settle(runId, stepId),
       isolate: (worktreeId, owner, signal) => this.#isolate(worktreeId, owner, signal),
       named: (worktreeId, target, signal) => this.#named(worktreeId, target, signal),
+      place: (worktreeId) => this.#isolation?.place(worktreeId),
     })
     this.children = new ChildRuns({
       state: this.state,

@@ -3,11 +3,12 @@ import type { AgentsPlugin } from '@gouda/plugin-agents/server/plugin.ts'
 import type { ChecksSettled, PullWatch, PullWorktrees } from '@gouda/plugin-github/contract.ts'
 import { claudeGenerator, type ClaudeGenerator } from '@gouda/server/claude.ts'
 import type { ServerPlugin, ServiceContext } from '@gouda/server/service.ts'
-import type { LoadedWorkflow, StepKindContribution, WorkflowRunChanged, WorkflowRunNotice } from '../contract.ts'
+import type { LoadedWorkflow, StepKindContribution, WorkflowRunChanged, WorkflowRunNotice, WorkflowValue } from '../contract.ts'
 import { DraftStore } from './drafts.ts'
 import { loadCommittedWorkflows, loadWorkflowFiles } from './files.ts'
 import { builtinStepKinds, registerStepKind, unavailableSteps, validationCatalog } from './kinds.ts'
 import { runActionRoutes } from './run-actions.ts'
+import { startRun, type RunStarter } from './start.ts'
 import { workflowRoutes } from './routes.ts'
 import { handoffNotes, type HandoffNotes } from './runs/handoffs.ts'
 import type { ChildRuns } from './runs/children.ts'
@@ -72,6 +73,12 @@ export type WorkflowsPlugin = ServerPlugin & {
   register(id: string, contribution: StepKindContribution): void
   /** Says so when a workflow run is live in the worktree, or one of a live run's steps works in it as a worktree of its own. */
   busy(worktreeId: string): string | null
+  /**
+   * Starts a workflow in the worktree by its id or file name, as `POST /v1/worktrees/:id/workflow-runs` does, and answers
+   * with the run's id. With `pr`, an input `for` a pull request that `inputs` leaves out takes its number. One whose
+   * steps read `${pr.number}` is refused in a worktree with no pull request.
+   */
+  start(worktreeId: string, workflow: string, inputs?: Record<string, WorkflowValue>, pr?: number | null): Promise<string>
 }
 
 export function workflowsPlugin(options: WorkflowsPluginOptions = {}): WorkflowsPlugin {
@@ -91,6 +98,7 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
     ...(options.agents ? { agent: agentStep(options.agents), decide: decideStep(options.agents) } : {}),
     ...(options.github && options.agents ? { 'ci-loop': ciLoopStep(options.github, options.agents, { pollMs: options.checksPollMs, graceMs: options.checksGraceMs }) } : {}),
   })
+  let starter: RunStarter | null = null
   let archiving: ArchiveServices | null = null
   let checkingOut: CheckoutServices | null = null
   registerStepKind(kinds, 'gouda:notify', notifyStep(() => events))
@@ -99,6 +107,10 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
   return {
     id: 'workflows',
     register: (id, contribution) => registerStepKind(kinds, id, contribution),
+    start: (worktreeId, workflow, inputs, pr) => {
+      if (!starter) throw new Error('The workflows plugin has not started.')
+      return startRun(starter, worktreeId, workflow, inputs, pr)
+    },
     busy: (worktreeId) => {
       const state = started?.state
       const working = state?.liveRuns().some((run) => run.worktreeId === worktreeId || state.steps(run.id).some((step) => step.worktreeId === worktreeId))
@@ -116,6 +128,7 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
       const triggerStore = new TriggerStore(ctx.dataDir)
       const drafts = new DraftStore(ctx.dataDir)
       const listing = (path: string) => loadWorkflowFiles(path, home, validationCatalog(kinds))
+      starter = { ctx, kinds, runner, listing }
       const unavailable = (workflow: LoadedWorkflow, graph: WorkflowGraph) => unavailableSteps(workflow, kinds, graph)
       const scheduler = new Scheduler({
         ctx,

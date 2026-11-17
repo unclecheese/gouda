@@ -10,8 +10,20 @@
   font: inherit;
   cursor: pointer;
 }
-.badge-pill:hover .strong {
+.badge-pill:hover > span {
   color: var(--ink);
+}
+.badge-status {
+  display: flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+.badge-status:hover .g-badge {
+  filter: brightness(1.15);
 }
 
 .badge-cards {
@@ -29,43 +41,46 @@
 }
 .badge-card-head {
   display: flex;
-  align-items: flex-end;
-  gap: 10px;
+  align-items: center;
+  gap: 8px;
 }
-.badge-card-head > .g-field:first-child {
-  flex: 1;
-  min-width: 0;
-}
-.badge-card-head > .g-field:nth-child(2) {
-  flex: none;
-}
-.badge-card-head .g-segment {
-  padding: 0 10px;
-}
-.badge-card-tools {
-  display: flex;
-  gap: 2px;
-  padding-bottom: 3px;
-}
-.badge-card .g-input[data-command] {
-  font-family: var(--font-mono);
+.badge-summary {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
   font-size: 11.5px;
 }
-.badge-actions {
+.badge-summary dt {
+  color: var(--faint);
+}
+.badge-summary dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.badge-summary code,
+.badge-cards .g-field-hint code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.badge-example {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--stroke-soft);
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre;
+  overflow-x: auto;
+}
+.badge-params {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 12px;
 }
-.badge-action {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.badge-action > .g-input:first-child {
-  flex: none;
-  width: 140px;
-}
-.badge-action > .g-input[data-command] {
-  flex: 1;
-  min-width: 0;
+.badge-asks {
+  display: block;
+  color: var(--faint);
 }

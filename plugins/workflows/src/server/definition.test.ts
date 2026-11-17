@@ -128,6 +128,15 @@ describe('template references follow the graph, not the list', () => {
     ])
   })
 
+  it('takes the worktree’s path and branch and its pull request’s number, and nothing else of them', () => {
+    expect(check({ name: 'w', steps: [{ name: 'go', kind: 'agent', prompt: 'In ${worktree.path} on ${worktree.branch}, review #${pr.number}.' }] })).toEqual([])
+    expect(check({ name: 'w', steps: [{ name: 'go', kind: 'agent', prompt: '${worktree.name} ${pr.url} ${worktree.}' }] })).toEqual([
+      "step 'go' has invalid template expression '${worktree.name}'",
+      "step 'go' has invalid template expression '${pr.url}'",
+      "step 'go' has invalid template expression '${worktree.}'",
+    ])
+  })
+
   it('checks a with table one level deep', () => {
     const problems = check({ name: 'w', steps: [{ name: 'call', kind: 'agent', with: { url: '${steps.ghost.output}/x', retries: 3 } }] })
     expect(problems.join('\n')).toContain("invalid template reference 'ghost'")

@@ -2,7 +2,7 @@
   "name": "@gouda/plugin-badges",
   "private": true,
   "type": "module",
-  "description": "Badges in a worktree's title bar, set per project: a link, whether it's up, and commands to run.",
+  "description": "Badges in a worktree's title bar, from the repo's and your own badge files: a link, whether it's up, and commands to run.",
   "exports": {
     "./*": "./src/*"
   },
@@ -16,6 +16,7 @@
     "@gouda/protocol": "workspace:*",
     "@gouda/server": "workspace:*",
     "@gouda/ui": "workspace:*",
+    "smol-toml": "^1.9.0",
     "solid-js": "catalog:"
   }
 }

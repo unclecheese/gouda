@@ -38,7 +38,7 @@ import { DevServerSettings } from '@gouda/plugin-terminal/client/DevServerSettin
 import { PreviewSettings } from '@gouda/plugin-preview/client/PreviewSettings.tsx'
 import { BadgeSettings } from '@gouda/plugin-badges/client/BadgeSettings.tsx'
 import { StackMeasureSettings } from '@gouda/plugin-github/client/stacks/StackMeasureSettings.tsx'
-import { openExternal } from '../state/dialogs.ts'
+import { openExternal, revealFile } from '../state/dialogs.ts'
 import { Footer } from './Footer.tsx'
 import { Home } from './Home.tsx'
 import { createHome } from '../state/home.ts'
@@ -136,7 +136,7 @@ export function Shell() {
             preview={(register) => <PreviewSettings api={app.api} projectId={project().id} register={register} />}
             database={(register) => <DatabaseSettings api={app.api} projectId={project().id} register={register} focus={app.ui.projectSettingsPage === 'database'} />}
             sources={(register) => <SourcesSettings api={app.api} projectId={project().id} register={register} />}
-            badges={(register) => <BadgeSettings api={app.api} projectId={project().id} register={register} />}
+            badges={() => <BadgeSettings api={app.api} projectId={project().id} onReveal={revealFile} />}
             stacks={(register) => <StackMeasureSettings api={app.api} projectId={project().id} register={register} />}
           />
         )}

@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import { badgesPlugin } from '@gouda/plugin-badges/server/plugin.ts'
 import { createWorktree, waitFor } from '@gouda/server/test/helpers.ts'
@@ -14,7 +17,10 @@ afterEach(async () => {
 
 /** A project with a stack of one › two › three, #1 to #3, three checked out in a worktree, and badges to measure against. */
 async function stacked() {
-  const badges = badgesPlugin()
+  const badgeHome = mkdtempSync(join(tmpdir(), 'gouda-badges-'))
+  mkdirSync(join(badgeHome, '.gouda'))
+  writeFileSync(join(badgeHome, '.gouda', 'badges.toml'), '[[badges]]\nid = "review"\nlabel = "Review App"\nshows = "pr"\nlink = "https://review-{pr_number}.example.com"\n')
+  const badges = badgesPlugin({ home: badgeHome })
   env = await bootGitHub({ github: { stacksWatchMs: 20, badges }, plugins: [badges] })
   const { repo, project } = await widgetsProject(env.svc)
   buildStack(repo)
@@ -40,12 +46,11 @@ test('the measure settings start empty, keep what’s saved, and refuse what Gou
 
 test('each branch is measured against its pull request’s badge link, after a warm-up, and the run is kept', async () => {
   const { svc, project, home } = await stacked()
-  const badges = (await svc.put(`/v1/projects/${project.id}/badges`, { badges: [{ label: 'Review App', shows: 'pr', linkKind: 'url', link: 'https://review-{pr_number}.example.com', check: 'none', checkCommand: '', actions: [] }] })).body as { badges: Array<{ id: string }> }
   await svc.put(`/v1/projects/${project.id}/stack-measure`, {
     command: 'echo "{url} on {branch} took"; case {pr_number} in 1) echo 100;; 2) echo 110;; 3) echo 400;; esac',
     unit: 'ms',
     samples: 2,
-    badgeId: badges.badges[0]!.id,
+    badgeId: 'review',
   })
   const events = await svc.events()
 

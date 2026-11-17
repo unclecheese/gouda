@@ -1,160 +1,160 @@
-import { createSignal, For, Match, Show, Switch } from 'solid-js'
-import { createStore, reconcile, unwrap } from 'solid-js/store'
+import { createSignal, For, onCleanup, Show } from 'solid-js'
 import { messageOf } from '@gouda/ui/errors.ts'
-import { Button, Field, IconButton, Label, SegmentedControl, Spinner, TextInput } from '@gouda/ui/kit.tsx'
-import type { Badge, BadgeCheck, BadgeLinkKind, BadgeShows, ProjectBadges } from '../contract.ts'
+import { Badge as Tag, Button, Label, Spinner } from '@gouda/ui/kit.tsx'
+import type { Badge, BadgeSource, PersonalBadgeFile, ProjectBadges } from '../contract.ts'
 import type { BadgesApi } from './api.ts'
 import './badges.css'
 
-const blank = (): Badge => ({ id: '', label: '', shows: 'all', linkKind: 'none', link: '', check: 'none', checkCommand: '', actions: [] })
+const FILE_NAMES: Record<BadgeSource, string> = { repo: 'The repo’s badge file', user: 'Your badge file' }
+
+const EXAMPLE = `[[badges]]
+label = "Review app"
+projects = ["acme/widgets"]   # personal badges only; leave it out for every project
+shows = "pr"                  # or "all", the default
+link = "https://myapp-pr-{pr_number}.herokuapp.com"   # or link_command = "…"
+check = "link"                # up while the link answers
+
+[[badges.actions]]
+label = "Restart"
+command = "heroku ps:restart -a myapp-pr-{pr_number}"
+
+[[badges.actions]]
+label = "Seed"
+workflow = "seed-review-app"   # a workflow's file name; its pull request input takes the worktree's
+inputs = { size = "small" }    # any others it needs
+
+[[badges.actions]]
+label = "Scale up"
+command = "myapp db-tier {pr_number} --tier={tier} {auto_revert}"
+
+[[badges.actions.params]]      # asked for when the action runs, filling {tier}
+name = "tier"
+choices = ["standard-0", "standard-6"]   # or a default = "…" to type over
+
+[[badges.actions.params]]
+name = "auto_revert"
+type = "boolean"
+flag = "--auto-revert"         # {auto_revert} is this when ticked, and nothing when not
+
+[[badges]]
+label = "Review DB"
+shows = "pr"
+status = "myapp db-tier {pr_number}"   # its last line, green on exit 0 and red otherwise,
+                                       # or {"text": "standard-6", "tone": "info"}: success, error, warn or info`
+
+function Summary(props: { badge: Badge }) {
+  const badge = () => props.badge
+  return (
+    <dl class="badge-summary">
+      <dt>Shows on</dt>
+      <dd>{badge().shows === 'pr' ? 'worktrees with a pull request' : 'every worktree'}</dd>
+      <Show when={badge().linkKind !== 'none'}>
+        <dt>Links to</dt>
+        <dd>
+          <Show when={badge().linkKind === 'command'} fallback={<code>{badge().link}</code>}>
+            the first URL <code>{badge().link}</code> prints
+          </Show>
+        </dd>
+      </Show>
+      <Show when={badge().check !== 'none'}>
+        <dt>Status</dt>
+        <dd>
+          <Show when={badge().check === 'command'} fallback="up while the link answers below 400">
+            what <code>{badge().checkCommand}</code> prints last
+          </Show>
+        </dd>
+      </Show>
+      <For each={badge().actions}>
+        {(action) => (
+          <>
+            <dt>{action.label}</dt>
+            <dd>
+              <Show when={'workflow' in action && action} fallback={<code>{'command' in action && action.command}</code>}>
+                {(run) => <>runs the <code>{run().workflow}</code> workflow</>}
+              </Show>
+              <Show when={action.params.length}>
+                <span class="badge-asks">asks for {action.params.map((param) => param.label).join(', ')}</span>
+              </Show>
+            </dd>
+          </>
+        )}
+      </For>
+    </dl>
+  )
+}
 
 /**
- * The Title bar page of Project settings: the badges in each worktree's title bar. It registers a save with the
- * dialog, which sends the whole list when anything changed, and resolves false when the service refuses it.
+ * The Title bar page of Project settings: the badges the project's badge files give each worktree's title bar, what
+ * couldn't be used, and where the files are. It's read again whenever the window comes back to the front.
  */
-export function BadgeSettings(props: { api: BadgesApi; projectId: string; register(save: () => Promise<boolean>): void }) {
+export function BadgeSettings(props: { api: BadgesApi; projectId: string; onReveal(path: string): Promise<void> }) {
   const path = `/v1/projects/${props.projectId}/badges`
-  const [stored, setStored] = createSignal<Badge[] | null>(null)
-  const [badges, setBadges] = createStore<Badge[]>([])
+  const [found, setFound] = createSignal<ProjectBadges | null>(null)
   const [error, setError] = createSignal<string | null>(null)
-  const load = (saved: Badge[]) => {
-    setStored(saved)
-    setBadges(reconcile(structuredClone(saved)))
-  }
-  props.api.get<ProjectBadges>(path).then((r) => load(r.badges), (e) => setError(messageOf(e)))
+  const load = () => props.api.get<ProjectBadges>(path).then((next) => {
+    setFound(next)
+    setError(null)
+  }, (e) => setError(messageOf(e)))
+  void load()
+  const again = () => void load()
+  window.addEventListener('focus', again)
+  onCleanup(() => window.removeEventListener('focus', again))
 
-  props.register(async () => {
-    if (!stored() || JSON.stringify(unwrap(badges)) === JSON.stringify(stored())) return true
+  const reveal = async () => {
     try {
-      load((await props.api.put<ProjectBadges>(path, { badges: structuredClone(unwrap(badges)) })).badges)
-      return true
+      const file = await props.api.post<PersonalBadgeFile>(`${path}/personal`)
+      await props.onReveal(file.path)
+      void load()
     } catch (e) {
       setError(messageOf(e))
-      return false
     }
-  })
-
-  const edit = <K extends keyof Badge>(index: number, key: K, value: Badge[K]) => {
-    setBadges(index, key, value)
-    setError(null)
   }
-  const setLink = (index: number, kind: BadgeLinkKind) => {
-    edit(index, 'linkKind', kind)
-    if (kind === 'none' && badges[index]!.check === 'link') edit(index, 'check', 'none')
-  }
-  const move = (index: number) => setBadges((list) => [...list.slice(0, index - 1), list[index]!, list[index - 1]!, ...list.slice(index + 1)])
 
   return (
     <section class="badge-cards">
       <Show when={error()}><span class="g-field-error" role="alert">{error()}</span></Show>
-      <Show when={stored()} fallback={<Show when={!error()}><Spinner /></Show>}>
-        <Show when={badges.length === 0}>
-          <span class="g-field-hint">No badges yet.</span>
-        </Show>
-        <For each={badges}>
-          {(badge, index) => (
-            <div class="badge-card" role="group" aria-label={badge.label || 'New badge'}>
-              <div class="badge-card-head">
-                <Field label="Label">
-                  <TextInput placeholder="Review app" value={badge.label} onInput={(e) => edit(index(), 'label', e.currentTarget.value)} />
-                </Field>
-                <div class="g-field">
-                  <Label>Shows on</Label>
-                  <SegmentedControl<BadgeShows>
-                    options={[{ value: 'all', label: 'all worktrees' }, { value: 'pr', label: 'with a PR' }]}
-                    value={badge.shows}
-                    onChange={(next) => edit(index(), 'shows', next)}
-                  />
+      <Show when={found()} fallback={<Show when={!error()}><Spinner /></Show>}>
+        {(files) => (
+          <>
+            <For each={files().problems}>
+              {(problem) => <span class="g-field-error" role="alert">{FILE_NAMES[problem.source]}: {problem.message}</span>}
+            </For>
+            <Show when={files().badges.length === 0}>
+              <span class="g-field-hint">No badges yet.</span>
+            </Show>
+            <For each={files().badges}>
+              {(badge) => (
+                <div class="badge-card" role="group" aria-label={badge.label}>
+                  <div class="badge-card-head">
+                    <span class="strong">{badge.label}</span>
+                    <Tag tone={badge.source === 'repo' ? 'accent' : 'neutral'}>{badge.source === 'repo' ? 'repo' : 'yours'}</Tag>
+                  </div>
+                  <Summary badge={badge} />
                 </div>
-                <span class="badge-card-tools">
-                  <IconButton icon="chevron-up" title="Move up" disabled={index() === 0} onClick={() => move(index())} />
-                  <IconButton icon="trash" title="Remove badge" onClick={() => setBadges((list) => list.filter((_, i) => i !== index()))} />
-                </span>
-              </div>
-              <div class="g-field">
-                <Label>Link</Label>
-                <SegmentedControl<BadgeLinkKind>
-                  options={[{ value: 'none', label: 'none' }, { value: 'url', label: 'URL' }, { value: 'command', label: 'command' }]}
-                  value={badge.linkKind}
-                  onChange={(next) => setLink(index(), next)}
-                />
-                <Switch>
-                  <Match when={badge.linkKind === 'url'}>
-                    <TextInput aria-label="Link URL" placeholder="https://myapp-pr-{pr_number}.herokuapp.com" value={badge.link} onInput={(e) => edit(index(), 'link', e.currentTarget.value)} />
-                  </Match>
-                  <Match when={badge.linkKind === 'command'}>
-                    <TextInput
-                      aria-label="Link command"
-                      data-command
-                      placeholder="gh pr view {pr_number} --json comments --jq '.comments[].body'"
-                      value={badge.link}
-                      onInput={(e) => edit(index(), 'link', e.currentTarget.value)}
-                    />
-                    <span class="g-field-hint">The link is the first http or https URL it prints.</span>
-                  </Match>
-                </Switch>
-              </div>
-              <div class="g-field">
-                <Label>Up when</Label>
-                <SegmentedControl<BadgeCheck>
-                  options={[
-                    { value: 'none', label: 'not checked' },
-                    ...(badge.linkKind === 'none' ? [] : [{ value: 'link' as const, label: 'the link answers' }]),
-                    { value: 'command', label: 'a command succeeds' },
-                  ]}
-                  value={badge.check}
-                  onChange={(next) => edit(index(), 'check', next)}
-                />
-                <Switch>
-                  <Match when={badge.check === 'link'}>
-                    <span class="g-field-hint">It answers with a status below 400 within 10 seconds.</span>
-                  </Match>
-                  <Match when={badge.check === 'command'}>
-                    <TextInput
-                      aria-label="Check command"
-                      data-command
-                      placeholder="heroku ps -a myapp-pr-{pr_number} | grep -q '^web.*: up'"
-                      value={badge.checkCommand}
-                      onInput={(e) => edit(index(), 'checkCommand', e.currentTarget.value)}
-                    />
-                    <span class="g-field-hint">It exits 0 within 15 seconds.</span>
-                  </Match>
-                </Switch>
-              </div>
-              <div class="g-field">
-                <Label>Actions</Label>
-                <div class="badge-actions">
-                  <For each={badge.actions}>
-                    {(action, at) => (
-                      <div class="badge-action">
-                        <TextInput aria-label="Action label" placeholder="Restart" value={action.label} onInput={(e) => setBadges(index(), 'actions', at(), 'label', e.currentTarget.value)} />
-                        <TextInput
-                          aria-label="Action command"
-                          data-command
-                          placeholder="heroku ps:restart -a myapp-pr-{pr_number}"
-                          value={action.command}
-                          onInput={(e) => setBadges(index(), 'actions', at(), 'command', e.currentTarget.value)}
-                        />
-                        <IconButton icon="x" title="Remove action" onClick={() => setBadges(index(), 'actions', (list) => list.filter((_, i) => i !== at()))} />
-                      </div>
-                    )}
-                  </For>
-                  <span>
-                    <Button variant="quiet" icon="plus" onClick={() => setBadges(index(), 'actions', (list) => [...list, { id: '', label: '', command: '' }])}>Add action</Button>
-                  </span>
-                </div>
-              </div>
+              )}
+            </For>
+            <div class="g-field">
+              <Label>Badge files</Label>
+              <span class="g-field-hint">
+                The repo’s badges are in <code>{files().files.repo.path}</code>, read from <code>{files().files.repo.ref}</code> so a pull request
+                checked out never runs its own. Yours are in <code>{files().files.user.path}</code>, for every project or the ones each names.
+              </span>
+              <span>
+                <Button icon="folder" onClick={() => void reveal()}>Show your badge file</Button>
+              </span>
             </div>
-          )}
-        </For>
-        <span>
-          <Button icon="plus" onClick={() => setBadges(badges.length, blank())}>Add badge</Button>
-        </span>
-        <span class="g-field-hint">
-          URLs and commands can use <code>{'{pr_number}'}</code>, <code>{'{pr_url}'}</code>, <code>{'{branch}'}</code>, <code>{'{path}'}</code> and{' '}
-          <code>{'{repo}'}</code>, and checks and actions the link as <code>{'{url}'}</code>. Commands run in the worktree and get the same values
-          as <code>GOUDA_PR_NUMBER</code>, <code>GOUDA_URL</code> and so on. A badge checks when its worktree opens, then every 5 minutes.
-        </span>
+            <div class="g-field">
+              <Label>Writing a badge</Label>
+              <pre class="badge-example">{EXAMPLE}</pre>
+              <span class="g-field-hint">
+                Links and commands can use <code>{'{pr_number}'}</code>, <code>{'{pr_url}'}</code>, <code>{'{branch}'}</code>, <code>{'{path}'}</code> and{' '}
+                <code>{'{repo}'}</code>, and status commands and actions the link as <code>{'{url}'}</code>. Commands run in the worktree and get the same
+                values as <code>GOUDA_PR_NUMBER</code>, <code>GOUDA_URL</code> and so on. A badge checks when its worktree opens, then every 5 minutes.
+                Clicking its status opens its actions.
+              </span>
+            </div>
+          </>
+        )}
       </Show>
     </section>
   )

@@ -1,14 +1,22 @@
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname } from 'node:path'
 import type { CommandContext } from '@gouda/core/command/context.ts'
-import { isLive, type Worktree } from '@gouda/protocol/domain.ts'
+import { isLive, type Project, type Worktree } from '@gouda/protocol/domain.ts'
 import { conflict, notFound } from '@gouda/server/http.ts'
 import type { ServerPlugin, ServiceContext } from '@gouda/server/service.ts'
-import type { Badge, BadgeActionResult, BadgesChanged, BadgeState, ProjectBadges } from '../contract.ts'
-import { badgeContext, badgeLink, badgeState, DEFAULT_TIMEOUTS, runBadgeAction, type BadgeRunner, type BadgeTimeouts } from './state.ts'
-import { BadgeStore, parseBadges } from './store.ts'
+import type { Badge, BadgeActionResult, BadgeState, PersonalBadgeFile, ProjectBadges, RunBadgeAction } from '../contract.ts'
+import { personalBadges, personalTemplate, readBadges } from './files.ts'
+import { moveLegacyBadges } from './legacy.ts'
+import { badgeContext, badgeLink, badgeState, DEFAULT_TIMEOUTS, paramValues, runBadgeAction, type BadgeRunner, type BadgeTimeouts, type BadgeWorkflows } from './state.ts'
 
 export type BadgesPluginOptions = {
   /** Shorter limits, for tests. */
   timeouts?: Partial<BadgeTimeouts>
+  /** The folder whose `.gouda/badges.toml` holds personal badges. Defaults to the home folder. */
+  home?: string
+  /** Starts the workflows that workflow actions name. Without it, those actions say workflows can't run. */
+  workflows?: BadgeWorkflows
 }
 
 /** Where one of a project's badges links for `context`, its link command run in `cwd`, or why it has no link there. */
@@ -17,72 +25,84 @@ export type BadgeLinker = (projectId: string, badgeId: string, context: CommandC
 export type BadgesPlugin = ServerPlugin & {
   link: BadgeLinker
   /** The badge's label, or null when the project has no such badge. */
-  label(projectId: string, badgeId: string): string | null
+  label(projectId: string, badgeId: string): Promise<string | null>
 }
 
-/** Each project's title bar badges, checked and acted on in a worktree when the title bar asks. */
+/** Each project's title bar badges, read from its badge files, and checked and acted on in a worktree when the title bar asks. */
 export function badgesPlugin(options: BadgesPluginOptions = {}): BadgesPlugin {
-  let started: { store: BadgeStore; runner: BadgeRunner } | null = null
+  const home = options.home ?? homedir()
+  let started: { ctx: ServiceContext; runner: BadgeRunner } | null = null
+
+  const read = (ctx: ServiceContext, project: Project): Promise<ProjectBadges> => readBadges(project, ctx.git, home)
+  const badgeOf = async (ctx: ServiceContext, project: Project, badgeId: string): Promise<Badge | null> =>
+    (await read(ctx, project)).badges.find((each) => each.id === badgeId) ?? null
+
   return {
     id: 'badges',
-    label: (projectId, badgeId) => started?.store.badges(projectId).find((each) => each.id === badgeId)?.label ?? null,
+    label: async (projectId, badgeId) => {
+      if (!started) throw new Error('The badges plugin has not started.')
+      return (await badgeOf(started.ctx, started.ctx.projects.get(projectId), badgeId))?.label ?? null
+    },
     link: async (projectId, badgeId, context, cwd) => {
       if (!started) throw new Error('The badges plugin has not started.')
-      const badge = started.store.badges(projectId).find((each) => each.id === badgeId)
+      const badge = await badgeOf(started.ctx, started.ctx.projects.get(projectId), badgeId)
       if (!badge) return { url: null, error: 'That badge is gone. Pick another in Project settings › Stacks.' }
       return badgeLink(badge, context, { path: cwd }, started.runner)
     },
     init(ctx) {
-      const store = new BadgeStore(ctx.dataDir)
+      try {
+        moveLegacyBadges(ctx.dataDir, home, (id) => ctx.projects.list().find((project) => project.id === id) ?? null)
+      } catch (error) {
+        console.error('Couldn’t move the badges saved in Project settings to ~/.gouda/badges.toml:', error)
+      }
+      const runner: BadgeRunner = { env: ctx.env, processes: ctx.processes, timeouts: { ...DEFAULT_TIMEOUTS, ...options.timeouts }, workflows: options.workflows }
+      started = { ctx, runner }
       ctx.onClose(() => {
         started = null
-        store.close()
       })
-      ctx.onRemoveProject((project) => store.forgetProject(project.id))
-      const runner: BadgeRunner = { env: ctx.env, processes: ctx.processes, timeouts: { ...DEFAULT_TIMEOUTS, ...options.timeouts } }
-      started = { store, runner }
       // One check, and one run of each action, at a time per worktree, which a second ask joins.
       const inFlight = new Map<string, Promise<unknown>>()
       const once = <T>(key: string, work: () => Promise<T>): Promise<T> => {
         const running = inFlight.get(key) as Promise<T> | undefined
         if (running) return running
-        const started = work().finally(() => inFlight.delete(key))
-        inFlight.set(key, started)
-        return started
+        const begun = work().finally(() => inFlight.delete(key))
+        inFlight.set(key, begun)
+        return begun
+      }
+      const find = async (worktreeId: string, badgeId: string): Promise<{ worktree: Worktree; project: Project; badge: Badge }> => {
+        const worktree = ctx.worktrees.get(worktreeId)
+        if (!isLive(worktree)) throw conflict('worktree_unavailable', 'That worktree is archived or still being created.')
+        const project = ctx.projects.get(worktree.projectId)
+        const badge = await badgeOf(ctx, project, badgeId)
+        if (!badge) throw notFound('Badge')
+        return { worktree, project, badge }
       }
 
       const { app } = ctx
-      app.get('/v1/projects/:id/badges', (c) => c.json({ badges: store.badges(ctx.projects.get(c.req.param('id')).id) } satisfies ProjectBadges))
-      app.put('/v1/projects/:id/badges', async (c) => {
-        const { id } = ctx.projects.get(c.req.param('id'))
-        const badges = parseBadges(await c.req.json())
-        store.write(id, badges)
-        ctx.events.publish('badges:changed', { projectId: id } satisfies BadgesChanged)
-        return c.json({ badges } satisfies ProjectBadges)
+      app.get('/v1/projects/:id/badges', async (c) => c.json((await read(ctx, ctx.projects.get(c.req.param('id')))) satisfies ProjectBadges))
+      app.post('/v1/projects/:id/badges/personal', (c) => {
+        const project = ctx.projects.get(c.req.param('id'))
+        const path = personalBadges(home)
+        if (!existsSync(path)) {
+          mkdirSync(dirname(path), { recursive: true })
+          writeFileSync(path, personalTemplate(project), { flag: 'wx' })
+        }
+        return c.json({ path } satisfies PersonalBadgeFile)
       })
       app.get('/v1/worktrees/:id/badges/:badge/state', async (c) => {
-        const { worktree, badge } = find(ctx, store, c.req.param('id'), c.req.param('badge'))
-        const context = badgeContext(ctx.projects.get(worktree.projectId), worktree)
-        const state = await once(`${worktree.id}/${badge.id}`, () => badgeState(badge, context, worktree, runner))
+        const { worktree, project, badge } = await find(c.req.param('id'), c.req.param('badge'))
+        const state = await once(`${worktree.id}/${badge.id}`, () => badgeState(badge, badgeContext(project, worktree), worktree, runner))
         return c.json(state satisfies BadgeState)
       })
       app.post('/v1/worktrees/:id/badges/:badge/actions/:action', async (c) => {
-        const { worktree, badge } = find(ctx, store, c.req.param('id'), c.req.param('badge'))
+        const { worktree, project, badge } = await find(c.req.param('id'), c.req.param('badge'))
         const action = badge.actions.find((each) => each.id === c.req.param('action'))
         if (!action) throw notFound('Action')
-        const context = badgeContext(ctx.projects.get(worktree.projectId), worktree)
-        const result = await once(`${worktree.id}/${badge.id}/${action.id}`, () => runBadgeAction(badge, action, context, worktree, runner))
+        const body = (await c.req.json().catch(() => ({}))) as RunBadgeAction
+        const values = paramValues(action, body.params)
+        const result = await once(`${worktree.id}/${badge.id}/${action.id}`, () => runBadgeAction(badge, action, badgeContext(project, worktree), worktree, runner, values))
         return c.json(result satisfies BadgeActionResult)
       })
     },
   }
-}
-
-/** A live worktree and one of its project's badges, by id. */
-function find(ctx: ServiceContext, store: BadgeStore, worktreeId: string, badgeId: string): { worktree: Worktree; badge: Badge } {
-  const worktree = ctx.worktrees.get(worktreeId)
-  if (!isLive(worktree)) throw conflict('worktree_unavailable', 'That worktree is archived or still being created.')
-  const badge = store.badges(worktree.projectId).find((each) => each.id === badgeId)
-  if (!badge) throw notFound('Badge')
-  return { worktree, badge }
 }

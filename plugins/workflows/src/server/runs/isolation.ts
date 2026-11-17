@@ -3,6 +3,7 @@
 import type { Worktree, WorktreeOrigin } from '@gouda/protocol/domain.ts'
 import { conflict, HttpError } from '@gouda/server/http.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
+import type { RunPlace } from '../templates.ts'
 
 /** The worktree an isolated step works in, as its output names it. */
 export type IsolatedWorktree = { worktreeId: string; branch: string }
@@ -37,6 +38,16 @@ export class Isolation {
 
   constructor(ctx: Pick<ServiceContext, 'git' | 'worktrees' | 'worktreeOps'>) {
     this.#ctx = ctx
+  }
+
+  /** The worktree and its pull request, as a run's templates read them, or undefined when it's gone. */
+  place(worktreeId: string): RunPlace | undefined {
+    try {
+      const worktree = this.#ctx.worktrees.get(worktreeId)
+      return { path: worktree.path, branch: worktree.branch, pr: worktree.prNumber }
+    } catch {
+      return undefined
+    }
   }
 
   /**

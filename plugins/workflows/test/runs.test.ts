@@ -4,7 +4,7 @@ import { changesPlugin } from '@gouda/plugin-changes/server/plugin.ts'
 import { addProject, createWorktree, waitFor } from '@gouda/server/test/helpers.ts'
 import { initRepo } from '@gouda/server/test/repos.ts'
 import type { WorkflowCatalog, WorkflowListing, WorkflowRun, WorkflowRunDetail } from '../src/contract.ts'
-import { workflowsPlugin } from '../src/server/plugin.ts'
+import { workflowsPlugin, type WorkflowsPlugin } from '../src/server/plugin.ts'
 import { boot, flow, scripted, scriptedKind, stepIs } from './support.ts'
 
 test('a run executes its steps one after another, each seeing the one before', async () => {
@@ -265,4 +265,29 @@ test('a step working in a worktree of its own makes that worktree busy, both for
   await svc.post(`/v1/workflow-runs/${runId}/cancel`)
   await settled(runId)
   expect(probes[0]!(isolated)).toBeNull()
+})
+
+test('another plugin starts a workflow by its file name, and its pull request input takes the pull request it’s given', async () => {
+  let workflows!: WorkflowsPlugin
+  const { worktree, write, read, settled } = await boot({ plugins: (plugin) => ((workflows = plugin), []) })
+  const inputs = `
+[[inputs]]
+name = "pr"
+for = "pr"
+required = true
+schema_json = '{"type":"number"}'
+
+[[inputs]]
+name = "size"
+required = true
+`
+  write('seed', `${flow('Seed', scripted('a', 'say = "seeded"'))}${inputs}`)
+
+  const runId = await workflows.start(worktree.id, 'seed', { size: 'small' }, 7)
+  expect(await read(runId)).toMatchObject({ workflowId: 'repo:seed', inputs: { pr: 7, size: 'small' } })
+  expect((await settled(runId)).status).toBe('done')
+  expect(await read(await workflows.start(worktree.id, 'repo:seed', { size: 'big', pr: 9 }, 7))).toMatchObject({ inputs: { pr: 9, size: 'big' } })
+
+  await expect(workflows.start(worktree.id, 'seed', { size: 'small' }, null)).rejects.toThrow(/pr/)
+  await expect(workflows.start(worktree.id, 'nope', {}, 7)).rejects.toThrow(/Workflow/)
 })
