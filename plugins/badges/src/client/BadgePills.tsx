@@ -1,7 +1,7 @@
 import { createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import { messageOf } from '@gouda/ui/errors.ts'
 import { ContextMenu, Pill, PillAction, PillSegment, StatusDot, type ContextMenuItem, type Tone } from '@gouda/ui/kit.tsx'
-import { BADGE_CHECK_EVERY_MS, type Badge, type BadgeAction, type BadgeActionResult, type BadgesChanged, type BadgeState, type ProjectBadges } from '../contract.ts'
+import { BADGE_CHECK_EVERY_MS, type Badge, type BadgeAction, type BadgeActionResult, type BadgeState, type ProjectBadges } from '../contract.ts'
 import type { BadgesApi } from './api.ts'
 import './badges.css'
 
@@ -11,14 +11,51 @@ const HURRY_FOR_MS = 3 * 60_000
 
 type PillProps = { api: BadgesApi; worktreeId: string; onOpen(url: string): void; onError(error: unknown): void }
 
-/** The project's badges in a worktree's title bar, leaving out those for pull requests while it has none. */
-export function BadgePills(props: PillProps & { projectId: string; hasPullRequest: boolean }) {
-  const [badges, setBadges] = createSignal<Badge[]>([])
-  const load = () => props.api.get<ProjectBadges>(`/v1/projects/${props.projectId}/badges`).then((r) => setBadges(r.badges), props.onError)
-  void load()
-  onCleanup(props.api.on('badges:changed', (payload: BadgesChanged) => payload.projectId === props.projectId && void load()))
-  const shown = () => badges().filter((badge) => badge.shows === 'all' || props.hasPullRequest)
-  return <For each={shown()}>{(badge) => <BadgePill {...props} badge={badge} />}</For>
+/**
+ * The project's badges in a worktree's title bar, leaving out those for pull requests while it has none. They're read
+ * again whenever the window comes back to the front, as a badge file is edited elsewhere, and a badge that didn't
+ * change keeps its pill and its last check. A file Gouda couldn't use all of shows as a warning that opens the Title
+ * bar settings.
+ */
+export function BadgePills(props: PillProps & { projectId: string; hasPullRequest: boolean; onSettings(): void }) {
+  const [found, setFound] = createSignal<ProjectBadges | null>(null)
+  let seen = ''
+  const load = (quiet: boolean) =>
+    props.api.get<ProjectBadges>(`/v1/projects/${props.projectId}/badges`).then(
+      (next) => {
+        const text = JSON.stringify(next)
+        if (text === seen) return
+        seen = text
+        const before = new Map((found()?.badges ?? []).map((badge) => [badge.id, badge]))
+        const same = (badge: Badge) => {
+          const was = before.get(badge.id)
+          return was && JSON.stringify(was) === JSON.stringify(badge) ? was : badge
+        }
+        setFound({ ...next, badges: next.badges.map(same) })
+      },
+      (error) => !quiet && props.onError(error),
+    )
+  void load(false)
+  const again = () => void load(true)
+  window.addEventListener('focus', again)
+  onCleanup(() => window.removeEventListener('focus', again))
+  const shown = () => (found()?.badges ?? []).filter((badge) => badge.shows === 'all' || props.hasPullRequest)
+  const problems = () => found()?.problems ?? []
+  return (
+    <>
+      <Show when={problems().length}>
+        <Pill title={problems().map((problem) => problem.message).join('\n')}>
+          <PillSegment>
+            <button type="button" class="badge-pill" aria-label="Badge file problems" onClick={() => props.onSettings()}>
+              <StatusDot tone="warn" />
+              <span class="muted">{problems().length === 1 ? '1 badge problem' : `${problems().length} badge problems`}</span>
+            </button>
+          </PillSegment>
+        </Pill>
+      </Show>
+      <For each={shown()}>{(badge) => <BadgePill {...props} badge={badge} />}</For>
+    </>
+  )
 }
 
 /**

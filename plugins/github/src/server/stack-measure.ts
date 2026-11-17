@@ -17,7 +17,7 @@ export type BadgeLinks = {
   /** Where the badge links for `context`, its link command run in `cwd`, or why it has no link there. */
   link(projectId: string, badgeId: string, context: CommandContext, cwd: string): Promise<{ url: string | null; error: string | null }>
   /** The badge's label, or null when the project has no such badge. */
-  label(projectId: string, badgeId: string): string | null
+  label(projectId: string, badgeId: string): Promise<string | null>
 }
 
 export const DEFAULT_MEASURE: StackMeasureSettings = { command: '', unit: 'ms', samples: 5, badgeId: null }
@@ -89,13 +89,13 @@ export class StackMeasure {
   }
 
   /** Starts measuring the worktree's stack, or joins the run under way, and answers with it as it starts. */
-  start(worktreeId: string, options: { samples?: number } = {}): StackMeasureRun {
-    return this.#begin(worktreeId, options).run
+  async start(worktreeId: string, options: { samples?: number } = {}): Promise<StackMeasureRun> {
+    return (await this.#begin(worktreeId, options)).run
   }
 
   /** Measures the worktree's stack, joining the run under way, and answers once it's done. */
-  measure(worktreeId: string, options: { samples?: number } = {}): Promise<StackMeasureRun> {
-    return this.#begin(worktreeId, options).done
+  async measure(worktreeId: string, options: { samples?: number } = {}): Promise<StackMeasureRun> {
+    return (await this.#begin(worktreeId, options)).done
   }
 
   /** Stops the worktree's stack's run, keeping what it measured. */
@@ -109,12 +109,13 @@ export class StackMeasure {
     await Promise.all([...this.#running.values()].map((running) => running.done))
   }
 
-  #begin(worktreeId: string, options: { samples?: number }): Running {
+  async #begin(worktreeId: string, options: { samples?: number }): Promise<Running> {
     const { worktree, stack } = this.#deps.place(worktreeId)
+    const settings = this.settings(worktree.projectId)
+    const against = settings.badgeId ? await this.#deps.badges?.label(worktree.projectId, settings.badgeId).catch(() => null) : null
     const at = key(worktree.projectId, stack.id)
     const already = this.#running.get(at)
     if (already) return already
-    const settings = this.settings(worktree.projectId)
     if (!settings.command) throw conflict('no_measure_command', 'Set a measure command in Project settings › Stacks first.')
     const project = this.#deps.projects.get(worktree.projectId)
     const run: StackMeasureRun = {
@@ -128,7 +129,7 @@ export class StackMeasure {
       command: settings.command,
       unit: settings.unit,
       samples: Math.min(MAX_SAMPLES, Math.max(1, options.samples ?? settings.samples)),
-      against: settings.badgeId ? (this.#deps.badges?.label(project.id, settings.badgeId) ?? null) : null,
+      against: against ?? null,
       branches: stack.members.filter((member) => !member.merged).map((member) => ({ branch: member.branch, pr: member.pr, url: null, samples: [], median: null, error: null })),
     }
     const stop = new AbortController()

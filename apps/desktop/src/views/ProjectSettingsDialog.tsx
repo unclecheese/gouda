@@ -54,7 +54,7 @@ const GROUPS: SettingsGroup<ProjectSettingsPageId>[] = [
   {
     label: 'Each worktree',
     pages: [
-      { id: 'title-bar', title: 'Title bar', icon: 'square-pen', lede: 'Badges beside the worktree’s name. Each can link somewhere, show whether it’s up, and run commands.' },
+      { id: 'title-bar', title: 'Title bar', icon: 'square-pen', lede: 'Badges beside the worktree’s name, from the repo’s badge file and yours. Each can link somewhere, show whether it’s up, and run commands.' },
       { id: 'dev-server', title: 'Dev server', icon: 'server' },
       { id: 'preview', title: 'Preview', icon: 'globe' },
       { id: 'database', title: 'Database', icon: 'database' },

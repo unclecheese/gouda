@@ -511,7 +511,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       app.get('/v1/projects/:id/stack-measure', (c) => c.json(measure.settings(ctx.projects.get(c.req.param('id')).id) satisfies StackMeasureSettings))
       app.put('/v1/projects/:id/stack-measure', async (c) => c.json(measure.saveSettings(ctx.projects.get(c.req.param('id')).id, await bodyOf(c)) satisfies StackMeasureSettings))
       app.get('/v1/worktrees/:id/stack/measures', (c) => c.json(measure.runs(c.req.param('id')) satisfies StackMeasureRun[]))
-      app.post('/v1/worktrees/:id/stack/measure', (c) => c.json(measure.start(c.req.param('id')) satisfies StackMeasureRun))
+      app.post('/v1/worktrees/:id/stack/measure', async (c) => c.json((await measure.start(c.req.param('id'))) satisfies StackMeasureRun))
       app.post('/v1/worktrees/:id/stack/measure/stop', (c) => {
         measure.stop(c.req.param('id'))
         return c.body(null, 204)

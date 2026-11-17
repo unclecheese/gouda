@@ -16,6 +16,7 @@ export function TitleBarBadges() {
           hasPullRequest={!!app.data.prs[worktreeId]}
           onOpen={(url) => void openExternal(url).catch(app.fail)}
           onError={app.fail}
+          onSettings={() => app.setUi({ projectSettingsId: app.worktree()!.projectId, projectSettingsPage: 'title-bar' })}
         />
       )}
     </Show>
