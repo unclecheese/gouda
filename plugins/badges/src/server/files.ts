@@ -5,7 +5,7 @@ import { isTable } from '@gouda/core/values.ts'
 import type { Project } from '@gouda/protocol/domain.ts'
 import type { Git } from '@gouda/server/git.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
-import type { Badge, BadgeAction, BadgeInput, BadgeParam, BadgeProblem, BadgeShows, BadgeSource, ProjectBadges } from '../contract.ts'
+import { BADGE_TONES, type Badge, type BadgeAction, type BadgeInput, type BadgeNeeds, type BadgeParam, type BadgeProblem, type BadgeShows, type BadgeSource, type BadgeTone, type ProjectBadges } from '../contract.ts'
 
 /** The repo's badge file, read from its default branch so a pull request checked out can't run its own commands. */
 export const REPO_BADGES = '.gouda/badges.toml'
@@ -18,7 +18,8 @@ const LABEL_CAP = 40
 const TEXT_CAP = 4000
 const ID = /^[a-z0-9-]{1,40}$/
 const SHOWS: readonly BadgeShows[] = ['all', 'pr']
-const BADGE_KEYS = new Set(['id', 'label', 'projects', 'shows', 'link', 'link_command', 'check', 'status', 'actions'])
+const BADGE_KEYS = new Set(['id', 'label', 'projects', 'shows', 'link', 'link_command', 'check', 'status', 'needs', 'actions'])
+const NEEDS_KEYS = new Set(['badge', 'tones'])
 const ACTION_KEYS = new Set(['id', 'label', 'command', 'workflow', 'inputs', 'params'])
 const PARAM_KEYS = new Set(['name', 'label', 'type', 'default', 'choices', 'required', 'flag'])
 const MAX_PARAMS = 8
@@ -115,6 +116,21 @@ function action(input: unknown, badge: string, index: number): BadgeAction {
   return { id, label, params: params(input.params, what, texts), workflow, inputs: inputs as Record<string, BadgeInput> }
 }
 
+/** The badge `needs` names, by its id alone for while it's green, or as a table with the tones it shows during. */
+function needs(input: unknown, label: string): BadgeNeeds | null {
+  if (input == null) return null
+  const table = typeof input === 'string' ? { badge: input } : input
+  const shape = `${label}’s needs is a badge’s id, or a table as needs = { badge = "review-app", tones = ["success", "error"] }.`
+  if (!isTable(table)) throw new Refused(shape)
+  known(table, NEEDS_KEYS, `${label}’s needs`)
+  if (typeof table.badge !== 'string' || !ID.test(table.badge)) throw new Refused(shape)
+  const tones = table.tones ?? ['success']
+  if (!Array.isArray(tones) || !tones.length || !tones.every((tone) => BADGE_TONES.includes(tone))) {
+    throw new Refused(`${label}’s needs tones are a list of success, error, warn and info.`)
+  }
+  return { badge: table.badge, tones: [...new Set(tones as BadgeTone[])] }
+}
+
 /** Whether a personal badge's `projects` names `project`, by its GitHub repo or its name. */
 function forProject(input: unknown, label: string, project: Project): boolean {
   if (input == null) return true
@@ -151,8 +167,11 @@ function badge(input: unknown, index: number, source: BadgeSource, project: Proj
   const twice = made.find((each, i) => made.findIndex((other) => other.id === each.id) !== i)
   if (twice) throw new Refused(`${label} has two actions with the id ${twice.id}. Give one of them another id.`)
 
+  const id = idOf(input, label, label)
+  const needed = needs(input.needs, label)
+  if (needed?.badge === id) throw new Refused(`${label} needs itself. Name another badge.`)
   return {
-    id: idOf(input, label, label),
+    id,
     label,
     source,
     shows: shows as BadgeShows,
@@ -160,6 +179,7 @@ function badge(input: unknown, index: number, source: BadgeSource, project: Proj
     link: url || command,
     check: input.check ? 'link' : status ? 'command' : 'none',
     checkCommand: status,
+    needs: needed,
     actions: made,
   }
 }
@@ -210,7 +230,8 @@ function readPersonal(path: string): { text: string | null; problem: string | nu
 
 /**
  * A project's badges: the repo's `.gouda/badges.toml` as its default branch has it, then the personal file's
- * for the project. A personal badge with a repo badge's id gives way to it. Past 12 badges, the rest are left out.
+ * for the project. A personal badge with a repo badge's id gives way to it. Past 12 badges, the rest are left out, and
+ * so is a badge that needs one the project hasn't got, or one with no status or that needs another itself.
  */
 export async function readBadges(project: Project, git: Pick<Git, 'tryRun'>, home: string): Promise<ProjectBadges> {
   const ref = await defaultRef(git, project)
@@ -229,7 +250,20 @@ export async function readBadges(project: Project, git: Pick<Git, 'tryRun'>, hom
     else if (badges.length === MAX_BADGES) problems.push({ source: each.source, message: `${each.label} is left out, as a project shows up to ${MAX_BADGES} badges.` })
     else badges.push(each)
   }
-  return { badges, problems, files: { repo: { path: REPO_BADGES, ref }, user: { path } } }
+  const usable = badges.filter((each) => {
+    if (!each.needs) return true
+    const needed = badges.find((other) => other.id === each.needs!.badge)
+    const why = !needed
+      ? `${each.label} needs ${each.needs.badge}, which isn’t one of the project’s badges.`
+      : needed.needs
+        ? `${each.label} needs ${needed.label}, which needs another badge itself. Name one that needs none.`
+        : needed.check === 'none'
+          ? `${each.label} needs ${needed.label}, which has no status to go by.`
+          : null
+    if (why) problems.push({ source: each.source, message: why })
+    return !why
+  })
+  return { badges: usable, problems, files: { repo: { path: REPO_BADGES, ref }, user: { path } } }
 }
 
 /** What a new personal badge file says: how a badge for the project is written, commented out. */

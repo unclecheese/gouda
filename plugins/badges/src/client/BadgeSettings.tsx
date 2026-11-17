@@ -40,14 +40,24 @@ flag = "--auto-revert"         # {auto_revert} is this when ticked, and nothing 
 label = "Review DB"
 shows = "pr"
 status = "myapp db-tier {pr_number}"   # its last line, green on exit 0 and red otherwise,
-                                       # or {"text": "standard-6", "tone": "info"}: success, error, warn or info`
+                                       # or {"text": "standard-6", "tone": "info"}: success, error, warn or info
+needs = { badge = "review-app", tones = ["success", "error"] }   # shows while Review app is up or down,
+                                                                  # or needs = "review-app" for while it's up`
 
-function Summary(props: { badge: Badge }) {
+function Summary(props: { badge: Badge; all: Badge[] }) {
   const badge = () => props.badge
   return (
     <dl class="badge-summary">
       <dt>Shows on</dt>
       <dd>{badge().shows === 'pr' ? 'worktrees with a pull request' : 'every worktree'}</dd>
+      <Show when={badge().needs}>
+        {(needs) => (
+          <>
+            <dt>Shows while</dt>
+            <dd>{props.all.find((other) => other.id === needs().badge)?.label ?? needs().badge}’s status is {needs().tones.join(' or ')}</dd>
+          </>
+        )}
+      </Show>
       <Show when={badge().linkKind !== 'none'}>
         <dt>Links to</dt>
         <dd>
@@ -129,7 +139,7 @@ export function BadgeSettings(props: { api: BadgesApi; projectId: string; onReve
                     <span class="strong">{badge.label}</span>
                     <Tag tone={badge.source === 'repo' ? 'accent' : 'neutral'}>{badge.source === 'repo' ? 'repo' : 'yours'}</Tag>
                   </div>
-                  <Summary badge={badge} />
+                  <Summary badge={badge} all={files().badges} />
                 </div>
               )}
             </For>
