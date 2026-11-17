@@ -23,6 +23,19 @@ label = "Seed"
 workflow = "seed-review-app"   # a workflow's file name; its pull request input takes the worktree's
 inputs = { size = "small" }    # any others it needs
 
+[[badges.actions]]
+label = "Scale up"
+command = "myapp db-tier {pr_number} --tier={tier} {auto_revert}"
+
+[[badges.actions.params]]      # asked for when the action runs, filling {tier}
+name = "tier"
+choices = ["standard-0", "standard-6"]   # or a default = "…" to type over
+
+[[badges.actions.params]]
+name = "auto_revert"
+type = "boolean"
+flag = "--auto-revert"         # {auto_revert} is this when ticked, and nothing when not
+
 [[badges]]
 label = "Review DB"
 shows = "pr"
@@ -58,6 +71,9 @@ function Summary(props: { badge: Badge }) {
             <dd>
               <Show when={'workflow' in action && action} fallback={<code>{'command' in action && action.command}</code>}>
                 {(run) => <>runs the <code>{run().workflow}</code> workflow</>}
+              </Show>
+              <Show when={action.params.length}>
+                <span class="badge-asks">asks for {action.params.map((param) => param.label).join(', ')}</span>
               </Show>
             </dd>
           </>

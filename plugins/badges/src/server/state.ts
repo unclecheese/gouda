@@ -5,9 +5,10 @@ import { previewableUrl, urlInOutput } from '@gouda/plugin-preview/server/home.t
 import { scrubbedEnv } from '@gouda/server/child-env.ts'
 import { worktreeCommandContext } from '@gouda/server/command-context.ts'
 import { runShell, type ShellResult } from '@gouda/server/exec.ts'
+import { badRequest } from '@gouda/server/http.ts'
 import type { ProcessRegistry } from '@gouda/server/processes.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
-import { BADGE_TONES, type Badge, type BadgeAction, type BadgeActionResult, type BadgeInput, type BadgeState, type BadgeStatus, type BadgeTone } from '../contract.ts'
+import { BADGE_TONES, type Badge, type BadgeAction, type BadgeActionResult, type BadgeInput, type BadgeParam, type BadgeParamValues, type BadgeState, type BadgeStatus, type BadgeTone } from '../contract.ts'
 
 export type BadgeTimeouts = {
   /** How long a link or check command may run. */
@@ -48,8 +49,8 @@ function said(result: ShellResult): string {
   return text.length > TAIL ? `…${text.slice(-TAIL)}` : text
 }
 
-function shell(command: string, ctx: CommandContext, url: string | null, worktree: Pick<Worktree, 'path'>, runner: BadgeRunner, timeoutMs: number) {
-  return runShell(fill(command, ctx, url), {
+function shell(command: string, ctx: CommandContext, url: string | null, worktree: Pick<Worktree, 'path'>, runner: BadgeRunner, timeoutMs: number, then = (text: string) => text) {
+  return runShell(then(fill(command, ctx, url)), {
     cwd: worktree.path,
     env: { ...scrubbedEnv(runner.env), ...commandEnv(ctx), GOUDA_URL: url ?? '' },
     processes: runner.processes,
@@ -129,13 +130,59 @@ export async function badgeState(badge: Badge, ctx: CommandContext, worktree: Wo
   return { url: link.url, status: said.status, detail: said.detail ?? link.error }
 }
 
-/** Starts a workflow action's workflow in the worktree, its text inputs holding the worktree's values and the badge's link. */
-async function startWorkflow(badge: Badge, action: Extract<BadgeAction, { workflow: string }>, ctx: CommandContext, worktree: Worktree, runner: BadgeRunner): Promise<BadgeActionResult> {
+const SHELL_SAFE = /^[A-Za-z0-9_./:=@%+,-]+$/
+
+/** `text` as one word for the shell: as it is when nothing in it is special, and single-quoted when something is. */
+export const shellWord = (text: string): string => (SHELL_SAFE.test(text) ? text : `'${text.replace(/'/g, `'\\''`)}'`)
+
+/** What each of the action's params is to be: what it was given, or its default. Refuses a value a param can't take. */
+export function paramValues(action: BadgeAction, given: unknown): BadgeParamValues {
+  if (given != null && (typeof given !== 'object' || Array.isArray(given))) throw badRequest('invalid_params', 'Send params as { name: value }.')
+  const sent = (given ?? {}) as Record<string, unknown>
+  const extra = Object.keys(sent).find((name) => !action.params.some((each) => each.name === name))
+  if (extra) throw badRequest('invalid_params', `${action.label} has no ${extra} param.`)
+  return Object.fromEntries(action.params.map((each) => {
+    const value = sent[each.name] ?? each.default
+    if (each.type === 'boolean') {
+      if (typeof value !== 'boolean') throw badRequest('invalid_params', `${each.label} is ticked or not.`)
+      return [each.name, value]
+    }
+    if (typeof value !== 'string') throw badRequest('invalid_params', `${each.label} is text.`)
+    if (each.choices && !each.choices.includes(value)) throw badRequest('invalid_params', `${each.label} is one of ${each.choices.join(', ')}.`)
+    if (each.required && !value.trim()) throw badRequest('invalid_params', `${each.label} needs a value.`)
+    return [each.name, value]
+  }))
+}
+
+const PARAM = /\{([a-z][a-z0-9_]*)\}/g
+
+/**
+ * `text` with each of the action's `{param}` filled in: text quoted for the shell in a command, and left out when it's
+ * empty, and a boolean as its flag or nothing.
+ */
+function withParams(text: string, params: readonly BadgeParam[], values: BadgeParamValues, forShell: boolean): string {
+  return text.replace(PARAM, (match, name: string) => {
+    const found = params.find((each) => each.name === name)
+    if (!found) return match
+    const value = values[name]!
+    if (found.type === 'boolean') return found.flag == null ? String(value) : value ? found.flag : ''
+    return forShell && value ? shellWord(value as string) : (value as string)
+  })
+}
+
+/** Starts a workflow action's workflow in the worktree, its text inputs holding the worktree's values, the badge's link and the params. */
+async function startWorkflow(badge: Badge, action: Extract<BadgeAction, { workflow: string }>, ctx: CommandContext, worktree: Worktree, runner: BadgeRunner, values: BadgeParamValues): Promise<BadgeActionResult> {
   const what = `${badge.label}: ${action.label}`
   if (!runner.workflows) return { ok: false, error: `${what} starts a workflow, and workflows can’t run here.` }
   const linked = Object.values(action.inputs).some((value) => typeof value === 'string' && value.includes('{url}'))
   const url = linked ? (await badgeLink(badge, ctx, worktree, runner)).url : null
-  const inputs = Object.fromEntries(Object.entries(action.inputs).map(([name, value]) => [name, typeof value === 'string' ? fill(value, ctx, url) : value]))
+  const input = (value: BadgeInput): BadgeInput => {
+    if (typeof value !== 'string') return value
+    const whole = /^\{([a-z][a-z0-9_]*)\}$/.exec(value)?.[1]
+    if (whole && Object.hasOwn(values, whole)) return values[whole]!
+    return withParams(fill(value, ctx, url), action.params, values, false)
+  }
+  const inputs = Object.fromEntries(Object.entries(action.inputs).map(([name, value]) => [name, input(value)]))
   try {
     return { ok: true, error: null, runId: await runner.workflows.start(worktree.id, action.workflow, inputs, worktree.prNumber ?? null) }
   } catch (error) {
@@ -143,11 +190,14 @@ async function startWorkflow(badge: Badge, action: Extract<BadgeAction, { workfl
   }
 }
 
-/** Runs one of the badge's actions in the worktree: its command, with the badge's link in `{url}` when it has one, or its workflow. */
-export async function runBadgeAction(badge: Badge, action: BadgeAction, ctx: CommandContext, worktree: Worktree, runner: BadgeRunner): Promise<BadgeActionResult> {
-  if ('workflow' in action) return startWorkflow(badge, action, ctx, worktree, runner)
+/**
+ * Runs one of the badge's actions in the worktree with its params' `values`: its command, with the badge's link in
+ * `{url}` when it has one, or its workflow.
+ */
+export async function runBadgeAction(badge: Badge, action: BadgeAction, ctx: CommandContext, worktree: Worktree, runner: BadgeRunner, values: BadgeParamValues = {}): Promise<BadgeActionResult> {
+  if ('workflow' in action) return startWorkflow(badge, action, ctx, worktree, runner, values)
   const { url } = await badgeLink(badge, ctx, worktree, runner)
-  const result = await shell(action.command, ctx, url, worktree, runner, runner.timeouts.actionMs)
+  const result = await shell(action.command, ctx, url, worktree, runner, runner.timeouts.actionMs, (text) => withParams(text, action.params, values, true))
   if (result.code === 0 && !result.timedOut) return { ok: true, error: null }
   return { ok: false, error: failure(`${badge.label}: ${action.label}`, result, runner.timeouts.actionMs) }
 }

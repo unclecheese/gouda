@@ -10,11 +10,11 @@ import type { ServiceContext } from '@gouda/server/service.ts'
 import { addProject } from '@gouda/server/test/helpers.ts'
 import { git, initRepo } from '@gouda/server/test/repos.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
-import type { Badge, BadgeActionResult, BadgeState, BadgeStatus, PersonalBadgeFile, ProjectBadges } from '../src/contract.ts'
+import type { Badge, BadgeActionResult, BadgeParamValues, BadgeState, BadgeStatus, PersonalBadgeFile, ProjectBadges } from '../src/contract.ts'
 import { parseBadgeFile, personalBadges } from '../src/server/files.ts'
 import { moveLegacyBadges, tomlString } from '../src/server/legacy.ts'
 import { badgesPlugin } from '../src/server/plugin.ts'
-import { statusOf, type BadgeWorkflows } from '../src/server/state.ts'
+import { shellWord, statusOf, type BadgeWorkflows } from '../src/server/state.ts'
 
 let svc: TestService | undefined
 let site: Server | undefined
@@ -69,7 +69,8 @@ const DOWN: BadgeStatus = { text: 'down', tone: 'error' }
 
 const list = async (project: Project) => (await svc!.get(`/v1/projects/${project.id}/badges`)).body as ProjectBadges
 const state = async (worktree: Worktree, id: string) => (await svc!.get(`/v1/worktrees/${worktree.id}/badges/${id}/state`)).body as BadgeState
-const act = async (worktree: Worktree, badge: string, action: string) => (await svc!.post(`/v1/worktrees/${worktree.id}/badges/${badge}/actions/${action}`)).body as BadgeActionResult
+const act = async (worktree: Worktree, badge: string, action: string, params?: BadgeParamValues) =>
+  (await svc!.post(`/v1/worktrees/${worktree.id}/badges/${badge}/actions/${action}`, params ? { params } : undefined)).body as BadgeActionResult
 
 test('a project’s badges are the repo’s file as its default branch has it, then yours for the project', async () => {
   const { home, repo, project } = await setup()
@@ -110,7 +111,7 @@ projects = ["other/repo"]
   expect(await list(project)).toEqual({
     badges: [
       docs,
-      { id: 'review-app', label: 'Review App', source: 'user', shows: 'pr', linkKind: 'command', link: 'gh pr view {pr_number}', check: 'link', checkCommand: '', actions: [{ id: 'restart', label: 'Restart', command: 'heroku ps:restart' }] },
+      { id: 'review-app', label: 'Review App', source: 'user', shows: 'pr', linkKind: 'command', link: 'gh pr view {pr_number}', check: 'link', checkCommand: '', actions: [{ id: 'restart', label: 'Restart', params: [], command: 'heroku ps:restart' }] },
       { id: 'db', label: 'Review DB', source: 'user', shows: 'all', linkKind: 'none', link: '', check: 'command', checkCommand: 'runn review-app db-tier', actions: [] },
       expect.objectContaining({ id: 'everywhere', source: 'user' }),
     ],
@@ -338,13 +339,119 @@ workflow = "missing"
 `)
   const [badge] = (await list({ id: worktree.projectId } as Project)).badges
   expect(badge!.actions).toEqual([
-    { id: 'seed', label: 'Seed', workflow: 'seed-review-db', inputs: { size: 'small', at: '{url}/seed on {branch}', rows: 3, fresh: true } },
-    { id: 'gone', label: 'Gone', workflow: 'missing', inputs: {} },
+    { id: 'seed', label: 'Seed', params: [], workflow: 'seed-review-db', inputs: { size: 'small', at: '{url}/seed on {branch}', rows: 3, fresh: true } },
+    { id: 'gone', label: 'Gone', params: [], workflow: 'missing', inputs: {} },
   ])
 
   expect(await act(worktree, 'review-db', 'seed')).toEqual({ ok: true, error: null, runId: 'run-1' })
   expect(started).toEqual([[worktree.id, 'seed-review-db', { size: 'small', at: `https://db-7.test/seed on ${worktree.branch}`, rows: 3, fresh: true }, 7]])
   expect(await act(worktree, 'review-db', 'gone')).toEqual({ ok: false, error: 'Review DB: Gone couldn’t start missing. Workflow not found.' })
+})
+
+test('an action’s params fill its command, text quoted for the shell and a boolean as its flag or nothing, and a value it can’t take is refused', async () => {
+  const { home, worktree } = await setup()
+  personal(home, `
+[[badges]]
+label = "Review DB"
+
+[[badges.actions]]
+label = "Scale up"
+command = 'printf "%s|" {pr_number} --tier={tier} --ttl={ttl} {auto_revert} {note} {dry} > scaled.txt'
+
+[[badges.actions.params]]
+name = "tier"
+choices = ["standard-0", "standard-6"]
+
+[[badges.actions.params]]
+name = "ttl"
+label = "Keep it for"
+default = "4h"
+required = true
+
+[[badges.actions.params]]
+name = "auto_revert"
+type = "boolean"
+flag = "--auto-revert"
+default = true
+
+[[badges.actions.params]]
+name = "note"
+
+[[badges.actions.params]]
+name = "dry"
+type = "boolean"
+`)
+  const [badge] = (await list({ id: worktree.projectId } as Project)).badges
+  expect(badge!.actions[0]!.params).toEqual([
+    { name: 'tier', label: 'Tier', type: 'text', default: 'standard-0', choices: ['standard-0', 'standard-6'], required: false },
+    { name: 'ttl', label: 'Keep it for', type: 'text', default: '4h', choices: null, required: true },
+    { name: 'auto_revert', label: 'Auto revert', type: 'boolean', default: true, flag: '--auto-revert' },
+    { name: 'note', label: 'Note', type: 'text', default: '', choices: null, required: false },
+    { name: 'dry', label: 'Dry', type: 'boolean', default: false, flag: null },
+  ])
+  const scaled = () => readFileSync(`${worktree.path}/scaled.txt`, 'utf8')
+
+  expect(await act(worktree, 'review-db', 'scale-up')).toEqual({ ok: true, error: null })
+  expect(scaled()).toBe('7|--tier=standard-0|--ttl=4h|--auto-revert|false|')
+  expect(await act(worktree, 'review-db', 'scale-up', { tier: 'standard-6', ttl: '2h', auto_revert: false, note: `it's "big"; rm -rf ~`, dry: true })).toEqual({ ok: true, error: null })
+  expect(scaled()).toBe(`7|--tier=standard-6|--ttl=2h|it's "big"; rm -rf ~|true|`)
+
+  const refused = async (params: BadgeParamValues) => (await svc!.post(`/v1/worktrees/${worktree.id}/badges/review-db/actions/scale-up`, { params })).body as { message: string }
+  expect((await refused({ size: 'big' })).message).toBe('Scale up has no size param.')
+  expect((await refused({ tier: 'huge' })).message).toBe('Tier is one of standard-0, standard-6.')
+  expect((await refused({ ttl: ' ' })).message).toBe('Keep it for needs a value.')
+  expect((await refused({ auto_revert: 'yes' })).message).toBe('Auto revert is ticked or not.')
+  expect((await refused({ note: 3 as never })).message).toBe('Note is text.')
+})
+
+test('a workflow action’s params fill its inputs, one that’s only a param taking its value as it is', async () => {
+  const started: unknown[][] = []
+  const { home, worktree } = await setup({ start: async (...args) => (started.push(args), 'run-1') })
+  personal(home, `
+[[badges]]
+label = "DB"
+
+[[badges.actions]]
+label = "Seed"
+workflow = "seed"
+inputs = { fresh = "{fresh}", size = "{size}", note = "{size} rows {fresh}" }
+
+[[badges.actions.params]]
+name = "fresh"
+type = "boolean"
+
+[[badges.actions.params]]
+name = "size"
+default = "small batch"
+`)
+  expect(await act(worktree, 'db', 'seed', { fresh: true })).toEqual({ ok: true, error: null, runId: 'run-1' })
+  expect(started[0]![2]).toEqual({ fresh: true, size: 'small batch', note: 'small batch rows true' })
+})
+
+test('a param is named, typed and used as its action can run it', () => {
+  const project = { name: 'P', githubRepo: null } as Project
+  const problems = (params: string, command = 'go {a}') =>
+    parseBadgeFile(`[[badges]]\nlabel = "B"\n[[badges.actions]]\nlabel = "Go"\ncommand = "${command}"\n${params}`, 'user', project).problems.map((problem) => problem.message)
+  const param = (text: string) => `[[badges.actions.params]]\n${text}\n`
+  expect(problems(param('name = "a"'))).toEqual([])
+  expect(problems(param('name = "A b"'))).toEqual(['B’s Go action’s params each need a name of lowercase letters, digits and underscores.'])
+  expect(problems(param('name = "branch"'), 'go {branch}')).toEqual(['B’s Go action’s branch param is named for a value every command already has as {branch}. Give it another name.'])
+  expect(problems(param('name = "a"\nkind = "x"'))).toEqual(['B’s Go action’s a param has no setting called kind.'])
+  expect(problems(param('name = "b"'))).toEqual(['B’s Go action never uses its b param. Put {b} where it goes.'])
+  expect(problems(param('name = "a"\ntype = "number"'))).toEqual(['B’s Go action’s a param’s type is "text" or "boolean".'])
+  expect(problems(param('name = "a"\nflag = "--a"'))).toEqual(['B’s Go action’s a param has a flag, which only a boolean param takes.'])
+  expect(problems(param('name = "a"\ntype = "boolean"\nchoices = ["x"]'))).toEqual(['B’s Go action’s a param is a boolean, which takes no choices and is never required.'])
+  expect(problems(param('name = "a"\ntype = "boolean"\ndefault = "yes"'))).toEqual(['B’s Go action’s a param’s default is true or false.'])
+  expect(problems(param('name = "a"\nchoices = ["x"]\ndefault = "y"'))).toEqual(['B’s Go action’s a param’s default, y, isn’t one of its choices.'])
+  expect(problems(param('name = "a"\nchoices = []'))).toEqual(['B’s Go action’s a param’s choices are a list of text.'])
+  expect(problems(param('name = "a"') + param('name = "a"'))).toEqual(['B’s Go action has two params named a.'])
+})
+
+test('a word goes to the shell as it is when nothing in it is special, and single-quoted when something is', () => {
+  expect(shellWord('standard-6')).toBe('standard-6')
+  expect(shellWord('https://a.test/x?y=1')).toBe(`'https://a.test/x?y=1'`)
+  expect(shellWord('')).toBe(`''`)
+  expect(shellWord(`it's`)).toBe(`'it'\\''s'`)
 })
 
 test('a workflow action says so where workflows can’t run', async () => {
@@ -376,7 +483,7 @@ test('badges saved in Project settings move to the end of your file, kept to the
   expect(parseBadgeFile(text, 'user', project)).toEqual({
     badges: [
       expect.objectContaining({ label: 'Already' }),
-      { id: '0a5d5111', label: 'Review App', source: 'user', shows: 'pr', linkKind: 'command', link, check: 'link', checkCommand: '', actions: [{ id: 'restart', label: 'Restart', command: restart }] },
+      { id: '0a5d5111', label: 'Review App', source: 'user', shows: 'pr', linkKind: 'command', link, check: 'link', checkCommand: '', actions: [{ id: 'restart', label: 'Restart', params: [], command: restart }] },
       { id: 'up', label: 'Up', source: 'user', shows: 'all', linkKind: 'url', link: 'https://up.test', check: 'command', checkCommand: 'true', actions: [] },
     ],
     problems: [],

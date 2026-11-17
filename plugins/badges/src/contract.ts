@@ -14,10 +14,25 @@ export type BadgeCheck = 'none' | 'link' | 'command'
 export type BadgeInput = string | number | boolean
 
 /**
+ * What an action asks for when it's run, to fill `{name}` in its command or its workflow's inputs. Text can be one of
+ * `choices`, and is quoted for the shell in a command when it needs to be, or left out when empty. A boolean puts in its `flag` when ticked
+ * and nothing when not, or true or false when it has none.
+ */
+export type BadgeParam =
+  | { name: string; label: string; type: 'text'; default: string; choices: string[] | null; required: boolean }
+  | { name: string; label: string; type: 'boolean'; default: boolean; flag: string | null }
+
+/** What an action's params were given when it was run, by name. */
+export type BadgeParamValues = Record<string, string | boolean>
+
+/**
  * Something a badge offers in its menu: a command run in the worktree, or a workflow started there, by its id or file
  * name, with `inputs`. A workflow's input `for` a pull request takes the worktree's when `inputs` leaves it out.
  */
-export type BadgeAction = { id: string; label: string } & ({ command: string } | { workflow: string; inputs: Record<string, BadgeInput> })
+export type BadgeAction = { id: string; label: string; params: BadgeParam[] } & ({ command: string } | { workflow: string; inputs: Record<string, BadgeInput> })
+
+/** The body of `POST /v1/worktrees/:id/badges/:badge/actions/:action`: what its params were given, each left out taking its default. */
+export type RunBadgeAction = { params?: BadgeParamValues }
 
 /**
  * A badge in the title bar of a project's worktrees, as a badge file has it. `link` is a URL with `linkKind` `url` and a

@@ -1,7 +1,8 @@
 import { createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import { messageOf } from '@gouda/ui/errors.ts'
 import { Badge as Tag, ContextMenu, Pill, PillAction, PillSegment, StatusDot, type ContextMenuItem, type Tone } from '@gouda/ui/kit.tsx'
-import { BADGE_CHECK_EVERY_MS, type Badge, type BadgeAction, type BadgeActionResult, type BadgeState, type BadgeTone, type ProjectBadges } from '../contract.ts'
+import { BADGE_CHECK_EVERY_MS, type Badge, type BadgeAction, type BadgeActionResult, type BadgeParamValues, type BadgeState, type BadgeTone, type ProjectBadges, type RunBadgeAction } from '../contract.ts'
+import { ActionDialog } from './ActionDialog.tsx'
 import type { BadgesApi } from './api.ts'
 import './badges.css'
 
@@ -83,6 +84,7 @@ function BadgePill(props: PillProps & { badge: Badge }) {
   const [state, setState] = createSignal<BadgeState | null>(null)
   const [running, setRunning] = createSignal<BadgeAction | null>(null)
   const [menu, setMenu] = createSignal<{ x: number; y: number } | null>(null)
+  const [asking, setAsking] = createSignal<BadgeAction | null>(null)
   const checks = () => props.badge.check !== 'none'
   let timer: ReturnType<typeof setTimeout> | undefined
   let hurryUntil = 0
@@ -118,10 +120,10 @@ function BadgePill(props: PillProps & { badge: Badge }) {
     clearTimeout(timer)
   })
 
-  const act = async (action: BadgeAction) => {
+  const act = async (action: BadgeAction, params?: BadgeParamValues) => {
     setRunning(action)
     try {
-      const result = await props.api.post<BadgeActionResult>(`${base()}/actions/${action.id}`)
+      const result = await props.api.post<BadgeActionResult>(`${base()}/actions/${action.id}`, params ? ({ params } satisfies RunBadgeAction) : undefined)
       if (!result.ok) props.onError(new Error(result.error ?? `${action.label} failed.`))
       else {
         const status = result.runId ? await end(result.runId) : 'done'
@@ -145,7 +147,12 @@ function BadgePill(props: PillProps & { badge: Badge }) {
     return now ? { text: now.text, tone: TONES[now.tone] } : { text: 'checking', tone: 'muted' }
   }
   const items = (): ContextMenuItem[] => {
-    const actions = props.badge.actions.map((action): ContextMenuItem => ({ label: action.label, icon: 'play', disabled: running() != null, onSelect: () => void act(action) }))
+    const actions = props.badge.actions.map((action): ContextMenuItem => ({
+      label: action.params.length ? `${action.label}…` : action.label,
+      icon: 'play',
+      disabled: running() != null,
+      onSelect: () => (action.params.length ? setAsking(action) : void act(action)),
+    }))
     const again: ContextMenuItem[] = checks() || props.badge.linkKind === 'command' ? [{ label: 'Check now', icon: 'refresh', onSelect: () => void check() }] : []
     return actions.length && again.length ? [...actions, 'separator', ...again] : [...actions, ...again]
   }
@@ -183,6 +190,20 @@ function BadgePill(props: PillProps & { badge: Badge }) {
         </Show>
       </Pill>
       <Show when={menu()}>{(at) => <ContextMenu x={at().x} y={at().y} items={items()} onClose={() => setMenu(null)} />}</Show>
+      <Show when={asking()}>
+        {(action) => (
+          <ActionDialog
+            badge={props.badge.label}
+            action={action()}
+            onClose={() => setAsking(null)}
+            onRun={(values) => {
+              const chosen = action()
+              setAsking(null)
+              void act(chosen, values)
+            }}
+          />
+        )}
+      </Show>
     </>
   )
 }

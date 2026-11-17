@@ -75,3 +75,12 @@
   white-space: pre;
   overflow-x: auto;
 }
+.badge-params {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.badge-asks {
+  display: block;
+  color: var(--faint);
+}

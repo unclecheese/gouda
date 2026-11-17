@@ -5,10 +5,10 @@ import type { CommandContext } from '@gouda/core/command/context.ts'
 import { isLive, type Project, type Worktree } from '@gouda/protocol/domain.ts'
 import { conflict, notFound } from '@gouda/server/http.ts'
 import type { ServerPlugin, ServiceContext } from '@gouda/server/service.ts'
-import type { Badge, BadgeActionResult, BadgeState, PersonalBadgeFile, ProjectBadges } from '../contract.ts'
+import type { Badge, BadgeActionResult, BadgeState, PersonalBadgeFile, ProjectBadges, RunBadgeAction } from '../contract.ts'
 import { personalBadges, personalTemplate, readBadges } from './files.ts'
 import { moveLegacyBadges } from './legacy.ts'
-import { badgeContext, badgeLink, badgeState, DEFAULT_TIMEOUTS, runBadgeAction, type BadgeRunner, type BadgeTimeouts, type BadgeWorkflows } from './state.ts'
+import { badgeContext, badgeLink, badgeState, DEFAULT_TIMEOUTS, paramValues, runBadgeAction, type BadgeRunner, type BadgeTimeouts, type BadgeWorkflows } from './state.ts'
 
 export type BadgesPluginOptions = {
   /** Shorter limits, for tests. */
@@ -98,7 +98,9 @@ export function badgesPlugin(options: BadgesPluginOptions = {}): BadgesPlugin {
         const { worktree, project, badge } = await find(c.req.param('id'), c.req.param('badge'))
         const action = badge.actions.find((each) => each.id === c.req.param('action'))
         if (!action) throw notFound('Action')
-        const result = await once(`${worktree.id}/${badge.id}/${action.id}`, () => runBadgeAction(badge, action, badgeContext(project, worktree), worktree, runner))
+        const body = (await c.req.json().catch(() => ({}))) as RunBadgeAction
+        const values = paramValues(action, body.params)
+        const result = await once(`${worktree.id}/${badge.id}/${action.id}`, () => runBadgeAction(badge, action, badgeContext(project, worktree), worktree, runner, values))
         return c.json(result satisfies BadgeActionResult)
       })
     },

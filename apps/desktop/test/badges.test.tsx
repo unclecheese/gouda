@@ -11,7 +11,7 @@ afterEach(() => {
 
 const REVIEW: Badge = {
   id: 'review', label: 'Review app', source: 'user', shows: 'pr', linkKind: 'url', link: 'https://app-pr-{pr_number}.test', check: 'link', checkCommand: '',
-  actions: [{ id: 'restart', label: 'Restart', command: 'heroku ps:restart' }],
+  actions: [{ id: 'restart', label: 'Restart', params: [], command: 'heroku ps:restart' }],
 }
 const DOCS: Badge = { id: 'docs', label: 'Docs', source: 'repo', shows: 'all', linkKind: 'url', link: 'https://docs.test', check: 'none', checkCommand: '', actions: [] }
 const BADGES = '/v1/projects/p1/badges'
@@ -91,7 +91,7 @@ test('a badge’s status opens its actions, one runs and checks again, and a fai
 
 test('a status command’s text shows in its tone, and a badge with no status keeps its actions behind a menu button', async () => {
   const tier: Badge = { ...DOCS, id: 'tier', label: 'Review DB', linkKind: 'none', link: '', check: 'command', checkCommand: 'runn review-app db-tier' }
-  const links: Badge = { ...DOCS, id: 'links', label: 'Links', actions: [{ id: 'copy', label: 'Copy', command: 'pbcopy' }] }
+  const links: Badge = { ...DOCS, id: 'links', label: 'Links', actions: [{ id: 'copy', label: 'Copy', params: [], command: 'pbcopy' }] }
   mountShell({
     [BADGES]: listed([tier, links]),
     [stateOf('feature', 'tier')]: { url: null, status: { text: 'standard-6 (4h 36m left)', tone: 'info' }, detail: null } satisfies BadgeState,
@@ -109,7 +109,7 @@ test('a status command’s text shows in its tone, and a badge with no status ke
 })
 
 test('a workflow action shows as running until its run ends, then checks again, and a run that failed says so', async () => {
-  const db: Badge = { ...DOCS, id: 'db', label: 'Review DB', linkKind: 'none', link: '', check: 'command', checkCommand: 'db-tier', actions: [{ id: 'seed', label: 'Seed', workflow: 'seed', inputs: {} }] }
+  const db: Badge = { ...DOCS, id: 'db', label: 'Review DB', linkKind: 'none', link: '', check: 'command', checkCommand: 'db-tier', actions: [{ id: 'seed', label: 'Seed', params: [], workflow: 'seed', inputs: {} }] }
   const said = (text: string, tone: BadgeStatus['tone']): BadgeState => ({ url: null, status: { text, tone }, detail: null })
   const ran = (runId: string, status: string) => ({ worktreeId: 'feature', runId, rootRunId: runId, status })
   const fake = mountShell({
@@ -134,6 +134,42 @@ test('a workflow action shows as running until its run ends, then checks again, 
   fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Seed' }))
   fake.emit('workflows:run-changed', ran('r2', 'failed'))
   expect(await screen.findByText('Review DB: Seed failed. Its run is in Workflows.')).toBeTruthy()
+})
+
+test('an action with params asks for them first, and runs with what was chosen', async () => {
+  const db: Badge = {
+    ...DOCS, id: 'db', label: 'Review DB', linkKind: 'none', link: '', check: 'command', checkCommand: 'db-tier',
+    actions: [{
+      id: 'scale', label: 'Scale up', command: 'db-tier {tier} --ttl={ttl} {auto_revert}', params: [
+        { name: 'tier', label: 'Tier', type: 'text', default: 'standard-0', choices: ['standard-0', 'standard-6'], required: false },
+        { name: 'ttl', label: 'Keep it for', type: 'text', default: '4h', choices: null, required: true },
+        { name: 'auto_revert', label: 'Revert automatically', type: 'boolean', default: false, flag: '--auto-revert' },
+      ],
+    }],
+  }
+  const fake = mountShell({
+    [BADGES]: listed([db]),
+    [stateOf('feature', 'db')]: { url: null, status: { text: 'standard-0', tone: 'info' }, detail: null },
+    'POST /v1/worktrees/feature/badges/db/actions/scale': { ok: true, error: null },
+  })
+  await openWorktree('feature')
+  fireEvent.click(await within(header()).findByRole('button', { name: 'Review DB: standard-0' }))
+  fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Scale up…' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Review DB: Scale up' })
+  expect(fake.calls.filter((call) => call.method === 'POST')).toEqual([])
+
+  fireEvent.change(within(dialog).getByRole('combobox'), { target: { value: 'standard-6' } })
+  const ttl = within(dialog).getByRole('textbox')
+  fireEvent.input(ttl, { target: { value: '' } })
+  expect(within(dialog).getByRole('button', { name: 'Run' })).toHaveProperty('disabled', true)
+  fireEvent.input(ttl, { target: { value: '2h' } })
+  fireEvent.click(within(dialog).getByLabelText('Revert automatically'))
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Run' }))
+
+  await waitFor(() => expect(fake.calls.filter((call) => call.method === 'POST')).toEqual([
+    { method: 'POST', path: '/v1/worktrees/feature/badges/db/actions/scale', body: { params: { tier: 'standard-6', ttl: '2h', auto_revert: true } } },
+  ]))
+  expect(screen.queryByRole('dialog', { name: 'Review DB: Scale up' })).toBeNull()
 })
 
 /** Opens Project settings at its Title bar page. */

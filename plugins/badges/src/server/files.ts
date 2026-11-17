@@ -5,7 +5,7 @@ import { isTable } from '@gouda/core/values.ts'
 import type { Project } from '@gouda/protocol/domain.ts'
 import type { Git } from '@gouda/server/git.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
-import type { Badge, BadgeAction, BadgeInput, BadgeProblem, BadgeShows, BadgeSource, ProjectBadges } from '../contract.ts'
+import type { Badge, BadgeAction, BadgeInput, BadgeParam, BadgeProblem, BadgeShows, BadgeSource, ProjectBadges } from '../contract.ts'
 
 /** The repo's badge file, read from its default branch so a pull request checked out can't run its own commands. */
 export const REPO_BADGES = '.gouda/badges.toml'
@@ -19,7 +19,12 @@ const TEXT_CAP = 4000
 const ID = /^[a-z0-9-]{1,40}$/
 const SHOWS: readonly BadgeShows[] = ['all', 'pr']
 const BADGE_KEYS = new Set(['id', 'label', 'projects', 'shows', 'link', 'link_command', 'check', 'status', 'actions'])
-const ACTION_KEYS = new Set(['id', 'label', 'command', 'workflow', 'inputs'])
+const ACTION_KEYS = new Set(['id', 'label', 'command', 'workflow', 'inputs', 'params'])
+const PARAM_KEYS = new Set(['name', 'label', 'type', 'default', 'choices', 'required', 'flag'])
+const MAX_PARAMS = 8
+const PARAM_NAME = /^[a-z][a-z0-9_]{0,39}$/
+/** The values every command already has, which a param can't be named for. */
+const TAKEN_NAMES = new Set(['branch', 'path', 'repo_path', 'color', 'pr_number', 'pr_url', 'repo', 'base', 'url'])
 
 class Refused extends Error {}
 
@@ -49,6 +54,46 @@ function known(table: Record<string, unknown>, keys: Set<string>, what: string) 
   if (extra) throw new Refused(`${what} has no setting called ${extra}.`)
 }
 
+const spoken = (name: string) => name.charAt(0).toUpperCase() + name.slice(1).replace(/_/g, ' ')
+
+function param(input: unknown, what: string): BadgeParam {
+  if (!isTable(input)) throw new Refused(`${what}’s params are tables, as [[badges.actions.params]].`)
+  const name = input.name
+  if (typeof name !== 'string' || !PARAM_NAME.test(name)) throw new Refused(`${what}’s params each need a name of lowercase letters, digits and underscores.`)
+  const own = `${what}’s ${name} param`
+  known(input, PARAM_KEYS, own)
+  if (TAKEN_NAMES.has(name)) throw new Refused(`${own} is named for a value every command already has as {${name}}. Give it another name.`)
+  const label = text(input, 'label', `${own}’s label`) || spoken(name)
+  if (input.type != null && input.type !== 'text' && input.type !== 'boolean') throw new Refused(`${own}’s type is "text" or "boolean".`)
+  if (input.type === 'boolean') {
+    if (input.choices != null || input.required != null) throw new Refused(`${own} is a boolean, which takes no choices and is never required.`)
+    if (input.default != null && typeof input.default !== 'boolean') throw new Refused(`${own}’s default is true or false.`)
+    return { name, label, type: 'boolean', default: input.default === true, flag: text(input, 'flag', `${own}’s flag`) || null }
+  }
+  if (input.flag != null) throw new Refused(`${own} has a flag, which only a boolean param takes.`)
+  if (input.required != null && typeof input.required !== 'boolean') throw new Refused(`${own}’s required is true or false.`)
+  const choices = input.choices ?? null
+  if (choices != null && (!Array.isArray(choices) || !choices.length || !choices.every((choice) => typeof choice === 'string' && choice.trim()))) {
+    throw new Refused(`${own}’s choices are a list of text.`)
+  }
+  const given = text(input, 'default', `${own}’s default`)
+  if (choices && given && !choices.includes(given)) throw new Refused(`${own}’s default, ${given}, isn’t one of its choices.`)
+  const fallback = choices ? (given || (choices[0] as string)) : given
+  return { name, label, type: 'text', default: fallback, choices: choices as string[] | null, required: input.required === true }
+}
+
+function params(input: unknown, what: string, uses: string[]): BadgeParam[] {
+  const list = input ?? []
+  if (!Array.isArray(list)) throw new Refused(`${what}’s params are tables, as [[badges.actions.params]].`)
+  if (list.length > MAX_PARAMS) throw new Refused(`${what} has more than ${MAX_PARAMS} params.`)
+  const made = list.map((each) => param(each, what))
+  const twice = made.find((each, i) => made.findIndex((other) => other.name === each.name) !== i)
+  if (twice) throw new Refused(`${what} has two params named ${twice.name}.`)
+  const unused = made.find((each) => !uses.some((text) => text.includes(`{${each.name}}`)))
+  if (unused) throw new Refused(`${what} never uses its ${unused.name} param. Put {${unused.name}} where it goes.`)
+  return made
+}
+
 function action(input: unknown, badge: string, index: number): BadgeAction {
   if (!isTable(input)) throw new Refused(`${badge}’s actions are tables, as [[badges.actions]].`)
   const label = text(input, 'label', `${badge}’s action label`)
@@ -61,12 +106,13 @@ function action(input: unknown, badge: string, index: number): BadgeAction {
   if (!command && !workflow) throw new Refused(`${what} needs a command or a workflow.`)
   if (command && input.inputs != null) throw new Refused(`${what} has inputs, which only a workflow takes.`)
   const id = idOf(input, label, what)
-  if (command) return { id, label, command }
+  if (command) return { id, label, params: params(input.params, what, [command]), command }
   const inputs = input.inputs ?? {}
   if (!isTable(inputs)) throw new Refused(`${what}’s inputs are a table, as inputs = { name = "value" }.`)
   const odd = Object.entries(inputs).find(([, value]) => !['string', 'number', 'boolean'].includes(typeof value))
   if (odd) throw new Refused(`${what}’s ${odd[0]} input is text, a number, or true or false.`)
-  return { id, label, workflow, inputs: inputs as Record<string, BadgeInput> }
+  const texts = Object.values(inputs).filter((value): value is string => typeof value === 'string')
+  return { id, label, params: params(input.params, what, texts), workflow, inputs: inputs as Record<string, BadgeInput> }
 }
 
 /** Whether a personal badge's `projects` names `project`, by its GitHub repo or its name. */
@@ -205,5 +251,18 @@ export function personalTemplate(project: Project): string {
 # [[badges.actions]]
 # label = "Restart"
 # command = "heroku ps:restart -a myapp-pr-{pr_number}"
+#
+# [[badges.actions]]
+# label = "Scale"
+# command = "myapp scale {pr_number} --dynos={dynos} {wait}"
+#
+# [[badges.actions.params]]
+# name = "dynos"
+# default = "2"
+#
+# [[badges.actions.params]]
+# name = "wait"
+# type = "boolean"
+# flag = "--wait"
 `
 }
