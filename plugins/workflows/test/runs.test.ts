@@ -5,7 +5,7 @@ import { addProject, createWorktree, waitFor } from '@gouda/server/test/helpers.
 import { initRepo } from '@gouda/server/test/repos.ts'
 import type { WorkflowCatalog, WorkflowListing, WorkflowRun, WorkflowRunDetail } from '../src/contract.ts'
 import { workflowsPlugin, type WorkflowsPlugin } from '../src/server/plugin.ts'
-import { boot, flow, scripted, scriptedKind, stepIs } from './support.ts'
+import { boot, flow, scripted, scriptedKind, stepIs, TERMINAL } from './support.ts'
 
 test('a run executes its steps one after another, each seeing the one before', async () => {
   const { worktree, log, write, start, read, settled } = await boot()
@@ -60,6 +60,31 @@ test('status edges and step events are published as the run goes', async () => {
     { runId, stepId: 'a', event: { type: 'progress', text: 'working on a' } },
     { runId, stepId: 'b', event: { type: 'progress', text: 'working on b' } },
   ])
+})
+
+test('a running step’s output so far reads back with its run, and goes once the step moves on', async () => {
+  const { svc, write, start, until } = await boot({
+    plugins: (workflows) => {
+      workflows.register('test:chatty', {
+        describe: { label: 'Chatty', description: 'Says two things, then waits.', icon: 'terminal', fields: [], output: { description: 'Nothing.' } },
+        handler: async (ctx) => {
+          ctx.emit({ at: Date.now(), event: { type: 'stdout', text: 'one\n' } })
+          ctx.emit({ at: Date.now(), event: { type: 'progress', text: 'not output' } })
+          ctx.emit({ at: Date.now(), event: { type: 'stderr', text: 'two\n' } })
+          await new Promise<void>((resolve) => ctx.signal.addEventListener('abort', () => resolve(), { once: true }))
+          return { status: 'cancelled', error: 'Step cancelled.' }
+        },
+      })
+      return []
+    },
+  })
+  const runId = await start(write('chatty', flow('Chatty', '\n[[steps]]\nid = "a"\nname = "Step a"\nkind = "test:chatty"\n')))
+
+  const running = await until(runId, (run) => run.steps[0]?.liveOutput != null)
+  expect(running.steps.map((s) => [s.status, s.liveOutput])).toEqual([['running', 'one\ntwo\n']])
+  await svc.post(`/v1/workflow-runs/${runId}/cancel`, {})
+  const stopped = await until(runId, (run) => TERMINAL.has(run.status))
+  expect(stopped.steps[0]!.liveOutput).toBeUndefined()
 })
 
 test('runs list per worktree and across worktrees, newest first, and one reads back with its steps', async () => {

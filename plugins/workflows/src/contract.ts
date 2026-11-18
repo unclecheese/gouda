@@ -379,6 +379,11 @@ export type WorkflowStep = {
   usage: Usage
   /** What the step's current attempt has spent, which its own budget holds. A run's detail sets it on a step with a budget. */
   attemptUsage?: Usage
+  /**
+   * What the step's current attempt has put out so far, its stdout and stderr as they came, up to the last 200,000
+   * characters. A run's detail sets it on a running step that has said something, for those who start watching late.
+   */
+  liveOutput?: string
   /** The worktree an isolated step works in, once it has one. */
   worktreeId?: string
   /** When a step that waits, such as a checks gate, started waiting, kept across restarts. */

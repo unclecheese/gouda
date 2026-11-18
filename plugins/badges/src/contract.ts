@@ -92,5 +92,29 @@ export type BadgeState = { url: string | null; status: BadgeStatus | null; detai
  */
 export type BadgeActionResult = { ok: boolean; error: string | null; runId?: string }
 
+/** How a command action's run went, or that it's still going. */
+export type BadgeActionLogStatus = 'running' | 'done' | 'failed'
+
+/**
+ * A command action's run in a worktree: the command as it ran, with the worktree's values and its params in, and its
+ * output as it came, the last 200,000 characters of it. The service keeps a worktree's newest 20 while it runs.
+ * `GET /v1/worktrees/:id/badges/logs` lists them, newest first, and `badges:action-log` says one started or ended.
+ */
+export type BadgeActionLog = {
+  id: string
+  worktreeId: string
+  badge: string
+  action: string
+  command: string
+  status: BadgeActionLogStatus
+  output: string
+  error: string | null
+  startedAt: number
+  endedAt: number | null
+}
+
+/** `badges:action-output`: a chunk of what a running action put out. */
+export type BadgeActionOutput = { worktreeId: string; logId: string; text: string }
+
 /** How often a badge is checked while its worktree is showing. */
 export const BADGE_CHECK_EVERY_MS = 5 * 60_000

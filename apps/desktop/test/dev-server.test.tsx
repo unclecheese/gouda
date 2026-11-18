@@ -109,7 +109,6 @@ test('a stopped server offers Start, and shows the state and URL as it comes up'
   await openTool(fake)
   expect(await screen.findByText('Dev server stopped')).toBeTruthy()
   expect(screen.getByText('open in browser').closest('button')!.disabled).toBe(true)
-  expect(screen.getByText('logs').closest('button')!.disabled).toBe(true)
 
   fireEvent.click(screen.getByText('start'))
   await waitFor(() => expect(posts(fake)).toEqual(['/start']))
@@ -147,17 +146,21 @@ test('a failure shows why, with the end of the server’s output', async () => {
   expect(screen.getByText('start')).toBeTruthy()
 })
 
-test('Logs attaches a terminal to the server’s own, and adopts the server', async () => {
-  const fake = mount({ [STATUS]: ready })
+test('the Logs tool shows the server’s own terminal and adopts the server, and the Dev server tool points there', async () => {
+  const fake = mount({ [STATUS]: ready, '/v1/worktrees/w1/workflow-runs': [], '/v1/worktrees/w1/badges/logs': [] })
   await openTool(fake)
+  expect(await screen.findByText('Its output is in the Logs tool.')).toBeTruthy()
+  expect(screen.queryByTestId('xterm')).toBeNull()
+  expect(posts(fake)).toEqual([])
 
-  fireEvent.click(await screen.findByText('logs'))
+  fireEvent.click(await find(() => document.querySelector<HTMLButtonElement>('.tool[title="Logs"]')))
   expect((await screen.findByTestId('xterm')).textContent).toBe('ws://fake/v1/terminals/t7/stream')
   await waitFor(() => expect(posts(fake)).toEqual(['/adopt']))
   fake.emit('dev-server:changed', { ...ready, terminalId: 't8' })
   await waitFor(() => expect(screen.getByTestId('xterm').textContent).toBe('ws://fake/v1/terminals/t8/stream'))
-  fireEvent.click(screen.getByText('logs'))
-  await waitFor(() => expect(screen.queryByTestId('xterm')).toBeNull())
+  fake.emit('dev-server:changed', stopped)
+  expect(await screen.findByText('Dev server stopped')).toBeTruthy()
+  expect(screen.queryByTestId('xterm')).toBeNull()
 })
 
 test('A refused start says why', async () => {

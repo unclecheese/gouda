@@ -20,6 +20,7 @@ import { Changes } from './Changes.tsx'
 import { Context } from './Context.tsx'
 import { Database } from './Database.tsx'
 import { DevServer } from './DevServer.tsx'
+import { Logs } from './Logs.tsx'
 import { Docker } from './Docker.tsx'
 import { Editor } from './Editor.tsx'
 import { GitHub } from './GitHub.tsx'
@@ -95,6 +96,7 @@ export function Shell() {
             docker={() => <Docker />}
             database={() => <Database />}
             devServer={() => <DevServer />}
+            logs={() => <Logs />}
             badges={() => <TitleBarBadges />}
             preview={() => <Preview />}
             workflows={() => <Workflows />}

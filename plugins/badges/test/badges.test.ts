@@ -10,7 +10,7 @@ import type { ServiceContext } from '@gouda/server/service.ts'
 import { addProject } from '@gouda/server/test/helpers.ts'
 import { git, initRepo } from '@gouda/server/test/repos.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
-import type { Badge, BadgeActionResult, BadgeParamValues, BadgeState, BadgeStatus, PersonalBadgeFile, ProjectBadges } from '../src/contract.ts'
+import type { Badge, BadgeActionLog, BadgeActionResult, BadgeParamValues, BadgeState, BadgeStatus, PersonalBadgeFile, ProjectBadges } from '../src/contract.ts'
 import { parseBadgeFile, personalBadges } from '../src/server/files.ts'
 import { moveLegacyBadges, tomlString } from '../src/server/legacy.ts'
 import { badgesPlugin } from '../src/server/plugin.ts'
@@ -376,6 +376,44 @@ command = 'echo "no such app" >&2; exit 2'
 
   expect((await svc!.post(`/v1/worktrees/${worktree.id}/badges/review-app/actions/nope`)).status).toBe(404)
   expect((await svc!.get(`/v1/worktrees/${worktree.id}/badges/nope/state`)).status).toBe(404)
+})
+
+test('a command action’s run is logged in its worktree, newest first, with the command as it ran and its output as it came', async () => {
+  const { home, worktree } = await setup()
+  personal(home, `
+[[badges]]
+label = "Review app"
+
+[[badges.actions]]
+label = "Restart"
+command = "echo restarting {pr_number}; echo slow >&2"
+
+[[badges.actions]]
+label = "Recreate"
+command = "echo gone; exit 2"
+
+[[badges.actions]]
+label = "Seed"
+workflow = "seed"
+`)
+  const events = await svc!.events()
+  expect((await svc!.get(`/v1/worktrees/${worktree.id}/badges/logs`)).body).toEqual([])
+  await act(worktree, 'review-app', 'restart')
+  await act(worktree, 'review-app', 'recreate')
+  await act(worktree, 'review-app', 'seed')
+  events.close()
+
+  const logs = (await svc!.get(`/v1/worktrees/${worktree.id}/badges/logs`)).body as BadgeActionLog[]
+  const ran = { worktreeId: worktree.id, badge: 'Review app', id: expect.any(String), startedAt: expect.any(Number), endedAt: expect.any(Number) }
+  expect(logs).toEqual([
+    { ...ran, action: 'Recreate', command: 'echo gone; exit 2', status: 'failed', output: 'gone\n', error: 'Review app: Recreate exited with code 2. gone' },
+    { ...ran, action: 'Restart', command: 'echo restarting 7; echo slow >&2', status: 'done', output: expect.stringMatching(/^(restarting 7\nslow|slow\nrestarting 7)\n$/), error: null },
+  ])
+  const restart = logs[1]!.id
+  const said = events.received.filter((m) => m.channel.startsWith('badges:action-')).map((m) => [m.channel, (m.payload as { status?: string }).status ?? (m.payload as { text: string }).text])
+  expect(said.slice(0, 1)).toEqual([['badges:action-log', 'running']])
+  expect(said.filter(([channel]) => channel === 'badges:action-log').map(([, status]) => status)).toEqual(['running', 'done', 'running', 'failed'])
+  expect(events.received.find((m) => m.channel === 'badges:action-output')?.payload).toMatchObject({ worktreeId: worktree.id, logId: restart })
 })
 
 test('a workflow action starts its workflow in the worktree with its inputs filled in, and says why one couldn’t', async () => {

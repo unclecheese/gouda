@@ -5,13 +5,17 @@ import type { DispatchLedger } from '../dispatch-ledger.ts'
 import type { NewRun, RunPatch, RunRecord, StepPatch, WorkflowStore } from '../store.ts'
 import type { TurnLedger } from '../turn-ledger.ts'
 
+const LIVE_OUTPUT_CHARS = 200_000
+
 /**
  * Every run and step write goes through here, and the events go out only on a real status edge. The
- * dispatch and turn ledgers are the store's own, since nobody hears of their writes.
+ * dispatch and turn ledgers are the store's own, since nobody hears of their writes. What a running step has put out
+ * is kept here too, until its status moves on.
  */
 export class RunState {
   readonly #store: WorkflowStore
   readonly #events: EventBus
+  readonly #live = new Map<string, Map<string, string>>()
   readonly dispatches: DispatchLedger
   readonly turns: TurnLedger
 
@@ -118,6 +122,7 @@ export class RunState {
     const before = patch.status == null ? undefined : this.#store.step(id)
     if (!this.#store.updateStep(id, patch, expected)) return false
     if (before && before.status !== patch.status) {
+      this.#forget(before.runId, before.stepId)
       const rootRunId = this.#store.run(before.runId)?.rootRunId ?? before.runId
       this.#events.publish('workflows:step-changed', { runId: before.runId, rootRunId, stepId: before.stepId, status: patch.status! } satisfies WorkflowStepChanged)
     }
@@ -129,6 +134,22 @@ export class RunState {
   }
 
   emit(runId: string, stepId: string, event: Record<string, unknown>): void {
+    if ((event.type === 'stdout' || event.type === 'stderr') && typeof event.text === 'string') {
+      const steps = this.#live.get(runId) ?? new Map<string, string>()
+      steps.set(stepId, ((steps.get(stepId) ?? '') + event.text).slice(-LIVE_OUTPUT_CHARS))
+      this.#live.set(runId, steps)
+    }
     this.#events.publish('workflows:step-event', { runId, stepId, event } satisfies WorkflowStepEventMessage)
+  }
+
+  /** What each of the run's steps has put out since its status last moved, by step id. */
+  liveOutput(runId: string): ReadonlyMap<string, string> {
+    return this.#live.get(runId) ?? new Map()
+  }
+
+  #forget(runId: string, stepId: string): void {
+    const steps = this.#live.get(runId)
+    steps?.delete(stepId)
+    if (steps?.size === 0) this.#live.delete(runId)
   }
 }
