@@ -335,3 +335,18 @@ span.tab-badge { line-height: 16px; }
 .pr-stack-offer > span { flex: 1; min-width: 0; }
 .pr-stack-offer code { font-family: var(--font-mono); font-size: 11px; color: var(--ink); }
 .pr-stack-offer .g-button { height: 24px; flex: none; }
+
+.logs { flex: 1; min-height: 0; display: flex; background: var(--surface); }
+.logs-list {
+  width: var(--panel-logs-list, 260px); flex: none; min-height: 0; margin: 0; padding: 6px 0; list-style: none; overflow-y: auto;
+  border-right: 1px solid var(--stroke-soft);
+}
+.logs-row {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 30px; padding: 0 12px 0 14px; border: 0; background: none;
+  font: inherit; font-size: 12px; color: var(--ink-2); text-align: left; cursor: pointer; transition: background var(--ease);
+}
+.logs-row:hover { background: var(--surface-low); }
+.logs-row[data-selected] { background: var(--surface-high); box-shadow: inset 0 0 0 1px var(--stroke); color: var(--ink); }
+.logs-row-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.logs-row-meta { flex: none; font-size: 10.5px; color: var(--faint); white-space: nowrap; }
+.logs-view { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }

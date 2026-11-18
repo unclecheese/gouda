@@ -21,6 +21,7 @@ export type MainSlots = {
   docker: () => JSX.Element
   database: () => JSX.Element
   devServer: () => JSX.Element
+  logs: () => JSX.Element
   badges: () => JSX.Element
   preview: () => JSX.Element
   workflows: () => JSX.Element
@@ -109,6 +110,7 @@ export function MainPanel(props: MainSlots) {
                     <Match when={tool().id === 'editor'}>{props.editor()}</Match>
                     <Match when={tool().id === 'database'}>{props.database()}</Match>
                     <Match when={tool().id === 'dev-server'}>{props.devServer()}</Match>
+                    <Match when={tool().id === 'logs'}>{props.logs()}</Match>
                     <Match when={tool().id === 'preview'}>{props.preview()}</Match>
                     <Match when={tool().id === 'workflows'}>{props.workflowsTool()}</Match>
                   </Switch>

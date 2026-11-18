@@ -1,23 +1,16 @@
-import { createEffect, createSignal, on, Show } from 'solid-js'
+import { Match, Show, Switch } from 'solid-js'
 import { Alert, Button, EmptyState, StatusDot } from '@gouda/ui/kit.tsx'
 import type { TerminalApi } from './api.ts'
 import { DEV_SERVER_LABELS, DEV_SERVER_TONES, devServerStatus } from './dev-server-status.ts'
-import { XtermPane } from './XtermPane.tsx'
 import './terminal.css'
 
-/** A worktree's Dev server tool: its state and URL, start, stop and restart, and its output in a terminal. */
+/** A worktree's Dev server tool: its state and URL, and start, stop and restart. Its output is in the Logs tool. */
 export function DevServerView(props: { api: TerminalApi; worktreeId: string; onOpen(url: string): void; onError(error: unknown): void }) {
   const { status, state, running, act } = devServerStatus(props.api, () => props.worktreeId, (error) => props.onError(error))
-  const [showLogs, setShowLogs] = createSignal(false)
-  createEffect(on(() => props.worktreeId, () => setShowLogs(false)))
 
   const open = (url: string) => {
     void act('adopt')
     props.onOpen(url)
-  }
-  const toggleLogs = () => {
-    if (!showLogs()) void act('adopt')
-    setShowLogs(!showLogs())
   }
 
   return (
@@ -36,7 +29,6 @@ export function DevServerView(props: { api: TerminalApi; worktreeId: string; onO
           <Button icon="refresh" onClick={() => void act('restart')}>restart</Button>
           <Button icon="square" onClick={() => void act('stop')}>stop</Button>
         </Show>
-        <Button variant="quiet" aria-pressed={showLogs()} disabled={!status()?.terminalId} onClick={toggleLogs}>logs</Button>
       </div>
       <Show when={status()?.error}>
         {(title) => (
@@ -47,16 +39,15 @@ export function DevServerView(props: { api: TerminalApi; worktreeId: string; onO
           </div>
         )}
       </Show>
-      <Show
-        when={showLogs() && status()?.terminalId}
-        keyed
-        fallback={
-          <Show when={state() === 'stopped' && status()}>
+      <Show when={status()}>
+        <Switch>
+          <Match when={state() === 'stopped'}>
             <EmptyState icon="server" title="Dev server stopped" body="Start it on this worktree's own port." />
-          </Show>
-        }
-      >
-        {(terminalId) => <XtermPane url={props.api.socketUrl(`/v1/terminals/${terminalId}/stream`)} />}
+          </Match>
+          <Match when={running()}>
+            <EmptyState icon="logs" title={state() === 'ready' ? 'Dev server running' : 'Dev server starting'} body="Its output is in the Logs tool." />
+          </Match>
+        </Switch>
       </Show>
     </div>
   )

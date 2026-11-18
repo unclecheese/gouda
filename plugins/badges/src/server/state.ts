@@ -8,6 +8,7 @@ import { runShell, type ShellResult } from '@gouda/server/exec.ts'
 import { badRequest } from '@gouda/server/http.ts'
 import type { ProcessRegistry } from '@gouda/server/processes.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
+import type { ActionLogs } from './logs.ts'
 import { BADGE_TONES, type Badge, type BadgeAction, type BadgeActionResult, type BadgeInput, type BadgeParam, type BadgeParamValues, type BadgeState, type BadgeStatus, type BadgeTone } from '../contract.ts'
 
 export type BadgeTimeouts = {
@@ -24,7 +25,7 @@ export const DEFAULT_TIMEOUTS: BadgeTimeouts = { commandMs: 15_000, answerMs: 10
 /** Starts a workflow action's workflow in a worktree, as the workflows plugin does, and answers with its run's id. */
 export type BadgeWorkflows = { start(worktreeId: string, workflow: string, inputs: Record<string, BadgeInput>, pr: number | null): Promise<string> }
 
-export type BadgeRunner = { env: NodeJS.ProcessEnv; processes?: ProcessRegistry; timeouts: BadgeTimeouts; workflows?: BadgeWorkflows }
+export type BadgeRunner = { env: NodeJS.ProcessEnv; processes?: ProcessRegistry; timeouts: BadgeTimeouts; workflows?: BadgeWorkflows; logs?: ActionLogs }
 
 const MAX_OUTPUT_BYTES = 64 * 1024
 const TAIL = 300
@@ -49,13 +50,20 @@ function said(result: ShellResult): string {
   return text.length > TAIL ? `…${text.slice(-TAIL)}` : text
 }
 
-function shell(command: string, ctx: CommandContext, url: string | null, worktree: Pick<Worktree, 'path'>, runner: BadgeRunner, timeoutMs: number, then = (text: string) => text) {
-  return runShell(then(fill(command, ctx, url)), {
+function shell(command: string, ctx: CommandContext, url: string | null, worktree: Pick<Worktree, 'path'>, runner: BadgeRunner, timeoutMs: number) {
+  return runFilled(fill(command, ctx, url), ctx, url, worktree, runner, timeoutMs)
+}
+
+/** Runs a command whose values are already in, handing each chunk it puts out to `onOutput`. */
+function runFilled(command: string, ctx: CommandContext, url: string | null, worktree: Pick<Worktree, 'path'>, runner: BadgeRunner, timeoutMs: number, onOutput?: (text: string) => void) {
+  return runShell(command, {
     cwd: worktree.path,
     env: { ...scrubbedEnv(runner.env), ...commandEnv(ctx), GOUDA_URL: url ?? '' },
     processes: runner.processes,
     timeoutMs,
     maxOutputBytes: MAX_OUTPUT_BYTES,
+    onStdout: onOutput,
+    onStderr: onOutput,
   })
 }
 
@@ -197,7 +205,10 @@ async function startWorkflow(badge: Badge, action: Extract<BadgeAction, { workfl
 export async function runBadgeAction(badge: Badge, action: BadgeAction, ctx: CommandContext, worktree: Worktree, runner: BadgeRunner, values: BadgeParamValues = {}): Promise<BadgeActionResult> {
   if ('workflow' in action) return startWorkflow(badge, action, ctx, worktree, runner, values)
   const { url } = await badgeLink(badge, ctx, worktree, runner)
-  const result = await shell(action.command, ctx, url, worktree, runner, runner.timeouts.actionMs, (text) => withParams(text, action.params, values, true))
-  if (result.code === 0 && !result.timedOut) return { ok: true, error: null }
-  return { ok: false, error: failure(`${badge.label}: ${action.label}`, result, runner.timeouts.actionMs) }
+  const command = withParams(fill(action.command, ctx, url), action.params, values, true)
+  const log = runner.logs?.start(worktree.id, badge.label, action.label, command)
+  const result = await runFilled(command, ctx, url, worktree, runner, runner.timeouts.actionMs, log && ((text) => runner.logs!.output(log, text)))
+  const error = result.code === 0 && !result.timedOut ? null : failure(`${badge.label}: ${action.label}`, result, runner.timeouts.actionMs)
+  if (log) runner.logs!.end(log, error)
+  return { ok: error == null, error }
 }

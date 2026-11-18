@@ -184,7 +184,15 @@ export class WorkflowRunner {
     if (!run) return undefined
     const worktrees = this.#treeWorktrees(run).map(({ id, name, branch }) => ({ id, name, branch }))
     const budgeted = new Set(run.def.steps.filter((def) => def.budget).map((def) => def.id))
-    const steps = this.state.steps(runId).map((step) => (budgeted.has(step.stepId) ? { ...step, attemptUsage: this.state.turns.spent(runId, step.stepId) } : step))
+    const live = this.state.liveOutput(runId)
+    const steps = this.state.steps(runId).map((step) => {
+      const liveOutput = step.status === 'running' ? live.get(step.stepId) : undefined
+      return {
+        ...step,
+        ...(budgeted.has(step.stepId) ? { attemptUsage: this.state.turns.spent(runId, step.stepId) } : {}),
+        ...(liveOutput ? { liveOutput } : {}),
+      }
+    })
     return { ...runForDetail(run), steps, parent: this.children.parent(run), children: this.children.children(runId), worktrees }
   }
 

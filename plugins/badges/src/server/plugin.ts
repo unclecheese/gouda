@@ -5,9 +5,10 @@ import type { CommandContext } from '@gouda/core/command/context.ts'
 import { isLive, type Project, type Worktree } from '@gouda/protocol/domain.ts'
 import { conflict, notFound } from '@gouda/server/http.ts'
 import type { ServerPlugin, ServiceContext } from '@gouda/server/service.ts'
-import type { Badge, BadgeActionResult, BadgeState, PersonalBadgeFile, ProjectBadges, RunBadgeAction } from '../contract.ts'
+import type { Badge, BadgeActionLog, BadgeActionResult, BadgeState, PersonalBadgeFile, ProjectBadges, RunBadgeAction } from '../contract.ts'
 import { personalBadges, personalTemplate, readBadges } from './files.ts'
 import { moveLegacyBadges } from './legacy.ts'
+import { ActionLogs } from './logs.ts'
 import { badgeContext, badgeLink, badgeState, DEFAULT_TIMEOUTS, paramValues, runBadgeAction, type BadgeRunner, type BadgeTimeouts, type BadgeWorkflows } from './state.ts'
 
 export type BadgesPluginOptions = {
@@ -55,7 +56,8 @@ export function badgesPlugin(options: BadgesPluginOptions = {}): BadgesPlugin {
       } catch (error) {
         console.error('Couldn’t move the badges saved in Project settings to ~/.gouda/badges.toml:', error)
       }
-      const runner: BadgeRunner = { env: ctx.env, processes: ctx.processes, timeouts: { ...DEFAULT_TIMEOUTS, ...options.timeouts }, workflows: options.workflows }
+      const logs = new ActionLogs(ctx.events)
+      const runner: BadgeRunner = { env: ctx.env, processes: ctx.processes, timeouts: { ...DEFAULT_TIMEOUTS, ...options.timeouts }, workflows: options.workflows, logs }
       started = { ctx, runner }
       ctx.onClose(() => {
         started = null
@@ -89,6 +91,7 @@ export function badgesPlugin(options: BadgesPluginOptions = {}): BadgesPlugin {
         }
         return c.json({ path } satisfies PersonalBadgeFile)
       })
+      app.get('/v1/worktrees/:id/badges/logs', (c) => c.json(logs.list(ctx.worktrees.get(c.req.param('id')).id) satisfies BadgeActionLog[]))
       app.get('/v1/worktrees/:id/badges/:badge/state', async (c) => {
         const { worktree, project, badge } = await find(c.req.param('id'), c.req.param('badge'))
         const state = await once(`${worktree.id}/${badge.id}`, () => badgeState(badge, badgeContext(project, worktree), worktree, runner))
