@@ -38,6 +38,8 @@ export function Composer(props: {
   /** Absent shows the settings without letting them change; false when one didn't change, which puts it back. */
   onSetting?(key: SettingKey, value: string): Promise<boolean> | boolean
   onSend(text: string, files: DraftFile[]): Promise<boolean> | boolean
+  /** Sends into the turn under way, for Claude to read at its next step, with ⌘⏎ while it runs. Absent sends as ⏎ does. */
+  onSendNow?(text: string, files: DraftFile[]): Promise<boolean> | boolean
   /** Starts what's written in a new session carrying on from this one, resolving true once it's taken. Absent leaves branching out. */
   onBranch?(text: string, files: DraftFile[]): Promise<boolean>
   onInterrupt(): void
@@ -138,9 +140,9 @@ export function Composer(props: {
     const sent = new Set(sending.map((f) => f.key))
     setFiles(files().filter((f) => !sent.has(f.key)))
   }
-  const send = async () => {
+  const send = async (now = false) => {
     if (blocked()) return
-    await handOver(props.onSend)
+    await handOver(now && props.running && props.onSendNow ? props.onSendNow : props.onSend)
   }
   const [branching, setBranching] = createSignal(false)
   const branch = async () => {
@@ -169,7 +171,7 @@ export function Composer(props: {
       setDismissed(true)
     } else if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault()
-      void send()
+      void send(event.metaKey || event.ctrlKey)
     } else if (event.key === 'Escape' && props.running) {
       event.preventDefault()
       props.onInterrupt()
@@ -289,7 +291,7 @@ export function Composer(props: {
             data-variant={blocked() ? 'quiet' : 'filled'}
             aria-label="Send"
             aria-disabled={blocked() != null}
-            title={blocked() ?? (props.running ? 'Send. Claude takes it after this turn' : 'Send')}
+            title={blocked() ?? (props.running ? `Send. Claude takes it after this turn${props.onSendNow ? ', or with ⌘⏎ at its next step' : ''}` : 'Send')}
             onClick={() => void send()}
           >
             send <span>⏎</span>

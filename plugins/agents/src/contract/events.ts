@@ -99,7 +99,8 @@ export type AgentEventRecord = { sessionId: string; seq: number; event: AgentEve
 export type RequestResolution = { optionId: string } | { answers: Record<string, string | string[]> } | { cancelled: true }
 
 /** A prompt sent while Claude was busy, waiting for the session's next turn. */
-export type QueuedPrompt = { id: string; text: string; files?: PromptFile[] }
+/** A prompt waiting on Claude's turn: after it ends, or `sent` into it, for Claude to read at its next step. */
+export type QueuedPrompt = { id: string; text: string; files?: PromptFile[]; sent?: true }
 
 /** What `agents:queue` carries whenever a session's queued prompts change. */
 export type QueueChanged = { sessionId: string; queue: QueuedPrompt[] }

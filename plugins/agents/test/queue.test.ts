@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import { waitFor } from '@gouda/server/test/helpers.ts'
 import type { TestService } from '@gouda/server/testkit'
-import type { AgentEvent, QueuedPrompt } from '../src/contract/events.ts'
+import type { AgentEvent, QueueChanged, QueuedPrompt } from '../src/contract/events.ts'
 import { bootWithAgents, newSession, primaryWorktree, prompt, transcript, turn, waitForState } from './support.ts'
 
 const running: TestService[] = []
@@ -83,6 +83,51 @@ test('interrupting a turn drops the prompts queued behind it', async () => {
   await waitForState(svc, session.id, 'idle')
   expect(await queue(svc, session.id)).toEqual([])
   expect(await prompts(svc, session.id)).toEqual(['wait'])
+})
+
+test('a prompt sent now goes into the turn under way, which Claude reads at its next step and carries on from', async () => {
+  const svc = await boot()
+  const session = await newSession(svc, await primaryWorktree(svc))
+  await prompt(svc, session.id, 'steer')
+  await waitFor(async () => (await transcript(svc, session.id)).some((e) => e.type === 'tool'))
+  const stream = await svc.events()
+
+  const res = await svc.post(`/v1/sessions/${session.id}/prompt`, { text: 'echo steered', now: true })
+  expect(res.body).toEqual({ queued: true })
+  const sent = await stream.next((m) => m.channel === 'agents:queue' && (m.payload as QueueChanged).queue.some((q) => q.sent))
+  expect(sent.payload).toEqual({ sessionId: session.id, queue: [{ id: expect.any(String), text: 'echo steered', sent: true }] })
+
+  await waitFor(async () => (await transcript(svc, session.id)).some((e) => e.type === 'turn_completed'))
+  const events = await transcript(svc, session.id)
+  const said = events.flatMap((e) =>
+    e.type === 'user_message' ? [`you: ${e.text}`] : e.type === 'assistant_message' && !e.text.startsWith('cwd=') ? [`claude: ${e.text}`] : e.type === 'turn_completed' ? [`ended ${e.stopReason}`] : [])
+  expect(said).toEqual(['you: steer', 'you: echo steered', 'claude: steered', 'ended end_turn'])
+  expect(events.findIndex((e) => e.type === 'tool')).toBeLessThan(events.findIndex((e) => e.type === 'user_message' && e.text === 'echo steered'))
+  await waitForState(svc, session.id, 'idle')
+  expect(await queue(svc, session.id)).toEqual([])
+})
+
+test('a queued prompt can be sent into the turn later, can’t be taken back once sent, and goes if the turn is interrupted', async () => {
+  const svc = await boot()
+  const session = await newSession(svc, await primaryWorktree(svc))
+  await prompt(svc, session.id, 'wait')
+  await waitForState(svc, session.id, 'running')
+  await send(svc, session.id, 'echo first')
+  await send(svc, session.id, 'echo later')
+  const [first, later] = await queue(svc, session.id)
+
+  await waitFor(async () => (await svc.post(`/v1/sessions/${session.id}/queue/${later!.id}/now`)).status === 204)
+  expect(await queue(svc, session.id)).toEqual([{ id: later!.id, text: 'echo later', sent: true }, { id: first!.id, text: 'echo first' }])
+  expect((await svc.del(`/v1/sessions/${session.id}/queue/${later!.id}`)).status).toBe(409)
+  expect((await svc.post(`/v1/sessions/${session.id}/queue/${later!.id}/branch`)).status).toBe(409)
+  expect((await svc.post(`/v1/sessions/${session.id}/queue/nope/now`)).status).toBe(409)
+
+  await svc.post(`/v1/sessions/${session.id}/cancel`)
+  await waitForState(svc, session.id, 'idle')
+  expect(await queue(svc, session.id)).toEqual([])
+  expect(await prompts(svc, session.id)).toEqual(['wait'])
+  const events = await turn(svc, session.id, 'echo after')
+  expect(events).toContainEqual(expect.objectContaining({ type: 'assistant_message', text: 'after' }))
 })
 
 test('an agent that dies mid-turn leaves the session errored, not running, with its queue dropped, and the next prompt works', async () => {

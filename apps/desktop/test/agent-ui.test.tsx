@@ -315,6 +315,20 @@ test('a prompt sent while Claude is working is posted, shows as queued, and can 
   emit('agents:queue', { sessionId: 's1', queue: [] })
   await waitFor(() => expect(screen.queryByText('then the tests')).toBeNull())
   expect(onError).not.toHaveBeenCalled()
+
+  fireEvent.input(input, { target: { value: 'use pnpm, not npm' } })
+  fireEvent.keyDown(input, { key: 'Enter', metaKey: true })
+  expect(api.post).toHaveBeenCalledWith('/v1/sessions/s1/prompt', { text: 'use pnpm, not npm', now: true })
+  await waitFor(() => expect(input.value).toBe(''))
+
+  emit('agents:queue', { sessionId: 's1', queue: [{ id: 'q2', text: 'and the docs' }] })
+  const later = (await screen.findByText('and the docs')).closest('[data-queued]') as HTMLElement
+  fireEvent.click(within(later).getByRole('button', { name: 'Send now' }))
+  expect(api.post).toHaveBeenCalledWith('/v1/sessions/s1/queue/q2/now')
+  emit('agents:queue', { sessionId: 's1', queue: [{ id: 'q2', text: 'and the docs', sent: true }] })
+  const sent = () => screen.getByText('and the docs').closest('[data-queued]') as HTMLElement
+  await waitFor(() => expect(sent().textContent).toContain('you · sent, Claude reads it at its next step'))
+  expect(within(sent()).queryAllByRole('button')).toEqual([])
 })
 
 test('an event redraws only what it changed, keeping earlier turns, unchanged tool rows and an opened tool’s output', async () => {

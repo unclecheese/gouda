@@ -63,11 +63,11 @@ export function AgentView(props: {
     if (event.type === 'tool' && event.tool.kind === 'edit' && event.tool.status === 'completed' && event.tool.filePath) setWritten({ path: event.tool.filePath })
   }))
 
-  const send = async (text: string, files: DraftFile[]) => {
+  const send = async (text: string, files: DraftFile[], now = false) => {
     const session = active()
     if (!session) return false
     try {
-      await props.api.post(`/v1/sessions/${session.id}/prompt`, files.length ? { text, files: files.map(toInput) } : { text })
+      await props.api.post(`/v1/sessions/${session.id}/prompt`, { text, ...(files.length ? { files: files.map(toInput) } : {}), ...(now ? { now } : {}) })
       return true
     } catch (error) {
       props.onError(error)
@@ -95,6 +95,10 @@ export function AgentView(props: {
   const unqueue = (promptId: string) => {
     const session = active()
     if (session) props.api.del(`/v1/sessions/${session.id}/queue/${promptId}`).catch(props.onError)
+  }
+  const sendNow = (promptId: string) => {
+    const session = active()
+    if (session) props.api.post(`/v1/sessions/${session.id}/queue/${promptId}/now`).catch(props.onError)
   }
   const interrupt = () => {
     const session = active()
@@ -228,6 +232,7 @@ export function AgentView(props: {
                 queued={props.transcripts.queued(session.id)}
                 onAnswer={answer}
                 onUnqueue={unqueue}
+                onSendNow={sendNow}
                 onBranch={props.onBranch && ((promptId) => props.onBranch!(session.id, promptId))}
                 onPeek={props.peek.open}
                 onOpenUrl={props.onOpenUrl}
@@ -259,6 +264,7 @@ export function AgentView(props: {
               onOpenRemote={props.onOpenUrl}
               onBranch={props.onBranchPrompt && !session.origin && conversed(session.id) ? branchPrompt : undefined}
               onSend={send}
+              onSendNow={(text, files) => send(text, files, true)}
               onInterrupt={interrupt}
             />
           </>

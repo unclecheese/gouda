@@ -208,15 +208,19 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
       app.get('/v1/sessions/:id/commands', (c) => c.json(runtime.commands(c.req.param('id'))))
       app.get('/v1/sessions/:id/events', (c) => c.json(runtime.transcript(c.req.param('id'))))
       app.post('/v1/sessions/:id/prompt', async (c) => {
-        const { text, files } = await c.req.json()
+        const { text, files, now } = await c.req.json()
         const session = store.get(c.req.param('id'))
         if (!session) throw notFound('Session')
         const attached = files == null ? undefined : await promptFiles(files, (image) => attachments.save(session.worktreeId, image))
-        return c.json(runtime.send(session.id, typeof text === 'string' ? text : '', attached), 202)
+        return c.json(runtime.send(session.id, typeof text === 'string' ? text : '', attached, now === true), 202)
       })
       app.get('/v1/sessions/:id/queue', (c) => c.json(runtime.queued(c.req.param('id'))))
       app.delete('/v1/sessions/:id/queue/:promptId', (c) => {
         runtime.unqueue(c.req.param('id'), c.req.param('promptId'))
+        return c.body(null, 204)
+      })
+      app.post('/v1/sessions/:id/queue/:promptId/now', (c) => {
+        runtime.interject(c.req.param('id'), c.req.param('promptId'))
         return c.body(null, 204)
       })
       app.post('/v1/sessions/:id/queue/:promptId/branch', (c) => {

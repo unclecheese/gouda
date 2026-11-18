@@ -88,11 +88,19 @@ export type DriverOptions = {
 /** The tokens a turn read afresh or wrote to the cache, read from the cache, and wrote. */
 export type TurnTokens = { inputTokens: number; cacheReadTokens: number; outputTokens: number }
 
+/** How a prompt's part of a turn ended, and the tokens it spent. */
+export type TurnReply = { stopReason?: string; tokens?: TurnTokens }
+
 export type DriverSession = {
   readonly acpSessionId: string
   readonly busy: boolean
   /** Sends a turn's text, after any blocks the files sent with it make. */
-  sendTurn(text: string, blocks?: ContentBlock[]): Promise<{ stopReason?: string; tokens?: TurnTokens }>
+  sendTurn(text: string, blocks?: ContentBlock[]): Promise<TurnReply>
+  /**
+   * Sends a prompt into the turn under way, which Claude reads at its next step. The prompt before it then settles
+   * with `end_turn`, and this one with how the turn carries on and ends.
+   */
+  interject(text: string, blocks?: ContentBlock[]): Promise<TurnReply>
   cancel(): Promise<void>
   resolveRequest(requestId: string, resolution: unknown): void
   setMode(modeId: string): Promise<void>
@@ -129,7 +137,7 @@ export async function startAcpSession(launch: AcpLaunch, options: DriverOptions)
   let replaying = options.acpSessionId != null && !options.replay
   let stopped = false
   let notified = false
-  let active = false
+  let prompts = 0
   let acpSessionId = options.acpSessionId
   let agent!: Agent
 
@@ -331,43 +339,54 @@ export async function startAcpSession(launch: AcpLaunch, options: DriverOptions)
   }
   void connection
 
-  return {
-    get acpSessionId() {
-      return acpSessionId!
-    },
-    get busy() {
-      return active
-    },
-    async sendTurn(text, blocks = []) {
-      if (active) throw new Error('Claude is already working on a turn.')
-      active = true
-      try {
-        const response = await agent.prompt({ sessionId: acpSessionId!, prompt: [...blocks, ...(text ? [{ type: 'text' as const, text }] : [])] })
-        const { usage } = response
-        if (!usage) return { stopReason: response.stopReason }
-        const tokens = { inputTokens: usage.inputTokens + (usage.cachedWriteTokens ?? 0), cacheReadTokens: usage.cachedReadTokens ?? 0, outputTokens: usage.outputTokens }
-        return { stopReason: response.stopReason, tokens }
-      } catch (error) {
-        // The stream closes a moment before a dying agent exits. Waiting for the exit lets the session
-        // report why it died, once, rather than a bare closed connection first.
-        if (connection.signal.aborted && !stopped) {
-          let grace: NodeJS.Timeout | undefined
-          await Promise.race([exited, new Promise<void>((resolve) => (grace = setTimeout(resolve, EXIT_GRACE_MS)))])
-          clearTimeout(grace)
-        }
-        throw error
-      } finally {
-        active = false
-        // A question the agent gave up on never hears a cancellation otherwise.
+  /** One prompt, the turn's own or one sent into it, settling with how its part of the turn ended. */
+  const ask = async (text: string, blocks: ContentBlock[]): Promise<TurnReply> => {
+    prompts++
+    try {
+      const response = await agent.prompt({ sessionId: acpSessionId!, prompt: [...blocks, ...(text ? [{ type: 'text' as const, text }] : [])] })
+      const { usage } = response
+      if (!usage) return { stopReason: response.stopReason }
+      const tokens = { inputTokens: usage.inputTokens + (usage.cachedWriteTokens ?? 0), cacheReadTokens: usage.cachedReadTokens ?? 0, outputTokens: usage.outputTokens }
+      return { stopReason: response.stopReason, tokens }
+    } catch (error) {
+      // The stream closes a moment before a dying agent exits. Waiting for the exit lets the session
+      // report why it died, once, rather than a bare closed connection first.
+      if (connection.signal.aborted && !stopped) {
+        let grace: NodeJS.Timeout | undefined
+        await Promise.race([exited, new Promise<void>((resolve) => (grace = setTimeout(resolve, EXIT_GRACE_MS)))])
+        clearTimeout(grace)
+      }
+      throw error
+    } finally {
+      prompts--
+      // A question the agent gave up on never hears a cancellation otherwise.
+      if (!prompts) {
         for (const [requestId, request] of [...pending]) {
           request.drain()
           pending.delete(requestId)
           await options.onEvent({ type: 'request_resolved', requestId, resolution: { cancelled: true } })
         }
       }
+    }
+  }
+
+  return {
+    get acpSessionId() {
+      return acpSessionId!
+    },
+    get busy() {
+      return prompts > 0
+    },
+    sendTurn(text, blocks = []) {
+      if (prompts) return Promise.reject(new Error('Claude is already working on a turn.'))
+      return ask(text, blocks)
+    },
+    interject(text, blocks = []) {
+      if (!prompts) return Promise.reject(new Error('Claude has no turn under way to send that into.'))
+      return ask(text, blocks)
     },
     async cancel() {
-      if (!active) return
+      if (!prompts) return
       await agent.cancel({ sessionId: acpSessionId! })
       drain()
     },

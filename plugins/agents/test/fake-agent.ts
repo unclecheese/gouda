@@ -7,6 +7,7 @@
 //   permission       asks for permission, then says what was chosen
 //   question         asks a form question, then says the answer
 //   wait             runs until cancelled
+//   steer            a tool call that runs until a prompt is sent into the turn, which then carries the turn on
 //   fail             the turn fails with an error
 //   doomed           asks for permission, then the turn fails whatever the answer
 //   die              asks for permission, then the process exits mid-turn whatever the answer
@@ -141,6 +142,8 @@ class FakeAgent implements acp.Agent {
   readonly #conn: acp.AgentSideConnection
   readonly #sessions = load()
   readonly #turns = new Map<string, AbortController>()
+  /** Prompts sent while a turn was under way, which carry it on once it reaches its next step. */
+  readonly #joined = new Map<string, Array<{ params: acp.PromptRequest; resolve(response: acp.PromptResponse): void }>>()
   /** What a `slowjson` session gives when told to carry on. */
   readonly #later = new Map<string, string>()
   readonly #mcpServers = new Map<string, acp.McpServer[]>()
@@ -298,9 +301,13 @@ class FakeAgent implements acp.Agent {
   }
 
   async prompt(params: acp.PromptRequest): Promise<acp.PromptResponse> {
-    const response = await this.#turn(params)
-    if (!spend || response.stopReason === 'cancelled') return response
     const { sessionId } = params
+    if (this.#turns.has(sessionId)) {
+      return new Promise((resolve) => this.#joined.set(sessionId, [...(this.#joined.get(sessionId) ?? []), { params, resolve }]))
+    }
+    const response = await this.#turn(params)
+    this.#carryOn(sessionId, response)
+    if (!spend || response.stopReason === 'cancelled') return response
     const cost = (this.#costs.get(sessionId) ?? 0) + spend.cost
     this.#costs.set(sessionId, cost)
     saveCosts({ ...loadCosts(), [sessionId]: cost })
@@ -315,6 +322,22 @@ class FakeAgent implements acp.Agent {
         totalTokens: spend.input + spend.output + cachedReadTokens + cachedWriteTokens,
       },
     }
+  }
+
+  /**
+   * Once a turn has settled, the first prompt sent into it carries it on, as Claude reads one at its next step, a
+   * moment after the turn's own prompt has answered. An interrupted turn takes them all with it.
+   */
+  #carryOn(sessionId: string, response: acp.PromptResponse): void {
+    const [next, ...rest] = this.#joined.get(sessionId) ?? []
+    if (!next) return
+    if (response.stopReason === 'cancelled') {
+      this.#joined.delete(sessionId)
+      for (const each of [next, ...rest]) each.resolve({ stopReason: 'cancelled' })
+      return
+    }
+    this.#joined.set(sessionId, rest)
+    setTimeout(() => void this.prompt(next.params).then(next.resolve), 20)
   }
 
   async #spendLate(sessionId: string): Promise<void> {
@@ -442,6 +465,19 @@ class FakeAgent implements acp.Agent {
         case 'wait':
           await new Promise<void>((resolve) => turn.signal.addEventListener('abort', () => resolve()))
           return { stopReason: 'cancelled' }
+        case 'steer': {
+          await this.#update(sessionId, { sessionUpdate: 'tool_call', toolCallId: 's1', title: 'Run sleep 600', kind: 'execute', status: 'pending' })
+          await new Promise<void>((resolve) => {
+            const look = setInterval(() => {
+              if (!this.#joined.get(sessionId)?.length && !turn.signal.aborted) return
+              clearInterval(look)
+              resolve()
+            }, 5)
+          })
+          if (turn.signal.aborted) return { stopReason: 'cancelled' }
+          await this.#update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 's1', status: 'completed' })
+          break
+        }
         case 'fail':
           throw new Error('fake failure')
         case 'doomed':
