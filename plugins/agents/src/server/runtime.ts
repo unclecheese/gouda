@@ -8,7 +8,7 @@ import type { ClaudeGenerator } from '@gouda/server/claude.ts'
 import type { AgentCommand, AgentEvent, AgentEventRecord, AgentToolCall, AgentToolImage, QueueChanged, QueuedPrompt } from '../contract/events.ts'
 import { addUsage, NO_USAGE, type TurnRequest, type TurnResult, type TurnStatus } from '../contract/turns.ts'
 import type { SessionGlance } from '../contract/glance.ts'
-import { RemoteControlUnsupported, startAcpSession, type DriverSession } from './acp-session.ts'
+import { RemoteControlUnsupported, startAcpSession, type DriverSession, type TurnReply } from './acp-session.ts'
 import type { ImageBlock } from './attachments.ts'
 import type { AcpLaunch } from './harness.ts'
 import { HarnessUnavailable } from './harness.ts'
@@ -21,10 +21,17 @@ import type { NewSession, SessionStore } from './store.ts'
 import { SessionTitles } from './titles.ts'
 import type { LimitsTracker } from './usage.ts'
 
-/** A queued prompt with the files sent with it, which only the turn it starts reads. */
-type Queued = Omit<QueuedPrompt, 'files'> & { attached?: PromptFiles }
+/**
+ * A queued prompt with the files sent with it, which only the turn it starts reads. Once it's sent into the turn under
+ * way, `reply` settles with how the turn carries on from it.
+ */
+type Queued = Omit<QueuedPrompt, 'files' | 'sent'> & { attached?: PromptFiles; reply?: Promise<TurnReply> }
 
-const shownQueued = ({ attached, ...prompt }: Queued): QueuedPrompt => (attached?.shown.length ? { ...prompt, files: attached.shown } : prompt)
+const shownQueued = ({ attached, reply, ...prompt }: Queued): QueuedPrompt => ({
+  ...prompt,
+  ...(attached?.shown.length ? { files: attached.shown } : {}),
+  ...(reply ? { sent: true } : {}),
+})
 
 type Live = {
   driver: DriverSession | null
@@ -51,7 +58,10 @@ type Live = {
   pending: Map<string, number>
   /** The cards Gouda raised for calls to its tools that ask, each told the user's answer. */
   asks: Map<string, (resolution: unknown) => void>
-  /** Prompts waiting for the turn to end, delivered in order unless the turn is interrupted or fails. */
+  /**
+   * Prompts waiting on the turn, delivered in order unless the turn is interrupted or fails: first those sent into it,
+   * which Claude reads at its next step, then those waiting for it to end.
+   */
   queue: Queued[]
   error: boolean
   message: { type: string; messageId: string; seq: number } | null
@@ -214,6 +224,7 @@ export class AgentRuntime {
     const live = this.#live.get(sessionId)
     const queued = live?.queue.find((q) => q.id === promptId)
     if (!live || !queued) throw conflict('prompt_gone', 'That prompt is no longer queued.')
+    if (queued.reply) throw conflict('prompt_sent', 'Claude already has that prompt.')
     if (!source.acpSessionId) throw conflict('nothing_to_fork', 'Claude is still starting. Branch once it’s under way.')
     const session = this.#branchOff(source, queued.text, queued.attached)
     this.#setQueue(sessionId, live, live.queue.filter((q) => q.id !== promptId))
@@ -466,8 +477,11 @@ export class AgentRuntime {
     return live.ending
   }
 
-  /** Prompts the session now, or after the current turn when Claude is busy. */
-  send(sessionId: string, text: string, files?: PromptFiles): { queued: boolean } {
+  /**
+   * Prompts the session now, or queues it when Claude is busy: after the current turn, or with `now`, into it for
+   * Claude to read at its next step, once Claude is under way.
+   */
+  send(sessionId: string, text: string, files?: PromptFiles, now = false): { queued: boolean } {
     const session = this.#session(sessionId)
     if (session.closedAt != null) throw conflict('session_closed', 'That session is closed.')
     if (!text.trim() && !files?.blocks.length) throw badRequest('empty_prompt', 'Say something first.')
@@ -476,8 +490,32 @@ export class AgentRuntime {
       this.prompt(sessionId, text, files)
       return { queued: false }
     }
-    this.#setQueue(sessionId, live, [...live.queue, { id: randomUUID(), text, ...(files ? { attached: files } : {}) }])
+    const id = randomUUID()
+    this.#setQueue(sessionId, live, [...live.queue, { id, text, ...(files ? { attached: files } : {}) }])
+    if (now) this.#sendNow(sessionId, live, id)
     return { queued: true }
+  }
+
+  /** Sends a queued prompt into the turn under way, for Claude to read at its next step rather than after the turn. */
+  interject(sessionId: string, promptId: string): void {
+    this.#session(sessionId)
+    const live = this.#live.get(sessionId)
+    if (!live?.queue.some((q) => q.id === promptId)) throw conflict('prompt_gone', 'That prompt is no longer queued.')
+    if (!this.#sendNow(sessionId, live, promptId)) throw conflict('not_started', 'Claude is still starting. Send it once it’s under way.')
+  }
+
+  /** Sends the prompt into the turn, after any sent before it, unless Claude isn't under way yet. */
+  #sendNow(sessionId: string, live: Live, promptId: string): boolean {
+    const queued = live.queue.find((q) => q.id === promptId)
+    if (!queued || queued.reply) return true
+    if (!live.turn || !live.driver?.busy) return false
+    const reply = live.driver.interject(queued.text, queued.attached?.blocks)
+    reply.catch(() => undefined)
+    const rest = live.queue.filter((q) => q.id !== promptId)
+    const waiting = rest.findIndex((q) => !q.reply)
+    const at = waiting < 0 ? rest.length : waiting
+    this.#setQueue(sessionId, live, [...rest.slice(0, at), { ...queued, reply }, ...rest.slice(at)])
+    return true
   }
 
   queued(sessionId: string): QueuedPrompt[] {
@@ -489,7 +527,9 @@ export class AgentRuntime {
   unqueue(sessionId: string, promptId: string): void {
     this.#session(sessionId)
     const live = this.#live.get(sessionId)
-    if (!live?.queue.some((q) => q.id === promptId)) throw conflict('prompt_gone', 'That prompt is no longer queued.')
+    const queued = live?.queue.find((q) => q.id === promptId)
+    if (!live || !queued) throw conflict('prompt_gone', 'That prompt is no longer queued.')
+    if (queued.reply) throw conflict('prompt_sent', 'Claude already has that prompt.')
     this.#setQueue(sessionId, live, live.queue.filter((q) => q.id !== promptId))
   }
 
@@ -645,9 +685,16 @@ export class AgentRuntime {
         return live.spent
       }
       this.#spend(sessionId, live, { turns: 1 })
-      const { stopReason, tokens } = await driver.sendTurn(text, blocks)
+      let { stopReason, tokens } = await driver.sendTurn(text, blocks)
       this.#deps.store.forked(sessionId)
       if (tokens) this.#spend(sessionId, live, tokens)
+      // Claude has read the first prompt sent into the turn when the one before it settles, and carries on from there.
+      for (let sent = live.queue[0]; sent?.reply && stopReason !== 'cancelled' && !live.cancelled; sent = live.queue[0]) {
+        this.#setQueue(sessionId, live, live.queue.slice(1))
+        this.#write(sessionId, { type: 'user_message', text: sent.text, ...(sent.attached?.shown.length ? { files: sent.attached.shown } : {}) })
+        ;({ stopReason, tokens } = await sent.reply)
+        if (tokens) this.#spend(sessionId, live, tokens)
+      }
       live.completed = this.#write(sessionId, { type: 'turn_completed', stopReason, usage: live.spent }).seq
     } catch (error) {
       if (!live.error) this.#fail(sessionId, error)
@@ -656,6 +703,7 @@ export class AgentRuntime {
       this.#deps.limits.refresh()
       live.turn = false
       if (live.error) this.#setQueue(sessionId, live, [])
+      else if (live.queue.some((q) => q.reply)) this.#setQueue(sessionId, live, live.queue.filter((q) => !q.reply))
       const [next, ...rest] = this.#live.get(sessionId) === live ? live.queue : []
       if (next) {
         this.#deliver(sessionId, next.text, next.attached)

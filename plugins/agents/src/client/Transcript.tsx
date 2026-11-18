@@ -33,6 +33,8 @@ export function Transcript(props: {
   files?: ReadonlySet<string>
   onAnswer(requestId: string, resolution: RequestResolution): void
   onUnqueue?(promptId: string): void
+  /** Sends a queued prompt into the turn under way, for Claude to read at its next step. Absent leaves the button out. */
+  onSendNow?(promptId: string): void
   /** Starts a queued prompt now, in a new session carrying on from this one. Absent leaves the button out. */
   onBranch?(promptId: string): void
   /** A file link was clicked. */
@@ -137,20 +139,29 @@ export function Transcript(props: {
             <div class="turn" data-queued>
               <span class="turn-time" />
               <div class="turn-body" style={{ gap: '6px' }}>
-                <span class="speaker">you · queued</span>
+                <span class="speaker">{queued.sent ? 'you · sent, Claude reads it at its next step' : 'you · queued'}</span>
                 <div class="prompt-card">
                   <span class="glyph">›</span>
                   <span class="text">{queued.text}</span>
-                  <Show when={props.onBranch}>
-                    {(onBranch) => (
-                      <button type="button" class="unqueue" data-branch title="Start now in a new session" onClick={() => onBranch()(queued.id)}>
-                        <Icon name="git-branch" size={11} stroke={2.2} />
-                      </button>
-                    )}
+                  <Show when={!queued.sent}>
+                    <Show when={props.onSendNow}>
+                      {(onSendNow) => (
+                        <button type="button" class="unqueue" aria-label="Send now" title="Send now. Claude reads it at its next step" onClick={() => onSendNow()(queued.id)}>
+                          <Icon name="send" size={11} stroke={2.2} />
+                        </button>
+                      )}
+                    </Show>
+                    <Show when={props.onBranch}>
+                      {(onBranch) => (
+                        <button type="button" class="unqueue" data-branch title="Start now in a new session" onClick={() => onBranch()(queued.id)}>
+                          <Icon name="git-branch" size={11} stroke={2.2} />
+                        </button>
+                      )}
+                    </Show>
+                    <button type="button" class="unqueue" title="Remove from queue" onClick={() => props.onUnqueue?.(queued.id)}>
+                      <Icon name="x" size={10} stroke={2.4} />
+                    </button>
                   </Show>
-                  <button type="button" class="unqueue" title="Remove from queue" onClick={() => props.onUnqueue?.(queued.id)}>
-                    <Icon name="x" size={10} stroke={2.4} />
-                  </button>
                 </div>
                 <Show when={queued.files}>{(files) => <SentFiles api={props.api} files={files()} />}</Show>
               </div>
