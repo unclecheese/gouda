@@ -369,7 +369,9 @@ export function ContextMenu(props: { x: number; y: number; items: ContextMenuIte
   )
 }
 
-export type Toast = { id: number; kind: 'info' | 'error'; message: string }
+/** A toast's one action. Pressing it dismisses the toast. */
+export type ToastAction = { label: string; run(): void }
+export type Toast = { id: number; kind: 'info' | 'error'; message: string; action?: ToastAction }
 
 export function ToastStack(props: { toasts: Toast[]; onDismiss(id: number): void }) {
   return (
@@ -380,6 +382,14 @@ export function ToastStack(props: { toasts: Toast[]; onDismiss(id: number): void
             <div class="g-toast" data-kind={toast.kind} role="status">
               <Icon name={toast.kind === 'error' ? 'alert' : 'check'} size={14} />
               <span style={{ flex: 1 }}>{toast.message}</span>
+              <Show when={toast.action}>
+                {(action) => (
+                  <Button onClick={() => {
+                    action().run()
+                    props.onDismiss(toast.id)
+                  }}>{action().label}</Button>
+                )}
+              </Show>
               <IconButton icon="x" title="Dismiss" size={12} onClick={() => props.onDismiss(toast.id)} />
             </div>
           )}

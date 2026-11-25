@@ -10,9 +10,9 @@ import type { DockerWorktreeSummary } from '@gouda/plugin-docker/contract.ts'
 import type { ProjectSourcesChanged, SourceLink, SourceLinksChanged } from '@gouda/plugin-sources/contract.ts'
 import type { DevServerConfigured } from '@gouda/plugin-terminal/contract.ts'
 import type { WorkflowNotice, WorkflowRunChanged } from '@gouda/plugin-workflows/contract.ts'
-import type { PrStack, ProjectStacks, StackSynced } from '@gouda/plugin-github/contract.ts'
+import type { GitHubAccount, PrStack, ProjectStacks, StackSynced } from '@gouda/plugin-github/contract.ts'
 import { createWorkflowEditors } from '@gouda/plugin-workflows/client/editor/model.ts'
-import type { Toast } from '@gouda/ui/kit.tsx'
+import type { Toast, ToastAction } from '@gouda/ui/kit.tsx'
 import { createCommandRegistry, type CommandContext, type CommandRegistry } from '@gouda/ui/palette/commands.ts'
 import type { ApiClient } from '../api/client.ts'
 import { playNeedsInputChime } from './chime.ts'
@@ -85,11 +85,14 @@ function createApp(api: ApiClient) {
   const [toasts, setToasts] = createSignal<Toast[]>([])
   let toastId = 0
   const dismiss = (id: number) => setToasts((list) => list.filter((t) => t.id !== id))
-  const notify = (kind: Toast['kind'], message: string) => {
+  /** A toast with an action stays until it's dismissed or acted on. */
+  const toast = (kind: Toast['kind'], message: string, action?: ToastAction) => {
     const id = ++toastId
-    setToasts((list) => [...list, { id, kind, message }])
-    setTimeout(() => dismiss(id), kind === 'error' ? 8000 : 4000)
+    setToasts((list) => [...list, { id, kind, message, ...(action ? { action } : {}) }])
+    if (!action) setTimeout(() => dismiss(id), kind === 'error' ? 8000 : 4000)
+    return id
   }
+  const notify = (kind: Toast['kind'], message: string, action?: ToastAction): void => void toast(kind, message, action)
   const fail = (error: unknown) => notify('error', error instanceof Error ? error.message : String(error))
 
   const loadProjects = async () => replace('projects', await api.get<Project[]>('/v1/projects'))
@@ -133,6 +136,20 @@ function createApp(api: ApiClient) {
   /** Whether the worktree has workflow runs, which is when its Workflows tool shows. */
   const workflowRuns = (worktreeId: string | undefined) => (worktreeId ? runWorktrees().has(worktreeId) : false)
   const workflowEditors = createWorkflowEditors(api)
+  let signedOutToast: number | null = null
+  const githubAccount = (account: GitHubAccount) => {
+    const showing = signedOutToast != null && toasts().some((t) => t.id === signedOutToast)
+    if (account.connected || account.signedOutAt == null) {
+      if (showing) dismiss(signedOutToast!)
+      return
+    }
+    if (showing) return
+    signedOutToast = toast('error', "GitHub turned down Gouda's sign-in, so Gouda signed out. Pull requests won't refresh until you reconnect.", {
+      label: 'Reconnect',
+      run: () => setUi({ settingsOpen: true, settingsPage: 'github' }),
+    })
+  }
+  api.get<GitHubAccount>('/v1/github/account').then(githubAccount, () => {})
   const unsubscribers = [
     api.on('projects:changed', () => void loadProjects().catch(fail)),
     api.on('worktrees:changed', () => void loadWorktrees().catch(fail)),
@@ -158,6 +175,7 @@ function createApp(api: ApiClient) {
     }),
     api.on('sources:links', (changed: SourceLinksChanged) => setSourceLinks([...sourceLinks().filter((link) => link.worktreeId !== changed.worktreeId), ...changed.links])),
     api.on('github:stacks', (next: ProjectStacks) => setStackLists(next)),
+    api.on('github:account', githubAccount),
     api.on('github:stack-synced', (synced: StackSynced) => notify(synced.ok ? 'info' : 'error', synced.message)),
     api.on('workflows:run-changed', (payload: WorkflowRunChanged) => noteWorkflowRun(payload.worktreeId)),
     api.on('workflows:notice', (notice: WorkflowNotice) => {

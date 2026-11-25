@@ -8,7 +8,7 @@ import { addProject, createWorktree, followed, waitFor } from '@gouda/server/tes
 import { git, initRepo } from '@gouda/server/test/repos.ts'
 import { bootService, type TestService } from '@gouda/server/testkit'
 import type { GitHubAccount } from '../src/contract.ts'
-import { githubPlugin } from '../src/server/plugin.ts'
+import { githubPlugin, type GitHubPluginOptions } from '../src/server/plugin.ts'
 import { stubGitHub } from './stub-github.ts'
 
 let svc: TestService
@@ -19,9 +19,9 @@ afterEach(async () => {
   gh = undefined
 })
 
-async function boot(dataDir?: string) {
+async function boot(dataDir?: string, options: GitHubPluginOptions = {}) {
   gh ??= await stubGitHub()
-  svc = await bootService({ dataDir, plugins: [githubPlugin({ apiBase: gh!.base, webBase: gh!.base, clientId: 'client-xyz', syncIntervalMs: 0 })] })
+  svc = await bootService({ dataDir, plugins: [githubPlugin({ apiBase: gh!.base, webBase: gh!.base, clientId: 'client-xyz', syncIntervalMs: 0, ...options })] })
   return svc
 }
 
@@ -29,6 +29,12 @@ async function connect() {
   const start = await svc.post('/v1/github/device/start', {})
   gh!.state.tokenResponses.push({ access_token: 'gho_test', scope: 'repo' })
   return svc.post('/v1/github/device/poll', { deviceCode: start.body.deviceCode })
+}
+
+/** Turns down the stored token, once the sync connecting started is done. */
+async function revoke() {
+  await svc.post('/v1/github/sync', {})
+  gh!.state.validToken = 'something-else'
 }
 
 test('starts disconnected', async () => {
@@ -82,12 +88,76 @@ test('disconnecting forgets the account', async () => {
   expect((await svc.get('/v1/github/account')).body).toEqual({ connected: false })
 })
 
-test('a revoked token reads as disconnected', async () => {
+test('a token GitHub turns down twice in a row signs out, saying when', async () => {
+  await boot(undefined, { now: () => 5_000 })
+  await connect()
+  await revoke()
+  await svc.post('/v1/github/sync', {})
+  expect((await svc.get('/v1/github/account')).body).toMatchObject({ connected: true })
+  const events = await svc.events()
+  await svc.post('/v1/github/sync', {})
+  expect((await svc.get('/v1/github/account')).body).toEqual({ connected: false, signedOutAt: 5_000 })
+  expect((await events.next((m) => m.channel === 'github:account')).payload).toEqual({ connected: false, signedOutAt: 5_000 })
+  events.close()
+
+  gh!.state.validToken = 'gho_test'
+  await connect()
+  expect((await svc.get('/v1/github/account')).body).toMatchObject({ connected: true })
+  expect((await svc.del('/v1/github/account')).status).toBe(204)
+  expect((await svc.get('/v1/github/account')).body).toEqual({ connected: false })
+})
+
+test('a token GitHub turns down once and then takes stays connected', async () => {
   await boot()
   await connect()
+  await revoke()
+  await svc.post('/v1/github/sync', {})
+  gh!.state.validToken = 'gho_test'
+  await svc.post('/v1/github/sync', {})
   gh!.state.validToken = 'something-else'
   await svc.post('/v1/github/sync', {})
-  expect((await svc.get('/v1/github/account')).body).toEqual({ connected: false })
+  expect((await svc.get('/v1/github/account')).body).toMatchObject({ connected: true })
+})
+
+test('a turned-down token is asked about again shortly, without waiting for the next sync', async () => {
+  await boot(undefined, { syncIntervalMs: 60 * 60_000, recheckMs: 10 })
+  await connect()
+  await revoke()
+  const events = await svc.events()
+  await svc.post('/v1/github/sync', {})
+  expect((await events.next((m) => m.channel === 'github:account')).payload).toMatchObject({ connected: false, signedOutAt: expect.any(Number) })
+  events.close()
+})
+
+test('pull request links hold while signed out and across a restart', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'gouda-github-'))
+  await boot(dataDir)
+  await connect()
+  const project = await projectWithRemote()
+  const feature = await createWorktree(svc, project, { name: 'feature' })
+  const gone = await createWorktree(svc, project, { name: 'gone' })
+  gh!.state.pulls.set('acme/widgets', [
+    { number: 7, title: 'Feature', state: 'open', head: feature.branch },
+    { number: 8, title: 'Gone', state: 'open', head: gone.branch },
+  ])
+  await svc.post('/v1/github/sync', {})
+  expect((await prs())[feature.id]).toMatchObject({ number: 7, title: 'Feature' })
+
+  await revoke()
+  await svc.post('/v1/github/sync', {})
+  await svc.post('/v1/github/sync', {})
+  expect((await svc.get('/v1/github/account')).body).toMatchObject({ connected: false })
+  expect((await prs())[feature.id]).toMatchObject({ number: 7 })
+  expect((await svc.post(`/v1/worktrees/${gone.id}/archive`, { force: true })).status).toBe(200)
+  await svc.close()
+
+  await boot(dataDir)
+  await svc.post('/v1/github/sync', {})
+  const linked = await prs()
+  expect(Object.keys(linked)).toEqual([feature.id])
+  expect(linked[feature.id]).toMatchObject({ number: 7, title: 'Feature', state: 'open' })
+  const rows = (await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[]
+  expect(rows.find((w) => w.id === feature.id)!.prNumber).toBe(7)
 })
 
 async function projectWithRemote() {

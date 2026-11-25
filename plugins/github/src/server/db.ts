@@ -127,6 +127,8 @@ const MIGRATIONS = [
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
   )`,
+  `CREATE TABLE pr_links (worktree_id TEXT PRIMARY KEY, pull TEXT NOT NULL, link TEXT NOT NULL);
+  CREATE TABLE signed_out (id INTEGER PRIMARY KEY CHECK (id = 1), at INTEGER NOT NULL)`,
 ]
 
 export const openGitHubDatabase = (dataDir: string): Database => openDatabase(dataDir, 'github.sqlite', MIGRATIONS)

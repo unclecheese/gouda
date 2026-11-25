@@ -44,6 +44,7 @@ import { PullWrites } from './writes.ts'
 
 const DEFAULT_CLIENT_ID = 'Ov23liRC5Y5yDF7BTSeg'
 const SYNC_INTERVAL_MS = 3 * 60_000
+const RECHECK_MS = 30_000
 const CHECKS_WATCH_MS = 60_000
 const STACKS_WATCH_MS = 5_000
 const MEASURE_SAMPLE_MS = 2 * 60_000
@@ -54,6 +55,8 @@ export type GitHubPluginOptions = {
   clientId?: string
   /** 0 turns off the background sync, for tests. */
   syncIntervalMs?: number
+  /** How long after GitHub first turns down the token it's asked again, before Gouda signs out. */
+  recheckMs?: number
   /** The clock pull freshness is judged by, for tests. */
   now?: () => number
   /** How often a watched worktree's pull request checks are read. */
@@ -193,7 +196,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       const accounts = new AccountStore(db, ctx.dataKey)
       const mirror = new PrMirror(db)
       const pulls = new PullService({ client, accounts, mirror, blobs: new BlobStore(join(ctx.dataDir, 'github-blobs')), events: ctx.events, now })
-      const links = new PrLinks(ctx, () => accounts.login())
+      const links = new PrLinks(ctx, () => accounts.login(), db)
       const stacks = new StackWatch({
         projects: ctx.projects,
         git: ctx.git,
@@ -334,17 +337,21 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
 
       const disconnect = () => {
         accounts.clear()
-        links.replace({})
         announce()
       }
+      /** How many syncs in a row GitHub has turned the token down for. */
+      let rejected = 0
+      let recheck: ReturnType<typeof setTimeout> | null = null
+      let closing = false
 
       const reviews = new MyReviews()
       let syncing: Promise<void> | null = null
       const sync = () => (syncing ??= (async () => {
         try {
           const token = await accounts.token()
-          if (!token) return links.replace({})
+          if (!token) return
           await client.user(token)
+          rejected = 0
           const next: Record<string, RepoPull> = {}
           const looked = new Map<string, string>()
           const unknown = new Set<string>()
@@ -383,11 +390,25 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
           links.replace(login ? await reviews.annotate(next, login, (repo, number) => client.reviews(token, repo, number)) : next, { looked, unknown, read })
           void stackOps.syncMerged(async (repo, number) => (await client.pull(token, repo, number)).state === 'merged')
         } catch (error) {
-          if (error instanceof GitHubUnauthorized) disconnect()
+          if (error instanceof GitHubUnauthorized) turnedDown()
         } finally {
           syncing = null
         }
       })())
+      const turnedDown = () => {
+        rejected += 1
+        if (rejected >= 2) {
+          rejected = 0
+          accounts.signOut(now())
+          announce()
+          return
+        }
+        if (interval === 0 || recheck || closing) return
+        recheck = setTimeout(() => {
+          recheck = null
+          void sync()
+        }, options.recheckMs ?? RECHECK_MS)
+      }
 
       const interval = options.syncIntervalMs ?? SYNC_INTERVAL_MS
       const timer = interval > 0 ? setInterval(() => void sync(), interval) : null
@@ -435,6 +456,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
       pullWatcher.start(ctx.events)
       stacks.start()
       ctx.onClose(async () => {
+        closing = true
         await guides?.close()
         guides = null
         await pullWatcher.stop()
@@ -443,6 +465,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         await measure.drain()
         if (timer) clearInterval(timer)
         if (relink) clearTimeout(relink)
+        if (recheck) clearTimeout(recheck)
         offWorktrees()
         await Promise.all([syncing, ...discovering, pulls.drain(), lists.drain()])
         started = null
@@ -462,6 +485,7 @@ export function githubPlugin(options: GitHubPluginOptions = {}): GitHubPlugin {
         const result = await client.pollDevice(deviceCode)
         if (result.status !== 'token') return c.json(result satisfies DevicePoll)
         await accounts.save(result.token, await client.user(result.token))
+        rejected = 0
         announce()
         void sync()
         return c.json({ status: 'connected', account: accounts.account() } satisfies DevicePoll)
