@@ -1,4 +1,5 @@
 import { forkPullOn, type Project, type PullRequest, type Worktree } from '@gouda/protocol/domain.ts'
+import type { Database } from '@gouda/server/db.ts'
 import type { Git } from '@gouda/server/git.ts'
 import type { ServiceContext } from '@gouda/server/service.ts'
 import type { PrClosed, PrLinked, PrLinkVia, PullRequestRef } from '../contract.ts'
@@ -129,7 +130,8 @@ export const repoPullRef = (pr: RepoPull): PullRequestRef => pullRequestRef({ ..
  * whose row had no pull request and now has an open one is announced on its own, as `github:pr-linked`,
  * once for each pull request while the service runs, however often it is unlinked and linked again. One
  * whose open pull request is next seen merged or closed is announced as `github:pr-closed`; a pull request
- * that closed while the service wasn't running is never seen open, so it isn't.
+ * that closed while the service wasn't running is never seen open, so it isn't. The links are saved, so they
+ * hold across a restart and while no account is connected to sync them.
  */
 export class PrLinks {
   #links: Record<string, PullRequest> = {}
@@ -140,11 +142,38 @@ export class PrLinks {
   readonly #followed = new Map<string, string>()
   readonly #ctx: ServiceContext
   readonly #login: () => string | null
+  readonly #db: Database
 
   /** `login` is the connected account's, which tells the user's own pull requests from others'. */
-  constructor(ctx: ServiceContext, login: () => string | null) {
+  constructor(ctx: ServiceContext, login: () => string | null, db: Database) {
     this.#ctx = ctx
     this.#login = login
+    this.#db = db
+    this.#load()
+  }
+
+  /** The saved links of live worktrees whose row still names the same pull request. */
+  #load(): void {
+    const rows = new Map<string, number | null>()
+    for (const project of this.#ctx.projects.list()) {
+      for (const worktree of this.#ctx.worktrees.list(project.id)) if (worktree.archivedAt == null) rows.set(worktree.id, worktree.prNumber)
+    }
+    for (const row of this.#db.all<{ worktree_id: string; pull: string; link: string }>('SELECT worktree_id, pull, link FROM pr_links')) {
+      const pull = JSON.parse(row.pull) as RepoPull
+      if (rows.get(row.worktree_id) !== pull.number) continue
+      this.#pulls[row.worktree_id] = pull
+      this.#links[row.worktree_id] = JSON.parse(row.link) as PullRequest
+    }
+  }
+
+  #save(): void {
+    this.#db.transaction(() => {
+      this.#db.run('DELETE FROM pr_links')
+      for (const [worktreeId, pull] of Object.entries(this.#pulls)) {
+        const link = this.#links[worktreeId]
+        if (link) this.#db.run('INSERT INTO pr_links (worktree_id, pull, link) VALUES (?, ?, ?)', worktreeId, JSON.stringify(pull), JSON.stringify(link))
+      }
+    })
   }
 
   /** A pull request as the app shows it. */
@@ -222,12 +251,13 @@ export class PrLinks {
         opened.push({ worktreeId: worktree.id, pr: repoPullRef(pr), via: how })
       }
     }
+    const moved = JSON.stringify(pulls) !== JSON.stringify(this.#pulls)
     this.#pulls = pulls
     const next = Object.fromEntries(Object.entries(pulls).map(([worktreeId, pr]) => [worktreeId, this.public(pr)]))
-    if (JSON.stringify(next) !== JSON.stringify(this.#links)) {
-      this.#links = next
-      this.#ctx.events.publish('github:prs', next)
-    }
+    const shown = JSON.stringify(next) !== JSON.stringify(this.#links)
+    if (shown) this.#links = next
+    if (moved || shown) this.#save()
+    if (shown) this.#ctx.events.publish('github:prs', next)
     for (const linked of opened) this.#ctx.events.publish('github:pr-linked', linked satisfies PrLinked)
     for (const ended of closed) this.#ctx.events.publish('github:pr-closed', ended satisfies PrClosed)
   }

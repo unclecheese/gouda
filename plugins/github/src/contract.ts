@@ -1,7 +1,8 @@
 import type { Worktree } from '@gouda/protocol/domain.ts'
 
 export type GitHubAccount =
-  | { connected: false }
+  /** `signedOutAt` is when GitHub turned down the token and Gouda signed out, as opposed to the user disconnecting. */
+  | { connected: false; signedOutAt?: number }
   | { connected: true; login: string; avatarUrl: string | null; scopes: string[] }
 
 export type DeviceStart = { deviceCode: string; userCode: string; verificationUri: string; expiresIn: number; interval: number }

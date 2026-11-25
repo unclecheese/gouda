@@ -6,6 +6,11 @@ import './github.css'
 
 type Flow = { start: DeviceStart; message?: string }
 
+const signedOut = (account: GitHubAccount) =>
+  !account.connected && account.signedOutAt != null
+    ? `GitHub turned down Gouda's sign-in on ${new Date(account.signedOutAt).toLocaleString()}, so Gouda signed out. Pull requests won't refresh until you connect again.`
+    : 'Connect to link worktrees to their pull requests.'
+
 export function GitHubSettings(props: { api: GitHubApi; onOpen(url: string): void; onError(error: unknown): void }) {
   const [account, { mutate }] = createResource(() => props.api.get<GitHubAccount>('/v1/github/account'))
   const [flow, setFlow] = createSignal<Flow | null>(null)
@@ -77,7 +82,7 @@ export function GitHubSettings(props: { api: GitHubApi; onOpen(url: string): voi
                 when={flow()}
                 fallback={
                   <div class="gh-row">
-                    <span class="gh-text">Connect to link worktrees to their pull requests.</span>
+                    <span class="gh-text">{signedOut(acc())}</span>
                     <Button variant="outline" icon="github" onClick={() => void connect()}>connect github</Button>
                   </div>
                 }
