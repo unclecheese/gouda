@@ -14,6 +14,7 @@
   "dependencies": {
     "@gouda/core": "workspace:*",
     "@gouda/plugin-agents": "workspace:*",
+    "@gouda/plugin-api": "workspace:*",
     "@gouda/plugin-badges": "workspace:*",
     "@gouda/plugin-changes": "workspace:*",
     "@gouda/plugin-database": "workspace:*",

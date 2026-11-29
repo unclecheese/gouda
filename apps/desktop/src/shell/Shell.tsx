@@ -18,6 +18,7 @@ import { Agent, createAgentTranscripts } from './Agent.tsx'
 import { TitleBarBadges } from './Badges.tsx'
 import { Changes } from './Changes.tsx'
 import { Context } from './Context.tsx'
+import { Api } from './Api.tsx'
 import { Database } from './Database.tsx'
 import { DevServer } from './DevServer.tsx'
 import { Logs } from './Logs.tsx'
@@ -95,6 +96,7 @@ export function Shell() {
             archive={() => <ArchiveView />}
             docker={() => <Docker />}
             database={() => <Database />}
+            api={() => <Api />}
             devServer={() => <DevServer />}
             logs={() => <Logs />}
             badges={() => <TitleBarBadges />}

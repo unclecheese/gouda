@@ -1,5 +1,6 @@
 import { isLive, switchBlocked, type Project, type Worktree } from '@gouda/protocol/domain.ts'
 import { agentCommands } from '@gouda/plugin-agents/client/commands.ts'
+import { apiCommands } from '@gouda/plugin-api/client/commands.ts'
 import { canFork } from '@gouda/plugin-agents/client/SessionTabs.tsx'
 import { editorCommands } from '@gouda/plugin-editor/client/commands.ts'
 import { githubCommands } from '@gouda/plugin-github/client/commands.ts'
@@ -127,7 +128,7 @@ export function coreCommands(): Command<ShellContext>[] {
   ]
 }
 
-/** The palette commands the Editor, agents, notes and github plugins bring, wired to the shell. */
+/** The palette commands the Editor, agents, notes, API and github plugins bring, wired to the shell. */
 export function pluginCommands(app: App): Command<ShellContext>[] {
   return [
     ...editorCommands<ShellContext>({
@@ -144,6 +145,7 @@ export function pluginCommands(app: App): Command<ShellContext>[] {
       notify: (message) => app.notify('info', message),
     }),
     ...notesCommands<ShellContext>({ open: (ctx) => ctx.app.showTool('context') }),
+    ...apiCommands<ShellContext>({ api: app.api, open: (ctx) => ctx.app.showTool('api') }),
     ...githubCommands<ShellContext>({
       linked: (ctx) => ctx.app.data.prs[ctx.worktree!.id] != null,
       open: (ctx) => ctx.app.showTool('pr'),
