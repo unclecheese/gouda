@@ -1,0 +1,23 @@
+{
+  "name": "@gouda/plugin-api",
+  "private": true,
+  "type": "module",
+  "description": "API: write HTTP requests against a worktree, send them from the service, and keep the useful ones for the project.",
+  "exports": {
+    "./*": "./src/*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@codemirror/state": "catalog:",
+    "@codemirror/view": "catalog:",
+    "@gouda/plugin-workflows": "workspace:*",
+    "@gouda/protocol": "workspace:*",
+    "@gouda/server": "workspace:*",
+    "@gouda/ui": "workspace:*",
+    "hono": "catalog:",
+    "solid-js": "catalog:"
+  }
+}

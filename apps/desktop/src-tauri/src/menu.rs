@@ -62,6 +62,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &MenuItem::with_id(app, "context", "Context", true, Some("CmdOrCtrl+Shift+X"))?,
             &MenuItem::with_id(app, "editor", "Editor", true, Some("CmdOrCtrl+Shift+E"))?,
             &MenuItem::with_id(app, "database", "Database", true, Some("CmdOrCtrl+Shift+J"))?,
+            &MenuItem::with_id(app, "api", "API", true, Some("CmdOrCtrl+Shift+H"))?,
         ],
     )?;
     let minimize = PredefinedMenuItem::minimize(app, None)?;
@@ -89,7 +90,7 @@ pub fn forward<R: Runtime>(app: &AppHandle<R>, id: &str) {
 
 /// Whether a menu item's id is one the renderer runs.
 fn forwarded(id: &str) -> bool {
-    matches!(id, "home" | "palette" | "settings" | "new-session" | "close-session" | "pull-request" | "context" | "editor" | "database" | "go-to-file" | "find-in-files")
+    matches!(id, "home" | "palette" | "settings" | "new-session" | "close-session" | "pull-request" | "context" | "editor" | "database" | "api" | "go-to-file" | "find-in-files")
         || id.strip_prefix("project-").and_then(|place| place.parse::<u8>().ok()).is_some_and(|place| (1..=PROJECT_KEYS).contains(&place))
 }
 

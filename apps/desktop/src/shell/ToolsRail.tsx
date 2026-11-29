@@ -45,7 +45,7 @@ export const TOOLS: Tool[] = [
   { id: 'dev-server', icon: 'server', label: 'Dev server', ready: true, hidden: (app) => !app.devServer(app.worktree()?.projectId) },
   { id: 'logs', icon: 'logs', label: 'Logs', ready: true },
   { id: 'preview', icon: 'globe', label: 'Preview', ready: true, hidden: () => !inTauri() },
-  { id: 'api', icon: 'api', label: 'API', ready: false },
+  { id: 'api', icon: 'api', label: 'API', ready: true },
   { id: 'terminal', icon: 'terminal', label: 'Terminal', ready: true },
 ]
 

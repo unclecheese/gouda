@@ -122,13 +122,6 @@ test('collapsing the rail moves the project into the sections rail with a hover 
   await waitFor(() => expect(document.querySelector('.sidebar-title .name')!.textContent).toBe('Beta'))
 })
 
-test('placeholder tools show a coming-soon state', async () => {
-  mount([])
-  await waitFor(() => expect(row('main')).toBeTruthy())
-  fireEvent.click(screen.getByTitle('API (coming soon)'))
-  expect(screen.getByText('Coming soon.')).toBeTruthy()
-})
-
 test('the tools rail sits under the worktree’s header, beside the tool, and leaves with it for a section', async () => {
   mount([])
   const rail = await screen.findByRole('navigation', { name: 'Tools' })
