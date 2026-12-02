@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@solidjs/testing-library'
-import { afterEach, beforeEach, expect, test } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { Worktree } from '@gouda/protocol/domain.ts'
 import type { ListedPull, PullListPage, PullView } from '@gouda/plugin-github/contract.ts'
 import { coded, mountShell, pullDetail } from './pr-support.tsx'
@@ -249,6 +249,17 @@ test('picking a pull request opens it beside the list, and Go to worktree takes 
   fireEvent.click(within(rows()[0]!).getByRole('button', { name: 'Go to worktree' }))
   await waitFor(() => expect(document.querySelector('.main-title')?.textContent).toContain('feature'))
   expect(screen.queryByRole('list', { name: 'Pull requests' })).toBeNull()
+})
+
+test('each row opens its pull request on GitHub, without picking it', async () => {
+  const open = vi.spyOn(window, 'open').mockReturnValue(null)
+  mountShell({ [`${LIST}?state=open&filter=all`]: page([listed(7), listed(8)]) })
+  await openGitHub()
+  await waitFor(() => expect(rows()).toHaveLength(2))
+  fireEvent.click(within(rows()[1]!).getByRole('button', { name: 'Open on GitHub' }))
+  expect(open).toHaveBeenCalledWith('https://github.com/acme/widgets/pull/8', '_blank', 'noopener')
+  expect(rows()[1]!.hasAttribute('data-selected')).toBe(false)
+  open.mockRestore()
 })
 
 test('a merged pull picked from the list offers Archive worktree when it has one', async () => {

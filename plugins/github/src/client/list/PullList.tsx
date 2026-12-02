@@ -20,6 +20,8 @@ export type PullListProps = {
   selected: number | null
   onSelect(number: number): void
   onGoToWorktree(worktreeId: string): void
+  /** Opens a pull request's page on GitHub. */
+  onOpen?(url: string): void
   onReconnect(): void
   /** More actions at the end of a row. */
   rowActions?(pull: ListedPull): JSX.Element
@@ -87,6 +89,7 @@ export function PullList(props: PullListProps) {
                   selected={props.selected === pull.number}
                   onSelect={() => props.onSelect(pull.number)}
                   onGoToWorktree={props.onGoToWorktree}
+                  onOpen={props.onOpen}
                   actions={props.rowActions?.(pull)}
                   onContextMenu={(event) => props.onRowContextMenu?.(pull, event)}
                 />

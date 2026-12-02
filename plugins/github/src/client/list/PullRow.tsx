@@ -6,7 +6,7 @@ import { checksDot, reviewBadge } from './model.ts'
 
 /**
  * One pull request in a list: its title, then who opened it and where it stands, then who it's assigned to. Picking the
- * row opens it; `actions` sit at its end, beside Go to worktree when it has one.
+ * row opens it; `actions` sit at its end, beside Open on GitHub and Go to worktree when it has one.
  */
 export function PullRow(props: {
   pull: ListedPull
@@ -15,6 +15,8 @@ export function PullRow(props: {
   compact?: boolean
   onSelect(): void
   onGoToWorktree(worktreeId: string): void
+  /** Opens the pull request's page on GitHub. */
+  onOpen?(url: string): void
   onContextMenu?(event: MouseEvent): void
   actions?: JSX.Element
 }) {
@@ -52,6 +54,9 @@ export function PullRow(props: {
       </button>
       <span class="gh-pull-actions">
         {props.actions}
+        <Show when={props.onOpen}>
+          {(open) => <IconButton icon="external-link" title="Open on GitHub" size={13} onClick={() => open()(props.pull.url)} />}
+        </Show>
         <Show when={props.pull.worktreeId}>
           {(id) => <IconButton icon="git-branch" title="Go to worktree" size={13} onClick={() => props.onGoToWorktree(id())} />}
         </Show>
