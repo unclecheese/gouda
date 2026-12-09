@@ -47,10 +47,10 @@ export type AgentsPlugin = ServerPlugin & {
   executeTurn: ExecuteTurn
   /** Stops the Claude process behind each session a workflow run started. The sessions stay, and a later turn starts Claude again. */
   stopRunSessions(runId: string): Promise<void>
-  /** Each workflow run with a session still open, and when anything last happened in one of them. */
-  openRunSessions(): Array<{ runId: string; activeAt: number }>
-  /** Closes the sessions a workflow run started, other than one still working. A later turn in one opens it again. */
-  closeRunSessions(runId: string): Promise<void>
+  /** Each worktree a workflow run has a session still open in, and when anything last happened in one of them there. */
+  openRunSessions(): Array<{ runId: string; worktreeId: string; activeAt: number }>
+  /** Closes the sessions a workflow run started in the worktree, other than one still working. A later turn in one opens it again. */
+  closeRunSessions(runId: string, worktreeId: string): Promise<void>
   /** Closes one session, stopping its Claude process. A later turn in it opens it again. */
   closeSession(sessionId: string): Promise<void>
   /** Says so when a Claude turn, a person's or a workflow step's, is running in the worktree, or waiting on them mid-turn. */
@@ -78,7 +78,7 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
     executeTurn: async (request) => ready().executeTurn(request),
     stopRunSessions: async (runId) => ready().stopRunSessions(runId),
     openRunSessions: () => started?.openRunSessions() ?? [],
-    closeRunSessions: async (runId) => ready().closeRunSessions(runId),
+    closeRunSessions: async (runId, worktreeId) => ready().closeRunSessions(runId, worktreeId),
     closeSession: async (sessionId) => {
       await ready().close(sessionId)
     },

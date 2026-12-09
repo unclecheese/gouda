@@ -610,27 +610,28 @@ export class AgentRuntime {
     this.#deps.events.publish('agents:sessions-changed', { worktreeId })
   }
 
+  /** Each worktree a workflow run has a session still open in, and when anything last happened in one of them there. */
+  openRunSessions(): Array<{ runId: string; worktreeId: string; activeAt: number }> {
+    const latest = new Map<string, { runId: string; worktreeId: string; activeAt: number }>()
+    for (const session of this.#deps.store.list()) {
+      if (session.closedAt != null || session.origin?.kind !== 'workflow') continue
+      const at = Math.max(session.createdAt, this.#deps.store.lastActivity(session.id) ?? 0)
+      const key = `${session.origin.runId}/${session.worktreeId}`
+      latest.set(key, { runId: session.origin.runId, worktreeId: session.worktreeId, activeAt: Math.max(latest.get(key)?.activeAt ?? 0, at) })
+    }
+    return [...latest.values()]
+  }
+
+  /** Closes the sessions a workflow run started in the worktree, other than one working or waiting on an answer. A later turn opens one again. */
+  async closeRunSessions(runId: string, worktreeId: string): Promise<void> {
+    const open = this.#deps.store.list(worktreeId).filter((session) => startedByRun(session, runId) && session.closedAt == null)
+    await Promise.all(open.filter((session) => session.state !== 'running' && session.state !== 'needs_input').map((session) => this.close(session.id)))
+  }
+
   /**
    * Stops the Claude process behind every session a workflow run started, once the turn it is on has
    * been cancelled and has ended. The sessions stay open, and their next turn starts Claude again.
    */
-  /** Each workflow run with a session still open, and when anything last happened in one of them. */
-  openRunSessions(): Array<{ runId: string; activeAt: number }> {
-    const latest = new Map<string, number>()
-    for (const session of this.#deps.store.list()) {
-      if (session.closedAt != null || session.origin?.kind !== 'workflow') continue
-      const at = Math.max(session.createdAt, this.#deps.store.lastActivity(session.id) ?? 0)
-      latest.set(session.origin.runId, Math.max(latest.get(session.origin.runId) ?? 0, at))
-    }
-    return [...latest].map(([runId, activeAt]) => ({ runId, activeAt }))
-  }
-
-  /** Closes the sessions a workflow run started, other than one working or waiting on an answer. A later turn opens one again. */
-  async closeRunSessions(runId: string): Promise<void> {
-    const open = this.#deps.store.list().filter((session) => startedByRun(session, runId) && session.closedAt == null)
-    await Promise.all(open.filter((session) => session.state !== 'running' && session.state !== 'needs_input').map((session) => this.close(session.id)))
-  }
-
   async stopRunSessions(runId: string): Promise<void> {
     const sessions = this.#deps.store.list().filter((session) => startedByRun(session, runId))
     await Promise.all(sessions.map(async ({ id }) => {

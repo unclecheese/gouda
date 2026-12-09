@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
-import type { Session } from '@gouda/protocol/domain.ts'
-import { waitFor } from '@gouda/server/test/helpers.ts'
+import type { Project, Session } from '@gouda/protocol/domain.ts'
+import { createWorktree, waitFor } from '@gouda/server/test/helpers.ts'
 import type { WorkflowsPluginOptions } from '../src/server/plugin.ts'
 import { boot as bootService } from './support.ts'
 
@@ -17,6 +17,10 @@ async function boot(options: WorkflowsPluginOptions) {
           await released
           return { status: 'done' }
         },
+      })
+      workflows.register('test:place', {
+        describe: { label: 'Place', description: 'Names a worktree.', icon: 'check', fields: [{ id: 'worktree', label: 'Worktree', type: 'text' }], output: { description: 'The worktree.', schema: { type: 'object', properties: { worktreeId: { type: 'string' } } } } },
+        handler: async (ctx) => ({ status: 'done', structured: { worktreeId: ctx.def.with?.worktree } }),
       })
       return []
     },
@@ -42,6 +46,26 @@ test('a run’s sessions close once it has been over for long enough, and stay o
   release()
   expect((await settled(runId)).status).toBe('done')
   await waitFor(async () => (await sessions(runId)).every((session) => session.closedAt != null))
+})
+
+test('a finished run’s session in a worktree it was pointed at, such as a review’s, stays open while the one in its own worktree closes', async () => {
+  const { svc, worktree, write, start, settled, release, sessions } = await boot({ runSessionsKeptMs: 0, runSessionSweepMs: 50 })
+  const project = ((await svc.get('/v1/projects')).body as Project[]).find((candidate) => candidate.id === worktree.projectId)!
+  const review = await createWorktree(svc, project, { name: 'review' })
+  write('pick-up', [
+    'format_version = 1', 'name = "Pick up a PR"',
+    '[[steps]]', 'id = "place"', 'name = "Check out"', 'kind = "test:place"', `with = { worktree = "${review.id}" }`,
+    '[[steps]]', 'id = "review"', 'name = "Review"', 'prompt = "echo reviewed"', 'after = ["place"]', 'worktree = { step = "place", pointer = "/worktreeId" }',
+    '[[steps]]', 'id = "explain"', 'name = "Explain"', 'prompt = "echo explained"', 'after = ["review"]',
+  ].join('\n'))
+  release()
+  const runId = await start('repo:pick-up')
+  expect((await settled(runId)).status).toBe('done')
+
+  await waitFor(async () => (await sessions(runId)).some((session) => session.closedAt != null))
+  await sleep(300)
+  const byWorktree = Object.fromEntries((await sessions(runId)).map((session) => [session.worktreeId, session.closedAt != null]))
+  expect(byWorktree).toEqual({ [worktree.id]: true, [review.id]: false })
 })
 
 test('a run that ended a short while ago keeps its sessions open', async () => {
