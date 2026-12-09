@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'vitest'
-import type { Session, Usage } from '@gouda/protocol/domain.ts'
-import { waitFor } from '@gouda/server/test/helpers.ts'
+import type { Project, Session, Usage } from '@gouda/protocol/domain.ts'
+import { createWorktree, waitFor } from '@gouda/server/test/helpers.ts'
 import type { TestService } from '@gouda/server/testkit'
 import type { AgentEventRecord } from '../src/contract/events.ts'
 import type { TurnRequest } from '../src/contract/turns.ts'
@@ -121,31 +121,36 @@ test('stopping a run’s sessions ends their Claude processes, and the next turn
   expect((await sessions()).every((session) => session.closedAt == null)).toBe(true)
 })
 
-test('a run’s open sessions are listed with when they were last used, and closing them reopens one for its next turn', async () => {
-  const { agents, request } = await boot()
+test('a run’s open sessions are listed by worktree with when they were last used, and closing them in one worktree reopens one for its next turn', async () => {
+  const { svc, agents, request, worktree } = await boot()
+  const project = ((await svc.get('/v1/projects')).body as Project[]).find((candidate) => candidate.id === worktree.projectId)!
+  const review = await createWorktree(svc, project, { name: 'review' })
   const before = Date.now()
   const first = await agents.executeTurn(request('echo one'))
   await agents.executeTurn(request('echo two'))
+  const reviewing = await agents.executeTurn(request('echo reviewed', { worktreeId: review.id }))
   await agents.executeTurn(request('echo elsewhere', { origin: { ...origin, runId: 'run-2' } }))
 
   const open = agents.openRunSessions()
-  expect(open.map((run) => run.runId).sort()).toEqual(['run-1', 'run-2'])
+  expect(open.map((run) => `${run.runId} ${run.worktreeId}`).sort()).toEqual([`run-1 ${review.id}`, `run-1 ${worktree.id}`, `run-2 ${worktree.id}`].sort())
   expect(open.every((run) => run.activeAt >= before)).toBe(true)
 
-  await agents.closeRunSessions('run-1')
+  await agents.closeRunSessions('run-1', worktree.id)
 
-  expect((await sessions()).map((session) => [session.origin?.kind === 'workflow' && session.origin.runId, session.closedAt != null]).sort()).toEqual([['run-1', true], ['run-1', true], ['run-2', false]])
-  expect(agents.openRunSessions().map((run) => run.runId)).toEqual(['run-2'])
+  const closed = (await sessions()).filter((session) => session.closedAt != null).map((session) => session.id)
+  expect(closed).toHaveLength(2)
+  expect(closed).not.toContain(reviewing.sessionId)
+  expect(agents.openRunSessions().map((run) => `${run.runId} ${run.worktreeId}`).sort()).toEqual([`run-1 ${review.id}`, `run-2 ${worktree.id}`].sort())
   expect(await agents.executeTurn(request('echo again', { sessionId: first.sessionId }))).toMatchObject({ status: 'ok', text: 'again' })
   expect((await sessions()).find((session) => session.id === first.sessionId)?.closedAt).toBeNull()
 })
 
 test('closing a run’s sessions leaves one that’s still working open', async () => {
-  const { agents, request } = await boot()
+  const { agents, request, worktree } = await boot()
   const waiting = agents.executeTurn(request('wait'))
   await waitFor(async () => (await sessions()).find((session) => session.state === 'running'))
 
-  await agents.closeRunSessions('run-1')
+  await agents.closeRunSessions('run-1', worktree.id)
 
   expect((await sessions()).map((session) => session.closedAt)).toEqual([null])
   await agents.stopRunSessions('run-1')
