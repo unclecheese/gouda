@@ -28,7 +28,7 @@ import { TriggerStore } from './triggers/store.ts'
 import { messageOf } from '@gouda/ui/errors.ts'
 import { ARCHIVE_KIND, archiveStep, deferredArchives, type ArchiveServices } from './steps/archive.ts'
 import { CHECKOUT_KIND, checkoutStep, type CheckoutServices } from './steps/checkout.ts'
-import { notifyStep } from './steps/notify.ts'
+import { notifyStep, type NotifyServices } from './steps/notify.ts'
 import { closeFinishedRunSessions, RUN_SESSIONS_KEPT_MS, type RunSessions } from './runs/session-sweep.ts'
 
 /** How often finished runs' sessions are looked for to close. */
@@ -86,6 +86,7 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
   let children: ChildRuns | undefined
   let started: WorkflowRunner | undefined
   let events: ServiceContext['events'] | undefined
+  let notifying: NotifyServices | undefined
   const onChecksSettled: ChecksSettledListener = (worktreeId, listener) => events!.subscribe((channel, payload) => {
     if (channel === 'github:checks-settled' && (payload as ChecksSettled).worktreeId === worktreeId) listener()
   })
@@ -101,7 +102,7 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
   let starter: RunStarter | null = null
   let archiving: ArchiveServices | null = null
   let checkingOut: CheckoutServices | null = null
-  registerStepKind(kinds, 'gouda:notify', notifyStep(() => events))
+  registerStepKind(kinds, 'gouda:notify', notifyStep(() => notifying))
   registerStepKind(kinds, ARCHIVE_KIND, archiveStep(() => archiving))
   registerStepKind(kinds, CHECKOUT_KIND, checkoutStep(() => checkingOut))
   return {
@@ -118,6 +119,7 @@ export function workflowsPlugin(options: WorkflowsPluginOptions = {}): Workflows
     },
     init(ctx) {
       events = ctx.events
+      notifying = { events: ctx.events, worktrees: ctx.worktrees }
       const store = new WorkflowStore(ctx.dataDir)
       const runner = new WorkflowRunner(store, ctx.events, kinds, handoffNotes(options.notes), options.agents, new Isolation(ctx))
       children = runner.children

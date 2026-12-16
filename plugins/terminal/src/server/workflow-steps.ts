@@ -17,7 +17,7 @@ export const COMMAND_TIMEOUT_MS = 120_000
 /** How much of the output a failed command's error repeats. Enough to read, short enough for a run list. */
 const ERROR_TAIL = 300
 
-type CommandConfig = { command?: unknown; timeoutMs?: unknown; allowFailure?: unknown; env?: unknown }
+type CommandConfig = { command?: unknown; timeoutMs?: unknown; allowFailure?: unknown; env?: unknown; json?: unknown }
 
 /** `KEY=value` per line. A line without an `=` is a mistake worth naming rather than dropping. */
 export function parseEnvLines(text: string): { env: Record<string, string>; problems: string[] } {
@@ -55,8 +55,23 @@ const COMMAND_OUTPUT_SCHEMA = {
     stdout: { type: 'string' },
     stderr: { type: 'string' },
     truncated: { type: 'boolean' },
+    json: {},
   },
   required: ['exitCode', 'passed', 'stdout', 'stderr', 'truncated'],
+}
+
+/** How much of output that isn't JSON its error repeats. */
+const NOT_JSON_TAIL = 200
+
+/** stdout read as JSON, or why it can't be. */
+function readJson(stdout: string, truncated: boolean): { value: unknown } | { error: string } {
+  if (truncated) return { error: 'The command printed too much to read as JSON.' }
+  try {
+    return { value: JSON.parse(stdout) }
+  } catch {
+    const text = stdout.trim()
+    return { error: text ? `The command's output isn't JSON: ${text.slice(0, NOT_JSON_TAIL)}` : 'The command printed nothing to read as JSON.' }
+  }
 }
 
 export type CommandStepServices = { worktrees: WorktreeStore; projects: Pick<ProjectStore, 'get'>; env: NodeJS.ProcessEnv; processes: ProcessRegistry }
@@ -74,9 +89,10 @@ export function commandStep(services: () => CommandStepServices | null): StepKin
         { id: 'command', label: 'Command', type: 'textarea', required: true, templates: true, placeholder: 'pnpm test', hint: 'Run with your login shell in the worktree.' },
         { id: 'allowFailure', label: 'Allow failure', type: 'boolean', hint: 'A non-zero exit becomes an answer the next step can read, not a failed run.' },
         { id: 'env', label: 'Environment', type: 'textarea', hint: 'One KEY=value per line, added to the environment. Never put a secret here: a workflow file is committed.' },
+        { id: 'json', label: 'Read output as JSON', type: 'boolean', hint: "Hands stdout on parsed, as json, for a for-each's items or an if step to read. Output that isn't JSON fails the step." },
       ],
       output: {
-        description: 'The exit code, whether it passed (exited 0), stdout and stderr, and whether the output was cut short. With allow failure, an if step can branch on passed.',
+        description: 'The exit code, whether it passed (exited 0), stdout and stderr, and whether the output was cut short. With allow failure, an if step can branch on passed. With read output as JSON, a command that passed also hands on json, its stdout parsed.',
         schema: COMMAND_OUTPUT_SCHEMA,
       },
     },
@@ -110,6 +126,11 @@ export function commandStep(services: () => CommandStepServices | null): StepKin
       if (result.code !== 0 && config.allowFailure !== true) {
         const tail = result.stderr.trim().slice(-ERROR_TAIL) || result.stdout.trim().slice(-ERROR_TAIL)
         return { status: 'failed', error: `The command exited ${result.code}${tail ? `: ${tail}` : '.'}`, ...data }
+      }
+      if (config.json === true && result.code === 0) {
+        const read = readJson(result.stdout, result.truncated)
+        if ('error' in read) return { status: 'failed', error: read.error, ...data }
+        return { status: 'done', ...data, structured: { ...structured, json: read.value }, handoff: result.stdout.trim() || undefined }
       }
       return { status: 'done', ...data, handoff: result.stdout.trim() || undefined }
     },

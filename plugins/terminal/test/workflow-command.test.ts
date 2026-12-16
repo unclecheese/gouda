@@ -116,6 +116,53 @@ test('with allow failure a non-zero exit is an answer, and the run carries on', 
   expect(detail.steps.map((s) => [s.stepId, s.status, (s.structured as { exitCode: number }).exitCode])).toEqual([['lint', 'done', 3], ['after', 'done', 0]])
 })
 
+test('read as JSON, a command’s output is handed on parsed, and a for-each runs a child for each item of a list in it, here sharing the run’s worktree', async () => {
+  const { svc, worktree } = await boot()
+  workflow(worktree, 'note', [{ id: 'note', with: 'command = "printf \'%s\\\\n\' \'${inputs.title}\' >> seen.txt"' }], '[[inputs]]\nname = "title"\nrequired = true\n')
+  mkdirSync(join(worktree.path, '.gouda', 'workflows'), { recursive: true })
+  writeFileSync(join(worktree.path, '.gouda', 'workflows', 'picks.toml'), `format_version = 1
+name = "picks"
+
+[[steps]]
+id = "find"
+kind = "terminal:command"
+[steps.with]
+command = "printf '%s' '{\\"picks\\":[{\\"number\\":7,\\"title\\":\\"Seven\\"},{\\"number\\":9,\\"title\\":\\"Nine\\"}]}'"
+json = true
+
+[[steps]]
+id = "each"
+kind = "for-each"
+workflow = "note"
+isolation = "shared"
+items = { step = "find", pointer = "/json/picks" }
+item_key = "/number"
+[steps.with]
+title = { item = "/title" }
+`)
+
+  const detail = await run(svc, worktree, 'repo:picks')
+  expect(detail.status).toBe('done')
+  expect(detail.steps[0]!.structured).toMatchObject({ passed: true, json: { picks: [{ number: 7, title: 'Seven' }, { number: 9, title: 'Nine' }] } })
+  expect(readFileSync(join(worktree.path, 'seen.txt'), 'utf8').trim().split('\n').sort()).toEqual(['Nine', 'Seven'])
+})
+
+test('read as JSON, output that isn’t JSON fails the step, and a failure allowed hands on no json', async () => {
+  const { svc, worktree } = await boot()
+  const broken = workflow(worktree, 'not-json', [{ id: 'find', with: 'command = "echo not json"\njson = true' }])
+  const failed = await run(svc, worktree, broken)
+  expect(failed.status).toBe('failed')
+  expect(failed.error).toBe("Step 'find': The command's output isn't JSON: not json")
+
+  const lenient = workflow(worktree, 'allowed', [
+    { id: 'find', with: 'command = "exit 3"\nallowFailure = true\njson = true' },
+    { id: 'after', with: 'command = "echo next"' },
+  ])
+  const done = await run(svc, worktree, lenient)
+  expect(done.status).toBe('done')
+  expect(done.steps[0]!.structured).toEqual({ exitCode: 3, passed: false, stdout: '', stderr: '', truncated: false })
+})
+
 test('an if step branches on whether a command passed, read from its declared output', async () => {
   const { svc, worktree } = await boot()
   mkdirSync(join(worktree.path, '.gouda', 'workflows'), { recursive: true })
