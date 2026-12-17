@@ -17,6 +17,7 @@ import { AgentRuntime } from './runtime.ts'
 import { SessionStore } from './store.ts'
 import { AgentTools, GOUDA_SERVER, type AgentTool } from './tools.ts'
 import { LimitsTracker, type UsageTiming } from './usage.ts'
+import { unreadTool } from './unread-tool.ts'
 import { worktreeTool, type WorktreeToolDeps } from './worktree-tool.ts'
 
 export type AgentsPluginOptions = {
@@ -66,6 +67,7 @@ export function agentsPlugin(options: AgentsPluginOptions = {}): AgentsPlugin {
   const tools = new AgentTools([
     contextTool(options.sections ?? [], (worktreeId, include) => contextOf(worktreeId, include)),
     worktreeTool(() => worktreeDeps),
+    unreadTool((sessionId) => ready().markUnread(sessionId)),
     ...(options.tools ?? []),
   ])
   let started: AgentRuntime | null = null

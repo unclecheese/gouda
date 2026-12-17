@@ -277,6 +277,15 @@ export class AgentRuntime {
     return next
   }
 
+  /** Claude wants the user to look at the session, so it's unread until they do. */
+  markUnread(sessionId: string): Session {
+    const session = this.#session(sessionId)
+    if (session.unread) return session
+    const next = this.#deps.store.setUnread(sessionId, true)
+    this.#publishSession(next)
+    return next
+  }
+
   rename(sessionId: string, title: string): Session {
     if (!title.trim()) throw badRequest('invalid_title', 'Give the session a title.')
     this.#session(sessionId)
