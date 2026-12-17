@@ -67,6 +67,6 @@ test("a worktree lists Gouda's own server and tools beside the ones Claude Code'
   const worktree = ((await svc.get(`/v1/worktrees?projectId=${project.id}`)).body as Worktree[])[0]!
   await writeFile(join(worktree.path, '.mcp.json'), JSON.stringify({ mcpServers: { api: { type: 'http', url: 'http://localhost:4000/mcp' } } }))
   const listed = (await svc.get(`/v1/worktrees/${worktree.id}/mcp-servers`)).body as McpServers
-  expect(listed.gouda).toEqual({ name: 'gouda', tools: ['worktree_context', 'worktree_create', 'lookup'] })
+  expect(listed.gouda).toEqual({ name: 'gouda', tools: ['worktree_context', 'worktree_create', 'mark_unread', 'lookup'] })
   expect(listed.scopes.map((s) => [s.scope, s.servers.map((server) => server.name)])).toEqual([['user', ['playwright']], ['local', []], ['project', ['api']]])
 })
