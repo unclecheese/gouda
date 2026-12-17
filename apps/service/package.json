@@ -24,6 +24,7 @@
     "@gouda/plugin-terminal": "workspace:*",
     "@gouda/plugin-workflows": "workspace:*",
     "@gouda/protocol": "workspace:*",
-    "@gouda/server": "workspace:*"
+    "@gouda/server": "workspace:*",
+    "undici": "^8.14.1"
   }
 }

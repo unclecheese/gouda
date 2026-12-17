@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { Agent, setGlobalDispatcher } from 'undici'
 import { HANDSHAKE_PREFIX, REFUSED_PREFIX, type Handshake } from '@gouda/protocol/health.ts'
 import { DataDirLockedError, retryWhileLocked } from '@gouda/server/data-lock.ts'
 import { caffeinate } from '@gouda/server/keep-awake.ts'
@@ -8,6 +9,10 @@ import { createService } from '@gouda/server/service.ts'
 import { shutdown } from '@gouda/server/shutdown.ts'
 import { loginEnv } from '@gouda/server/login-env.ts'
 import { plugins } from './plugins.ts'
+
+// Node 26's fetch negotiates HTTP/2, and a server-closed h2 session can spin
+// in native code growing its outbound buffer without bound (seen against api.github.com).
+setGlobalDispatcher(new Agent({ allowH2: false }))
 
 const dataDir = process.env.GOUDA_DATA_DIR ?? join(homedir(), 'Library', 'Application Support', 'Gouda')
 const dataKey = process.env.GOUDA_DATA_KEY ?? (() => {
